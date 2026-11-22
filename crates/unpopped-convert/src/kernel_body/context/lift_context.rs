@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! [`LiftContext`]: what a CUDA source does not carry, given by the caller (split out of `context.rs`, ROADMAP U39 slice C2).
 
+use super::StructLayout;
 use unpopped::exec::LaunchShape;
 
 /// The launch shape, dynamic shared-memory size and macro definitions a lift assumes.
@@ -22,6 +23,9 @@ pub struct LiftContext {
     pub const_args: Vec<(String, i64)>,
     /// Include files the caller supplies, by the exact name the source writes (`#include "baracuda_loss.cuh"` is `baracuda_loss.cuh`).
     pub includes: Vec<(String, String)>,
+    /// Memory layouts of C structs the CALLER states (`sizeof` and `offsetof` from its own compiler), by struct name. The walker
+    /// never derives a layout: a struct read through a pointer into a byte buffer lifts only with one of these (ROADMAP U38d).
+    pub struct_layouts: Vec<(String, StructLayout)>,
 }
 
 impl LiftContext {
@@ -36,6 +40,7 @@ impl LiftContext {
             type_args: Vec::new(),
             const_args: Vec::new(),
             includes: Vec::new(),
+            struct_layouts: Vec::new(),
         }
     }
 
@@ -49,6 +54,7 @@ impl LiftContext {
             type_args: Vec::new(),
             const_args: Vec::new(),
             includes: Vec::new(),
+            struct_layouts: Vec::new(),
         }
     }
 
@@ -89,6 +95,33 @@ impl LiftContext {
     pub fn with_include(mut self, name: impl Into<String>, text: impl Into<String>) -> Self {
         self.includes.push((name.into(), text.into()));
         self
+    }
+
+    /// With the C struct `name` laid out as `layout` (the caller's `sizeof` and `offsetof`; **the walker never derives one**). The
+    /// same name given twice with different layouts, or a layout that is not self-consistent ([`StructLayout::validate`]),
+    /// declines the lift by name.
+    #[must_use]
+    pub fn with_struct_layout(mut self, name: impl Into<String>, layout: StructLayout) -> Self {
+        self.struct_layouts.push((name.into(), layout));
+        self
+    }
+
+    /// Checks every supplied struct layout.
+    pub(super) fn validate_layouts(&self) -> Result<(), String> {
+        for (i, (name, layout)) in self.struct_layouts.iter().enumerate() {
+            layout
+                .validate()
+                .map_err(|why| format!("the struct layout `{name}`: {why}"))?;
+            if self.struct_layouts[..i]
+                .iter()
+                .any(|(n, l)| n == name && l != layout)
+            {
+                return Err(format!(
+                    "the struct layout `{name}` was supplied twice with different layouts"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// With the macro `name` defined as `value` (a flag such as `FOO` is `1`).
