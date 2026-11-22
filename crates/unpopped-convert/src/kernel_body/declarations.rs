@@ -67,6 +67,11 @@ impl<'s, 't> Walker<'s, 't> {
         if tname.as_deref() == Some("auto") && !declares_pointer(n) && !declares_array(n) {
             return self.scalar_declaration_in(n, None, out);
         }
+        if declares_pointer(n)
+            && let Some(sname) = tname.as_deref().and_then(|t| self.layout_name(t))
+        {
+            return self.struct_pointer_declaration(n, &sname, out);
+        }
         let ty = self.type_of(n.child_by_field_name("type"), n)?;
         self.typed_declaration(n, ty, out)
     }
@@ -437,6 +442,7 @@ fn array_symbol(index: u32, ty: E, lanes: u8) -> Sym {
             pointee: ty,
             lanes,
             off: ScalarExpr::ConstInt(0, E::I64),
+            strukt: None,
         })
     } else {
         Sym::Alloc(index, ty)

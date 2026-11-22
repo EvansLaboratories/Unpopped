@@ -107,7 +107,7 @@ impl LiftContext {
     }
 
     /// Checks every supplied struct layout.
-    pub(super) fn validate_layouts(&self) -> Result<(), String> {
+    pub(in crate::kernel_body) fn validate_layouts(&self) -> Result<(), String> {
         for (i, (name, layout)) in self.struct_layouts.iter().enumerate() {
             layout
                 .validate()
