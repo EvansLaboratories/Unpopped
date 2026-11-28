@@ -187,6 +187,8 @@ pub(super) struct BlockMem {
     /// A `Shared` store of the value the element already holds is not a race with another thread's unordered store
     /// (`Leniency::same_value_writes`).
     pub(super) same_value_writes: bool,
+    /// Every floating operation rounds at its own type (`Leniency::per_op_rounding`, ROADMAP U45).
+    pub(super) per_op_rounding: bool,
     /// The block's tensor-memory allocations (`tcgen05.alloc`).
     pub(super) tmem: TmemState,
 }
