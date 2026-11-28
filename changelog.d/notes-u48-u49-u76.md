@@ -1,0 +1,3 @@
+kind: docs: design notes for the resident-block scheduler (U76), device-side effects (U48) and the held device launch (U49)
+---
+`docs/design-resident-block-scheduler.md` (U76: a seeded scheduler that keeps every block resident and yields at atomic, fence and wait statements; the sequential order stays the default; a deadlock reports a typed trap), `docs/options-u48-device-effects.md` (U48: `Sleep`, `Trap` and `Print` statements, one breaking release; the register reads (a) are held for a patent read), `docs/design-device-launch-and-recursion.md` (U49, HELD: recursion with a declared depth bound is separable and unread by any claim; the launch statement waits on the open read of US12650881B2). Findings, not advice, not a clearance. Docs only.
