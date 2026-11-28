@@ -2018,6 +2018,13 @@ pub enum KernelError {
         /// The rule, in words.
         why: &'static str,
     },
+    /// The exponent (or order) operand of `Ldexp`, `Jn` or `Yn` (ROADMAP U44) is carried as a float and must be **syntactically an
+    /// integer**: a `Cast` from an integer type, or an integer-valued constant with `|n|` within the float type's exact-integer
+    /// bound (`2^24` for `F32`, `2^53` for `F64`); a float computed by arithmetic, loaded or compared is refused here, by name.
+    NonIntegerExponent {
+        /// The operation's name, e.g. `"Ldexp"`.
+        op: &'static str,
+    },
     /// A tile allocation or tile statement breaks a rule (the reason is named): a `Tile` space and a tile shape agree, a tile
     /// statement names a tile of the right shape and element types, and no ordinary access reaches a tile.
     Tile {

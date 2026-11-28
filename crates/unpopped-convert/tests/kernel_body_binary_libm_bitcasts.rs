@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Census wall: `fmodf`/`fmod`, `atan2`, `copysign`, `nextafter` and the bit-cast intrinsics** (`__float_as_int` 5, `__double_as_longlong` 5,
 //! `fmodf` 9, `fmod` 3, `atan2` 2, `copysign` 2 real instantiations). The two-argument names map to the IR's exact-spelled
-//! `RemTrunc` (sign of the dividend, exact), `Atan2`, `Copysign` and `Nextafter`, and the bit-casts to `ScalarExpr::Bitcast`. `hypot` and
-//! `pow` have no exact spelling here and stay declined. Oracle runs against Rust references (`%` on floats is C's `fmod`).
+//! `RemTrunc` (sign of the dividend, exact), `Atan2`, `Copysign` and `Nextafter`, and the bit-casts to `ScalarExpr::Bitcast`. `hypot` is `BinaryOp::Hypot` since the U44 libm set, and
+//! `pow` has no exact spelling here and stays declined. Oracle runs against Rust references (`%` on floats is C's `fmod`).
 
 use unpopped::exec::LaunchShape;
 use unpopped::kernel::KernelFn;
@@ -89,18 +89,37 @@ fn the_bit_cast_intrinsics_reinterpret_without_converting() {
 
 #[test]
 fn double_bit_casts_and_what_stays_declined() {
+    // `hypotf` is `BinaryOp::Hypot` since the U44 libm set (it declined before); `round` is `RoundAway`, never `Round` (`rint`)
+    for src in [
+        "void k(float* out, const float* in) { out[0] = hypotf(in[0], in[1]); }",
+        "void k(float* out, const float* in) { out[0] = roundf(in[0]); }",
+    ] {
+        assert!(lift(src).is_ok(), "{src}");
+    }
+
     let k = lift(
         "void k(double* out, const double* in) { long long b = __double_as_longlong(in[0]); out[0] = __longlong_as_double(b + 0x10000000000000LL); }",
     );
     // a double kernel with a double buffer: runs below only if the oracle supports it; the lift is the claim
     assert!(k.is_ok(), "{k:?}");
-    for src in [
-        "void k(float* out, const float* in) { out[0] = hypotf(in[0], in[1]); }",
-        "void k(float* out, const float* in) { out[0] = __float_as_int(in[0], in[1]); }",
-    ] {
-        assert!(
-            matches!(lift(src), Err(KernelLiftError::NotYetLifted { .. })),
-            "{src}"
-        );
-    }
+    let src = "void k(float* out, const float* in) { out[0] = __float_as_int(in[0], in[1]); }";
+    assert!(
+        matches!(lift(src), Err(KernelLiftError::NotYetLifted { .. })),
+        "{src}"
+    );
+}
+
+#[test]
+fn round_lifts_to_half_away_from_zero_and_rint_to_ties_to_even_and_never_the_other_way() {
+    // IN = [-5.5, 2.0, 0.75, -0.0]: -5.5 is a tie (away -6, even -6), so the ties are probed with an added half
+    let k = lift(
+        "void k(float* out, const float* in) {          out[0] = roundf(in[1] + 0.5f); out[1] = rintf(in[1] + 0.5f);          out[2] = roundf(in[0] - 1.0f); out[3] = rintf(in[0] - 1.0f); out[4] = roundf(in[2]); }",
+    )
+    .expect("lifts");
+    let r = run(&k, 5);
+    assert_eq!(r[0], 3.0, "round(2.5) is 3 (away from zero)");
+    assert_eq!(r[1], 2.0, "rint(2.5) is 2 (to even)");
+    assert_eq!(r[2], -7.0, "round(-6.5) is -7");
+    assert_eq!(r[3], -6.0, "rint(-6.5) is -6");
+    assert_eq!(r[4], 1.0, "round(0.75) is 1");
 }

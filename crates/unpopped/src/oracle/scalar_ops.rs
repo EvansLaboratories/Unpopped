@@ -78,6 +78,30 @@ pub(super) fn unary_op_f64(op: UnaryOp, x: f64) -> f64 {
         UnaryOp::Atanh => x.abs().atanh().copysign(x),
         UnaryOp::Cbrt => x.cbrt(),
         UnaryOp::Lgamma => lgamma(x),
+        // U44. `RoundAway` is C `round` (ties away from zero), exact; `Normcdf` is `0.5 * erfc(-x / sqrt 2)` over the oracle's own
+        // `erfc`; `Sinpi`/`Cospi` reduce the argument exactly (`x mod 2` is exact) before one `sin`/`cos` of a reduced multiple of pi.
+        UnaryOp::RoundAway => x.round(),
+        UnaryOp::Normcdf => 0.5 * erfc(-x * FRAC_1_SQRT_2),
+        UnaryOp::Sinpi => sinpi(x),
+        UnaryOp::Cospi => cospi(x),
+        // The members with no reference implementation here are refused by name by the typing gate
+        // (`TypeError::OpNotComputed`, `types::unary_not_computed`) on the kernel path and the plan path, so a checked expression
+        // never reaches this arm (the integer bit operations below are guarded the same way).
+        UnaryOp::Erfinv
+        | UnaryOp::Erfcinv
+        | UnaryOp::Erfcx
+        | UnaryOp::Normcdfinv
+        | UnaryOp::Tgamma
+        | UnaryOp::J0
+        | UnaryOp::J1
+        | UnaryOp::Y0
+        | UnaryOp::Y1
+        | UnaryOp::CylBesselI0
+        | UnaryOp::CylBesselI1 => {
+            panic!(
+                "oracle: {op:?} has no reference implementation; the typing gate refuses it first"
+            )
+        }
         UnaryOp::Popc | UnaryOp::Clz | UnaryOp::Brev => {
             panic!(
                 "oracle: {op:?} is an integer bit operation, evaluated by the kernel oracle at the operand's width"
@@ -140,6 +164,27 @@ pub(super) fn binary_op_f64(op: BinaryOp, a: f64, b: f64) -> f64 {
         BinaryOp::CmpGt => f64::from(a > b),
         BinaryOp::CmpGe => f64::from(a >= b),
         BinaryOp::Nextafter => panic!("oracle: Nextafter is dtype-aware; handled in eval"),
+        // U44. `hypot` is the platform libm's (<= 1 ULP, NOT an independent reference); `Ldexp` is exact (the exponent is an
+        // integer-valued float, `check_kernel` proves it; a non-integer one is NaN here, the second line behind the checker);
+        // `RemIeee` and `Fdim` are exact. `Jn`/`Yn` are refused by name by the typing gate and never reach this arm.
+        BinaryOp::Hypot => a.hypot(b),
+        BinaryOp::Rhypot => 1.0 / a.hypot(b),
+        BinaryOp::Ldexp => ldexp(a, b),
+        BinaryOp::RemIeee => remainder_ieee(a, b),
+        BinaryOp::Fdim => {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else if a > b {
+                a - b
+            } else {
+                0.0
+            }
+        }
+        BinaryOp::Jn | BinaryOp::Yn => {
+            panic!(
+                "oracle: {op:?} has no reference implementation; the typing gate refuses it first"
+            )
+        }
         BinaryOp::BitAnd
         | BinaryOp::BitOr
         | BinaryOp::BitXor
@@ -235,6 +280,100 @@ pub(super) fn next_after_f32(x: f32, y: f32) -> f32 {
 /// valid differential reference. (v1 used a compact ~1e-7 Numerical-Recipes
 /// rational — too loose to reference an f32/f64 `erfc`/`gelu` kernel, whose device
 /// `erf` is itself ~1 ULP; adversarial review flagged it, so upgraded.)
+/// `a * 2^n` for an integer-valued `n` (NaN for anything else), without the intermediate overflow of `a * 2f64.powi(n)`: the
+/// exponent is applied in steps of at most 1000, so a representable result is reached exactly (U44).
+fn ldexp(a: f64, n: f64) -> f64 {
+    if n.is_nan() || n != n.trunc() {
+        return f64::NAN;
+    }
+    if a == 0.0 || !a.is_finite() {
+        return a;
+    }
+    let mut x = a;
+    let mut left = n.clamp(-5000.0, 5000.0) as i32;
+    while left != 0 {
+        let step = left.clamp(-1000, 1000);
+        x *= 2f64.powi(step);
+        left -= step;
+    }
+    x
+}
+
+/// IEEE `remainder(x, y) = x - n*y` with `n` the integer nearest `x/y` (ties to even), computed exactly from `fmod` (U44).
+fn remainder_ieee(x: f64, y: f64) -> f64 {
+    if x.is_nan() || y.is_nan() || x.is_infinite() || y == 0.0 {
+        return f64::NAN;
+    }
+    if y.is_infinite() {
+        return x;
+    }
+    let (ax, ay) = (x.abs(), y.abs());
+    // reduce modulo 2|y| (exact): the quotient's parity is then the parity of `q` below, and the nearest-integer rule is local
+    let r = if ay <= f64::MAX / 2.0 {
+        ax % (2.0 * ay)
+    } else {
+        ax
+    };
+    // `r` in [0, 2|y|): the nearest multiple of |y| is 0, 1 or 2 (ties to the even one); `2*r` is exact
+    let t = 2.0 * r;
+    // t <= |y|: nearest is 0 (the tie at t == |y| goes to the even 0); t < 3|y|: 1; t >= 3|y|: 2 (the tie at 3|y| goes to the even 2)
+    let q = if t <= ay {
+        0.0
+    } else if t < 3.0 * ay {
+        1.0
+    } else {
+        2.0
+    };
+    let m = r - q * ay;
+    if m == 0.0 {
+        0.0f64.copysign(x)
+    } else {
+        m * x.signum()
+    }
+}
+
+/// `sin(pi x)` with the argument reduced exactly (`x mod 2` is exact), so `sinpi(n)` is a signed zero, not `sin` of a rounded `pi * n`.
+fn sinpi(x: f64) -> f64 {
+    if !x.is_finite() {
+        return f64::NAN;
+    }
+    let r = x.abs() % 2.0; // [0, 2)
+    let mag = if r == 0.0 || r == 1.0 {
+        0.0
+    } else if r < 1.0 {
+        let q = if r > 0.5 { 1.0 - r } else { r };
+        (std::f64::consts::PI * q).sin()
+    } else {
+        let s = r - 1.0;
+        let q = if s > 0.5 { 1.0 - s } else { s };
+        -(std::f64::consts::PI * q).sin()
+    };
+    // odd function: `sinpi(-x) = -sinpi(x)`; a zero keeps the sign of `x`
+    if mag == 0.0 {
+        0.0f64.copysign(x)
+    } else if x.is_sign_negative() {
+        -mag
+    } else {
+        mag
+    }
+}
+
+/// `cos(pi x)` with the argument reduced exactly; `cospi(n + 1/2)` is `+0`.
+fn cospi(x: f64) -> f64 {
+    if !x.is_finite() {
+        return f64::NAN;
+    }
+    let r = x.abs() % 2.0; // [0, 2)
+    let r = if r > 1.0 { 2.0 - r } else { r }; // [0, 1]
+    if r == 0.5 {
+        0.0
+    } else if r < 0.5 {
+        (std::f64::consts::PI * r).cos()
+    } else {
+        -(std::f64::consts::PI * (1.0 - r)).cos()
+    }
+}
+
 pub(super) fn erfc(x: f64) -> f64 {
     libm::erfc(x)
 }

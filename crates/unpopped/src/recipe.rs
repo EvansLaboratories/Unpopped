@@ -514,6 +514,22 @@ fn unary_kiss_name(op: UnaryOp) -> Option<&'static str> {
         U::Lgamma => "lgamma",
         // no KISS-Ops token for the integer bit operations is verified (kernel layer only): an honest miss
         U::Popc | U::Clz | U::Brev => return None,
+        // U44: the CUDA libm set has no verified KISS-Ops token: an honest miss
+        U::Erfinv
+        | U::Erfcinv
+        | U::Erfcx
+        | U::Normcdf
+        | U::Normcdfinv
+        | U::Tgamma
+        | U::Sinpi
+        | U::Cospi
+        | U::J0
+        | U::J1
+        | U::Y0
+        | U::Y1
+        | U::CylBesselI0
+        | U::CylBesselI1
+        | U::RoundAway => return None,
         // `round` = round-half-to-even (RNE): the emitter is `rintf`/`rint` (Slang
         // `round`), the oracle is `round_ties_even` — an EXACT match for KISS-Ops
         // `round_even` (verified vs the emitter+oracle, not just the IR doc). A
@@ -561,6 +577,8 @@ fn binary_kiss_name(op: BinaryOp) -> Option<&'static str> {
         // `logical_xor` is genuinely not in the KISS-Ops set (only logical_and/or/not)
         // — honest miss, never a guessed name.
         B::LogicalXor => return None,
+        // U44: no verified KISS-Ops token: an honest miss
+        B::Hypot | B::Rhypot | B::Ldexp | B::RemIeee | B::Fdim | B::Jn | B::Yn => return None,
     })
 }
 

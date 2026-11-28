@@ -40,6 +40,13 @@ use unpopped_vocab::{AxisMask, ElementKind};
 pub enum SpellError {
     /// An integer bit operation (`Popc`, `Clz`, `Brev`) reached a float speller.
     IntegerBitOp(UnaryOp),
+    /// A unary operation with no portable C99 spelling (the CUDA-only libm set of U44: `Erfinv`, `Normcdf`, the Bessel functions, ...):
+    /// a CUDA emitter supplies its own spelling; any other emitter declines it by name.
+    NoPortableUnary(UnaryOp),
+    /// A binary operation with no portable C99 spelling (`Rhypot`, `Jn`, `Yn`): as [`SpellError::NoPortableUnary`].
+    NoPortableBinary(BinaryOp),
+    /// An integer-only binary operation (bitwise, shift, logical) reached a float speller (it used to panic).
+    IntegerOnlyBinary(BinaryOp),
 }
 
 impl std::fmt::Display for SpellError {
@@ -48,6 +55,18 @@ impl std::fmt::Display for SpellError {
             Self::IntegerBitOp(op) => write!(
                 f,
                 "c-family lowering: {op:?} is an integer bit operation, refused by the typing gate"
+            ),
+            Self::NoPortableUnary(op) => write!(
+                f,
+                "c-family lowering: {op:?} has no portable C99 spelling (a CUDA math function); the emitter spells it or declines it by name"
+            ),
+            Self::NoPortableBinary(op) => write!(
+                f,
+                "c-family lowering: {op:?} has no portable C99 spelling (a CUDA or POSIX math function); the emitter spells it or declines it by name"
+            ),
+            Self::IntegerOnlyBinary(op) => write!(
+                f,
+                "c-family lowering: {op:?} is integer-only (I32/I64/S8/U8), refused by the typing gate on a float"
             ),
         }
     }
@@ -851,6 +870,22 @@ pub fn unary_f32(op: UnaryOp, x: String) -> Result<String, SpellError> {
         UnaryOp::Atanh => format!("atanhf({x})"),
         UnaryOp::Cbrt => format!("cbrtf({x})"),
         UnaryOp::Lgamma => format!("lgammaf({x})"),
+        // U44: the C99 members (`round` half away from zero, `tgamma`); the CUDA-only set has no portable spelling
+        UnaryOp::RoundAway => format!("roundf({x})"),
+        UnaryOp::Tgamma => format!("tgammaf({x})"),
+        UnaryOp::Erfinv
+        | UnaryOp::Erfcinv
+        | UnaryOp::Erfcx
+        | UnaryOp::Normcdf
+        | UnaryOp::Normcdfinv
+        | UnaryOp::Sinpi
+        | UnaryOp::Cospi
+        | UnaryOp::J0
+        | UnaryOp::J1
+        | UnaryOp::Y0
+        | UnaryOp::Y1
+        | UnaryOp::CylBesselI0
+        | UnaryOp::CylBesselI1 => return Err(SpellError::NoPortableUnary(op)),
         // an integer bit operation has no float spelling: the typing gate refuses it on a float (`UnaryOp::is_bit_op`)
         UnaryOp::Popc | UnaryOp::Clz | UnaryOp::Brev => {
             return Err(SpellError::IntegerBitOp(op));
@@ -905,6 +940,21 @@ pub fn unary_f64(op: UnaryOp, x: String) -> Result<String, SpellError> {
         UnaryOp::Atanh => format!("atanh({x})"),
         UnaryOp::Cbrt => format!("cbrt({x})"),
         UnaryOp::Lgamma => format!("lgamma({x})"),
+        UnaryOp::RoundAway => format!("round({x})"),
+        UnaryOp::Tgamma => format!("tgamma({x})"),
+        UnaryOp::Erfinv
+        | UnaryOp::Erfcinv
+        | UnaryOp::Erfcx
+        | UnaryOp::Normcdf
+        | UnaryOp::Normcdfinv
+        | UnaryOp::Sinpi
+        | UnaryOp::Cospi
+        | UnaryOp::J0
+        | UnaryOp::J1
+        | UnaryOp::Y0
+        | UnaryOp::Y1
+        | UnaryOp::CylBesselI0
+        | UnaryOp::CylBesselI1 => return Err(SpellError::NoPortableUnary(op)),
         // an integer bit operation has no float spelling: the typing gate refuses it on a float (`UnaryOp::is_bit_op`)
         UnaryOp::Popc | UnaryOp::Clz | UnaryOp::Brev => {
             return Err(SpellError::IntegerBitOp(op));
@@ -921,8 +971,12 @@ pub fn unary_f64(op: UnaryOp, x: String) -> Result<String, SpellError> {
 /// as [`BinaryOp::FmaxIeee`]/[`BinaryOp::FminIeee`] below — so `Max`/`Min` emit
 /// the compare-select, never `fmaxf`. (Operands appear 3× — the deferred
 /// temp-binding pass, cf. relu/sigmoid, removes the recompute on compound inners.)
-pub fn binary_f32(op: BinaryOp, a: String, b: String) -> String {
-    match op {
+///
+/// # Errors
+/// [`SpellError::IntegerOnlyBinary`] for the integer-only operations and [`SpellError::NoPortableBinary`] for the CUDA/POSIX-only
+/// libm members (`Rhypot`, `Jn`, `Yn`); both used to be panics.
+pub fn binary_f32(op: BinaryOp, a: String, b: String) -> Result<String, SpellError> {
+    Ok(match op {
         // A ON TIES (`>=`/`<=`): the KISS-Ops `max_prop`/`min_prop` normative
         // decomposition (`cmp_ge`/`cmp_le` select a) and numpy/torch
         // `where(a >= b, a, b)`. Bit-visible only on signed-zero ties
@@ -949,6 +1003,14 @@ pub fn binary_f32(op: BinaryOp, a: String, b: String) -> String {
         BinaryOp::FmaxIeee => format!("fmaxf({a}, {b})"),
         BinaryOp::FminIeee => format!("fminf({a}, {b})"),
         BinaryOp::RemTrunc => format!("fmodf({a}, {b})"),
+        // U44: the C99 members. `Ldexp`'s exponent is carried as an integer-valued float (`check_kernel` proves it), cast back to `int`
+        BinaryOp::Hypot => format!("hypotf({a}, {b})"),
+        BinaryOp::Ldexp => format!("ldexpf({a}, (int)({b}))"),
+        BinaryOp::RemIeee => format!("remainderf({a}, {b})"),
+        BinaryOp::Fdim => format!("fdimf({a}, {b})"),
+        BinaryOp::Rhypot | BinaryOp::Jn | BinaryOp::Yn => {
+            return Err(SpellError::NoPortableBinary(op));
+        }
         // increment-0b comparison predicates: the C operators, with BOTH
         // operands cast to float so the compare is decided IN THE COMPUTE
         // DTYPE. Without the casts, a `Const` operand (spelled as a
@@ -982,14 +1044,17 @@ pub fn binary_f32(op: BinaryOp, a: String, b: String) -> String {
         | BinaryOp::LogicalAnd
         | BinaryOp::LogicalOr
         | BinaryOp::LogicalXor => {
-            panic!("c-family lowering: {op:?} is int-only (I32/I64/S8/U8) — it has no f32 lowering")
+            return Err(SpellError::IntegerOnlyBinary(op));
         }
-    }
+    })
 }
 
 /// Same as [`binary_f32`] but with f64 math-function names.
-pub fn binary_f64(op: BinaryOp, a: String, b: String) -> String {
-    match op {
+///
+/// # Errors
+/// As for [`binary_f32`].
+pub fn binary_f64(op: BinaryOp, a: String, b: String) -> Result<String, SpellError> {
+    Ok(match op {
         // A ON TIES (`>=`/`<=`) — see [`binary_f32`]'s Max/Min note.
         BinaryOp::Max => {
             format!("({a} != {a} ? {a} : ({b} != {b} ? {b} : ({a} >= {b} ? {a} : {b})))")
@@ -1005,6 +1070,13 @@ pub fn binary_f64(op: BinaryOp, a: String, b: String) -> String {
         BinaryOp::FmaxIeee => format!("fmax({a}, {b})"),
         BinaryOp::FminIeee => format!("fmin({a}, {b})"),
         BinaryOp::RemTrunc => format!("fmod({a}, {b})"),
+        BinaryOp::Hypot => format!("hypot({a}, {b})"),
+        BinaryOp::Ldexp => format!("ldexp({a}, (int)({b}))"),
+        BinaryOp::RemIeee => format!("remainder({a}, {b})"),
+        BinaryOp::Fdim => format!("fdim({a}, {b})"),
+        BinaryOp::Rhypot | BinaryOp::Jn | BinaryOp::Yn => {
+            return Err(SpellError::NoPortableBinary(op));
+        }
         // increment-0b comparison predicates — double literals, same C-operator
         // NaN semantics as the f32 arms.
         BinaryOp::CmpEq => format!("({a} == {b} ? 1.0 : 0.0)"),
@@ -1022,9 +1094,9 @@ pub fn binary_f64(op: BinaryOp, a: String, b: String) -> String {
         | BinaryOp::LogicalAnd
         | BinaryOp::LogicalOr
         | BinaryOp::LogicalXor => {
-            panic!("c-family lowering: {op:?} is int-only (I32/I64/S8/U8) — it has no f64 lowering")
+            return Err(SpellError::IntegerOnlyBinary(op));
         }
-    }
+    })
 }
 
 /// Spell an increment-0c INT-ONLY binary op (bitwise/shift/logical) over two

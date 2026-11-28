@@ -1644,6 +1644,15 @@ const fn vendor_f64_ulp(op: UnaryOp) -> Option<f64> {
         UnaryOp::Asinh | UnaryOp::Acosh => 3.0,
         UnaryOp::Lgamma => 4.0,
         UnaryOp::Erfc => 5.0,
+        // U44, double column of the same tables (62 and 58); the Bessel functions have no double ULP figure over the whole domain
+        UnaryOp::Sinpi | UnaryOp::Cospi => 2.0,
+        UnaryOp::Erfinv => 5.0,
+        UnaryOp::Erfcinv => 6.0,
+        UnaryOp::Erfcx => 4.0,
+        UnaryOp::Normcdf => 5.0,
+        UnaryOp::Normcdfinv => 8.0,
+        UnaryOp::Tgamma => 10.0,
+        UnaryOp::CylBesselI0 | UnaryOp::CylBesselI1 => 6.0,
         _ => return None,
     })
 }
@@ -1671,7 +1680,9 @@ fn unary_ulp(op: UnaryOp) -> f64 {
         // integer bit operations are exact
         | UnaryOp::Popc
         | UnaryOp::Clz
-        | UnaryOp::Brev => 0.0,
+        | UnaryOp::Brev
+        // U44: round half away from zero is exact (CUDA Programming Guide Table 59, "Nearest Integer Floating-Point Operations")
+        | UnaryOp::RoundAway => 0.0,
         UnaryOp::Log | UnaryOp::Expm1 | UnaryOp::Log1p | UnaryOp::Cbrt | UnaryOp::Log2 => 1.0,
         UnaryOp::Exp
         | UnaryOp::Tanh
@@ -1701,6 +1712,18 @@ fn unary_ulp(op: UnaryOp) -> f64 {
         // under-state, so this op introduces the 6 tier; the near-pole caveat is
         // inherent to lgamma at any finite rating.
         UnaryOp::Lgamma => 6.0,
+        // U44: the CUDA libm set, single-precision maximum ULP as the guide's tables give it. Source: "CUDA Programming Guide 5.6
+        // (v13.5 page dated 2026-10-31), Table N; observed maxima, not guarantees; read raw HTML 2026-11-28". The page says the
+        // figures are "the maximum observed ... derived from extensive, though not exhaustive, testing. Therefore, they are not
+        // guaranteed." (`docs/options-libm-members.md`)
+        UnaryOp::Sinpi | UnaryOp::Cospi => 1.0, // Table 62
+        UnaryOp::Erfinv => 2.0,                 // Table 62
+        UnaryOp::Erfcinv | UnaryOp::Erfcx => 4.0, // Table 62
+        UnaryOp::Normcdf | UnaryOp::Normcdfinv | UnaryOp::Tgamma => 5.0, // Tables 62 and 58
+        UnaryOp::CylBesselI0 | UnaryOp::CylBesselI1 => 6.0, // Table 62 (device only)
+        // `j0`/`j1`/`y0`/`y1`: the guide gives a ULP figure (9 float / 7 double) ONLY for |x| < 8 and an ABSOLUTE error beyond, so no
+        // ULP bound holds over the whole domain: unbounded, like the floored `Rem` (the contract then claims no `max_ulp`).
+        UnaryOp::J0 | UnaryOp::J1 | UnaryOp::Y0 | UnaryOp::Y1 => f64::INFINITY,
     }
 }
 
@@ -1736,6 +1759,13 @@ fn binary_ulp(op: BinaryOp) -> f64 {
         | BinaryOp::CmpGt
         | BinaryOp::CmpGe => 0.0,
         BinaryOp::Rem => f64::INFINITY,
+        // U44 (single-precision maximum ULP, CUDA Programming Guide 5.6, v13.5 page dated 2026-10-31; observed maxima, not
+        // guarantees; read raw HTML 2026-11-28): `remainder`, `fdim` and `ldexp` are "a maximum ULP error of zero" by their tables'
+        // lead sentence (53, 60), `hypot` 3 (Table 55), `rhypot` 2 (Table 62). `jn`/`yn` give an absolute error only (no ULP tier).
+        BinaryOp::RemIeee | BinaryOp::Fdim | BinaryOp::Ldexp => 0.0,
+        BinaryOp::Hypot => 3.0,
+        BinaryOp::Rhypot => 2.0,
+        BinaryOp::Jn | BinaryOp::Yn => f64::INFINITY,
         BinaryOp::Atan2 => 3.0, // vendor atan2f: 3 ulp
         BinaryOp::Pow => 4.0,
         // The increment-0c integer ops are BIT-EXACT: "exact" here means exact

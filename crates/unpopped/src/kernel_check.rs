@@ -15,7 +15,7 @@ mod wgmma;
 use unpopped_vocab::ElementKind;
 
 use crate::exec::{Extent, GridDim, MemorySpace, Scope as ExecScope};
-use crate::ir::ScalarExpr;
+use crate::ir::{BinaryOp, ScalarExpr};
 use crate::kernel::{
     AtomicOp, BarrierKind, Block, BufferRole, CallArg, KernelError, KernelFn, MemoryOrder, Param,
     ParamKind, Place, SpecValue, Stmt,
@@ -1507,6 +1507,41 @@ fn check_exec(k: &KernelFn, id: crate::exec::ExecId) -> Result<(), KernelError> 
     Ok(())
 }
 
+/// The exponent operand `x` of `Ldexp`/`Jn`/`Yn` is syntactically an integer (U44): a `Cast` from an integer type, or an
+/// integer-valued constant within the exact-integer bound of its float type; anything else is refused by name at check time (the
+/// oracle's NaN for a non-integer exponent is only the second line).
+fn check_integer_exponent(
+    k: &KernelFn,
+    (name, x): (&'static str, &ScalarExpr),
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let bad = KernelError::NonIntegerExponent { op: name };
+    match x {
+        ScalarExpr::Cast(inner, _) => match types::infer_ty_in(inner, k.compute, &sc.tys) {
+            Ok(Ty::Scalar(t)) if types::int_range(t).is_some() => Ok(()),
+            _ => Err(bad),
+        },
+        ScalarExpr::Const(v) => {
+            let Ok(Ty::Scalar(t)) = types::infer_ty_in(x, k.compute, &sc.tys) else {
+                return Err(bad);
+            };
+            // the largest integer a float of this type holds exactly
+            let bound = match t {
+                ElementKind::F16 => 2048.0,
+                ElementKind::Bf16 => 256.0,
+                ElementKind::F32 | ElementKind::F32Strict => 16_777_216.0,
+                _ => 9_007_199_254_740_992.0,
+            };
+            if v.is_finite() && *v == v.trunc() && v.abs() <= bound {
+                Ok(())
+            } else {
+                Err(bad)
+            }
+        }
+        _ => Err(bad),
+    }
+}
+
 fn walk(k: &KernelFn, e: &ScalarExpr, sc: &Scope) -> Result<(), KernelError> {
     match e {
         ScalarExpr::Local(i) => return use_local(k, *i, sc),
@@ -1521,6 +1556,18 @@ fn walk(k: &KernelFn, e: &ScalarExpr, sc: &Scope) -> Result<(), KernelError> {
             });
         }
         _ => {}
+    }
+    if let ScalarExpr::Binary(op, a, b) = e {
+        // the integer operand of `Ldexp` (second), `Jn` and `Yn` (first), carried as a float (ROADMAP U44)
+        let named = match op {
+            BinaryOp::Ldexp => Some(("Ldexp", &**b)),
+            BinaryOp::Jn => Some(("Jn", &**a)),
+            BinaryOp::Yn => Some(("Yn", &**a)),
+            _ => None,
+        };
+        if let Some((name, x)) = named {
+            check_integer_exponent(k, (name, x), sc)?;
+        }
     }
     for x in types::operands(e) {
         walk(k, x, sc)?;
