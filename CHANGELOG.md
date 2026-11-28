@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.65.3` — added: `Leniency::per_op_rounding`, an opt-in per-operation rounding evaluation in the oracle (U45)
+
+`Leniency::per_op_rounding` (set with `Leniency::with_per_op_rounding()`, used through `run_launch_lenient`): the launch oracle rounds every floating operation at its own type instead of the default of one rounding per statement at `f64` (`docs/ir-numerics-qualifiers.md` 6b), so it is the reference for the **unfused** result of a cancellation such as `x*x - 1` at `x = 1 + 2^-12` (`2^-11` per operation, `2^-11 + 2^-24` by default), which an emitter's bit-exact test (vulkane's NoContraction proof, the directed-rounding work of U43) could not discriminate by value. **No default change**: the flag is off in `Leniency::default()`, `strict()` and `all()`, and every existing test is written against the default. An `Fma` stays one rounding in both modes; an expression that is exact either way, and an `F64` kernel, are unchanged. Tests: one case per operation kind (`Add`, `Sub`, `Mul`, `Div`, `Sqrt`, `Exp`, `Pow`, `Atan2`: `(a OP b) - R` is exactly `0` per operation and not by default), the `Fma` rule, the cancellation example. Additive (`Leniency` is `non_exhaustive`). Patent: none (an evaluation mode of the reference oracle; no hardware, no statement).
+
+---
+
 ## `0.65.2` — added: `AllocDecl::init`, an initial table on a `Constant` or `Private` allocation (U40/U66)
 
 `AllocDecl::init: Option<Vec<i128>>` (`with_init`; one value per element by logical index, a float as its bit pattern; absent when none, so a kernel without one keeps its text and revision hash) and `KernelError::AllocInit`. `check_kernel`: only `Constant` or `Private`, a `Static` extent, one value per element each in the element's range, no layout beside it; a store into a `Constant` table stays refused. The oracle reads a `Constant` table (read-only, the same in every block) and gives every thread its own `Private` copy; a `Constant` allocation with no values stays unreadable. `unpopped-cpu-c` spells both and declines by name where a table would be dropped (a callee, a Device barrier, a peer access, several devices, a `Constant` with no values). The walker half (lifting `__constant__`/`static const` arrays) is not built; the other emitters keep declining until they opt in. Additive (`AllocDecl`, `KernelError` non_exhaustive). Patent: a table of integers and bit patterns copied into storage: no hardware, no statement; no patent read is claimed.

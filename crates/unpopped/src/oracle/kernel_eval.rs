@@ -1146,13 +1146,19 @@ impl<'a> Machine<'a> {
     /// compute-dtype machinery would round at the wrong width, so the expression is evaluated
     /// node by node, each node at the type of its operands ([`Self::eval_mixed`]).
     fn eval_float(&self, e: &ScalarExpr, t: ElementKind) -> Result<Val, KernelTrap> {
-        if t == self.k.compute && self.reads_only_compute_locals(e) {
+        // `Leniency::per_op_rounding` (U45) turns the one-rounding-per-statement fast path off: every node then rounds at its own type
+        if t == self.k.compute && !self.per_op_rounding() && self.reads_only_compute_locals(e) {
             let mut slots: Vec<u32> = Vec::new();
             let rewritten = self.rewrite(e, &mut slots)?;
             let leaf = |s: u8| self.local_val(slots[usize::from(s)]);
             return Ok(self.run_oracle(&rewritten, self.k.compute, &leaf));
         }
         self.eval_mixed(e)
+    }
+
+    /// Whether this launch rounds every operation at its own type (`Leniency::per_op_rounding`, ROADMAP U45).
+    fn per_op_rounding(&self) -> bool {
+        self.ctx.as_ref().is_some_and(|c| c.block.per_op_rounding)
     }
 
     fn reads_only_compute_locals(&self, e: &ScalarExpr) -> bool {
@@ -1224,7 +1230,18 @@ impl<'a> Machine<'a> {
             Ok::<_, KernelTrap>(ScalarExpr::Input(slot))
         })?;
         let leaf = |s: u8| vals[usize::from(s)];
-        Ok(self.run_oracle(&node, dtype, &leaf))
+        let v = self.run_oracle(&node, dtype, &leaf);
+        // per-operation rounding (U45): the node's own result is rounded to its own float type before its parent reads it
+        if self.per_op_rounding() {
+            if let (Val::Float(f), Ok(Ty::Scalar(rt))) =
+                (v, types::infer_ty_in(e, self.k.compute, &self.local_tys))
+            {
+                if types::int_range(rt).is_none() {
+                    return Ok(Val::Float(super::round_to_compute(f, rt)));
+                }
+            }
+        }
+        Ok(v)
     }
 
     fn rewrite(&self, e: &ScalarExpr, slots: &mut Vec<u32>) -> Result<ScalarExpr, KernelTrap> {
