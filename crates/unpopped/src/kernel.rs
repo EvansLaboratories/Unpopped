@@ -293,6 +293,28 @@ pub enum Place {
     },
 }
 
+/// A scheduling hint of [`Stmt::ScheduleHint`] (ROADMAP U55): carried with no semantics, as the [`Unroll`] hint is. The masks are
+/// opaque `u32` values passed through to the target's scheduling control; this crate never interprets them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ScheduleHint {
+    /// A barrier to the compiler's instruction scheduler (AMD `schedule_barrier(mask)` / `sched_barrier`): which instruction classes
+    /// the scheduler may move across this point, as the target defines `mask`.
+    Barrier {
+        /// The target's instruction-class mask, passed through.
+        mask: u32,
+    },
+    /// A scheduling group (AMD `schedule_group_barrier(mask, size, id)`): `size` instructions of the classes in `mask`, in group `id`.
+    GroupBarrier {
+        /// The target's instruction-class mask, passed through.
+        mask: u32,
+        /// Instructions in the group (at least 1).
+        size: u32,
+        /// The group's id, as the target defines it.
+        id: u32,
+    },
+}
+
 /// The unroll hint of a [`Stmt::For`] (ROADMAP U18): a request to the emitter, never a meaning.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -654,6 +676,16 @@ pub enum Stmt {
     Assume {
         /// The fact, any scalar expression `check_kernel` accepts as an `If` condition.
         cond: ScalarExpr,
+    },
+    /// A non-semantic **scheduling hint** (ROADMAP U55, PM Q14 A; `docs/options-u55-scheduling-hints.md`): a request to the emitter about
+    /// how it orders its own instructions, never a meaning. The oracle ignores it (no memory effect, no ordering, no log entry),
+    /// `check_kernel` checks only that it is well formed, it is uniform-safe at any depth and in divergent control (it has no uniformity
+    /// requirement), and an emitter MAY lower it (`__builtin_amdgcn_sched_barrier(mask)`) **or ignore it**; ignoring it is always
+    /// correct. It is **not a fence** and **not a barrier**: it synchronises nothing and orders no access. Nothing may rely on it
+    /// (`unpopped-cpu-c` ignores it). The hint kinds are in [`ScheduleHint`], `non_exhaustive`, so a later hint is additive.
+    ScheduleHint {
+        /// What is hinted.
+        hint: ScheduleHint,
     },
     /// A memory fence of `scope` with `order`. Since 0.42.8 the oracle runs it as the C++ fence rules do: a release
     /// fence (`Release`, `AcqRel`, `SeqCst`) before a relaxed atomic publishes what the thread knew; an acquire fence
@@ -2015,6 +2047,11 @@ pub enum KernelError {
     AllocLayout {
         /// The allocation index.
         alloc: u32,
+        /// The rule, in words.
+        why: &'static str,
+    },
+    /// A [`Stmt::ScheduleHint`] is not well formed (the reason is named): a `GroupBarrier` of size 0.
+    ScheduleHint {
         /// The rule, in words.
         why: &'static str,
     },
