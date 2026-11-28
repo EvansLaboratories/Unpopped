@@ -17,8 +17,8 @@ use unpopped_vocab::ElementKind;
 use crate::exec::{Extent, GridDim, MemorySpace, Scope as ExecScope};
 use crate::ir::{BinaryOp, ScalarExpr};
 use crate::kernel::{
-    AtomicOp, BarrierKind, Block, BufferRole, CallArg, KernelError, KernelFn, MemoryOrder, Param,
-    ParamKind, Place, SpecValue, Stmt,
+    AtomicOp, BarrierKind, Block, BufferRole, CallArg, GroupKind, KernelError, KernelFn,
+    LocalGroup, MemoryOrder, Param, ParamKind, Place, SpecValue, Stmt, StructField,
 };
 use crate::kernel_extern::ExternSig;
 use crate::types::{self, Ty};
@@ -98,6 +98,7 @@ pub(crate) fn check_kernel_with(
     }
     check_allocs(k)?;
     check_spec_consts(k)?;
+    check_groups(k)?;
     check_block(k, &k.body, &mut sc)?;
     let barrier_callees: Vec<bool> = sc.callees.iter().map(|c| c.barrier).collect();
     crate::kernel_uniform::check_barriers(k, &barrier_callees, &sc.externs, entry)
@@ -410,6 +411,81 @@ fn check_dyn_layout(
 
 /// A specialization constant names a distinct scalar parameter and carries a default of that parameter's kind (an integer in
 /// the type's range for an integer type, a float for a floating one).
+/// The kernel's local groups (ROADMAP U52, `docs/options-u52-aggregate-locals.md`): every member is a declared scalar local that is
+/// in no other group, and each group has the shape its kind requires.
+fn check_groups(k: &KernelFn) -> Result<(), KernelError> {
+    let mut owner: Vec<bool> = vec![false; k.locals.len()];
+    for (g, grp) in k.groups.iter().enumerate() {
+        let bad = |why| {
+            Err(KernelError::LocalGroup {
+                group: g as u32,
+                why,
+            })
+        };
+        if grp.name.is_empty() {
+            return bad("a group with an empty name");
+        }
+        for &l in &grp.locals {
+            match owner.get_mut(l as usize) {
+                None => return bad("a member local the kernel does not declare"),
+                Some(taken) if *taken => return bad("a local in two groups (or twice in one)"),
+                Some(taken) => *taken = true,
+            }
+        }
+        if let Some(why) = group_shape_error(k, grp) {
+            return bad(why);
+        }
+    }
+    Ok(())
+}
+
+/// Names that are empty or repeated.
+fn names_bad(names: &[String]) -> bool {
+    names
+        .iter()
+        .enumerate()
+        .any(|(i, n)| n.is_empty() || names[..i].contains(n))
+}
+
+/// Why `grp`'s members do not form its kind (`None` when they do). Every member exists (checked by the caller).
+fn group_shape_error(k: &KernelFn, grp: &LocalGroup) -> Option<&'static str> {
+    let elem = |l: u32| match k.locals[l as usize].ty() {
+        Ty::Scalar(e) => Some(e),
+        Ty::Packed(..) => None,
+    };
+    if grp.locals.iter().any(|&l| elem(l).is_none()) {
+        return Some("a packed local in a group (the members are scalars)");
+    }
+    let first = grp.locals.first().and_then(|&l| elem(l));
+    match &grp.kind {
+        GroupKind::Struct { .. } if grp.locals.is_empty() => Some("a struct group with no fields"),
+        GroupKind::Struct { field_names } if field_names.len() != grp.locals.len() => {
+            Some("a struct group with a different number of field names than locals")
+        }
+        GroupKind::Struct { field_names } if names_bad(field_names) => {
+            Some("a struct group with an empty or repeated field name")
+        }
+        GroupKind::Optional if grp.locals.len() != 2 => {
+            Some("an optional group must have exactly two locals: a flag then the value")
+        }
+        GroupKind::Optional if first != Some(ElementKind::U8) => {
+            Some("an optional group's flag (its first local) must be U8")
+        }
+        GroupKind::Enum { variant_names }
+            if variant_names.is_empty() || names_bad(variant_names) =>
+        {
+            Some("an enum group with no variant, or an empty or repeated variant name")
+        }
+        GroupKind::Enum { .. } if grp.locals.len() < 2 => {
+            Some("an enum group needs a tag local and at least one payload slot")
+        }
+        GroupKind::Enum { .. } if first != Some(ElementKind::U32) => {
+            Some("an enum group's tag (its first local) must be U32")
+        }
+        _ => None,
+    }
+}
+
 fn check_spec_consts(k: &KernelFn) -> Result<(), KernelError> {
     for (i, c) in k.spec_consts.iter().enumerate() {
         let index = i as u32;
@@ -675,6 +751,30 @@ fn check_callee_args(
     Ok(sig)
 }
 
+/// A [`CallArg::Group`] (argument `i`, group `g`) against the callee's struct parameter: the group exists, every member is in scope,
+/// and the members match the parameter's fields in count and element type.
+fn check_group_arg(
+    k: &KernelFn,
+    (i, g): (usize, u32),
+    fields: &[StructField],
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let bad = |what| Err(KernelError::CallArgMismatch { arg: i, what });
+    let Some(grp) = k.groups.get(g as usize) else {
+        return bad("a group the caller does not declare");
+    };
+    if grp.locals.len() != fields.len() {
+        return bad("a group with a different number of locals than its parameter's fields");
+    }
+    for (&l, f) in grp.locals.iter().zip(fields) {
+        use_local(k, l, sc)?;
+        if k.locals[l as usize].ty() != Ty::Scalar(f.ty) {
+            return bad("a group member of a different type than its parameter's field");
+        }
+    }
+    Ok(())
+}
+
 /// One argument against the parameter in its position.
 fn check_call_arg(
     k: &KernelFn,
@@ -720,6 +820,12 @@ fn check_call_arg(
             }
             Ok(())
         }
+        (CallArg::Group(g), ParamKind::Struct { fields }) => {
+            check_group_arg(k, (i, *g), fields, sc)
+        }
+        (CallArg::Group(_), ParamKind::Buffer { .. }) => bad(
+            "a group passed to a buffer parameter (an aggregate is never stored to memory or aliased)",
+        ),
         _ => bad("an argument of a different kind than its parameter"),
     }
 }
