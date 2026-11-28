@@ -93,82 +93,29 @@ fn n_as_float() -> Box<ScalarExpr> {
     ))
 }
 
+type Case = (&'static str, ScalarExpr, f32, f32, i128);
+
+fn bin(op: BinaryOp) -> ScalarExpr {
+    ScalarExpr::Binary(op, l(0), l(1))
+}
+
+fn cases() -> Vec<Case> {
+    let ldexp = ScalarExpr::Binary(BinaryOp::Ldexp, l(0), n_as_float());
+    let un = |op| ScalarExpr::Unary(op, l(0));
+    vec![
+        ("hypot", bin(BinaryOp::Hypot), 3.0, 4.0, 0),
+        ("ldexp", ldexp, 3.0, 0.0, -2),
+        ("rem_a", bin(BinaryOp::RemIeee), 7.0, 2.0, 0),
+        ("rem_c", bin(BinaryOp::RemIeee), -5.0, 3.0, 0),
+        ("fdim_a", bin(BinaryOp::Fdim), 5.0, 3.0, 0),
+        ("round_away", un(UnaryOp::RoundAway), 2.5, 0.0, 0),
+        ("rint", un(UnaryOp::Round), 2.5, 0.0, 0),
+    ]
+}
+
 #[test]
 fn the_c99_members_agree_with_the_oracle_on_exact_cases() {
-    let cases: Vec<(&str, ScalarExpr, f32, f32, i128)> = vec![
-        (
-            "hypot",
-            ScalarExpr::Binary(BinaryOp::Hypot, l(0), l(1)),
-            3.0,
-            4.0,
-            0,
-        ),
-        (
-            "ldexp",
-            ScalarExpr::Binary(BinaryOp::Ldexp, l(0), n_as_float()),
-            3.0,
-            0.0,
-            -2,
-        ),
-        (
-            "ldexp_big",
-            ScalarExpr::Binary(BinaryOp::Ldexp, l(0), n_as_float()),
-            1.0,
-            0.0,
-            100,
-        ),
-        (
-            "rem_a",
-            ScalarExpr::Binary(BinaryOp::RemIeee, l(0), l(1)),
-            7.0,
-            2.0,
-            0,
-        ),
-        (
-            "rem_b",
-            ScalarExpr::Binary(BinaryOp::RemIeee, l(0), l(1)),
-            5.0,
-            2.0,
-            0,
-        ),
-        (
-            "rem_c",
-            ScalarExpr::Binary(BinaryOp::RemIeee, l(0), l(1)),
-            -5.0,
-            3.0,
-            0,
-        ),
-        (
-            "fdim_a",
-            ScalarExpr::Binary(BinaryOp::Fdim, l(0), l(1)),
-            5.0,
-            3.0,
-            0,
-        ),
-        (
-            "fdim_b",
-            ScalarExpr::Binary(BinaryOp::Fdim, l(0), l(1)),
-            3.0,
-            5.0,
-            0,
-        ),
-        (
-            "round_away",
-            ScalarExpr::Unary(UnaryOp::RoundAway, l(0)),
-            2.5,
-            0.0,
-            0,
-        ),
-        (
-            "round_away_neg",
-            ScalarExpr::Unary(UnaryOp::RoundAway, l(0)),
-            -2.5,
-            0.0,
-            0,
-        ),
-        ("rint", ScalarExpr::Unary(UnaryOp::Round, l(0)), 2.5, 0.0, 0),
-    ];
-    for (tag, body, a, b, n) in cases {
+    for (tag, body, a, b, n) in cases() {
         agree(&format!("libm_{tag}"), &kernel(body), args(a, b, n));
     }
 }

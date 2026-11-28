@@ -102,8 +102,8 @@ const UNARY: [(UnaryOp, &str, bool); 15] = [
     (UnaryOp::RoundAway, "RoundAway", true),
 ];
 
-#[test]
-fn every_member_is_computed_or_refused_by_name_and_none_is_admitted_then_panicked() {
+/// The unary members: `(computed, refused)`.
+fn unary_members() -> (usize, usize) {
     let mut computed = 0;
     let mut refused = 0;
     for (op, name, oracle_computes) in UNARY {
@@ -123,54 +123,32 @@ fn every_member_is_computed_or_refused_by_name_and_none_is_admitted_then_panicke
             refused += 1;
         }
     }
-    // binary members; the integer-carried operand is `Cast(n)` (the accepted form)
+    (computed, refused)
+}
+
+fn bin2(op: BinaryOp, a: Box<ScalarExpr>, b: Box<ScalarExpr>) -> ScalarExpr {
+    ScalarExpr::Binary(op, a, b)
+}
+
+/// The binary members, `(name, the oracle computes it, a kernel body)`; the integer-carried operand is `Cast(n)` (the accepted form).
+fn binary_table() -> Vec<(&'static str, bool, ScalarExpr)> {
     let n = || Box::new(int_to_float(ScalarExpr::Local(2), F32));
-    for (op, name, oracle_computes, body) in [
-        (
-            BinaryOp::Hypot,
-            "Hypot",
-            true,
-            ScalarExpr::Binary(BinaryOp::Hypot, l(0), l(1)),
-        ),
-        (
-            BinaryOp::Rhypot,
-            "Rhypot",
-            true,
-            ScalarExpr::Binary(BinaryOp::Rhypot, l(0), l(1)),
-        ),
-        (
-            BinaryOp::Ldexp,
-            "Ldexp",
-            true,
-            ScalarExpr::Binary(BinaryOp::Ldexp, l(0), n()),
-        ),
-        (
-            BinaryOp::RemIeee,
-            "RemIeee",
-            true,
-            ScalarExpr::Binary(BinaryOp::RemIeee, l(0), l(1)),
-        ),
-        (
-            BinaryOp::Fdim,
-            "Fdim",
-            true,
-            ScalarExpr::Binary(BinaryOp::Fdim, l(0), l(1)),
-        ),
-        (
-            BinaryOp::Jn,
-            "Jn",
-            false,
-            ScalarExpr::Binary(BinaryOp::Jn, n(), l(1)),
-        ),
-        (
-            BinaryOp::Yn,
-            "Yn",
-            false,
-            ScalarExpr::Binary(BinaryOp::Yn, n(), l(1)),
-        ),
-    ] {
+    vec![
+        ("Hypot", true, bin2(BinaryOp::Hypot, l(0), l(1))),
+        ("Rhypot", true, bin2(BinaryOp::Rhypot, l(0), l(1))),
+        ("Ldexp", true, bin2(BinaryOp::Ldexp, l(0), n())),
+        ("RemIeee", true, bin2(BinaryOp::RemIeee, l(0), l(1))),
+        ("Fdim", true, bin2(BinaryOp::Fdim, l(0), l(1))),
+        ("Jn", false, bin2(BinaryOp::Jn, n(), l(1))),
+        ("Yn", false, bin2(BinaryOp::Yn, n(), l(1))),
+    ]
+}
+
+/// The binary members: `(computed, refused)`.
+fn binary_members() -> (usize, usize) {
+    let (mut computed, mut refused) = (0, 0);
+    for (name, oracle_computes, body) in binary_table() {
         let k = kernel(F32, body);
-        let _ = op;
         if oracle_computes {
             assert_eq!(check_kernel(&k), Ok(()), "{name}");
             let v = run_f32(&k, 3.0, 4.0, 2);
@@ -185,17 +163,30 @@ fn every_member_is_computed_or_refused_by_name_and_none_is_admitted_then_panicke
             refused += 1;
         }
     }
+    (computed, refused)
+}
+
+#[test]
+fn every_member_is_computed_or_refused_by_name_and_none_is_admitted_then_panicked() {
+    let (cu, ru) = unary_members();
+    let (cb, rb) = binary_members();
     assert_eq!(
-        (computed, refused),
+        (cu + cb, ru + rb),
         (9, 13),
         "all 22 members are in the table"
     );
 }
 
+fn u(op: UnaryOp) -> KernelFn {
+    kernel(F32, ScalarExpr::Unary(op, l(0)))
+}
+
+fn b(op: BinaryOp) -> KernelFn {
+    kernel(F32, ScalarExpr::Binary(op, l(0), l(1)))
+}
+
 #[test]
-fn reference_values() {
-    let u = |op| kernel(F32, ScalarExpr::Unary(op, l(0)));
-    let b = |op| kernel(F32, ScalarExpr::Binary(op, l(0), l(1)));
+fn reference_rounding_and_hypot() {
     // round half away from zero, against rint (ties to even): the two must never be merged
     for (x, away, even) in [
         (2.5, 3.0, 2.0),
@@ -219,6 +210,10 @@ fn reference_values() {
         "{big}"
     );
     assert!((run_f32(&b(BinaryOp::Rhypot), 3.0, 4.0, 0) - 0.2).abs() < 1e-7);
+}
+
+#[test]
+fn reference_ldexp_remainder_fdim() {
     // ldexp: an integer exponent carried as a float
     let ld = kernel(
         F32,
@@ -253,6 +248,10 @@ fn reference_values() {
     // fdim
     assert_eq!(run_f32(&b(BinaryOp::Fdim), 5.0, 3.0, 0), 2.0);
     assert_eq!(run_f32(&b(BinaryOp::Fdim), 3.0, 5.0, 0), 0.0);
+}
+
+#[test]
+fn reference_sinpi_cospi_normcdf() {
     // sinpi and cospi reduce exactly: sinpi(n) is a zero, cospi(n + 1/2) is a zero
     for (x, s, c) in [
         (0.0, 0.0, 1.0),
