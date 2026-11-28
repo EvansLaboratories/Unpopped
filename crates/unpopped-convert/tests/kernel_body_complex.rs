@@ -137,7 +137,12 @@ fn division_and_magnitude_decline_by_name_and_a_precision_mismatch_does_too() {
         "cuCdivf",
     );
     // the decline is the header's scale-or-fuse family by name, not the generic unknown call: division and fma alike
-    for f in ["cuCdivf(a, b)", "cuCfmaf(a, b, a)"] {
+    for f in [
+        "cuCdivf(a, b)",
+        "cuCfmaf(a, b, a)",
+        "cuCfma(a, b, a)",
+        "cuCdiv(a, b)",
+    ] {
         declines(
             &format!(
                 "void k(float* out, const float* in) {{ {DECLS} cuFloatComplex q = {f}; out[0] = cuCrealf(q); }}"
