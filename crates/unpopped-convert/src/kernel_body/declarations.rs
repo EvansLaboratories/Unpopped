@@ -301,6 +301,49 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(())
     }
 
+    /// `float4 s = {a, b}`: the lanes in order, the rest zero (aggregate initialisation).
+    fn vector_brace_list(&mut self, n: Node<'_>, (elem, lanes): (E, u8)) -> R<Vec<ScalarExpr>> {
+        let mut c = n.walk();
+        let els: Vec<_> = n
+            .named_children(&mut c)
+            .filter(|e| e.kind() != "comment")
+            .collect();
+        if els.len() > usize::from(lanes) {
+            return self.not_yet(
+                n,
+                format!("{} initialisers for a vector of {lanes} lanes", els.len()),
+            );
+        }
+        let mut xs = Vec::new();
+        for e in els {
+            let (v, t) = self.expr(e)?;
+            xs.push(self.convert(v, t, elem, e)?);
+        }
+        while xs.len() < usize::from(lanes) {
+            xs.push(self.zero_of(elem, n)?);
+        }
+        Ok(xs)
+    }
+
+    /// The lanes of `make_<type>(a, b, ...)`, each converted to the element type.
+    fn vector_make_args(
+        &mut self,
+        n: Node<'_>,
+        callee: &str,
+        (elem, lanes): (E, u8),
+    ) -> R<Vec<ScalarExpr>> {
+        let args = self.call_args(n);
+        if args.len() != usize::from(lanes) {
+            return self.not_yet(n, format!("`{callee}` with {} argument(s)", args.len()));
+        }
+        let mut xs = Vec::new();
+        for a in args {
+            let (v, t) = self.expr(a)?;
+            xs.push(self.convert(v, t, elem, a)?);
+        }
+        Ok(xs)
+    }
+
     /// A vector-typed value as its lane expressions: `make_<type>(lanes...)` or another vector local of the same type.
     pub(super) fn vector_value(
         &mut self,
@@ -332,27 +375,7 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(v);
         }
         if n.kind() == "initializer_list" {
-            // `float4 s = {a, b}`: the lanes in order, the rest zero (aggregate initialisation)
-            let mut c = n.walk();
-            let els: Vec<_> = n
-                .named_children(&mut c)
-                .filter(|e| e.kind() != "comment")
-                .collect();
-            if els.len() > usize::from(lanes) {
-                return self.not_yet(
-                    n,
-                    format!("{} initialisers for a vector of {lanes} lanes", els.len()),
-                );
-            }
-            let mut xs = Vec::new();
-            for e in els {
-                let (v, t) = self.expr(e)?;
-                xs.push(self.convert(v, t, elem, e)?);
-            }
-            while xs.len() < usize::from(lanes) {
-                xs.push(self.zero_of(elem, n)?);
-            }
-            return Ok(xs);
+            return self.vector_brace_list(n, (elem, lanes));
         }
         if let Some(v) = self.complex_lanes(n, (elem, lanes))? {
             return Ok(v);
@@ -368,16 +391,7 @@ impl<'s, 't> Walker<'s, 't> {
                 "a vector value that is neither `make_<type>(...)` nor a vector local",
             );
         };
-        let args = self.call_args(n);
-        if args.len() != usize::from(lanes) {
-            return self.not_yet(n, format!("`{callee}` with {} argument(s)", args.len()));
-        }
-        let mut xs = Vec::new();
-        for a in args {
-            let (v, t) = self.expr(a)?;
-            xs.push(self.convert(v, t, elem, a)?);
-        }
-        Ok(xs)
+        self.vector_make_args(n, callee, (elem, lanes))
     }
 
     /// `v = make_float4(...)` or `v = w`. Every lane value is computed into a temporary first, so `v = make_float2(v.y, v.x)`
