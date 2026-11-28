@@ -18,7 +18,7 @@ use crate::exec::{Extent, GridDim, MemorySpace, Scope as ExecScope};
 use crate::ir::{BinaryOp, ScalarExpr};
 use crate::kernel::{
     AtomicOp, BarrierKind, Block, BufferRole, CallArg, GroupKind, KernelError, KernelFn,
-    LocalGroup, MemoryOrder, Param, ParamKind, Place, SpecValue, Stmt, StructField,
+    LocalGroup, MemoryOrder, Param, ParamKind, Place, SpecValue, Stmt,
 };
 use crate::kernel_extern::ExternSig;
 use crate::types::{self, Ty};
@@ -751,15 +751,21 @@ fn check_callee_args(
     Ok(sig)
 }
 
-/// A [`CallArg::Group`] (argument `i`, group `g`) against the callee's struct parameter: the group exists, every member is in scope,
-/// and the members match the parameter's fields in count and element type.
+/// A [`CallArg::Group`] (argument `i`, group `g`) against the callee's parameter: only a struct parameter takes one (never a buffer: an
+/// aggregate is never stored to memory or aliased); the group exists, every member is in scope, and the members match the parameter's
+/// fields in count and element type.
 fn check_group_arg(
     k: &KernelFn,
     (i, g): (usize, u32),
-    fields: &[StructField],
+    param: &ParamKind,
     sc: &Scope,
 ) -> Result<(), KernelError> {
     let bad = |what| Err(KernelError::CallArgMismatch { arg: i, what });
+    let ParamKind::Struct { fields } = param else {
+        return bad(
+            "a group passed to a parameter that is not a struct (an aggregate is never stored to memory or aliased)",
+        );
+    };
     let Some(grp) = k.groups.get(g as usize) else {
         return bad("a group the caller does not declare");
     };
@@ -820,12 +826,7 @@ fn check_call_arg(
             }
             Ok(())
         }
-        (CallArg::Group(g), ParamKind::Struct { fields }) => {
-            check_group_arg(k, (i, *g), fields, sc)
-        }
-        (CallArg::Group(_), ParamKind::Buffer { .. }) => bad(
-            "a group passed to a buffer parameter (an aggregate is never stored to memory or aliased)",
-        ),
+        (CallArg::Group(g), p) => check_group_arg(k, (i, *g), p, sc),
         _ => bad("an argument of a different kind than its parameter"),
     }
 }
