@@ -680,9 +680,17 @@ fn weight(n: &ENode) -> u64 {
             | BinaryOp::Shr
             | BinaryOp::LogicalAnd
             | BinaryOp::LogicalOr
-            | BinaryOp::LogicalXor => 2,
-            BinaryOp::Rem | BinaryOp::RemTrunc => 8, // division-class
-            BinaryOp::Pow | BinaryOp::Atan2 => 16,   // transcendental
+            | BinaryOp::LogicalXor
+            // U44: a difference clamped at zero and an exact power-of-two scaling are single-instruction class
+            | BinaryOp::Fdim
+            | BinaryOp::Ldexp => 2,
+            BinaryOp::Rem | BinaryOp::RemTrunc | BinaryOp::RemIeee => 8, // division-class
+            BinaryOp::Pow
+            | BinaryOp::Atan2
+            | BinaryOp::Hypot
+            | BinaryOp::Rhypot
+            | BinaryOp::Jn
+            | BinaryOp::Yn => 16, // transcendental
         },
         // Select is compare-select class (one setp+selp) — the Max/Min/Cmp* tier.
         ENode::Select(..) => 2,
@@ -699,7 +707,8 @@ fn weight(n: &ENode) -> u64 {
             | UnaryOp::Round
             | UnaryOp::Sign
             | UnaryOp::Step
-            | UnaryOp::Trunc => 2,
+            | UnaryOp::Trunc
+            | UnaryOp::RoundAway => 2,
             UnaryOp::Sqrt | UnaryOp::Rsqrt | UnaryOp::Recip => 8,
             UnaryOp::Exp
             | UnaryOp::Log
@@ -726,7 +735,22 @@ fn weight(n: &ENode) -> u64 {
             | UnaryOp::Acosh
             | UnaryOp::Atanh
             | UnaryOp::Cbrt
-            | UnaryOp::Lgamma => 16,
+            | UnaryOp::Lgamma
+            // U44: the CUDA libm set, transcendental class
+            | UnaryOp::Erfinv
+            | UnaryOp::Erfcinv
+            | UnaryOp::Erfcx
+            | UnaryOp::Normcdf
+            | UnaryOp::Normcdfinv
+            | UnaryOp::Tgamma
+            | UnaryOp::Sinpi
+            | UnaryOp::Cospi
+            | UnaryOp::J0
+            | UnaryOp::J1
+            | UnaryOp::Y0
+            | UnaryOp::Y1
+            | UnaryOp::CylBesselI0
+            | UnaryOp::CylBesselI1 => 16,
         },
     }
 }

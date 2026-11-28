@@ -516,6 +516,16 @@ fn unary_f64_cpu(op: UnaryOp, x: String) -> Result<String, SpellError> {
     unary_f64(op, x)
 }
 
+/// The by-name decline of a binary op the c-family speller refused (an integer-only operation on a float, or a CUDA/POSIX-only
+/// libm member with no portable C99 spelling): never a panic, never a fallback spelling.
+fn declined_binary(op: BinaryOp, dtype: ElementKind, e: &SpellError) -> Spelling {
+    Spelling::Declined(Decline::UnsupportedDtypeForOp {
+        op: DeclinedOp::Binary(op),
+        dtype,
+        why: e.to_string(),
+    })
+}
+
 /// Lower a non-infix binary op for `dtype` on the CPU — REUSES the CUDA spellers
 /// verbatim (`powf`/`atan2f`/`copysignf`/`fmaxf`/`fmodf`/the `Cmp*` operators are
 /// all C99, and the int-op speller is raw C operators). Mirrors the shape of
@@ -534,8 +544,14 @@ fn cpu_binary(
         | ElementKind::Fp8E4M3FN
         | ElementKind::Fp8E5M2
         | ElementKind::F16
-        | ElementKind::Bf16 => binary_f32(op, a, b),
-        ElementKind::F64 => binary_f64(op, a, b),
+        | ElementKind::Bf16 => match binary_f32(op, a, b) {
+            Ok(text) => text,
+            Err(e) => return Ok(declined_binary(op, dtype, &e)),
+        },
+        ElementKind::F64 => match binary_f64(op, a, b) {
+            Ok(text) => text,
+            Err(e) => return Ok(declined_binary(op, dtype, &e)),
+        },
         // Every integer dtype this backend admits routes to the raw-C operator
         // speller. `I16`/`U16` were missing here while `supports_dtype` accepted
         // them, so a NON-INFIX int op (`Shr`, `BitAnd`, …) panicked at a dtype

@@ -111,6 +111,7 @@ variants! {
     GridDepWait,
     GridDepLaunchDependents,
     Assume { .. },
+    ScheduleHint { .. },
     Fence { .. },
     Collective { .. },
     CollectiveTuple { .. },
@@ -506,6 +507,26 @@ fn assume() -> KernelFn {
         }],
     )
     .with_launch(block32())
+}
+
+/// `ScheduleHint`: a scheduling hint with no meaning, so the oracle runs the kernel as if it were absent.
+fn schedule_hint() -> KernelFn {
+    f32_kernel(
+        "schedule_hint",
+        &[],
+        vec![
+            Stmt::ScheduleHint {
+                hint: crate::kernel::ScheduleHint::Barrier { mask: 0 },
+            },
+            Stmt::ScheduleHint {
+                hint: crate::kernel::ScheduleHint::GroupBarrier {
+                    mask: 0x7f,
+                    size: 2,
+                    id: 0,
+                },
+            },
+        ],
+    )
 }
 
 /// `Fence`: a block-scope acquire-release fence.
@@ -1118,6 +1139,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("GridDepWait", k(grid_dep_wait())),
         ("GridDepLaunchDependents", k(grid_dep_launch_dependents())),
         ("Assume", k(assume())),
+        ("ScheduleHint", k(schedule_hint())),
         ("Fence", k(fence())),
         ("Collective", k(collective())),
         ("CollectiveTuple", collective_tuple()),
@@ -1278,8 +1300,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 51 variants on this base
-        assert_eq!(ALL.len(), 51, "the Stmt variants this list was written for");
+        // the positive control: the enum has 52 variants on this base
+        assert_eq!(ALL.len(), 52, "the Stmt variants this list was written for");
     }
 
     #[test]

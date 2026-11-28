@@ -109,6 +109,13 @@ pub enum TypeError {
         /// The node kind, e.g. `"Fma"`.
         node: &'static str,
     },
+    /// A libm operation the oracle has no reference implementation for yet (ROADMAP U44, `docs/options-libm-members.md`): it is a
+    /// member of the IR and an emitter may spell it, but no expression using it is evaluated here, so it is refused by name rather
+    /// than answered with a made-up value or a panic.
+    OpNotComputed {
+        /// The operation's name, e.g. `"Erfinv"`.
+        op: &'static str,
+    },
     /// A [`ScalarExpr::Qualified`] whose rounding mode its operation does not take, or whose operands are not f32/f32s.
     IllegalQualifier {
         /// Why it is rejected.
@@ -189,6 +196,14 @@ pub fn float_only_binary(op: BinaryOp) -> bool {
             | BinaryOp::Nextafter
             | BinaryOp::FmaxIeee
             | BinaryOp::FminIeee
+            // U44: the libm members are float functions
+            | BinaryOp::Hypot
+            | BinaryOp::Rhypot
+            | BinaryOp::Ldexp
+            | BinaryOp::RemIeee
+            | BinaryOp::Fdim
+            | BinaryOp::Jn
+            | BinaryOp::Yn
     )
 }
 
@@ -197,6 +212,35 @@ pub fn float_only_binary(op: BinaryOp) -> bool {
 #[must_use]
 pub fn int_binary_ok(op: BinaryOp) -> bool {
     op.is_cmp() || matches!(op, BinaryOp::Max | BinaryOp::Min)
+}
+
+/// The name of a unary operation the oracle has no reference implementation for (U44), or `None` when it computes it.
+#[must_use]
+pub fn unary_not_computed(op: UnaryOp) -> Option<&'static str> {
+    Some(match op {
+        UnaryOp::Erfinv => "Erfinv",
+        UnaryOp::Erfcinv => "Erfcinv",
+        UnaryOp::Erfcx => "Erfcx",
+        UnaryOp::Normcdfinv => "Normcdfinv",
+        UnaryOp::Tgamma => "Tgamma",
+        UnaryOp::J0 => "J0",
+        UnaryOp::J1 => "J1",
+        UnaryOp::Y0 => "Y0",
+        UnaryOp::Y1 => "Y1",
+        UnaryOp::CylBesselI0 => "CylBesselI0",
+        UnaryOp::CylBesselI1 => "CylBesselI1",
+        _ => return None,
+    })
+}
+
+/// As [`unary_not_computed`] for the binary operations (`Jn`, `Yn`).
+#[must_use]
+pub fn binary_not_computed(op: BinaryOp) -> Option<&'static str> {
+    match op {
+        BinaryOp::Jn => Some("Jn"),
+        BinaryOp::Yn => Some("Yn"),
+        _ => None,
+    }
 }
 
 /// Floating-point scalar types a `Cast` accepts in this version.
@@ -958,6 +1002,11 @@ fn node_ty(
             }
             no_int("Div", t)
         }
+        ScalarExpr::Binary(op, ..) if binary_not_computed(*op).is_some() => {
+            Err(TypeError::OpNotComputed {
+                op: binary_not_computed(*op).unwrap_or("a libm operation"),
+            })
+        }
         ScalarExpr::Binary(op, ..) => {
             let t = same("Binary", k[0], k[1])?;
             // The float-only operators have no integer meaning anywhere (the oracle defines none, and a C emitter would
@@ -981,6 +1030,11 @@ fn node_ty(
                 return Ok(if op.is_cmp() { compute } else { t });
             }
             Ok(t)
+        }
+        ScalarExpr::Unary(op, _) if unary_not_computed(*op).is_some() => {
+            Err(TypeError::OpNotComputed {
+                op: unary_not_computed(*op).unwrap_or("a libm operation"),
+            })
         }
         ScalarExpr::Unary(op, _) if op.is_bit_op() => {
             // an integer-only operation: defined at the operand's own width, kernel layer only

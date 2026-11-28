@@ -383,6 +383,7 @@ impl Walk<'_> {
             Stmt::Store { .. }
             | Stmt::MaskedStore { .. }
             | Stmt::Assume { .. }
+            | Stmt::ScheduleHint { .. }
             | Stmt::Fence { .. }
             | Stmt::ProxyFence { .. }
             | Stmt::CopyAsync { .. }

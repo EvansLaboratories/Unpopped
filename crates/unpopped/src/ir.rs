@@ -579,6 +579,38 @@ pub enum UnaryOp {
     /// the operand's type (a signed operand is read and returned as its pattern). Source: PTX ISA `brev.b32`/`brev.b64`; CUDA
     /// `__brev`/`__brevll`.
     Brev,
+    // --- the CUDA libm set of ROADMAP U44 (docs/options-libm-members.md): float operands only; accuracy rows in `contract.rs` ---
+    /// Inverse error function `erfinv(x)` (CUDA `erfinvf`/`erfinv`). The oracle does not compute it yet: a kernel using it is refused by name.
+    Erfinv,
+    /// Inverse complementary error function `erfcinv(x)` (CUDA `erfcinvf`). Not computed by the oracle yet: refused by name.
+    Erfcinv,
+    /// Scaled complementary error function `exp(x*x) * erfc(x)` (CUDA `erfcxf`). Not computed by the oracle yet: refused by name.
+    Erfcx,
+    /// Standard normal CDF `0.5 * erfc(-x / sqrt(2))` (CUDA `normcdff`/`normcdf`).
+    Normcdf,
+    /// Inverse of the standard normal CDF (CUDA `normcdfinvf`). Not computed by the oracle yet: refused by name.
+    Normcdfinv,
+    /// Gamma function `Γ(x)` (CUDA `tgammaf`/`tgamma`). Not computed by the oracle yet: refused by name.
+    Tgamma,
+    /// `sin(π x)` with the argument reduced exactly (CUDA `sinpif`/`sinpi`).
+    Sinpi,
+    /// `cos(π x)` with the argument reduced exactly (CUDA `cospif`/`cospi`).
+    Cospi,
+    /// Bessel function of the first kind, order 0 (CUDA `j0f`/`j0`). Not computed by the oracle yet: refused by name.
+    J0,
+    /// Bessel function of the first kind, order 1 (CUDA `j1f`/`j1`). Not computed by the oracle yet: refused by name.
+    J1,
+    /// Bessel function of the second kind, order 0 (CUDA `y0f`/`y0`). Not computed by the oracle yet: refused by name.
+    Y0,
+    /// Bessel function of the second kind, order 1 (CUDA `y1f`/`y1`). Not computed by the oracle yet: refused by name.
+    Y1,
+    /// Modified Bessel function of the first kind, order 0 (CUDA `cyl_bessel_i0f`, device only). Not computed by the oracle yet: refused by name.
+    CylBesselI0,
+    /// Modified Bessel function of the first kind, order 1 (CUDA `cyl_bessel_i1f`, device only). Not computed by the oracle yet: refused by name.
+    CylBesselI1,
+    /// Round half **away from zero** (C `round`/`roundf`): `round(2.5) == 3`, `round(-2.5) == -3`. **Not** [`UnaryOp::Round`], which is
+    /// `rint` (ties to even: `rint(2.5) == 2`); the two must never be merged. Exact (CUDA Programming Guide Table 59).
+    RoundAway,
 }
 
 impl UnaryOp {
@@ -789,6 +821,26 @@ pub enum BinaryOp {
     /// `((a != 0) != (b != 0)) ? 1 : 0`, same normalization contract as
     /// [`BinaryOp::LogicalAnd`].
     LogicalXor,
+    // --- the CUDA libm set of ROADMAP U44 (docs/options-libm-members.md) ---
+    /// `hypot(a, b) = sqrt(a² + b²)` without intermediate overflow or underflow (CUDA `hypotf`/`hypot`: 3 / 2 ULP). Commutative.
+    Hypot,
+    /// Reciprocal of `hypot`: `1 / hypot(a, b)` (CUDA `rhypotf`/`rhypot`, device only). Commutative.
+    Rhypot,
+    /// `ldexp(a, n) = a * 2^n` (also C `scalbn` and `scalbln`): **the second operand is the exponent `n` carried in the SAME float
+    /// type and must be an integer value with `|n| <= 2^24` (`F32`) or `2^53` (`F64`)**; `check_kernel` accepts it only when it is
+    /// syntactically an integer (a `Cast` from an integer type, or an integer-valued constant within the bound) and refuses anything
+    /// else by name; an emitter casts it back to `int` at the call (`ldexpf(a, (int)n)`). Exact (Table 60). Not commutative.
+    Ldexp,
+    /// IEEE `remainder(a, b) = a - rint(a/b) * b` (ties to even; C `remainder`): **not** the floored [`BinaryOp::Rem`] and **not**
+    /// the truncated [`BinaryOp::RemTrunc`] (`fmod`). Exact (Table 53). Not commutative.
+    RemIeee,
+    /// Positive difference `fdim(a, b) = max(a - b, 0)` (C `fdim`; NaN if either is NaN). Exact (Table 53). Not commutative.
+    Fdim,
+    /// Bessel function of the first kind of order `n` (`jn(n, x)`): `a` is the order `n`, carried as an integer-valued float with the
+    /// same rule and bound as [`BinaryOp::Ldexp`]'s exponent; `b` is `x`. Not computed by the oracle yet: refused by name.
+    Jn,
+    /// Bessel function of the second kind of order `n` (`yn(n, x)`): operands as [`BinaryOp::Jn`]. Not computed by the oracle yet: refused by name.
+    Yn,
 }
 
 impl BinaryOp {

@@ -568,7 +568,15 @@ fn binary_name(op: BinaryOp) -> Option<&'static str> {
         | BinaryOp::Shr
         | BinaryOp::LogicalAnd
         | BinaryOp::LogicalOr
-        | BinaryOp::LogicalXor => return None,
+        | BinaryOp::LogicalXor
+        // U44: no FKC §4.1 name yet: an honest miss, like the other increment-0a fns
+        | BinaryOp::Hypot
+        | BinaryOp::Rhypot
+        | BinaryOp::Ldexp
+        | BinaryOp::RemIeee
+        | BinaryOp::Fdim
+        | BinaryOp::Jn
+        | BinaryOp::Yn => return None,
     })
 }
 
@@ -621,7 +629,23 @@ fn unary_name(op: UnaryOp) -> Option<&'static str> {
         | UnaryOp::Lgamma
         | UnaryOp::Popc
         | UnaryOp::Clz
-        | UnaryOp::Brev => return None,
+        | UnaryOp::Brev
+        // U44: no FKC §4.1 name yet (honest miss)
+        | UnaryOp::Erfinv
+        | UnaryOp::Erfcinv
+        | UnaryOp::Erfcx
+        | UnaryOp::Normcdf
+        | UnaryOp::Normcdfinv
+        | UnaryOp::Tgamma
+        | UnaryOp::Sinpi
+        | UnaryOp::Cospi
+        | UnaryOp::J0
+        | UnaryOp::J1
+        | UnaryOp::Y0
+        | UnaryOp::Y1
+        | UnaryOp::CylBesselI0
+        | UnaryOp::CylBesselI1
+        | UnaryOp::RoundAway => return None,
     })
 }
 
