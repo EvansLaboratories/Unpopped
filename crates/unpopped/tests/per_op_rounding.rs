@@ -135,14 +135,67 @@ fn an_expression_exact_either_way_is_unchanged_and_so_is_a_double_kernel() {
     );
 }
 
+/// A kernel computing `out[0] = body` from `in[0]` and `in[1]` (locals 0 and 1) at `F32`.
+fn kernel2(body: ScalarExpr) -> KernelFn {
+    let load = |local: u32, i: i64| Stmt::Load {
+        local,
+        place: Place::Logical {
+            buffer: 0,
+            coords: vec![ScalarExpr::ConstInt(i, I32)],
+        },
+    };
+    KernelFn::new(
+        "perop2",
+        F32,
+        vec![
+            Param::buffer("in", F32, BufferRole::Read, Some(1)),
+            Param::buffer("out", F32, BufferRole::Write, Some(1)),
+        ],
+        vec![LocalDecl::scalar(F32), LocalDecl::scalar(F32)],
+        Block(vec![
+            load(0, 0),
+            load(1, 1),
+            Stmt::Store {
+                place: at(1),
+                value: body,
+            },
+        ]),
+    )
+    .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]))
+}
+
+fn run2(k: &KernelFn, (a, b): (f32, f32), len: Leniency) -> f64 {
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::from_f32(&[2], &[a, b])),
+        KernelArg::Buffer(TypedBuffer::from_f32(&[1], &[0.0])),
+    ];
+    run_launch_lenient(k, &mut args, len).expect("runs");
+    let KernelArg::Buffer(o) = &args[1] else {
+        unreachable!()
+    };
+    o.to_f64_vec()[0]
+}
+
+/// The operation's exact value at `f64`.
+fn exact_of(name: &str, a: f64, b: f64) -> f64 {
+    match name {
+        "Add" => a + b,
+        "Sub" => a - b,
+        "Mul" => a * b,
+        "Div" => a / b,
+        "Sqrt" => a.sqrt(),
+        "Exp" => a.exp(),
+        "Pow" => a.powf(b),
+        _ => a.atan2(b),
+    }
+}
+
 /// One case per operation kind: `(a OP b) - R` with `R` the operation's own `f32` result. Per-operation rounding gives exactly `0`
 /// (the operation rounded to `f32` before the subtraction); the default keeps the exact value, so the residual is not `0`.
 #[test]
 fn every_operation_kind_rounds_at_its_own_type_in_the_mode_and_not_by_default() {
     let b = |e: ScalarExpr| Box::new(e);
-    let c = ScalarExpr::Const;
     let (l0, l1) = (|| b(ScalarExpr::Local(0)), || b(ScalarExpr::Local(1)));
-    let r = |v: f64| c(f64::from(v as f32));
     let cases: Vec<(&str, ScalarExpr, f32, f32)> = vec![
         ("Add", ScalarExpr::Add(l0(), l1()), 1.0, 2f32.powi(-30)),
         ("Sub", ScalarExpr::Sub(l0(), l1()), 1.0, 2f32.powi(-30)),
@@ -164,67 +217,13 @@ fn every_operation_kind_rounds_at_its_own_type_in_the_mode_and_not_by_default() 
         ),
     ];
     for (name, op, a, bb) in cases {
-        // the operation's exact value at f64, and its f32 rounding R (the oracle computes it the same way)
-        let (fa, fb) = (f64::from(a), f64::from(bb));
-        let exact = match name {
-            "Add" => fa + fb,
-            "Sub" => fa - fb,
-            "Mul" => fa * fb,
-            "Div" => fa / fb,
-            "Sqrt" => fa.sqrt(),
-            "Exp" => fa.exp(),
-            "Pow" => fa.powf(fb),
-            _ => fa.atan2(fb),
-        };
-        let body = ScalarExpr::Sub(Box::new(op), Box::new(r(exact)));
-        let k = KernelFn::new(
-            "perop2",
-            F32,
-            vec![
-                Param::buffer("in", F32, BufferRole::Read, Some(1)),
-                Param::buffer("out", F32, BufferRole::Write, Some(1)),
-            ],
-            vec![LocalDecl::scalar(F32), LocalDecl::scalar(F32)],
-            Block(vec![
-                Stmt::Load {
-                    local: 0,
-                    place: Place::Logical {
-                        buffer: 0,
-                        coords: vec![ScalarExpr::ConstInt(0, I32)],
-                    },
-                },
-                Stmt::Load {
-                    local: 1,
-                    place: Place::Logical {
-                        buffer: 0,
-                        coords: vec![ScalarExpr::ConstInt(1, I32)],
-                    },
-                },
-                Stmt::Store {
-                    place: at(1),
-                    value: body,
-                },
-            ]),
-        )
-        .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
-        let run = |len: Leniency| {
-            let mut args = vec![
-                KernelArg::Buffer(TypedBuffer::from_f32(&[2], &[a, bb])),
-                KernelArg::Buffer(TypedBuffer::from_f32(&[1], &[0.0])),
-            ];
-            run_launch_lenient(&k, &mut args, len).expect("runs");
-            let KernelArg::Buffer(o) = &args[1] else {
-                unreachable!()
-            };
-            o.to_f64_vec()[0]
-        };
-        assert_eq!(
-            run(Leniency::strict().with_per_op_rounding()),
-            0.0,
-            "{name}: per-op rounds the operation first"
-        );
+        let exact = exact_of(name, f64::from(a), f64::from(bb));
+        let r = ScalarExpr::Const(f64::from(exact as f32));
+        let k = kernel2(ScalarExpr::Sub(Box::new(op), Box::new(r)));
+        let per_op = run2(&k, (a, bb), Leniency::strict().with_per_op_rounding());
+        assert_eq!(per_op, 0.0, "{name}: per-op rounds the operation first");
         assert_ne!(
-            run(Leniency::default()),
+            run2(&k, (a, bb), Leniency::default()),
             0.0,
             "{name}: the default keeps the exact value, so the case discriminates"
         );
