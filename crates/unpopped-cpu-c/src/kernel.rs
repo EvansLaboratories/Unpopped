@@ -227,6 +227,8 @@ impl Emitter<'_> {
             // an `Assume` is a fact for an optimiser, undefined behaviour when false: the serial C ignores it (a correct kernel
             // cannot tell), the oracle is what checks it
             Stmt::Assume { .. }
+            // a scheduling hint has no meaning: ignoring it is always correct (ROADMAP U55)
+            | Stmt::ScheduleHint { .. }
             | Stmt::Fence { .. }
             | Stmt::ProxyFence { .. }
             | Stmt::AsyncCommit

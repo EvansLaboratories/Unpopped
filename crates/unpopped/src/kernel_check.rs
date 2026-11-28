@@ -837,6 +837,17 @@ fn check_stmt(
         | Stmt::ExternCall { .. }
         | Stmt::Barrier { .. } => check_sync_stmt(k, st, sc, declared_here)?,
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
+        // a hint has no operands and no meaning; only a group of no instructions is malformed
+        Stmt::ScheduleHint { hint } => {
+            if matches!(
+                hint,
+                crate::kernel::ScheduleHint::GroupBarrier { size: 0, .. }
+            ) {
+                return Err(KernelError::ScheduleHint {
+                    why: "a scheduling group has at least one instruction (size >= 1)",
+                });
+            }
+        }
         Stmt::If { cond, then, els } => {
             scalar_cond(k, cond, sc)?;
             check_block(k, then, sc)?;
