@@ -159,14 +159,14 @@ fn lift_in(
     lift_preprocessed(fe, name, ctx, &pre).map_err(|e| context::report(e, &pre))
 }
 
-fn lift_preprocessed(
+/// The kernel's source after the marker check and every rewrite pass (template instantiation, explicit-argument calls and types,
+/// switch expansion).
+fn expand_kernel_source(
     fe: &Frontend,
     name: &str,
     ctx: &LiftContext,
-    pre: &context::Preprocessed,
-) -> Result<KernelFn, KernelLiftError> {
-    let src = pre.text.as_str();
-    let unexpanded = pre.unexpanded.clone();
+    src: &str,
+) -> Result<String, KernelLiftError> {
     // Not `prepared`: that applies the frontend's RESIDUE list (`__shared__`, `atomicAdd`, `__syncthreads`, `asm`, ...), the legacy
     // elementwise lifters' "not expressible" gate, which maps a hit to `NotAKernel`. The kernel-body walker lifts those and declines
     // each construct it cannot by name, so only the marker is checked. Found by running the census over Baracuda's real CUDA
@@ -185,6 +185,47 @@ fn lift_preprocessed(
     // class templates used with explicit arguments become plain structs (U38b-1)
     let expanded = templates::expand_types(fe.parse, expanded)?;
     let expanded = switch::expand_switches(fe.parse, expanded)?;
+    Ok(expanded)
+}
+
+/// Reads an entry point's model through the frontend (Slang): its `numthreads` wins over the context's block, and the caller still
+/// supplies the grid.
+fn apply_entry_model(
+    w: &mut Walker<'_, '_>,
+    read: crate::EntryModelFn,
+    tree: &tree_sitter::Tree,
+    src: &str,
+    name: &str,
+) -> Result<(), KernelLiftError> {
+    let model = read(&tree, src, name).map_err(|e| KernelLiftError::NotYetLifted {
+        construct: format!("the entry point `{name}`: {}", e.reason),
+        line: 0,
+    })?;
+    if let Some(block) = model.block {
+        let Some(mut launch) = w.launch else {
+            return Err(KernelLiftError::NotYetLifted {
+                construct: format!(
+                    "the entry point `{name}` declares its block but the caller gave no launch (its grid)"
+                ),
+                line: 0,
+            });
+        };
+        launch.block = block;
+        w.launch = Some(launch);
+    }
+    w.entry = Some(model);
+    Ok(())
+}
+
+fn lift_preprocessed(
+    fe: &Frontend,
+    name: &str,
+    ctx: &LiftContext,
+    pre: &context::Preprocessed,
+) -> Result<KernelFn, KernelLiftError> {
+    let src = pre.text.as_str();
+    let unexpanded = pre.unexpanded.clone();
+    let expanded = expand_kernel_source(fe, name, ctx, src)?;
     let src = expanded.as_str();
     let tree = (fe.parse)(src).ok_or(KernelLiftError::SyntaxError { line: 0 })?;
     let root = tree.root_node();
@@ -209,23 +250,7 @@ fn lift_preprocessed(
     // an entry point read through the frontend's model (Slang): its `numthreads` wins over the context's block, and the caller
     // still supplies the grid
     if let Some(read) = fe.entry_model {
-        let model = read(&tree, src, name).map_err(|e| KernelLiftError::NotYetLifted {
-            construct: format!("the entry point `{name}`: {}", e.reason),
-            line: 0,
-        })?;
-        if let Some(block) = model.block {
-            let Some(mut launch) = w.launch else {
-                return Err(KernelLiftError::NotYetLifted {
-                    construct: format!(
-                        "the entry point `{name}` declares its block but the caller gave no launch (its grid)"
-                    ),
-                    line: 0,
-                });
-            };
-            launch.block = block;
-            w.launch = Some(launch);
-        }
-        w.entry = Some(model);
+        apply_entry_model(&mut w, read, &tree, src, name)?;
     }
     w.dyn_shared = ctx.dynamic_shared_bytes;
     w.null_buffers = ctx.null_buffers.iter().cloned().collect();
