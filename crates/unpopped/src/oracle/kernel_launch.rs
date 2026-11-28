@@ -102,6 +102,13 @@ pub struct Leniency {
     /// precedence over `zero_shared`. Run a kernel once with zeros and once with a pattern and compare: if the output differs,
     /// it depends on slots the kernel never filled, and `zero_shared` was hiding that.
     pub shared_pattern: Option<u8>,
+    /// Evaluate every floating-point **operation** at its own type, rounding after each one, instead of the default of rounding once
+    /// per **statement** at `f64` (ROADMAP U45; `docs/ir-numerics-qualifiers.md` 6b). A cancellation such as `(1 + 2^-11)*(1 + 2^-11) - 1`
+    /// is `2^-24`-sensitive: the default oracle (and a fused kernel) keeps the exact product, an unfused `f32` kernel rounds it first and
+    /// gets a different value. With this on the oracle is the reference for the unfused result, so an emitter's bit-exact test (a
+    /// NoContraction proof, the directed-rounding work of U43) can discriminate. `Fma` stays one rounding. **Not a tolerance and not on
+    /// by default: every other test is written against the default.**
+    pub per_op_rounding: bool,
 }
 
 impl Leniency {
@@ -112,7 +119,15 @@ impl Leniency {
             zero_shared: false,
             same_value_writes: false,
             shared_pattern: None,
+            per_op_rounding: false,
         }
+    }
+
+    /// With per-operation rounding on (ROADMAP U45, see [`Leniency::per_op_rounding`]).
+    #[must_use]
+    pub const fn with_per_op_rounding(mut self) -> Self {
+        self.per_op_rounding = true;
+        self
     }
 
     /// With `zero_shared` on.
@@ -143,6 +158,7 @@ impl Leniency {
             zero_shared: true,
             same_value_writes: true,
             shared_pattern: None,
+            per_op_rounding: false,
         }
     }
 }
@@ -712,6 +728,7 @@ fn start_mem(b: &BlockRun<'_>) -> BlockMem {
         mbar: Default::default(),
         named: Default::default(),
         same_value_writes: b.lenient.same_value_writes,
+        per_op_rounding: b.lenient.per_op_rounding,
         tmem: Default::default(),
     }
 }
@@ -1267,6 +1284,7 @@ mod tests {
             mbar: Default::default(),
             named: Default::default(),
             same_value_writes: false,
+            per_op_rounding: false,
             tmem: Default::default(),
         };
         let r = release(&b, &mut threads, &mut mem);
