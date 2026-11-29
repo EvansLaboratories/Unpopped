@@ -938,8 +938,15 @@ pub enum Stmt {
     /// writer needs its own `ProxyFence`). The completion of an asynchronous-proxy operation (`CopyBulk`, a `wgmma`)
     /// is followed by an implicit fence the other way (9.7.17.4), so the bytes a `CopyBulk` wrote need none. The
     /// oracle traps a missing fence: [`KernelTrap::MissingProxyFence`](crate::oracle::kernel_eval::KernelTrap).
-    /// `check_kernel` admits only `Shared` (the `.global` and `.shared::cluster` forms are not modelled). Not modelled:
-    /// the opposite hazard (an async-proxy read followed by a generic write of the same bytes).
+    /// `check_kernel` admits `Shared` and `Global` (`.async.global`, ROADMAP U51; the `.shared::cluster` form is not modelled). Over
+    /// `Global` the fence orders this thread's generic-proxy stores to global buffers before an async-proxy read of them (the source
+    /// of a `CopyBulk` or `CopyUnpack`); PTX ISA 9.5, 8.7 "morally strong operations ... performed via the same proxy" makes the
+    /// unfenced pair a data race, 9.7.10.28.2 and 9.7.15.4 give the fence, and the oracle traps `MissingProxyFenceGlobal`. A bare
+    /// `fence.proxy.async` (every space) is a `ProxyFence` of each space in turn. The opposite
+    /// hazard (ROADMAP U51): a generic `Store` to a `Shared` element a `Wgmma` has read and no `WgmmaWait` has yet completed is
+    /// `KernelTrap::WriteToInFlightAsyncRead` (PTX ISA 9.5, 9.7.17.4: the completion carries the implicit fence, 8.7.1: a conflict
+    /// not ordered is a data race). Not modelled: an atomic as the generic-proxy write, an in-flight read by `Tcgen05Mma` or a
+    /// `CopyBulk` source, and a write that is unordered with the completion but runs after it (a schedule-dependent half).
     ProxyFence {
         /// The state space the fence orders: `Shared` only.
         space: MemorySpace,

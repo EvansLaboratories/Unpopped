@@ -8,7 +8,7 @@ use super::kernel_trap::KernelTrap;
 use super::{Val, load_val, read_elem, store_val};
 use crate::exec::{ExecId, MemorySpace, Scope};
 use crate::ir::ScalarExpr;
-use crate::kernel::MemoryOrder;
+use crate::kernel::{MemoryOrder, Place};
 use crate::types::{self, Ty};
 use unpopped_vocab::ElementKind;
 
@@ -61,17 +61,67 @@ impl Machine<'_> {
         }
     }
 
-    /// `fence.proxy.async` by this thread (a no-op outside `run_launch`): its earlier generic writes are fenced.
-    pub(super) fn proxy_fence(&mut self) {
+    /// `fence.proxy.async` over `space` by this thread (a no-op outside `run_launch`): its earlier generic writes to that space
+    /// are fenced (`.async.global` limits the ordering to the global space, PTX ISA 9.5, 9.7.15.4).
+    pub(super) fn proxy_fence(&mut self, space: MemorySpace) {
         if let Some(c) = &mut self.ctx {
-            c.proxy_fence_here();
+            if space == MemorySpace::Global {
+                c.proxy_fence_global_here();
+            } else {
+                c.proxy_fence_here();
+            }
         }
+    }
+
+    /// The async-proxy read of `n` elements from `src` (the source of a `CopyBulk` or `CopyUnpack`): each global element a thread
+    /// wrote through the generic proxy needs that thread's `ProxyFence` over `Global` first (a no-op outside `run_launch`, and for
+    /// a raw source, whose address arithmetic names no element).
+    pub(super) fn require_async_source_fenced(
+        &mut self,
+        src: &Place,
+        n: usize,
+    ) -> Result<(), KernelTrap> {
+        if self.ctx.is_none() || matches!(src, Place::Raw { .. }) {
+            return Ok(());
+        }
+        let (b, off) = self.offset(src)?;
+        let Some(c) = &self.ctx else { return Ok(()) };
+        (0..n).try_for_each(|j| c.require_proxy_fenced_global(b as u32, off + j))
     }
 
     /// An async-proxy read of element `i` of `alloc` (a no-op outside `run_launch`).
     pub(super) fn require_proxy_fenced(&self, alloc: u32, i: usize) -> Result<(), KernelTrap> {
         match &self.ctx {
             Some(c) => c.require_proxy_fenced(alloc, i),
+            None => Ok(()),
+        }
+    }
+
+    /// A `wgmma` read element `i` of `alloc` (a no-op outside `run_launch`).
+    pub(super) fn mark_async_read(&mut self, alloc: u32, i: usize) {
+        if let Some(c) = &mut self.ctx {
+            c.mark_async_read(alloc, i);
+        }
+    }
+
+    /// `wgmma.commit_group` (a no-op outside `run_launch`).
+    pub(super) fn wg_commit_reads(&mut self) {
+        if let Some(c) = &mut self.ctx {
+            c.wg_commit_reads();
+        }
+    }
+
+    /// `wgmma.wait_group pending` (a no-op outside `run_launch`).
+    pub(super) fn wg_retire_reads(&mut self, pending: u32) {
+        if let Some(c) = &mut self.ctx {
+            c.wg_retire_reads(pending);
+        }
+    }
+
+    /// A generic store to element `i` of `alloc` (a no-op outside `run_launch`).
+    pub(super) fn require_not_in_flight(&self, alloc: u32, i: usize) -> Result<(), KernelTrap> {
+        match &self.ctx {
+            Some(c) => c.require_not_in_flight(alloc, i),
             None => Ok(()),
         }
     }
@@ -105,14 +155,14 @@ impl Machine<'_> {
             Some(c) => {
                 let now = c.stamp(kind);
                 let same_value = same_value && c.block.same_value_writes;
-                touch(
-                    c.global,
-                    (buffer as u32, off),
-                    now,
-                    kind,
-                    c.sync,
-                    same_value,
-                )?;
+                let key = (buffer as u32, off);
+                let me = Some((c.block_lin, c.thread_lin));
+                let was_unfenced = c.global.get(&key).is_some_and(|a| a.unfenced == me);
+                touch(c.global, key, now, kind, c.sync, same_value)?;
+                if kind == AccessKind::Write && !was_unfenced {
+                    // a generic write: this thread's `.async.global` fence must follow before an async-proxy read of it
+                    c.unfenced_global.push(key);
+                }
                 c.after(now, kind, (0, 0, buffer as u32, off));
                 Ok(())
             }

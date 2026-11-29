@@ -491,7 +491,7 @@ impl<'a> Machine<'a> {
                 }
             }
             Stmt::Fence { scope, order } => self.fence(*order, *scope),
-            Stmt::ProxyFence { .. } => self.proxy_fence(),
+            Stmt::ProxyFence { space } => self.proxy_fence(*space),
             Stmt::GridDepWait | Stmt::GridDepLaunchDependents => {}
             // a scheduling hint has no meaning: nothing to do (ROADMAP U55)
             Stmt::ScheduleHint { .. } => {}
@@ -801,6 +801,9 @@ impl<'a> Machine<'a> {
             return self.alloc_raw_store(place, v);
         }
         if let Place::Alloc { alloc, index } = place {
+            // a generic store: the elements a `wgmma` is still reading are not writable (ROADMAP U51)
+            let i = self.alloc_index(*alloc, index)?;
+            self.require_not_in_flight(*alloc, i)?;
             return self.alloc_store(*alloc, index, v);
         }
         if matches!(place, Place::Multicast { .. }) {
