@@ -47,6 +47,26 @@ pub(super) fn byte_size(t: E) -> Option<i64> {
 }
 
 impl<'s, 't> Walker<'s, 't> {
+    /// A conditional with exactly one `nullptr`/`NULL` arm: the other arm and whether the null one is the consequence.
+    fn null_arm<'n>(&self, a: Node<'n>, b: Node<'n>) -> Option<(Node<'n>, bool)> {
+        let is_null = |x: Node<'_>| {
+            let mut x = x;
+            while x.kind() == "parenthesized_expression" {
+                match x.named_child(0) {
+                    Some(i) => x = i,
+                    None => break,
+                }
+            }
+            matches!(text(x, self.src), "nullptr" | "NULL")
+        };
+        let (ptr_arm, null_on_true) = match (is_null(a), is_null(b)) {
+            (false, true) => (a, false),
+            (true, false) => (b, true),
+            _ => return None,
+        };
+        Some((ptr_arm, null_on_true))
+    }
+
     /// `Some` if `n` is a pointer expression this walker models (a pointer name, `p + i`, `p - i`, `i + p`, `&p[i]`, a cast to
     /// a pointer type, a parenthesis of one); `None` if it is not a pointer expression; a decline if it is one it cannot model.
     /// `(da != nullptr) ? da + off : nullptr` (either arm the `nullptr`): the optional-pointer idiom. Whether a buffer is null is
@@ -61,20 +81,8 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return Ok(None);
         };
-        let is_null = |x: Node<'_>| {
-            let mut x = x;
-            while x.kind() == "parenthesized_expression" {
-                match x.named_child(0) {
-                    Some(i) => x = i,
-                    None => break,
-                }
-            }
-            matches!(text(x, self.src), "nullptr" | "NULL")
-        };
-        let (ptr_arm, null_on_true) = match (is_null(a), is_null(b)) {
-            (false, true) => (a, false),
-            (true, false) => (b, true),
-            _ => return Ok(None),
+        let Some((ptr_arm, null_on_true)) = self.null_arm(a, b) else {
+            return Ok(None);
         };
         let (cv, _) = self.truth_expr(c)?;
         let ScalarExpr::ConstInt(v, _) = cv else {
@@ -253,6 +261,27 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(None)
     }
 
+    /// `&a[i][j]` of a multi-dimensional array: the flat element's address (the array is one row-major allocation); `None` when
+    /// `arg` is not such an element.
+    fn nd_element_address(&mut self, arg: Node<'_>) -> R<Option<PtrVal>> {
+        let Some((Place::Alloc { alloc, index }, elem)) = self.nd_element_place(arg)? else {
+            return Ok(None);
+        };
+        let Some(size) = byte_size(elem) else {
+            return self.not_yet(arg, format!("a pointer to {elem:?} (no whole-byte size)"));
+        };
+        let off = ScalarExpr::Mul(
+            Box::new(index),
+            Box::new(ScalarExpr::ConstInt(size, E::I64)),
+        );
+        Ok(Some(PtrVal {
+            base: PBase::Alloc(alloc),
+            pointee: elem,
+            lanes: 1,
+            off,
+        }))
+    }
+
     /// `&p[i]` is `p + i`; `&x` of anything else is not modelled.
     fn ptr_address_of(&mut self, n: Node<'_>) -> R<Option<PtrVal>> {
         let op = n.child_by_field_name("operator").map(|o| text(o, self.src));
@@ -280,21 +309,8 @@ impl<'s, 't> Walker<'s, 't> {
                 "the address of something that is not an array or pointer element `&p[i]`",
             );
         };
-        // `&a[i][j]` of a multi-dimensional array: the flat element's address (the array is one row-major allocation)
-        if let Some((Place::Alloc { alloc, index }, elem)) = self.nd_element_place(arg)? {
-            let Some(size) = byte_size(elem) else {
-                return self.not_yet(arg, format!("a pointer to {elem:?} (no whole-byte size)"));
-            };
-            let off = ScalarExpr::Mul(
-                Box::new(index),
-                Box::new(ScalarExpr::ConstInt(size, E::I64)),
-            );
-            return Ok(Some(PtrVal {
-                base: PBase::Alloc(alloc),
-                pointee: elem,
-                lanes: 1,
-                off,
-            }));
+        if let Some(p) = self.nd_element_address(arg)? {
+            return Ok(Some(p));
         }
         let (Some(base), Some(idx)) = (
             arg.child_by_field_name("argument"),
@@ -387,6 +403,66 @@ impl<'s, 't> Walker<'s, 't> {
         Ok((place, p.pointee))
     }
 
+    /// Binds a pointer local: its offset pinned to a local the pointer can move (when it is assigned) or a fixed value.
+    fn bind_pointer_local(&mut self, id: Node<'_>, mut p: PtrVal, out: &mut Vec<Stmt>) {
+        self.flush(out);
+        let name = text(id, self.src).to_string();
+        p.off = if self.assigned.contains(&name) {
+            // the pointer moves (`p += n`): its offset is a local the assignment can update, even when it starts constant
+            let local = self.new_local(E::I64);
+            out.push(Stmt::Let { local, init: p.off });
+            ScalarExpr::Local(local)
+        } else {
+            self.pin_offset(p.off, out)
+        };
+        self.scopes
+            .last_mut()
+            .expect("a scope is open")
+            .insert(name, Sym::Pointer(p));
+    }
+
+    /// One declarator of `T* name = <pointer expression>;`.
+    fn pointer_declarator(
+        &mut self,
+        d: Node<'_>,
+        (ty, lanes): (E, u8),
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let (id, value) = match d.kind() {
+            "init_declarator" => (
+                d.child_by_field_name("declarator"),
+                d.child_by_field_name("value"),
+            ),
+            _ => (Some(d), None),
+        };
+        let id = id
+            .filter(|i| i.kind() == "pointer_declarator")
+            .and_then(|i| i.child_by_field_name("declarator"));
+        let (Some(id), Some(value)) = (id.filter(|i| i.kind() == "identifier"), value) else {
+            return self.not_yet(
+                d,
+                "a pointer local that is not `T* name = <pointer expression>;`",
+            );
+        };
+        let Some(p) = self.ptr_expr(value)? else {
+            return self.not_yet(
+                value,
+                "a pointer local initialised from something that is not a pointer expression",
+            );
+        };
+        if p.pointee != ty || p.lanes != lanes {
+            return self.not_yet(
+                value,
+                format!(
+                    "an implicit pointer conversion from {:?}* to {ty:?}* (cast it)",
+                    p.pointee
+                ),
+            );
+        }
+        self.bind_pointer_local(id, p, out);
+        Ok(())
+    }
+
     /// `T* name = <pointer expression>;`: a pointer local, fixed now (its offset is evaluated into a local).
     pub(super) fn pointer_declaration(
         &mut self,
@@ -398,51 +474,7 @@ impl<'s, 't> Walker<'s, 't> {
         let mut c = n.walk();
         let decls: Vec<_> = n.children_by_field_name("declarator", &mut c).collect();
         for d in decls {
-            let (id, value) = match d.kind() {
-                "init_declarator" => (
-                    d.child_by_field_name("declarator"),
-                    d.child_by_field_name("value"),
-                ),
-                _ => (Some(d), None),
-            };
-            let id = id
-                .filter(|i| i.kind() == "pointer_declarator")
-                .and_then(|i| i.child_by_field_name("declarator"));
-            let (Some(id), Some(value)) = (id.filter(|i| i.kind() == "identifier"), value) else {
-                return self.not_yet(
-                    d,
-                    "a pointer local that is not `T* name = <pointer expression>;`",
-                );
-            };
-            let Some(mut p) = self.ptr_expr(value)? else {
-                return self.not_yet(
-                    value,
-                    "a pointer local initialised from something that is not a pointer expression",
-                );
-            };
-            if p.pointee != ty || p.lanes != lanes {
-                return self.not_yet(
-                    value,
-                    format!(
-                        "an implicit pointer conversion from {:?}* to {ty:?}* (cast it)",
-                        p.pointee
-                    ),
-                );
-            }
-            self.flush(out);
-            let name = text(id, self.src).to_string();
-            p.off = if self.assigned.contains(&name) {
-                // the pointer moves (`p += n`): its offset is a local the assignment can update, even when it starts constant
-                let local = self.new_local(E::I64);
-                out.push(Stmt::Let { local, init: p.off });
-                ScalarExpr::Local(local)
-            } else {
-                self.pin_offset(p.off, out)
-            };
-            self.scopes
-                .last_mut()
-                .expect("a scope is open")
-                .insert(name, Sym::Pointer(p));
+            self.pointer_declarator(d, (ty, lanes), out)?;
         }
         Ok(())
     }
