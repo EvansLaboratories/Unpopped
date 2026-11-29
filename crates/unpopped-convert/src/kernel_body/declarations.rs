@@ -93,107 +93,146 @@ impl<'s, 't> Walker<'s, 't> {
         let mut c = n.walk();
         let decls: Vec<_> = n.children_by_field_name("declarator", &mut c).collect();
         for d in decls {
-            let (id, value) = match d.kind() {
-                "init_declarator" => (
-                    d.child_by_field_name("declarator"),
-                    d.child_by_field_name("value"),
-                ),
-                _ => (Some(d), None),
-            };
-            let Some(id) = id else {
-                return self.not_yet(d, "a declarator of an unexpected shape");
-            };
-            if id.kind() != "identifier" {
-                return self.not_yet(id, format!("a `{}` declarator", id.kind()));
-            }
-            // `T x;` is indeterminate in C until it is written; the IR needs a value, so it starts at zero (a refinement: a
-            // read before the write is undefined in C)
-            if let Some(v) = value
-                && let Some(mut p) = self.shared_address(v)?
-            {
-                // the integer a `cp.async` takes: a symbolic shared pointer, fixed now
-                self.flush(out);
-                p.off = self.pin_offset(p.off, out);
-                self.scopes
-                    .last_mut()
-                    .expect("a scope is open")
-                    .insert(text(id, self.src).to_string(), Sym::Pointer(p));
-                continue;
-            }
-            let is_bool = n
-                .child_by_field_name("type")
-                .is_some_and(|t| text(t, self.src) == "bool");
-            let mut ty = declared.unwrap_or(E::I32);
-            let e = match value {
-                // `bool b = e;` is `e != 0`: normalised, so a value other than 0 or 1 still gives 1
-                Some(v) if is_bool => {
-                    // `e != 0` is the compute type's 1 or 0 (a comparison), cast to a byte. Not a `Select` of two byte
-                    // constants: an integer `Select` with a float-typed condition passes `check_kernel` but the oracle
-                    // refuses it ("comparison of a non-integer operand").
-                    let (e, et) = self.expr(v)?;
-                    let zero = self.zero_of(et, v)?;
-                    let nonzero = ScalarExpr::Binary(BinaryOp::CmpNe, Box::new(e), Box::new(zero));
-                    // the comparison is 0 or 1 at the compute type: from a float it narrows to a byte exactly, from an integer it
-                    // wraps (the oracle's integer evaluator reads only a wrapping cast)
-                    let int_compute = int_range(self.compute).is_some();
-                    ScalarExpr::Cast(
-                        Box::new(nonzero),
-                        CastSpec {
-                            to: E::U8,
-                            round: if int_compute {
-                                RoundMode::NearestEven
-                            } else {
-                                RoundMode::TowardZero
-                            },
-                            sat: if int_compute {
-                                Saturation::Wrap
-                            } else {
-                                Saturation::Clamp
-                            },
-                        },
-                    )
-                }
-                Some(v) => {
-                    let (e, et) = self.expr(v)?;
-                    if declared.is_none() {
-                        ty = et;
-                    }
-                    self.convert(e, et, ty, v)?
-                }
-                None if declared.is_none() => {
-                    return self.not_yet(d, "an `auto` declaration with no initialiser");
-                }
-                None => self.zero_of(ty, d)?,
-            };
-            // a scalar whose address is taken (`unsigned char* p = (unsigned char*)&zero;`) lives in memory: a `Private` allocation of
-            // one element, so a byte pointer into it reads and writes the same bytes as the name does
-            if (int_range(ty).is_some() || matches!(ty, E::F16 | E::Bf16 | E::F32 | E::F64))
-                && self.address_escapes(text(id, self.src))
-                && super::pointer::byte_size(ty).is_some()
-            {
-                self.flush(out);
-                self.vector_alloc_declaration(text(id, self.src), (ty, 1), vec![e], out)?;
-                continue;
-            }
-            self.flush(out);
-            let local = self.new_local(ty);
-            self.scopes.last_mut().expect("a scope is open").insert(
-                text(id, self.src).to_string(),
-                Sym::Scalar(local, ty, Fixed::No),
-            );
-            // a `const` integer local with a known initialiser is a constant a loop can unroll over
-            if value.is_some()
-                && int_range(ty).is_some()
-                && (0..n.child_count()).filter_map(|i| n.child(i)).any(|k| {
-                    k.kind() == "type_qualifier"
-                        && matches!(text(k, self.src), "const" | "constexpr")
-                })
-                && let Some(v) = self.launch_fold(&e)
-            {
-                self.known.insert(local, v);
-            }
-            out.push(Stmt::Let { local, init: e });
+            self.scalar_declarator(n, declared, d, out)?;
         }
+        Ok(())
+    }
+
+    /// One declarator of a scalar declaration.
+    fn scalar_declarator(
+        &mut self,
+        n: Node<'_>,
+        declared: Option<E>,
+        d: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let (id, value) = match d.kind() {
+            "init_declarator" => (
+                d.child_by_field_name("declarator"),
+                d.child_by_field_name("value"),
+            ),
+            _ => (Some(d), None),
+        };
+        let Some(id) = id else {
+            return self.not_yet(d, "a declarator of an unexpected shape");
+        };
+        if id.kind() != "identifier" {
+            return self.not_yet(id, format!("a `{}` declarator", id.kind()));
+        }
+        // `T x;` is indeterminate in C until it is written; the IR needs a value, so it starts at zero (a refinement: a
+        // read before the write is undefined in C)
+        if let Some(v) = value
+            && let Some(mut p) = self.shared_address(v)?
+        {
+            // the integer a `cp.async` takes: a symbolic shared pointer, fixed now
+            self.flush(out);
+            p.off = self.pin_offset(p.off, out);
+            self.scopes
+                .last_mut()
+                .expect("a scope is open")
+                .insert(text(id, self.src).to_string(), Sym::Pointer(p));
+            return Ok(());
+        }
+        let (ty, e) = self.scalar_initialiser(n, d, declared, value)?;
+        self.bind_scalar(n, id, value, ty, e, out)
+    }
+
+    /// The type and initial value of a scalar declarator: converted initialiser, normalised bool, or zero.
+    fn scalar_initialiser(
+        &mut self,
+        n: Node<'_>,
+        d: Node<'_>,
+        declared: Option<E>,
+        value: Option<Node<'_>>,
+    ) -> R<(E, ScalarExpr)> {
+        let is_bool = n
+            .child_by_field_name("type")
+            .is_some_and(|t| text(t, self.src) == "bool");
+        let mut ty = declared.unwrap_or(E::I32);
+        let e = match value {
+            // `bool b = e;` is `e != 0`: normalised, so a value other than 0 or 1 still gives 1
+            Some(v) if is_bool => self.bool_normalised(v)?,
+            Some(v) => {
+                let (e, et) = self.expr(v)?;
+                if declared.is_none() {
+                    ty = et;
+                }
+                self.convert(e, et, ty, v)?
+            }
+            None if declared.is_none() => {
+                return self.not_yet(d, "an `auto` declaration with no initialiser");
+            }
+            None => self.zero_of(ty, d)?,
+        };
+        Ok((ty, e))
+    }
+
+    /// `bool b = v;` is `v != 0`, normalised so a value other than 0 or 1 still gives 1.
+    fn bool_normalised(&mut self, v: Node<'_>) -> R<ScalarExpr> {
+        // `e != 0` is the compute type's 1 or 0 (a comparison), cast to a byte. Not a `Select` of two byte
+        // constants: an integer `Select` with a float-typed condition passes `check_kernel` but the oracle
+        // refuses it ("comparison of a non-integer operand").
+        let (e, et) = self.expr(v)?;
+        let zero = self.zero_of(et, v)?;
+        let nonzero = ScalarExpr::Binary(BinaryOp::CmpNe, Box::new(e), Box::new(zero));
+        // the comparison is 0 or 1 at the compute type: from a float it narrows to a byte exactly, from an integer it
+        // wraps (the oracle's integer evaluator reads only a wrapping cast)
+        let int_compute = int_range(self.compute).is_some();
+        Ok(ScalarExpr::Cast(
+            Box::new(nonzero),
+            CastSpec {
+                to: E::U8,
+                round: if int_compute {
+                    RoundMode::NearestEven
+                } else {
+                    RoundMode::TowardZero
+                },
+                sat: if int_compute {
+                    Saturation::Wrap
+                } else {
+                    Saturation::Clamp
+                },
+            },
+        ))
+    }
+
+    /// Binds a scalar declarator's name: in memory when its address escapes, else a `Let` local.
+    fn bind_scalar(
+        &mut self,
+        n: Node<'_>,
+        id: Node<'_>,
+        value: Option<Node<'_>>,
+        ty: E,
+        e: ScalarExpr,
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        // a scalar whose address is taken (`unsigned char* p = (unsigned char*)&zero;`) lives in memory: a `Private` allocation of
+        // one element, so a byte pointer into it reads and writes the same bytes as the name does
+        if (int_range(ty).is_some() || matches!(ty, E::F16 | E::Bf16 | E::F32 | E::F64))
+            && self.address_escapes(text(id, self.src))
+            && super::pointer::byte_size(ty).is_some()
+        {
+            self.flush(out);
+            self.vector_alloc_declaration(text(id, self.src), (ty, 1), vec![e], out)?;
+            return Ok(());
+        }
+        self.flush(out);
+        let local = self.new_local(ty);
+        self.scopes.last_mut().expect("a scope is open").insert(
+            text(id, self.src).to_string(),
+            Sym::Scalar(local, ty, Fixed::No),
+        );
+        // a `const` integer local with a known initialiser is a constant a loop can unroll over
+        if value.is_some()
+            && int_range(ty).is_some()
+            && (0..n.child_count()).filter_map(|i| n.child(i)).any(|k| {
+                k.kind() == "type_qualifier" && matches!(text(k, self.src), "const" | "constexpr")
+            })
+            && let Some(v) = self.launch_fold(&e)
+        {
+            self.known.insert(local, v);
+        }
+        out.push(Stmt::Let { local, init: e });
         Ok(())
     }
 
@@ -262,6 +301,49 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(())
     }
 
+    /// `float4 s = {a, b}`: the lanes in order, the rest zero (aggregate initialisation).
+    fn vector_brace_list(&mut self, n: Node<'_>, (elem, lanes): (E, u8)) -> R<Vec<ScalarExpr>> {
+        let mut c = n.walk();
+        let els: Vec<_> = n
+            .named_children(&mut c)
+            .filter(|e| e.kind() != "comment")
+            .collect();
+        if els.len() > usize::from(lanes) {
+            return self.not_yet(
+                n,
+                format!("{} initialisers for a vector of {lanes} lanes", els.len()),
+            );
+        }
+        let mut xs = Vec::new();
+        for e in els {
+            let (v, t) = self.expr(e)?;
+            xs.push(self.convert(v, t, elem, e)?);
+        }
+        while xs.len() < usize::from(lanes) {
+            xs.push(self.zero_of(elem, n)?);
+        }
+        Ok(xs)
+    }
+
+    /// The lanes of `make_<type>(a, b, ...)`, each converted to the element type.
+    fn vector_make_args(
+        &mut self,
+        n: Node<'_>,
+        callee: &str,
+        (elem, lanes): (E, u8),
+    ) -> R<Vec<ScalarExpr>> {
+        let args = self.call_args(n);
+        if args.len() != usize::from(lanes) {
+            return self.not_yet(n, format!("`{callee}` with {} argument(s)", args.len()));
+        }
+        let mut xs = Vec::new();
+        for a in args {
+            let (v, t) = self.expr(a)?;
+            xs.push(self.convert(v, t, elem, a)?);
+        }
+        Ok(xs)
+    }
+
     /// A vector-typed value as its lane expressions: `make_<type>(lanes...)` or another vector local of the same type.
     pub(super) fn vector_value(
         &mut self,
@@ -293,27 +375,7 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(v);
         }
         if n.kind() == "initializer_list" {
-            // `float4 s = {a, b}`: the lanes in order, the rest zero (aggregate initialisation)
-            let mut c = n.walk();
-            let els: Vec<_> = n
-                .named_children(&mut c)
-                .filter(|e| e.kind() != "comment")
-                .collect();
-            if els.len() > usize::from(lanes) {
-                return self.not_yet(
-                    n,
-                    format!("{} initialisers for a vector of {lanes} lanes", els.len()),
-                );
-            }
-            let mut xs = Vec::new();
-            for e in els {
-                let (v, t) = self.expr(e)?;
-                xs.push(self.convert(v, t, elem, e)?);
-            }
-            while xs.len() < usize::from(lanes) {
-                xs.push(self.zero_of(elem, n)?);
-            }
-            return Ok(xs);
+            return self.vector_brace_list(n, (elem, lanes));
         }
         if let Some(v) = self.complex_lanes(n, (elem, lanes))? {
             return Ok(v);
@@ -329,16 +391,7 @@ impl<'s, 't> Walker<'s, 't> {
                 "a vector value that is neither `make_<type>(...)` nor a vector local",
             );
         };
-        let args = self.call_args(n);
-        if args.len() != usize::from(lanes) {
-            return self.not_yet(n, format!("`{callee}` with {} argument(s)", args.len()));
-        }
-        let mut xs = Vec::new();
-        for a in args {
-            let (v, t) = self.expr(a)?;
-            xs.push(self.convert(v, t, elem, a)?);
-        }
-        Ok(xs)
+        self.vector_make_args(n, callee, (elem, lanes))
     }
 
     /// `v = make_float4(...)` or `v = w`. Every lane value is computed into a temporary first, so `v = make_float2(v.y, v.x)`
@@ -507,96 +560,134 @@ impl<'s, 't> Walker<'s, 't> {
         let mut c = n.walk();
         let decls: Vec<_> = n.children_by_field_name("declarator", &mut c).collect();
         for d in decls {
-            // `T name[N] = { ... }`: a private array with an initialiser list
-            let (d, init) = if d.kind() == "init_declarator" {
-                let inner = d.child_by_field_name("declarator").unwrap_or(d);
-                (inner, d.child_by_field_name("value"))
-            } else {
-                (d, None)
-            };
-            let (Some(id), Some(size)) = (
-                d.child_by_field_name("declarator"),
-                d.child_by_field_name("size"),
-            ) else {
-                return self.not_yet(
-                    d,
-                    format!("{what} declarator that is not a sized array `T name[N]`"),
-                );
-            };
-            // `T name[M][K]`: nested array declarators, the innermost written first; the allocation is the row-major product
-            let (mut id, mut sizes) = (id, vec![size]);
-            while id.kind() == "array_declarator" {
-                let (Some(inner), Some(s)) = (
-                    id.child_by_field_name("declarator"),
-                    id.child_by_field_name("size"),
-                ) else {
-                    return self.not_yet(id, format!("{what} declarator of an unexpected shape"));
-                };
-                sizes.push(s);
-                id = inner;
-            }
-            sizes.reverse();
-            let mut dims = Vec::new();
-            for s in &sizes {
-                let Some(extent) = self.fold_size(*s)? else {
-                    return self.not_yet(
-                        *s,
-                        format!("{what} whose size is not a positive integer literal"),
-                    );
-                };
-                dims.push(extent);
-            }
-            let Some(count) = dims
-                .iter()
-                .try_fold(u32::from(lanes), |a, &d| a.checked_mul(d))
-            else {
-                return self.not_yet(d, format!("{what} with more than u32::MAX elements"));
-            };
-            if lanes > 1 && (dims.len() > 1 || init.is_some()) {
-                return self.not_yet(
-                    d,
-                    format!("{what} of vectors with more than one dimension or an initialiser"),
-                );
-            }
-            if dims.len() > 1 && init.is_some() {
-                return self.not_yet(
-                    d,
-                    format!("{what} with more than one dimension and an initialiser"),
-                );
-            }
-            if id.kind() != "identifier" {
-                return self.not_yet(id, format!("{what} declarator that is not a plain name"));
-            }
-            let name = text(id, self.src).to_string();
-            self.allocs.push(AllocDecl::new(
-                name.clone(),
-                space,
-                ty,
-                Extent::Static(count),
-            ));
-            let index = u32::try_from(self.allocs.len() - 1).unwrap_or(u32::MAX);
-            if dims.len() > 1 {
-                self.alloc_dims.insert(index, dims);
-            }
-            let sym = if lanes > 1 {
-                // an array of vectors is a pointer whose pointee is the vector: `d[i]` is then a vector read or write
-                Sym::Pointer(PtrVal {
-                    base: PBase::Alloc(index),
-                    pointee: ty,
-                    lanes,
-                    off: ScalarExpr::ConstInt(0, E::I64),
-                })
-            } else {
-                Sym::Alloc(index, ty)
-            };
-            self.scopes
-                .last_mut()
-                .expect("a scope is open")
-                .insert(name, sym);
-            if let Some(list) = init {
-                self.array_initialiser((index, ty, count), list, space, out)?;
-            }
+            self.array_declarator(d, (ty, space, lanes), what, out)?;
         }
         Ok(())
+    }
+
+    /// The element count of an array declarator, refusing a vector array with more than one dimension or an initialiser, an
+    /// initialiser on a multi-dimensional array, and a name that is not an identifier.
+    fn array_extent(
+        &mut self,
+        d: Node<'_>,
+        id: Node<'_>,
+        dims: &[u32],
+        (lanes, has_init): (u8, bool),
+        what: &str,
+    ) -> R<u32> {
+        let Some(count) = dims
+            .iter()
+            .try_fold(u32::from(lanes), |a, &d| a.checked_mul(d))
+        else {
+            return self.not_yet(d, format!("{what} with more than u32::MAX elements"));
+        };
+        if lanes > 1 && (dims.len() > 1 || has_init) {
+            return self.not_yet(
+                d,
+                format!("{what} of vectors with more than one dimension or an initialiser"),
+            );
+        }
+        if dims.len() > 1 && has_init {
+            return self.not_yet(
+                d,
+                format!("{what} with more than one dimension and an initialiser"),
+            );
+        }
+        if id.kind() != "identifier" {
+            return self.not_yet(id, format!("{what} declarator that is not a plain name"));
+        }
+        Ok(count)
+    }
+
+    /// One declarator of an array declaration; `kind` is its element type, memory space and vector lanes.
+    fn array_declarator(
+        &mut self,
+        d: Node<'_>,
+        kind: (E, MemorySpace, u8),
+        what: &str,
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let (ty, space, lanes) = kind;
+        // `T name[N] = { ... }`: a private array with an initialiser list
+        let (d, init) = if d.kind() == "init_declarator" {
+            let inner = d.child_by_field_name("declarator").unwrap_or(d);
+            (inner, d.child_by_field_name("value"))
+        } else {
+            (d, None)
+        };
+        let (id, dims) = self.array_shape(d, what)?;
+        let count = self.array_extent(d, id, &dims, (lanes, init.is_some()), what)?;
+        let name = text(id, self.src).to_string();
+        self.allocs.push(AllocDecl::new(
+            name.clone(),
+            space,
+            ty,
+            Extent::Static(count),
+        ));
+        let index = u32::try_from(self.allocs.len() - 1).unwrap_or(u32::MAX);
+        if dims.len() > 1 {
+            self.alloc_dims.insert(index, dims);
+        }
+        let sym = array_symbol(index, ty, lanes);
+        self.scopes
+            .last_mut()
+            .expect("a scope is open")
+            .insert(name, sym);
+        if let Some(list) = init {
+            self.array_initialiser((index, ty, count), list, space, out)?;
+        }
+        Ok(())
+    }
+
+    /// The name node and row-major extents of an array declarator `T name[M][K]`.
+    fn array_shape<'n>(&mut self, d: Node<'n>, what: &str) -> R<(Node<'n>, Vec<u32>)> {
+        let (Some(id), Some(size)) = (
+            d.child_by_field_name("declarator"),
+            d.child_by_field_name("size"),
+        ) else {
+            return self.not_yet(
+                d,
+                format!("{what} declarator that is not a sized array `T name[N]`"),
+            );
+        };
+        // `T name[M][K]`: nested array declarators, the innermost written first; the allocation is the row-major product
+        let (mut id, mut sizes) = (id, vec![size]);
+        while id.kind() == "array_declarator" {
+            let (Some(inner), Some(s)) = (
+                id.child_by_field_name("declarator"),
+                id.child_by_field_name("size"),
+            ) else {
+                return self.not_yet(id, format!("{what} declarator of an unexpected shape"));
+            };
+            sizes.push(s);
+            id = inner;
+        }
+        sizes.reverse();
+        let mut dims = Vec::new();
+        for s in &sizes {
+            let Some(extent) = self.fold_size(*s)? else {
+                return self.not_yet(
+                    *s,
+                    format!("{what} whose size is not a positive integer literal"),
+                );
+            };
+            dims.push(extent);
+        }
+        Ok((id, dims))
+    }
+}
+
+/// The symbol for an array allocation: an array of vectors is a pointer whose pointee is the vector (`d[i]` is then a vector read
+/// or write); otherwise the allocation itself.
+fn array_symbol(index: u32, ty: E, lanes: u8) -> Sym {
+    if lanes > 1 {
+        Sym::Pointer(PtrVal {
+            base: PBase::Alloc(index),
+            pointee: ty,
+            lanes,
+            off: ScalarExpr::ConstInt(0, E::I64),
+        })
+    } else {
+        Sym::Alloc(index, ty)
     }
 }

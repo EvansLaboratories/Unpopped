@@ -203,6 +203,17 @@ pub(super) fn preprocess(
     })
 }
 
+/// Where a preprocessor directive sits: its file, the source lines, the first and last physical line it spans, and its text with
+/// continuations folded.
+#[derive(Clone, Copy)]
+struct DirectiveSite<'a> {
+    file: Option<&'a str>,
+    lines: &'a [&'a str],
+    first: usize,
+    last: usize,
+    joined: &'a str,
+}
+
 impl Pass<'_> {
     fn emit(&mut self, line: &str, origin: (&Option<String>, usize)) {
         self.out.push_str(line);
@@ -293,6 +304,58 @@ impl Pass<'_> {
         }
     }
 
+    /// One preprocessor directive spanning `lines[first..=last]` (`joined` is its text with continuations folded): an include, a
+    /// `#pragma once`, a function-like macro, or a conditional/definition. Every physical line is emitted blank unless a plain
+    /// kept single line.
+    fn directive(
+        &mut self,
+        site: &DirectiveSite<'_>,
+        active: bool,
+        stack: &mut Vec<Frame>,
+        chain: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let (file, lines, first, last) = (site.file, site.lines, site.first, site.last);
+        let origin = file.map(str::to_string);
+        let line = lines[first];
+        let at = (&origin, first + 1);
+        let d = site.joined.trim_start()[1..].trim_start();
+        let physical: Vec<(usize, &str)> = (first..=last).map(|i| (i, lines[i])).collect();
+        let blank_all = |pass: &mut Self| {
+            for (i, l) in &physical {
+                pass.emit(&blank(l), (&origin, i + 1));
+            }
+        };
+        if active && d.starts_with("include") {
+            blank_all(self);
+            self.include(d["include".len()..].trim(), chain)?;
+            return Ok(());
+        }
+        if active
+            && file.is_some()
+            && d.starts_with("pragma")
+            && d["pragma".len()..].trim() == "once"
+        {
+            self.once.push(file.unwrap_or_default().to_string());
+            blank_all(self);
+            return Ok(());
+        }
+        if active && self.function_directive(d) {
+            blank_all(self);
+            return Ok(());
+        }
+        let defs_unexp = (&mut self.defs, &mut self.unexpanded);
+        let keep = handle(d, active, stack, defs_unexp)?;
+        if active && (d.starts_with("define") || d.starts_with("undef")) {
+            self.record_macro(d);
+        }
+        if keep && physical.len() == 1 {
+            self.emit(line, at);
+        } else {
+            blank_all(self);
+        }
+        Ok(())
+    }
+
     /// One file's lines. `chain` is the include path that reached it (for a cycle's message). The conditionals must balance within the file.
     fn run(
         &mut self,
@@ -324,42 +387,16 @@ impl Pass<'_> {
             // a directive may continue over lines ending in a backslash (`#if defined(A) && \`): evaluate the joined text and blank
             // every physical line, so the line count is unchanged
             let (joined, last) = join_directive(&lines, idx);
-            let d = joined.trim_start()[1..].trim_start();
-            let physical: Vec<(usize, &str)> = (idx..=last).map(|i| (i, lines[i])).collect();
-            let blank_all = |pass: &mut Self| {
-                for (i, l) in &physical {
-                    pass.emit(&blank(l), (&origin, i + 1));
-                }
-            };
+            let first = idx;
             idx = last + 1;
-            if active && d.starts_with("include") {
-                blank_all(self);
-                self.include(d["include".len()..].trim(), chain)?;
-                continue;
-            }
-            if active
-                && file.is_some()
-                && d.starts_with("pragma")
-                && d["pragma".len()..].trim() == "once"
-            {
-                self.once.push(file.unwrap_or_default().to_string());
-                blank_all(self);
-                continue;
-            }
-            if active && self.function_directive(d) {
-                blank_all(self);
-                continue;
-            }
-            let defs_unexp = (&mut self.defs, &mut self.unexpanded);
-            let keep = handle(d, active, &mut stack, defs_unexp)?;
-            if active && (d.starts_with("define") || d.starts_with("undef")) {
-                self.record_macro(d);
-            }
-            if keep && physical.len() == 1 {
-                self.emit(line, at);
-            } else {
-                blank_all(self);
-            }
+            let site = DirectiveSite {
+                file,
+                lines: &lines,
+                first,
+                last,
+                joined: &joined,
+            };
+            self.directive(&site, active, &mut stack, chain)?;
         }
         if stack.is_empty() {
             Ok(())

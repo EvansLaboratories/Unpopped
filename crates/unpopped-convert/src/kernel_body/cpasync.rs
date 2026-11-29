@@ -73,9 +73,36 @@ impl<'s, 't> Walker<'s, 't> {
             .split("L2::")
             .nth(1)
             .and_then(|s| s.trim_end_matches('B').parse::<u32>().ok());
+        let rest = &words[ci + 1..];
+        let copy = self.cp_async_copy(e, words, rest, ins, cache, l2)?;
+        let predicated = words.contains(&"@p") && words.contains(&"setp.ne.b32");
+        if !predicated {
+            out.append(&mut self.hoisted);
+            out.push(copy);
+            return Ok(());
+        }
+        let cond = self.cp_async_predicate(e, words, ins)?;
+        out.append(&mut self.hoisted);
+        out.push(Stmt::If {
+            cond,
+            then: Block(vec![copy]),
+            els: Block(vec![]),
+        });
+        Ok(())
+    }
+
+    /// The unpredicated `CopyAsync` of a `cp.async` template: destination, source, byte count and optional valid-bytes.
+    fn cp_async_copy(
+        &mut self,
+        e: Node<'_>,
+        words: &[&str],
+        rest: &[&str],
+        ins: &[Operand<'_>],
+        cache: CacheHint,
+        l2: Option<u32>,
+    ) -> R<Stmt> {
         let reg = |w: &str| w.trim_matches(['[', ']', '%']).parse::<usize>().ok();
         let operand = |w: &str| reg(w).and_then(|k| ins.get(k));
-        let rest = &words[ci + 1..];
         let (Some(dst), Some(src), Some(size)) = (
             rest.first().and_then(|w| operand(w)),
             rest.get(1).and_then(|w| operand(w)),
@@ -83,29 +110,9 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return self.not_yet(e, format!("the asm template `{}`", words.join(" ")));
         };
-        let (Some(dp), Some(sp)) = (self.ptr_expr(dst.value)?, self.ptr_expr(src.value)?) else {
-            return self.not_yet(
-                e,
-                "a `cp.async` whose operands are not shared/global pointers",
-            );
-        };
-        let Ok(bytes) = text(size.value, self.src).trim().parse::<i64>() else {
-            return self.not_yet(e, "a `cp.async` whose byte count is not a literal");
-        };
-        let (PBase::Alloc(alloc), PBase::Buffer(buffer)) = (dp.base, sp.base) else {
-            return self.not_yet(e, "a `cp.async` that is not shared-from-global");
-        };
-        // The copy is in the destination allocation's own element type (the checker wants the two places to agree, and the
-        // decode kernel's dynamic shared memory is `uint8_t` under `half*` pointers): byte counts become element counts.
-        let Some(elem) = self.allocs.get(alloc as usize).map(|a| a.elem) else {
-            return self.not_yet(e, "a `cp.async` into an unknown allocation");
-        };
-        let Some(esize) = byte_size(elem).filter(|s| *s > 0 && bytes % *s == 0) else {
-            return self.not_yet(
-                e,
-                "a `cp.async` byte count that is not a whole number of destination elements",
-            );
-        };
+        let (alloc, dp, buffer, sp, bytes) =
+            self.cp_async_endpoints(e, dst.value, src.value, size.value)?;
+        let (elem, esize) = self.cp_async_elem(e, alloc, bytes)?;
         let scaled = |v: ScalarExpr| -> ScalarExpr {
             if esize == 1 {
                 v
@@ -114,17 +121,10 @@ impl<'s, 't> Walker<'s, 't> {
             }
         };
         let valid = match rest.get(3).and_then(|w| operand(w)) {
-            Some(o) => {
-                let (v, vt) = self.expr(o.value)?;
-                let v = self.convert(v, vt, E::I32, o.value)?;
-                Some(ScalarExpr::Div(
-                    Box::new(v),
-                    Box::new(ScalarExpr::ConstInt(esize, E::I32)),
-                ))
-            }
+            Some(o) => Some(self.cp_async_valid(o.value, esize)?),
             None => None,
         };
-        let copy = Stmt::CopyAsync {
+        Ok(Stmt::CopyAsync {
             dst: Place::Alloc {
                 alloc,
                 index: scaled(dp.off),
@@ -138,13 +138,68 @@ impl<'s, 't> Walker<'s, 't> {
             valid,
             cache,
             l2_prefetch: l2,
+        })
+    }
+
+    /// The shared destination, the global source and the literal byte count of a `cp.async`.
+    fn cp_async_endpoints(
+        &mut self,
+        e: Node<'_>,
+        dst: Node<'_>,
+        src: Node<'_>,
+        size: Node<'_>,
+    ) -> R<(u32, PtrVal, u32, PtrVal, i64)> {
+        let (Some(dp), Some(sp)) = (self.ptr_expr(dst)?, self.ptr_expr(src)?) else {
+            return self.not_yet(
+                e,
+                "a `cp.async` whose operands are not shared/global pointers",
+            );
         };
-        let predicated = words.contains(&"@p") && words.contains(&"setp.ne.b32");
-        if !predicated {
-            out.append(&mut self.hoisted);
-            out.push(copy);
-            return Ok(());
-        }
+        let Ok(bytes) = text(size, self.src).trim().parse::<i64>() else {
+            return self.not_yet(e, "a `cp.async` whose byte count is not a literal");
+        };
+        let (PBase::Alloc(alloc), PBase::Buffer(buffer)) = (dp.base, sp.base) else {
+            return self.not_yet(e, "a `cp.async` that is not shared-from-global");
+        };
+        Ok((alloc, dp, buffer, sp, bytes))
+    }
+
+    /// The element type of the destination allocation and its byte size: the copy is in the allocation's own element type, so a
+    /// byte count must be a whole number of those elements.
+    fn cp_async_elem(&mut self, e: Node<'_>, alloc: u32, bytes: i64) -> R<(E, i64)> {
+        // The copy is in the destination allocation's own element type (the checker wants the two places to agree, and the
+        // decode kernel's dynamic shared memory is `uint8_t` under `half*` pointers): byte counts become element counts.
+        let Some(elem) = self.allocs.get(alloc as usize).map(|a| a.elem) else {
+            return self.not_yet(e, "a `cp.async` into an unknown allocation");
+        };
+        let Some(esize) = byte_size(elem).filter(|s| *s > 0 && bytes % *s == 0) else {
+            return self.not_yet(
+                e,
+                "a `cp.async` byte count that is not a whole number of destination elements",
+            );
+        };
+        Ok((elem, esize))
+    }
+
+    /// The valid-bytes operand of a `cp.async`, in destination elements.
+    fn cp_async_valid(&mut self, value: Node<'_>, esize: i64) -> R<ScalarExpr> {
+        let (v, vt) = self.expr(value)?;
+        let v = self.convert(v, vt, E::I32, value)?;
+        Ok(ScalarExpr::Div(
+            Box::new(v),
+            Box::new(ScalarExpr::ConstInt(esize, E::I32)),
+        ))
+    }
+
+    /// The condition of a predicated `cp.async`: `setp.ne.b32 p, %k, 0`.
+    fn cp_async_predicate(
+        &mut self,
+        e: Node<'_>,
+        words: &[&str],
+        ins: &[Operand<'_>],
+    ) -> R<ScalarExpr> {
+        let reg = |w: &str| w.trim_matches(['[', ']', '%']).parse::<usize>().ok();
+        let operand = |w: &str| reg(w).and_then(|k| ins.get(k));
         let Some(k) = words
             .iter()
             .position(|w| *w == "setp.ne.b32")
@@ -158,13 +213,10 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let (p, pt) = self.expr(k.value)?;
         let zero = self.zero_of(pt, k.value)?;
-        let cond = ScalarExpr::Binary(BinaryOp::CmpNe, Box::new(p), Box::new(zero));
-        out.append(&mut self.hoisted);
-        out.push(Stmt::If {
-            cond,
-            then: Block(vec![copy]),
-            els: Block(vec![]),
-        });
-        Ok(())
+        Ok(ScalarExpr::Binary(
+            BinaryOp::CmpNe,
+            Box::new(p),
+            Box::new(zero),
+        ))
     }
 }
