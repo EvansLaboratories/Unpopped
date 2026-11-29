@@ -929,6 +929,63 @@ fn find_accumulation<'t>(node: Node<'t>, src: &str, acc: &str) -> Option<(Reduce
     None
 }
 
+/// `acc + e`, `e + acc`, `acc * e`, `e * acc`: the op and the other operand.
+fn reduce_binary<'t>(
+    rhs: Node<'t>,
+    src: &str,
+    is_acc: &dyn Fn(Node) -> bool,
+) -> Option<(ReduceOp, Node<'t>)> {
+    let l = rhs.child_by_field_name("left")?;
+    let r = rhs.child_by_field_name("right")?;
+    let other = if is_acc(l) {
+        r
+    } else if is_acc(r) {
+        l
+    } else {
+        return None;
+    };
+    match rhs
+        .child_by_field_name("operator")?
+        .utf8_text(src.as_bytes())
+        .unwrap_or("")
+    {
+        "+" => Some((ReduceOp::Sum, other)),
+        "*" => Some((ReduceOp::Prod, other)),
+        _ => None,
+    }
+}
+
+/// `fmaxf/fmax/max/fminf/fmin/min(acc, e)` with `acc` either argument: the op and the other argument.
+fn reduce_call<'t>(
+    rhs: Node<'t>,
+    src: &str,
+    is_acc: &dyn Fn(Node) -> bool,
+) -> Option<(ReduceOp, Node<'t>)> {
+    let fname = rhs
+        .child_by_field_name("function")?
+        .utf8_text(src.as_bytes())
+        .ok()?;
+    let args_node = rhs.child_by_field_name("arguments")?;
+    let mut c = args_node.walk();
+    let args: Vec<Node> = args_node.named_children(&mut c).collect();
+    if args.len() != 2 {
+        return None;
+    }
+    let other = if is_acc(args[0]) {
+        args[1]
+    } else if is_acc(args[1]) {
+        args[0]
+    } else {
+        return None;
+    };
+    let op = match fname {
+        "fmaxf" | "fmax" | "max" => ReduceOp::Max,
+        "fminf" | "fmin" | "min" => ReduceOp::Min,
+        _ => return None,
+    };
+    Some((op, other))
+}
+
 /// Classify the RHS of `acc = <rhs>` as a reduce update: `acc <+|*> e` (acc on
 /// either side) or `fmaxf/fminf(acc, e)`. Returns the op + the body `e`.
 fn classify_reduce_rhs<'t>(rhs: Node<'t>, src: &str, acc: &str) -> Option<(ReduceOp, Node<'t>)> {
@@ -936,51 +993,8 @@ fn classify_reduce_rhs<'t>(rhs: Node<'t>, src: &str, acc: &str) -> Option<(Reduc
         |n: Node| n.kind() == "identifier" && n.utf8_text(src.as_bytes()).ok() == Some(acc);
     match rhs.kind() {
         "parenthesized_expression" => classify_reduce_rhs(rhs.named_child(0)?, src, acc),
-        "binary_expression" => {
-            let l = rhs.child_by_field_name("left")?;
-            let r = rhs.child_by_field_name("right")?;
-            let other = if is_acc(l) {
-                r
-            } else if is_acc(r) {
-                l
-            } else {
-                return None;
-            };
-            match rhs
-                .child_by_field_name("operator")?
-                .utf8_text(src.as_bytes())
-                .unwrap_or("")
-            {
-                "+" => Some((ReduceOp::Sum, other)),
-                "*" => Some((ReduceOp::Prod, other)),
-                _ => None,
-            }
-        }
-        "call_expression" => {
-            let fname = rhs
-                .child_by_field_name("function")?
-                .utf8_text(src.as_bytes())
-                .ok()?;
-            let args_node = rhs.child_by_field_name("arguments")?;
-            let mut c = args_node.walk();
-            let args: Vec<Node> = args_node.named_children(&mut c).collect();
-            if args.len() != 2 {
-                return None;
-            }
-            let other = if is_acc(args[0]) {
-                args[1]
-            } else if is_acc(args[1]) {
-                args[0]
-            } else {
-                return None;
-            };
-            let op = match fname {
-                "fmaxf" | "fmax" | "max" => ReduceOp::Max,
-                "fminf" | "fmin" | "min" => ReduceOp::Min,
-                _ => return None,
-            };
-            Some((op, other))
-        }
+        "binary_expression" => reduce_binary(rhs, src, &is_acc),
+        "call_expression" => reduce_call(rhs, src, &is_acc),
         _ => None,
     }
 }
