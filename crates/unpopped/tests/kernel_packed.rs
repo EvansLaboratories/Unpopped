@@ -132,14 +132,110 @@ fn run_packed_local(packed: ScalarExpr, lanes: u8, value: ScalarExpr) -> Result<
     Ok(f32::from_le_bytes(b.bytes[..4].try_into().unwrap()))
 }
 
-/// The gap, pinned: a packed LOCAL (`Let` of a `Pack`, read back by `Extract(Local(_), i)`) passes `check_kernel` but the
-/// interpreter traps `Unsupported("packed value")`. Closing it needs a pass that scalarizes packed locals into one scalar
-/// local per lane (`Let`/`Assign` per lane, `Extract(Local(p), i)` to `Local(p_i)`); there is no `Stmt` mapper to build it
-/// on (38 variants). When it lands this test flips to `Ok(2.5)`.
+/// A packed LOCAL (`Let` of a `Pack`, read back by `Extract(Local(_), i)`; ROADMAP U15, slice 1): the local holds the lanes as one word of
+/// bits (lane 0 least significant, the layout of `BitcastPacked`), so each lane reads back as written, in any lane order and at any
+/// element type.
 #[test]
-fn a_packed_local_is_a_pinned_gap() {
-    let p = ScalarExpr::Pack(vec![c(1.5), c(2.5), c(3.5), c(4.5)]);
+fn a_packed_local_reads_back_each_lane_as_written() {
+    let p = || ScalarExpr::Pack(vec![c(1.5), c(2.5), c(3.5), c(4.5)]);
     let lane = |i| extract(ScalarExpr::Local(0), i);
-    let r = run_packed_local(p, 4, lane(1));
-    assert_eq!(r, Err("run: Unsupported(\"packed value\")".to_string()));
+    for (i, want) in [1.5, 2.5, 3.5, 4.5].into_iter().enumerate() {
+        assert_eq!(
+            run_packed_local(p(), 4, lane(i as u8)),
+            Ok(want),
+            "lane {i}"
+        );
+    }
+}
+
+/// Integer lanes narrower than the compute type: four `u8` lanes bitcast out of one word, held in a packed local.
+#[test]
+fn a_packed_local_of_u8_lanes_keeps_their_order_and_width() {
+    let word = ScalarExpr::ConstInt(0x0403_0201, U32);
+    let p = ScalarExpr::BitcastPacked(Box::new(word), U8, 4);
+    let k = |i: u8| {
+        let mut local = KernelFn::new(
+            "packed_u8_local",
+            F32,
+            vec![Param::buffer("out", F32, BufferRole::Write, Some(1))],
+            vec![LocalDecl::packed(U8, 4), LocalDecl::scalar(F32)],
+            Block(vec![
+                Stmt::Let {
+                    local: 0,
+                    init: p.clone(),
+                },
+                Stmt::Let {
+                    local: 1,
+                    init: to_f32(extract(ScalarExpr::Local(0), i)),
+                },
+                Stmt::Store {
+                    place: Place::Logical {
+                        buffer: 0,
+                        coords: vec![ScalarExpr::ConstInt(0, U32)],
+                    },
+                    value: ScalarExpr::Local(1),
+                },
+            ]),
+        )
+        .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+        local.name = format!("lane{i}");
+        local
+    };
+    for (i, want) in [1.0f32, 2.0, 3.0, 4.0].into_iter().enumerate() {
+        let kernel = k(i as u8);
+        check_kernel(&kernel).expect("well formed");
+        let mut args = vec![KernelArg::Buffer(TypedBuffer::from_f32(&[1], &[-1.0]))];
+        run_launch(&kernel, &mut args).expect("runs");
+        let KernelArg::Buffer(b) = &args[0] else {
+            unreachable!("a buffer")
+        };
+        assert_eq!(
+            f32::from_le_bytes(b.bytes[..4].try_into().unwrap()),
+            want,
+            "lane {i}"
+        );
+    }
+}
+
+/// `Assign` replaces every lane at once.
+#[test]
+fn assigning_a_packed_local_replaces_all_its_lanes() {
+    let k = KernelFn::new(
+        "packed_assign",
+        F32,
+        vec![Param::buffer("out", F32, BufferRole::Write, Some(1))],
+        vec![LocalDecl::packed(F32, 2), LocalDecl::scalar(F32)],
+        Block(vec![
+            Stmt::Let {
+                local: 0,
+                init: ScalarExpr::Pack(vec![c(1.0), c(2.0)]),
+            },
+            Stmt::Assign {
+                local: 0,
+                value: ScalarExpr::Pack(vec![c(10.0), c(20.0)]),
+            },
+            Stmt::Let {
+                local: 1,
+                init: ScalarExpr::Add(
+                    Box::new(extract(ScalarExpr::Local(0), 0)),
+                    Box::new(extract(ScalarExpr::Local(0), 1)),
+                ),
+            },
+            Stmt::Store {
+                place: Place::Logical {
+                    buffer: 0,
+                    coords: vec![ScalarExpr::ConstInt(0, U32)],
+                },
+                value: ScalarExpr::Local(1),
+            },
+        ]),
+    )
+    .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    check_kernel(&k).expect("well formed");
+    let mut args = vec![KernelArg::Buffer(TypedBuffer::from_f32(&[1], &[-1.0]))];
+    run_launch(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(b) = &args[0] else {
+        unreachable!("a buffer")
+    };
+    assert_eq!(f32::from_le_bytes(b.bytes[..4].try_into().unwrap()), 30.0);
 }
