@@ -152,6 +152,26 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
+    /// `p == nullptr` / `p != nullptr` (also `NULL`, either side): the null check of `truth_expr`. The pointer is present unless
+    /// the caller declared it null; the result is a C `int`, whatever the compute type. `None` for any other comparison.
+    fn null_comparison(&self, l: Node<'_>, r: Node<'_>, op: &str) -> Option<(ScalarExpr, E)> {
+        if !matches!(op, "==" | "!=") {
+            return None;
+        }
+        let is_null = |x: Node<'_>| matches!(text(x, self.src), "nullptr" | "NULL");
+        let ptr = if is_null(r) {
+            Some(l)
+        } else if is_null(l) {
+            Some(r)
+        } else {
+            None
+        };
+        let p = ptr.filter(|p| self.is_pointer_name(*p))?;
+        let present = !self.pointer_is_null(text(p, self.src));
+        let v = i64::from(present == (op == "!="));
+        Some((ScalarExpr::ConstInt(v, E::I32), E::I32))
+    }
+
     pub(super) fn binary_node(&mut self, n: Node<'_>) -> R<(ScalarExpr, E)> {
         let (Some(l), Some(r), Some(op)) = (
             n.child_by_field_name("left"),
@@ -161,22 +181,8 @@ impl<'s, 't> Walker<'s, 't> {
             return self.not_yet(n, "a binary expression of an unexpected shape");
         };
         let op = text(op, self.src);
-        // `p == nullptr` / `p != nullptr` (also `NULL`, either side): the null check of `truth_expr`
-        if matches!(op, "==" | "!=") {
-            let is_null = |x: Node<'_>| matches!(text(x, self.src), "nullptr" | "NULL");
-            let ptr = if is_null(r) {
-                Some(l)
-            } else if is_null(l) {
-                Some(r)
-            } else {
-                None
-            };
-            if let Some(p) = ptr.filter(|p| self.is_pointer_name(*p)) {
-                // present unless the caller declared it null; the result is a C `int`, whatever the compute type
-                let present = !self.pointer_is_null(text(p, self.src));
-                let v = i64::from(present == (op == "!="));
-                return Ok((ScalarExpr::ConstInt(v, E::I32), E::I32));
-            }
+        if let Some(r) = self.null_comparison(l, r, op) {
+            return Ok(r);
         }
         let logical = matches!(op, "&&" | "||");
         let lv = if logical {
