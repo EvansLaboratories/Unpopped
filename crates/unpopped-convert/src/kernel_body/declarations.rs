@@ -565,6 +565,40 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(())
     }
 
+    /// The element count of an array declarator, refusing a vector array with more than one dimension or an initialiser, an
+    /// initialiser on a multi-dimensional array, and a name that is not an identifier.
+    fn array_extent(
+        &mut self,
+        d: Node<'_>,
+        id: Node<'_>,
+        dims: &[u32],
+        (lanes, has_init): (u8, bool),
+        what: &str,
+    ) -> R<u32> {
+        let Some(count) = dims
+            .iter()
+            .try_fold(u32::from(lanes), |a, &d| a.checked_mul(d))
+        else {
+            return self.not_yet(d, format!("{what} with more than u32::MAX elements"));
+        };
+        if lanes > 1 && (dims.len() > 1 || has_init) {
+            return self.not_yet(
+                d,
+                format!("{what} of vectors with more than one dimension or an initialiser"),
+            );
+        }
+        if dims.len() > 1 && has_init {
+            return self.not_yet(
+                d,
+                format!("{what} with more than one dimension and an initialiser"),
+            );
+        }
+        if id.kind() != "identifier" {
+            return self.not_yet(id, format!("{what} declarator that is not a plain name"));
+        }
+        Ok(count)
+    }
+
     /// One declarator of an array declaration; `kind` is its element type, memory space and vector lanes.
     fn array_declarator(
         &mut self,
@@ -582,27 +616,7 @@ impl<'s, 't> Walker<'s, 't> {
             (d, None)
         };
         let (id, dims) = self.array_shape(d, what)?;
-        let Some(count) = dims
-            .iter()
-            .try_fold(u32::from(lanes), |a, &d| a.checked_mul(d))
-        else {
-            return self.not_yet(d, format!("{what} with more than u32::MAX elements"));
-        };
-        if lanes > 1 && (dims.len() > 1 || init.is_some()) {
-            return self.not_yet(
-                d,
-                format!("{what} of vectors with more than one dimension or an initialiser"),
-            );
-        }
-        if dims.len() > 1 && init.is_some() {
-            return self.not_yet(
-                d,
-                format!("{what} with more than one dimension and an initialiser"),
-            );
-        }
-        if id.kind() != "identifier" {
-            return self.not_yet(id, format!("{what} declarator that is not a plain name"));
-        }
+        let count = self.array_extent(d, id, &dims, (lanes, init.is_some()), what)?;
         let name = text(id, self.src).to_string();
         self.allocs.push(AllocDecl::new(
             name.clone(),
@@ -614,17 +628,7 @@ impl<'s, 't> Walker<'s, 't> {
         if dims.len() > 1 {
             self.alloc_dims.insert(index, dims);
         }
-        let sym = if lanes > 1 {
-            // an array of vectors is a pointer whose pointee is the vector: `d[i]` is then a vector read or write
-            Sym::Pointer(PtrVal {
-                base: PBase::Alloc(index),
-                pointee: ty,
-                lanes,
-                off: ScalarExpr::ConstInt(0, E::I64),
-            })
-        } else {
-            Sym::Alloc(index, ty)
-        };
+        let sym = array_symbol(index, ty, lanes);
         self.scopes
             .last_mut()
             .expect("a scope is open")
@@ -670,5 +674,20 @@ impl<'s, 't> Walker<'s, 't> {
             dims.push(extent);
         }
         Ok((id, dims))
+    }
+}
+
+/// The symbol for an array allocation: an array of vectors is a pointer whose pointee is the vector (`d[i]` is then a vector read
+/// or write); otherwise the allocation itself.
+fn array_symbol(index: u32, ty: E, lanes: u8) -> Sym {
+    if lanes > 1 {
+        Sym::Pointer(PtrVal {
+            base: PBase::Alloc(index),
+            pointee: ty,
+            lanes,
+            off: ScalarExpr::ConstInt(0, E::I64),
+        })
+    } else {
+        Sym::Alloc(index, ty)
     }
 }

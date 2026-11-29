@@ -43,6 +43,15 @@ fn is_kernel_tail_call(call: Node<'_>) -> bool {
             == Some(stmt)
 }
 
+/// How an inlined callee runs: its name (for the recursion stack), whether it is a lambda (which sees the caller's scopes), and
+/// whether a tail call to it exits the kernel.
+#[derive(Clone, Copy)]
+struct InlineMode<'a> {
+    name: &'a str,
+    lambda: bool,
+    exits: bool,
+}
+
 impl<'s, 't> Walker<'s, 't> {
     /// Whether `name` is a function defined in this source (so a call to it is inlined).
     pub(super) fn defines(&self, name: &str) -> bool {
@@ -146,10 +155,15 @@ impl<'s, 't> Walker<'s, 't> {
         &mut self,
         body: Node<'t>,
         ret_ty: Option<E>,
-        (name, lambda, exits): (&str, bool, bool),
+        mode: InlineMode<'_>,
         bound: HashMap<String, Sym>,
         out: &mut Vec<Stmt>,
     ) -> R<Option<(ScalarExpr, E)>> {
+        let InlineMode {
+            name,
+            lambda,
+            exits,
+        } = mode;
         self.inline_stack.push(name.to_string());
         // a lambda sees the caller's scopes (it captures by reference): its parameters go on top, and the scopes come back as the
         // body left them, so a captured pointer it advanced stays advanced
@@ -197,7 +211,12 @@ impl<'s, 't> Walker<'s, 't> {
         let ret_ty = self.return_type(func)?;
         let bound = self.bind_call_params(call, func, name, this, out)?;
         let exits = ret_ty.is_none() && self.inline_stack.is_empty() && is_kernel_tail_call(call);
-        self.run_inlined(body, ret_ty, (name, lambda, exits), bound, out)
+        let mode = InlineMode {
+            name,
+            lambda,
+            exits,
+        };
+        self.run_inlined(body, ret_ty, mode, bound, out)
     }
 
     /// `auto name = [&](params) -> T { body };` (also `[]`): the lambda becomes an inlinable function under its name. It sees the

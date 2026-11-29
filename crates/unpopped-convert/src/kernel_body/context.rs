@@ -203,6 +203,17 @@ pub(super) fn preprocess(
     })
 }
 
+/// Where a preprocessor directive sits: its file, the source lines, the first and last physical line it spans, and its text with
+/// continuations folded.
+#[derive(Clone, Copy)]
+struct DirectiveSite<'a> {
+    file: Option<&'a str>,
+    lines: &'a [&'a str],
+    first: usize,
+    last: usize,
+    joined: &'a str,
+}
+
 impl Pass<'_> {
     fn emit(&mut self, line: &str, origin: (&Option<String>, usize)) {
         self.out.push_str(line);
@@ -298,16 +309,16 @@ impl Pass<'_> {
     /// kept single line.
     fn directive(
         &mut self,
-        file: Option<&str>,
-        (lines, first, last): (&[&str], usize, usize),
-        joined: &str,
-        (active, stack): (bool, &mut Vec<Frame>),
+        site: &DirectiveSite<'_>,
+        active: bool,
+        stack: &mut Vec<Frame>,
         chain: &mut Vec<String>,
     ) -> Result<(), String> {
+        let (file, lines, first, last) = (site.file, site.lines, site.first, site.last);
         let origin = file.map(str::to_string);
         let line = lines[first];
         let at = (&origin, first + 1);
-        let d = joined.trim_start()[1..].trim_start();
+        let d = site.joined.trim_start()[1..].trim_start();
         let physical: Vec<(usize, &str)> = (first..=last).map(|i| (i, lines[i])).collect();
         let blank_all = |pass: &mut Self| {
             for (i, l) in &physical {
@@ -378,13 +389,14 @@ impl Pass<'_> {
             let (joined, last) = join_directive(&lines, idx);
             let first = idx;
             idx = last + 1;
-            self.directive(
+            let site = DirectiveSite {
                 file,
-                (&lines, first, last),
-                &joined,
-                (active, &mut stack),
-                chain,
-            )?;
+                lines: &lines,
+                first,
+                last,
+                joined: &joined,
+            };
+            self.directive(&site, active, &mut stack, chain)?;
         }
         if stack.is_empty() {
             Ok(())

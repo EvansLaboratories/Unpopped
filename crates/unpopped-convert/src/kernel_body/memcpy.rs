@@ -61,6 +61,32 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(())
     }
 
+    /// The scalar named by a `memcpy` destination `&x`; `None` for any other shape.
+    fn memcpy_dest_name(&self, dst: &Node<'_>) -> Option<&'s str> {
+        (dst.kind() == "pointer_expression"
+            && dst
+                .child_by_field_name("operator")
+                .is_some_and(|o| text(o, self.src) == "&"))
+        .then(|| dst.child_by_field_name("argument"))
+        .flatten()
+        .filter(|a| a.kind() == "identifier")
+        .map(|a| text(a, self.src))
+    }
+
+    /// Whether the stated byte count is `sizeof` of the target (by name or by the written operand) or its literal size.
+    fn memcpy_size_ok(&self, stated: &str, name: &str, dst: &Node<'_>, bytes: i64) -> bool {
+        stated == format!("sizeof({name})")
+            || stated
+                == format!(
+                    "sizeof({})",
+                    text(
+                        dst.child_by_field_name("argument").unwrap_or(*dst),
+                        self.src
+                    )
+                )
+            || stated.parse::<i64>().ok() == Some(bytes)
+    }
+
     /// Validates `memcpy(&x, src, n)`: returns the scalar local `x` (name, local, type) and its byte size.
     fn memcpy_target(
         &mut self,
@@ -68,14 +94,7 @@ impl<'s, 't> Walker<'s, 't> {
         dst: &Node<'_>,
         size: Node<'_>,
     ) -> R<(String, u32, E, i64)> {
-        let target = (dst.kind() == "pointer_expression"
-            && dst
-                .child_by_field_name("operator")
-                .is_some_and(|o| text(o, self.src) == "&"))
-        .then(|| dst.child_by_field_name("argument"))
-        .flatten()
-        .filter(|a| a.kind() == "identifier")
-        .map(|a| text(a, self.src));
+        let target = self.memcpy_dest_name(dst);
         let Some(name) = target else {
             return self.not_yet(
                 call,
@@ -101,16 +120,7 @@ impl<'s, 't> Walker<'s, 't> {
             );
         };
         let stated = text(size, self.src).split_whitespace().collect::<String>();
-        let ok = stated == format!("sizeof({name})")
-            || stated
-                == format!(
-                    "sizeof({})",
-                    text(
-                        dst.child_by_field_name("argument").unwrap_or(*dst),
-                        self.src
-                    )
-                )
-            || stated.parse::<i64>().ok() == Some(bytes);
+        let ok = self.memcpy_size_ok(&stated, name, dst, bytes);
         if !ok {
             return self.not_yet(
                 size,
