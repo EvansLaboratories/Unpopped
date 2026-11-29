@@ -68,6 +68,8 @@ pub(super) enum AccessKind {
 /// the plain readers since.
 #[derive(Default)]
 pub(super) struct Access {
+    /// How many `wgmma` operations have read this element (an async-proxy read) and are not yet retired by a `WgmmaWait`.
+    pub(super) inflight: u32,
     /// The `(block, thread)` of a generic-proxy writer whose store no `ProxyFence` of its own has followed yet.
     pub(super) unfenced: Option<(u32, u32)>,
     writer: Option<Stamp>,
@@ -293,6 +295,10 @@ pub(super) struct ThreadCtx<'a> {
     /// The global elements this thread wrote through the generic proxy that no `fence.proxy.async.global` of its own has followed
     /// (ROADMAP U51): one entry per element, so a fence visits only what this thread wrote, not the whole launch's log.
     pub(super) unfenced_global: Vec<(u32, usize)>,
+    /// The `Shared` elements this thread's open (uncommitted) `wgmma` operations read, then its committed groups still in flight,
+    /// oldest first (ROADMAP U51): each is counted in the element's `inflight` until a `WgmmaWait` retires its group.
+    pub(super) wg_reads_open: Vec<(u32, usize)>,
+    pub(super) wg_reads: std::collections::VecDeque<Vec<(u32, usize)>>,
     /// The launch-wide release/acquire state, and the order and scope of the atomic statement now running.
     pub(super) sync: &'a mut Edges,
     pub(super) site: (MemoryOrder, Scope),
@@ -408,6 +414,46 @@ impl ThreadCtx<'_> {
                 a.unfenced = None;
             }
         }
+    }
+
+    /// A `wgmma` of this thread read element `i` of `alloc` through the async proxy: it stays in flight until the `WgmmaWait` that
+    /// covers its group (PTX ISA 9.5, 9.7.17.7.3).
+    pub(super) fn mark_async_read(&mut self, alloc: u32, i: usize) {
+        if self.peer.is_none() {
+            self.block.log.entry((alloc, i)).or_default().inflight += 1;
+            self.wg_reads_open.push((alloc, i));
+        }
+    }
+
+    /// `wgmma.commit_group`: the reads of the open operations become one group.
+    pub(super) fn wg_commit_reads(&mut self) {
+        let open = std::mem::take(&mut self.wg_reads_open);
+        self.wg_reads.push_back(open);
+    }
+
+    /// `wgmma.wait_group pending`: the groups older than the newest `pending` complete, and their reads are no longer in flight.
+    pub(super) fn wg_retire_reads(&mut self, pending: u32) {
+        while self.wg_reads.len() > pending as usize {
+            for key in self.wg_reads.pop_front().unwrap_or_default() {
+                if let Some(a) = self.block.log.get_mut(&key) {
+                    a.inflight = a.inflight.saturating_sub(1);
+                }
+            }
+        }
+    }
+
+    /// A generic store to element `i` of `alloc`: [`KernelTrap::WriteToInFlightAsyncRead`] while a `wgmma` still reads it.
+    pub(super) fn require_not_in_flight(&self, alloc: u32, i: usize) -> Result<(), KernelTrap> {
+        if self.peer.is_none()
+            && self
+                .block
+                .log
+                .get(&(alloc, i))
+                .is_some_and(|a| a.inflight > 0)
+        {
+            return Err(KernelTrap::WriteToInFlightAsyncRead { alloc });
+        }
+        Ok(())
     }
 
     /// `fence.proxy.async.global` by this thread (ROADMAP U51): its earlier generic writes to global buffers are now ordered before

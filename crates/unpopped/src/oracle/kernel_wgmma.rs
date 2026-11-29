@@ -257,6 +257,8 @@ impl Machine<'_> {
                 let v = self.alloc_load(*alloc, &at)?;
                 // the async proxy reads this tile: a generic write to it needs this writer's `ProxyFence` first
                 self.require_proxy_fenced(*alloc, at_i as usize)?;
+                // and keeps reading it until the `WgmmaWait` that covers this operation's group
+                self.mark_async_read(*alloc, at_i as usize);
                 Ok(v)
             })
             .collect()

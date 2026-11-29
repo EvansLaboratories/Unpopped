@@ -247,8 +247,12 @@ impl<'a> Machine<'a> {
                     c: Box::new(self.wgmma_contribution(st)?),
                 }));
             }
-            Stmt::WgmmaCommit => return Ok(Some(Stop::WgmmaCommit)),
+            Stmt::WgmmaCommit => {
+                self.wg_commit_reads();
+                return Ok(Some(Stop::WgmmaCommit));
+            }
             Stmt::WgmmaWait { pending } => {
+                self.wg_retire_reads(*pending);
                 return Ok(Some(Stop::WgmmaWait { pending: *pending }));
             }
             Stmt::MbarInit { .. }

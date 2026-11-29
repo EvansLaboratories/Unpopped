@@ -801,6 +801,9 @@ impl<'a> Machine<'a> {
             return self.alloc_raw_store(place, v);
         }
         if let Place::Alloc { alloc, index } = place {
+            // a generic store: the elements a `wgmma` is still reading are not writable (ROADMAP U51)
+            let i = self.alloc_index(*alloc, index)?;
+            self.require_not_in_flight(*alloc, i)?;
             return self.alloc_store(*alloc, index, v);
         }
         if matches!(place, Place::Multicast { .. }) {
