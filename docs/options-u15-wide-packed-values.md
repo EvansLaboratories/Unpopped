@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Options: 8- and 16-lane packed values in a kernel (ROADMAP U15)
 
-Written 2026-11-29 by `unpopped-leaves` after pm-kernels' patents batch 4 lifted the park for a design note (10 patents read, **outside as read**: mask and predicate registers, SIMD lane configuration, hardware ALUs, latency-selected expression trees; findings, not advice, not a clearance). **A note: no code.**
+Written 2026-11-29 by `unpopped-leaves` after pm-kernels' patents batch 4 lifted the park for a design note (10 patents read, **outside as read**: mask and predicate registers, SIMD lane configuration, hardware ALUs, latency-selected expression trees; findings, not advice, not a clearance). **A note: no code, and none until US20140344555A1 is read against the scalarize and vectorize pass (PM ruling on patents batch 4, 2026-11-29).**
 
 ## What exists (origin/main 0.66.10)
 
@@ -17,7 +17,7 @@ Not the scalar arithmetic on lanes (that already evaluates) but the **observable
 ## Options
 
 - **A. A scalarize pass** (`KernelFn` to `KernelFn`): split each packed local into `lanes` scalar locals and each vector access into `lanes` scalar accesses. Emitter-independent and easy to verify (the scalarized kernel on the launch oracle equals the original wherever the original runs), but it needs a `Stmt` expression mapper (none exists; about 250 lines over 52 `Stmt` variants) and **loses the one access**, so it does not give an emitter what it asked for. **Re-read trigger: US20140344555A1 for any scalarize or vectorize pass** (pm-kernels, patents batch 4): this option does not start before that claim is read.
-- **B. Native packed values in the interpreter.** A `Val::Packed` and packed locals through the three swap sites; a **vector `Load` and `Store`** is the existing `Stmt::Load { local, place }` with a packed-typed destination: it reads `lanes` consecutive elements at an aligned place (an unaligned or out-of-range access is a named trap, a refusal in the checker where the alignment is static). No new `Stmt`; no new `ScalarExpr`. The program states the vector itself: **no pass chooses to vectorize**, so the trigger above does not apply to B. Additive: `LocalDecl::packed` and `Ty::Packed` exist.
+- **B. Native packed values in the interpreter.** A `Val::Packed` and packed locals through the three swap sites; a **vector `Load` and `Store`** is the existing `Stmt::Load { local, place }` with a packed-typed destination: it reads `lanes` consecutive elements at an aligned place (an unaligned or out-of-range access is a named trap, a refusal in the checker where the alignment is static). No new `Stmt`; no new `ScalarExpr`. The program states the vector itself: **no pass chooses to vectorize**, which is the argument that B does not need the read; **the PM's ruling is that code of any option waits for it**, so this is a note for the PM to weigh and not a licence. Additive: `LocalDecl::packed` and `Ty::Packed` exist.
 - **C. Decline** (status quo): a packed local stays a pinned gap; an emitter that wants `uint4` spells it from its own idiom. Cheapest here, and it is what each emitter lane already does by hand.
 
 ## Costs and consumers
