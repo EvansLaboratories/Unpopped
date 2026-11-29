@@ -56,3 +56,11 @@ fn the_unrolled_counter_is_read_only_in_the_body() {
     };
     assert!(construct.contains("loop counter"), "{construct}");
 }
+
+#[test]
+fn a_bound_that_folds_min_or_max_of_constants_gives_the_smaller_or_larger_trip_count() {
+    // U39 mutant pass: swapping `Min` and `Max` in the constant folder survived every other test
+    assert_eq!(digits("int s = 1; s <= min(8, 4); s <<= 1"), 124.0);
+    assert_eq!(digits("int s = 1; s <= max(2, 4); s <<= 1"), 124.0);
+    assert_eq!(digits("int s = 1; s <= max(8, 4); s <<= 1"), 1248.0);
+}
