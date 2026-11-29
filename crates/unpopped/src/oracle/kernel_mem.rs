@@ -299,6 +299,9 @@ pub(super) struct ThreadCtx<'a> {
     /// oldest first (ROADMAP U51): each is counted in the element's `inflight` until a `WgmmaWait` retires its group.
     pub(super) wg_reads_open: Vec<(u32, usize)>,
     pub(super) wg_reads: std::collections::VecDeque<Vec<(u32, usize)>>,
+    /// The `Shared` elements this thread's `Tcgen05Mma` operations read and its `Tcgen05Commit` has not yet covered (ROADMAP U51): each is
+    /// counted in the element's `inflight` until the commit, the completion signal of those operations.
+    pub(super) tc_reads: Vec<(u32, usize)>,
     /// The launch-wide release/acquire state, and the order and scope of the atomic statement now running.
     pub(super) sync: &'a mut Edges,
     pub(super) site: (MemoryOrder, Scope),
@@ -422,6 +425,24 @@ impl ThreadCtx<'_> {
         if self.peer.is_none() {
             self.block.log.entry((alloc, i)).or_default().inflight += 1;
             self.wg_reads_open.push((alloc, i));
+        }
+    }
+
+    /// A `Tcgen05Mma` of this thread read element `i` of `alloc` through the async proxy: it stays in flight until this thread's next
+    /// `Tcgen05Commit` (PTX ISA 9.5, 9.7.18: `tcgen05.commit` makes the mbarrier track the completion of the prior operations).
+    pub(super) fn mark_tcgen05_read(&mut self, alloc: u32, i: usize) {
+        if self.peer.is_none() {
+            self.block.log.entry((alloc, i)).or_default().inflight += 1;
+            self.tc_reads.push((alloc, i));
+        }
+    }
+
+    /// `tcgen05.commit` by this thread: the operations it issued before are tracked by the barrier, so their reads are no longer in flight.
+    pub(super) fn tc_retire_reads(&mut self) {
+        for key in std::mem::take(&mut self.tc_reads) {
+            if let Some(a) = self.block.log.get_mut(&key) {
+                a.inflight = a.inflight.saturating_sub(1);
+            }
         }
     }
 

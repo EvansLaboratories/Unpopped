@@ -74,7 +74,11 @@ impl Machine<'_> {
                 let tx = tx.as_ref().map(|e| self.mbar_operand(e)).transpose()?;
                 self.arrive(bar, tx.unwrap_or(0))?;
             }
-            Stmt::Tcgen05Commit { bar } => self.arrive(bar, 0)?,
+            Stmt::Tcgen05Commit { bar } => {
+                // the operations this thread issued are now tracked by the barrier: their tile reads are no longer in flight
+                self.tc_retire_reads();
+                self.arrive(bar, 0)?
+            }
             Stmt::MbarCompleteTx { bar, bytes } => {
                 let bytes = self.mbar_operand(bytes)?;
                 self.complete_tx(bar, bytes)?;

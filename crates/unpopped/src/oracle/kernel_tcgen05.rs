@@ -12,6 +12,7 @@ use super::Val;
 use super::accum_policy::to_f16;
 use super::float_codec::{f16_to_f64, f32_to_f16_bits};
 use super::kernel_eval::{KernelTrap, Machine};
+use super::kernel_wgmma::ReadMark;
 use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
 use crate::kernel::{Place, Stmt};
@@ -110,7 +111,7 @@ impl Machine<'_> {
         k: usize,
     ) -> Result<Vec<Vec<Val>>, KernelTrap> {
         (0..rows)
-            .map(|r| self.wgmma_row(place, r, layout, (k, false)))
+            .map(|r| self.wgmma_row(place, r, layout, (k, ReadMark::Tcgen05)))
             .collect()
     }
 
@@ -133,6 +134,7 @@ impl Machine<'_> {
                 let at = ScalarExpr::ConstInt(at_i as i64, ElementKind::I64);
                 let byte = self.alloc_load(*alloc, &at)?.f64() as u64;
                 self.require_proxy_fenced(*alloc, at_i as usize)?;
+                self.mark_tcgen05_read(*alloc, at_i as usize);
                 let bits = if k % 2 == 0 {
                     byte & 0xf
                 } else {

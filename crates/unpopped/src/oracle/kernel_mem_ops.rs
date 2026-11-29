@@ -104,6 +104,20 @@ impl Machine<'_> {
         }
     }
 
+    /// A `Tcgen05Mma` read element `i` of `alloc` (a no-op outside `run_launch`).
+    pub(super) fn mark_tcgen05_read(&mut self, alloc: u32, i: usize) {
+        if let Some(c) = &mut self.ctx {
+            c.mark_tcgen05_read(alloc, i);
+        }
+    }
+
+    /// `tcgen05.commit` (a no-op outside `run_launch`).
+    pub(super) fn tc_retire_reads(&mut self) {
+        if let Some(c) = &mut self.ctx {
+            c.tc_retire_reads();
+        }
+    }
+
     /// `wgmma.commit_group` (a no-op outside `run_launch`).
     pub(super) fn wg_commit_reads(&mut self) {
         if let Some(c) = &mut self.ctx {
