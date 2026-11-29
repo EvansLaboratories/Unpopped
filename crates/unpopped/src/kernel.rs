@@ -942,8 +942,11 @@ pub enum Stmt {
     /// `Global` the fence orders this thread's generic-proxy stores to global buffers before an async-proxy read of them (the source
     /// of a `CopyBulk` or `CopyUnpack`); PTX ISA 9.5, 8.7 "morally strong operations ... performed via the same proxy" makes the
     /// unfenced pair a data race, 9.7.10.28.2 and 9.7.15.4 give the fence, and the oracle traps `MissingProxyFenceGlobal`. A bare
-    /// `fence.proxy.async` (every space) is a `ProxyFence` of each space in turn. Not modelled: the opposite hazard (an async-proxy
-    /// read followed by a generic write of the same bytes), and an atomic as the generic-proxy write.
+    /// `fence.proxy.async` (every space) is a `ProxyFence` of each space in turn. The opposite
+    /// hazard (ROADMAP U51): a generic `Store` to a `Shared` element a `Wgmma` has read and no `WgmmaWait` has yet completed is
+    /// `KernelTrap::WriteToInFlightAsyncRead` (PTX ISA 9.5, 9.7.17.4: the completion carries the implicit fence, 8.7.1: a conflict
+    /// not ordered is a data race). Not modelled: an atomic as the generic-proxy write, an in-flight read by `Tcgen05Mma` or a
+    /// `CopyBulk` source, and a write that is unordered with the completion but runs after it (a schedule-dependent half).
     ProxyFence {
         /// The state space the fence orders: `Shared` only.
         space: MemorySpace,
