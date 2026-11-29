@@ -534,15 +534,17 @@ fn bytes_a_bulk_copy_wrote_need_no_fence_but_a_generic_store_does() {
 }
 
 #[test]
-fn the_checker_admits_a_shared_proxy_fence_and_refuses_other_spaces() {
+fn the_checker_admits_a_shared_or_global_proxy_fence_and_refuses_other_spaces() {
     let with = |space| {
         let mut k = kernel(Opt::plain(8));
         k.body.0.insert(0, Stmt::ProxyFence { space });
         check_kernel(&k)
     };
     assert_eq!(with(MemorySpace::Shared), Ok(()));
+    // `Global` is the `.async.global` form since ROADMAP U51 (`kernel_proxy_fence_global.rs` runs it)
+    assert_eq!(with(MemorySpace::Global), Ok(()));
     assert!(matches!(
-        with(MemorySpace::Global),
+        with(MemorySpace::Private),
         Err(KernelError::SyncUnsupported { .. })
     ));
 }

@@ -938,8 +938,12 @@ pub enum Stmt {
     /// writer needs its own `ProxyFence`). The completion of an asynchronous-proxy operation (`CopyBulk`, a `wgmma`)
     /// is followed by an implicit fence the other way (9.7.17.4), so the bytes a `CopyBulk` wrote need none. The
     /// oracle traps a missing fence: [`KernelTrap::MissingProxyFence`](crate::oracle::kernel_eval::KernelTrap).
-    /// `check_kernel` admits only `Shared` (the `.global` and `.shared::cluster` forms are not modelled). Not modelled:
-    /// the opposite hazard (an async-proxy read followed by a generic write of the same bytes).
+    /// `check_kernel` admits `Shared` and `Global` (`.async.global`, ROADMAP U51; the `.shared::cluster` form is not modelled). Over
+    /// `Global` the fence orders this thread's generic-proxy stores to global buffers before an async-proxy read of them (the source
+    /// of a `CopyBulk` or `CopyUnpack`); PTX ISA 9.5, 8.7 "morally strong operations ... performed via the same proxy" makes the
+    /// unfenced pair a data race, 9.7.10.28.2 and 9.7.15.4 give the fence, and the oracle traps `MissingProxyFenceGlobal`. A bare
+    /// `fence.proxy.async` (every space) is a `ProxyFence` of each space in turn. Not modelled: the opposite hazard (an async-proxy
+    /// read followed by a generic write of the same bytes), and an atomic as the generic-proxy write.
     ProxyFence {
         /// The state space the fence orders: `Shared` only.
         space: MemorySpace,

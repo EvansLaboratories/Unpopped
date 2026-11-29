@@ -144,6 +144,7 @@ impl Machine<'_> {
         if at + n > len {
             return Err(KernelTrap::AllocOutOfBounds { alloc: *alloc });
         }
+        self.require_async_source_fenced(src, n)?;
         let vals = self.read_source(src, n)?;
         let bits = vals.first().map_or(0, |v| match v {
             Val::Raw(_, dt) => elem_bits(*dt),
@@ -196,6 +197,7 @@ impl Machine<'_> {
         if at + bytes > len {
             return Err(KernelTrap::AllocOutOfBounds { alloc: *alloc });
         }
+        self.require_async_source_fenced(src, groups as usize * 16)?;
         let vals = self.read_source(src, groups as usize * 16)?;
         let nib = |v: &Val| match v {
             Val::Raw(b, _) => (*b & 0xf) as i128,
