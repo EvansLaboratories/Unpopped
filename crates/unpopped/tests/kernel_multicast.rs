@@ -242,6 +242,12 @@ fn red_refused_with(change: impl Fn(&mut Stmt)) -> bool {
 #[test]
 fn the_checker_admits_a_red_and_refuses_an_old_value_or_another_order() {
     assert_eq!(check_kernel(&one(I32, red_at(0))), Ok(()));
+    // `multimem.red` takes `.relaxed` as well as `.release` (ROADMAP U24: `kernel_multicast_gaps.rs` runs it)
+    assert!(!red_refused_with(|s| {
+        if let Stmt::AtomicRmw { order, .. } = s {
+            *order = MemoryOrder::Relaxed;
+        }
+    }));
     assert!(
         red_refused_with(|s| {
             if let Stmt::AtomicRmw { old, .. } = s {
@@ -251,7 +257,6 @@ fn the_checker_admits_a_red_and_refuses_an_old_value_or_another_order() {
         "an old value"
     );
     for order in [
-        MemoryOrder::Relaxed,
         MemoryOrder::Acquire,
         MemoryOrder::AcqRel,
         MemoryOrder::SeqCst,
@@ -268,8 +273,10 @@ fn the_checker_admits_a_red_and_refuses_an_old_value_or_another_order() {
 }
 
 #[test]
-fn the_checker_refuses_a_red_below_system_scope_or_with_a_bitwise_op() {
-    for scope in [Scope::Block, Scope::Device] {
+fn the_checker_refuses_a_red_below_block_scope_or_with_a_bitwise_op() {
+    // `.cta`, `.cluster`, `.gpu` and `.sys` are the scopes `multimem.red` has (ROADMAP U24); a thread, a subgroup or a warpgroup
+    // is none of them
+    for scope in [Scope::Thread, Scope::Subgroup, Scope::Warpgroup] {
         assert!(
             red_refused_with(|s| {
                 if let Stmt::AtomicRmw { scope: sc, .. } = s {

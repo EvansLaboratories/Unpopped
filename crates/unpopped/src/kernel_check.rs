@@ -1084,8 +1084,9 @@ struct MulticastRed {
     scope: ExecScope,
 }
 
-/// An `AtomicRmw` on a `Place::Multicast` (`multimem.red`, ROADMAP U12 slice 3): a `ReadWrite` buffer in a launch of
-/// several devices, `System` scope, `Release` order, no old value, and an op and element `multicast_red_ok` admits.
+/// An `AtomicRmw` on a `Place::Multicast` (`multimem.red`, ROADMAP U12 slice 3 and U24): a `ReadWrite` buffer in a launch of
+/// several devices, a `Block`, `Cluster`, `Device` or `System` scope (`.cta`, `.cluster`, `.gpu`, `.sys`), a `Relaxed` or `Release`
+/// order (`.relaxed`, `.release`), no old value (the instruction has no destination), and an op and element `multicast_red_ok` admits.
 fn check_multicast_red(
     k: &KernelFn,
     place: &Place,
@@ -1100,15 +1101,22 @@ fn check_multicast_red(
             what: "an atomic on a buffer that is not ReadWrite",
         });
     }
-    if red.scope != ExecScope::System {
-        return refuse("a multicast AtomicRmw at a scope other than System");
+    if !matches!(
+        red.scope,
+        ExecScope::Block | ExecScope::Cluster | ExecScope::Device | ExecScope::System
+    ) {
+        return refuse(
+            "a multicast AtomicRmw at a scope other than Block, Cluster, Device or System (multimem.red takes .cta, .cluster, .gpu, .sys)",
+        );
     }
-    if red.order != MemoryOrder::Release {
-        return refuse("a multicast AtomicRmw with an order other than Release");
+    if !matches!(red.order, MemoryOrder::Relaxed | MemoryOrder::Release) {
+        return refuse(
+            "a multicast AtomicRmw with an order other than Relaxed or Release (multimem.red takes .relaxed or .release)",
+        );
     }
     if red.old.is_some() {
         return refuse(
-            "a multicast AtomicRmw with an old value (a reduction has no single old value)",
+            "a multicast AtomicRmw with an old value (multimem.red has no destination operand, so no old value)",
         );
     }
     if !multicast_red_ok(red.op, elem) {
@@ -1157,19 +1165,24 @@ fn check_multicast_load_reduce(
     }
     if !multicast_ld_reduce_ok(op, elem) {
         return refuse(
-            "a MulticastLoadReduce other than Add, Min or Max on I32/U32/F16/Bf16 or Add on F32",
+            "a MulticastLoadReduce other than Add, Min or Max on I32/U32/I64/U64/F16/Bf16 or Add on F32/F64 (multimem.ld_reduce has no .min/.max on .f32 or .f64 and no integer type narrower than 32 bits)",
         );
     }
     declare(k, local, Ty::Scalar(elem), sc, declared_here)
 }
 
-/// The ops and elements `multimem.ld_reduce` combines: `Add`, `Min`, `Max` on `I32`, `U32`, `F16`, `Bf16`; `Add` on `F32`.
+/// The ops and elements `multimem.ld_reduce` combines (PTX ISA 9.5, section 9.7.10.15; ROADMAP U12 slice 4 and U24): `Add`, `Min`,
+/// `Max` on `I32`, `U32`, `I64`, `U64`, `F16`, `Bf16`; `Add` on `F32` and `F64`. `I64` `Add` is `.add.u64` (the ISA lists `.u64` and
+/// `.s32` for `.add`; the sum is the same bits). No `.min`/`.max` on `.f32` or `.f64`, and no integer narrower than 32 bits.
 fn multicast_ld_reduce_ok(op: AtomicOp, e: ElementKind) -> bool {
     match e {
-        ElementKind::I32 | ElementKind::U32 | ElementKind::F16 | ElementKind::Bf16 => {
-            matches!(op, AtomicOp::Add | AtomicOp::Min | AtomicOp::Max)
-        }
-        ElementKind::F32 => matches!(op, AtomicOp::Add),
+        ElementKind::I32
+        | ElementKind::U32
+        | ElementKind::I64
+        | ElementKind::U64
+        | ElementKind::F16
+        | ElementKind::Bf16 => matches!(op, AtomicOp::Add | AtomicOp::Min | AtomicOp::Max),
+        ElementKind::F32 | ElementKind::F64 => matches!(op, AtomicOp::Add),
         _ => false,
     }
 }
