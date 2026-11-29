@@ -1,3 +1,0 @@
-kind: changed: U39 slice B, 18 more walker methods in `unpopped-convert` brought under 50 code lines (no behaviour change)
----
-Eighteen more methods of the kernel-body walker (`crates/unpopped-convert/src/kernel_body/`: calls, declarations, places, statements, structs, templates) are split so each is under 50 code lines, ROADMAP U39 slice B. No public item changes (0 `pub` lines in the diff) and no behaviour change; the lane pins this by a byte-equal lift-output comparison (697 results, sha256s in the PR body), 11 suite mutants and 2 pin-only mutants caught and 1 documented survivor (the lane's account). Fragment written by pm-assist from the lane's READY: the PR carried none.
