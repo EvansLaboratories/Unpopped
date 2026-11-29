@@ -102,7 +102,7 @@ pub enum KernelTrap {
         alloc: u32,
     },
     /// An async-proxy read of a **global** buffer element (the source of a [`Stmt::CopyBulk`](crate::kernel::Stmt::CopyBulk) or
-    /// `CopyUnpack`, a `cp.async.bulk`) whose last write was a generic-proxy store that no [`Stmt::ProxyFence`] over `Global` of the
+    /// `CopyUnpack`, a `cp.async.bulk`) whose last write was a generic-proxy store that no [`Stmt::ProxyFence`](crate::kernel::Stmt::ProxyFence) over `Global` of the
     /// writer's own has followed (ROADMAP U51; PTX ISA 9.5, 9.7.10.28.2: "Accessing the same memory location across multiple proxies
     /// needs a cross-proxy fence", 9.7.15.4: `fence.proxy.async.global`; 8.7: operations are morally strong only if "performed via the
     /// same proxy", so the pair is a data race without the fence). Hardware may read the old or the new value.
