@@ -74,26 +74,48 @@ fn fastdiv(d: u32) -> (u32, u32, u32) {
     (d, m, l)
 }
 
-fn run_case(b: usize, h: usize, page: usize, lens: &[usize], seed: u32) {
-    run_case_scaled(b, h, page, lens, seed, 1.0, true, Leniency::all(), false);
-}
-
-fn run_case_scaled(
+/// One decode launch: the shape, the request lengths, and what the run is expected to show.
+struct Case<'a> {
     b: usize,
     h: usize,
     page: usize,
-    lens: &[usize],
+    lens: &'a [usize],
     seed: u32,
+    /// the scale the reference uses on top of `sm_scale` (a control passes a wrong one)
     ref_scale: f64,
+    /// `true`: the kernel must match the reference; `false`: the control must be seen
     expect_ok: bool,
     len: Leniency,
     lse_null: bool,
-) -> Vec<u8> {
-    const D: usize = 128;
+}
+
+impl<'a> Case<'a> {
+    fn new(b: usize, h: usize, page: usize, lens: &'a [usize], seed: u32) -> Self {
+        Case {
+            b,
+            h,
+            page,
+            lens,
+            seed,
+            ref_scale: 1.0,
+            expect_ok: true,
+            len: Leniency::all(),
+            lse_null: false,
+        }
+    }
+}
+
+fn run_case(b: usize, h: usize, page: usize, lens: &[usize], seed: u32) {
+    run_case_scaled(&Case::new(b, h, page, lens, seed));
+}
+
+const D: usize = 128;
+
+fn lift_decode(c: &Case<'_>) -> unpopped::kernel::KernelFn {
     let src = include_str!("fixtures/flashinfer_paged_decode_f16_d128_g1_flat.cu");
-    let c = Frontend::new("c", "void", &[], "out", "in", parse);
+    let fe = Frontend::new("c", "void", &[], "out", "in", parse);
     let ctx = LiftContext::new(
-        LaunchShape::new([16, 1, 8], [b as u32, h as u32, 1]).with_subgroup(32, 32),
+        LaunchShape::new([16, 1, 8], [c.b as u32, c.h as u32, 1]).with_subgroup(32, 32),
     )
     .with_dynamic_shared_bytes(36864)
     .with_define("__CUDACC_VER_MAJOR__", 13)
@@ -102,19 +124,30 @@ fn run_case_scaled(
     .with_null_buffer("maybe_alibi_slopes")
     .with_null_buffer("block_valid_mask_ptr")
     .with_null_buffer("rope_pos_offset");
-    let ctx = if lse_null {
+    let ctx = if c.lse_null {
         ctx.with_null_buffer("lse_ptr")
     } else {
         ctx
     };
-    let k = lift_kernel_in(
-        &c,
+    lift_kernel_in(
+        &fe,
         src,
         "BatchDecodeWithPagedKVCacheKernel_f16_d128_g1_none",
         &ctx,
     )
-    .expect("lifts");
-    let mut rng = Rng(seed);
+    .expect("lifts")
+}
+
+/// The page table of a launch: per-request page counts, the last page's fill, and a shuffled assignment of physical pages.
+struct PageTable {
+    indptr: Vec<i32>,
+    last: Vec<i32>,
+    indices: Vec<i32>,
+    pool: usize,
+}
+
+fn page_table(c: &Case<'_>, rng: &mut Rng) -> PageTable {
+    let (b, page, lens) = (c.b, c.page, c.lens);
     let mut indptr = vec![0i32; b + 1];
     let mut last = vec![0i32; b];
     for i in 0..b {
@@ -134,29 +167,47 @@ fn run_case_scaled(
         perm.swap(i, j);
     }
     let indices: Vec<i32> = perm[..total].to_vec();
-    let kvn = pool * h * page * D;
-    let val = |r: &mut Rng, div: f64| f64::from((r.next() % 2001) as i32 - 1000) / div;
-    let kk: Vec<f64> = (0..kvn).map(|_| val(&mut rng, 1000.0)).collect();
-    let vv: Vec<f64> = (0..kvn).map(|_| val(&mut rng, 1000.0)).collect();
-    let qq: Vec<f64> = (0..b * h * D).map(|_| val(&mut rng, 500.0)).collect();
-    let (kb, vb, qb) = (halves(&kk), halves(&vv), halves(&qq));
-    // the kernel reads the f16-rounded values, so the reference does too
-    let rd = |a: &KernelArg| match a {
+    PageTable {
+        indptr,
+        last,
+        indices,
+        pool,
+    }
+}
+
+fn buffer_values(a: &KernelArg) -> Vec<f64> {
+    match a {
         KernelArg::Buffer(t) => t.to_f64_vec(),
         _ => unreachable!(),
-    };
-    let (kr, vr, qr) = (rd(&kb), rd(&vb), rd(&qb));
+    }
+}
+
+fn buffer_bytes(a: &KernelArg) -> Vec<u8> {
+    match a {
+        KernelArg::Buffer(t) => t.bytes.clone(),
+        _ => unreachable!(),
+    }
+}
+
+/// softmax(`sm_scale` * q . K^T) V and its log2-sum-exp, gathered by hand through the page table, in `f64`.
+fn sdpa_reference(
+    c: &Case<'_>,
+    pt: &PageTable,
+    qkv: (&[f64], &[f64], &[f64]),
+) -> (Vec<f64>, Vec<f64>) {
+    let (b, h, page) = (c.b, c.h, c.page);
+    let (qr, kr, vr) = qkv;
     let sm_scale = (1.0f32 / 128f32.sqrt()) as f64;
-    let ref_sm = sm_scale * ref_scale;
+    let ref_sm = sm_scale * c.ref_scale;
     let mut want_o = vec![0.0f64; b * h * D];
     let mut want_l = vec![0.0f64; b * h];
     for r in 0..b {
         for hh in 0..h {
-            let n = lens[r];
+            let n = c.lens[r];
             let mut s = Vec::new();
             for t in 0..n {
                 let (pg, e) = (t / page, t % page);
-                let phys = indices[indptr[r] as usize + pg] as usize;
+                let phys = pt.indices[pt.indptr[r] as usize + pg] as usize;
                 let base = ((phys * h + hh) * page + e) * D;
                 let dot: f64 = (0..D)
                     .map(|d| qr[(r * h + hh) * D + d] * kr[base + d])
@@ -174,16 +225,21 @@ fn run_case_scaled(
                 let mut acc = 0.0;
                 for (t, st) in s.iter().enumerate() {
                     let (pg, e) = (t / page, t % page);
-                    let phys = indices[indptr[r] as usize + pg] as usize;
+                    let phys = pt.indices[pt.indptr[r] as usize + pg] as usize;
                     acc += (st - m).exp() / den * vr[((phys * h + hh) * page + e) * D + d];
                 }
                 want_o[(r * h + hh) * D + d] = acc;
             }
         }
     }
+    (want_o, want_l)
+}
+
+/// The kernel's `params` struct, each field read by name.
+fn params_struct(k: &unpopped::kernel::KernelFn, c: &Case<'_>) -> KernelArg {
+    let (b, h, page) = (c.b, c.h, c.page);
+    let sm_scale = (1.0f32 / 128f32.sqrt()) as f64;
     let (pd, pm, pl) = fastdiv(page as u32);
-    let ri: Vec<i32> = (0..b as i32).collect();
-    let oi: Vec<i32> = (0..=b as i32).collect();
     let by_name = |name: &str| -> KernelArg {
         match name {
             "params.padded_batch_size" | "params.batch_size" => KernelArg::Int(b as i128),
@@ -209,7 +265,59 @@ fn run_case_scaled(
     let ParamKind::Struct { fields } = &k.params[16].kind else {
         panic!("param 16 is not the struct")
     };
-    let sargs = KernelArg::Struct(fields.iter().map(|f| by_name(&f.name)).collect());
+    KernelArg::Struct(fields.iter().map(|f| by_name(&f.name)).collect())
+}
+
+/// The error of `o` and `lse` against the reference, and the assertions the case expects.
+fn check_outputs(c: &Case<'_>, got: (&[f64], &[f64]), want: (&[f64], &[f64])) {
+    let ((got_o, got_l), (want_o, want_l)) = (got, want);
+    let (mut eo, mut el) = (0.0f64, 0.0f64);
+    for i in 0..want_o.len() {
+        eo = eo.max((got_o[i] - want_o[i]).abs());
+    }
+    for i in 0..want_l.len() {
+        if want_l[i].is_nan() {
+            assert!(
+                got_l[i] < -4.0e4,
+                "an empty request's lse is the -INF sentinel: {}",
+                got_l[i]
+            );
+        } else if !c.lse_null {
+            el = el.max((got_l[i] - want_l[i]).abs());
+        }
+    }
+    println!("MAXERR o={eo:e} lse={el:e}");
+    if c.expect_ok {
+        assert!(eo < 1e-3, "o error {eo}");
+        if c.lse_null {
+            assert!(
+                got_l.iter().all(|x| *x == 0.0),
+                "a null lse must stay untouched"
+            );
+        } else {
+            assert!(el < 1e-5, "lse error {el}");
+        }
+    } else {
+        assert!(el > 1e-3, "the control must be seen: o {eo} lse {el}");
+    }
+}
+
+fn run_case_scaled(c: &Case<'_>) -> Vec<u8> {
+    let (b, h, page) = (c.b, c.h, c.page);
+    let k = lift_decode(c);
+    let mut rng = Rng(c.seed);
+    let pt = page_table(c, &mut rng);
+    let kvn = pt.pool * h * page * D;
+    let val = |r: &mut Rng, div: f64| f64::from((r.next() % 2001) as i32 - 1000) / div;
+    let kk: Vec<f64> = (0..kvn).map(|_| val(&mut rng, 1000.0)).collect();
+    let vv: Vec<f64> = (0..kvn).map(|_| val(&mut rng, 1000.0)).collect();
+    let qq: Vec<f64> = (0..b * h * D).map(|_| val(&mut rng, 500.0)).collect();
+    let (kb, vb, qb) = (halves(&kk), halves(&vv), halves(&qq));
+    // the kernel reads the f16-rounded values, so the reference does too
+    let (kr, vr, qr) = (buffer_values(&kb), buffer_values(&vb), buffer_values(&qb));
+    let (want_o, want_l) = sdpa_reference(c, &pt, (&qr, &kr, &vr));
+    let ri: Vec<i32> = (0..b as i32).collect();
+    let oi: Vec<i32> = (0..=b as i32).collect();
     let mut args = vec![
         qb,
         dummy_i32(),
@@ -223,54 +331,23 @@ fn run_case_scaled(
         KernelArg::Buffer(TypedBuffer::from_u8(&[1], &[0])),
         kb,
         vb,
-        i32s(&indices),
-        i32s(&indptr),
-        i32s(&last),
+        i32s(&pt.indices),
+        i32s(&pt.indptr),
+        i32s(&pt.last),
         dummy_i32(),
-        sargs,
+        params_struct(&k, c),
     ];
     let t0 = std::time::Instant::now();
-    run_launch_lenient(&k, &mut args, len).expect("the lifted kernel runs on the oracle");
+    run_launch_lenient(&k, &mut args, c.len).expect("the lifted kernel runs on the oracle");
     println!(
-        "RUN b={b} h={h} page={page} lens={lens:?} took {:?}",
+        "RUN b={b} h={h} page={page} lens={:?} took {:?}",
+        c.lens,
         t0.elapsed()
     );
-    let (got_o, got_l) = (rd(&args[2]), rd(&args[3]));
-    let (mut eo, mut el) = (0.0f64, 0.0f64);
-    for i in 0..want_o.len() {
-        eo = eo.max((got_o[i] - want_o[i]).abs());
-    }
-    for i in 0..want_l.len() {
-        if want_l[i].is_nan() {
-            assert!(
-                got_l[i] < -4.0e4,
-                "an empty request's lse is the -INF sentinel: {}",
-                got_l[i]
-            );
-        } else if !lse_null {
-            el = el.max((got_l[i] - want_l[i]).abs());
-        }
-    }
-    println!("MAXERR o={eo:e} lse={el:e}");
-    if expect_ok {
-        assert!(eo < 1e-3, "o error {eo}");
-        if lse_null {
-            assert!(
-                got_l.iter().all(|x| *x == 0.0),
-                "a null lse must stay untouched"
-            );
-        } else {
-            assert!(el < 1e-5, "lse error {el}");
-        }
-    } else {
-        assert!(el > 1e-3, "the control must be seen: o {eo} lse {el}");
-    }
-    let bytes = |a: &KernelArg| match a {
-        KernelArg::Buffer(t) => t.bytes.clone(),
-        _ => unreachable!(),
-    };
-    let mut out = bytes(&args[2]);
-    out.extend(bytes(&args[3]));
+    let (got_o, got_l) = (buffer_values(&args[2]), buffer_values(&args[3]));
+    check_outputs(c, (&got_o, &got_l), (&want_o, &want_l));
+    let mut out = buffer_bytes(&args[2]);
+    out.extend(buffer_bytes(&args[3]));
     out
 }
 
@@ -281,7 +358,11 @@ fn decode_vs_reference_small() {
 
 #[test]
 fn decode_control_a_one_percent_wrong_scale_is_seen() {
-    run_case_scaled(1, 1, 16, &[40], 11, 1.01, false, Leniency::all(), false);
+    run_case_scaled(&Case {
+        ref_scale: 1.01,
+        expect_ok: false,
+        ..Case::new(1, 1, 16, &[40], 11)
+    });
 }
 
 #[test]
@@ -314,7 +395,12 @@ fn decode_output_does_not_depend_on_the_never_filled_shared_slots() {
         (2, 2, 16, vec![37, 16], 21),
         (2, 1, 1, vec![9, 3], 41),
     ] {
-        let go = |len: Leniency| run_case_scaled(b, h, page, &lens, seed, 1.0, true, len, false);
+        let go = |len: Leniency| {
+            run_case_scaled(&Case {
+                len,
+                ..Case::new(b, h, page, &lens, seed)
+            })
+        };
         let zero = go(Leniency::all());
         assert_eq!(
             zero,
@@ -338,5 +424,8 @@ fn decode_page_boundaries_and_an_empty_request() {
 
 #[test]
 fn decode_with_lse_null_writes_o_and_leaves_lse_alone() {
-    run_case_scaled(2, 2, 16, &[37, 16], 21, 1.0, true, Leniency::all(), true);
+    run_case_scaled(&Case {
+        lse_null: true,
+        ..Case::new(2, 2, 16, &[37, 16], 21)
+    });
 }

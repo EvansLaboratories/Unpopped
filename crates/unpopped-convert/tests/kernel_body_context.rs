@@ -84,7 +84,7 @@ fn preprocessor_branches_follow_the_contexts_definitions_and_the_files_own_defin
 }
 
 #[test]
-fn a_directive_the_pass_cannot_model_declines_and_line_numbers_survive_blanking() {
+fn a_macro_the_pass_cannot_expand_declines_at_its_use_and_an_unused_one_does_not() {
     // a macro the pass cannot expand declines at its USE, naming it; an unused one never stops the kernel
     not_yet(
         lift(
@@ -108,6 +108,10 @@ fn a_directive_the_pass_cannot_model_declines_and_line_numbers_survive_blanking(
         .is_ok(),
         "unused macros are not the kernel's concern (85% of Baracuda's kernels were refused for one)"
     );
+}
+
+#[test]
+fn a_syntax_error_is_the_kernels_own_only_and_line_numbers_survive_blanking() {
     // a grammar error in ANOTHER function of the file is not this kernel's
     assert!(
         lift(
