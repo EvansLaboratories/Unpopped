@@ -533,6 +533,85 @@ fn bytes_a_bulk_copy_wrote_need_no_fence_but_a_generic_store_does() {
     );
 }
 
+// ---- the opposite hazard (ROADMAP U51): a generic write to a tile a wgmma is still reading ------------------------------
+// PTX ISA 9.5, 9.7.17.4: "The completion of a wgmma.mma_async operation is followed by an implicit generic-async proxy fence",
+// 9.7.17.7.3: `wgmma.wait_group` waits for it. A generic store before the wait conflicts with the in-flight async read (8.7.1).
+
+/// The plain body with `extra` inserted right after the statement `at` (found by `pick`) of the plain kernel.
+fn with_after(pick: impl Fn(&Stmt) -> bool, extra: Vec<Stmt>) -> KernelFn {
+    let mut k = kernel(Opt::plain(8));
+    let at = k
+        .body
+        .0
+        .iter()
+        .position(pick)
+        .expect("the statement is in the plain body");
+    for (j, st) in extra.into_iter().enumerate() {
+        k.body.0.insert(at + 1 + j, st);
+    }
+    k
+}
+
+/// Thread 0 rewrites element 0 of `A` (the one only it reads, row 0) with the value it already holds, fenced.
+fn rewrite_a0() -> Stmt {
+    on(
+        0,
+        vec![
+            Stmt::Load {
+                local: 2,
+                place: buf(0, u(0)),
+            },
+            Stmt::Store {
+                place: alloc(0, u(0)),
+                value: local(2),
+            },
+            proxy_fence(),
+        ],
+    )
+}
+
+#[test]
+fn a_store_to_a_tile_a_wgmma_still_reads_traps_and_the_same_store_after_the_wait_does_not() {
+    // the program: after the commit, before the wait: the group is in flight
+    let early = with_after(|s| matches!(s, Stmt::WgmmaCommit), vec![rewrite_a0()]);
+    assert_eq!(
+        run(&early, 8),
+        Err(KernelTrap::WriteToInFlightAsyncRead { alloc: 0 })
+    );
+    // the control: the same store after the wait that covers the group (completion carries the implicit fence)
+    let late = with_after(|s| matches!(s, Stmt::WgmmaWait { .. }), vec![rewrite_a0()]);
+    assert_eq!(run(&late, 8), Ok(expected(8, false)));
+}
+
+#[test]
+fn a_store_before_the_wgmma_is_issued_is_not_in_flight() {
+    // the control: the rewrite sits before the `Wgmma` (and so before any read of it): nothing to trap
+    let before = with_after(|s| matches!(s, Stmt::Barrier { .. }), vec![rewrite_a0()]);
+    assert_eq!(run(&before, 8), Ok(expected(8, false)));
+}
+
+#[test]
+fn a_wait_that_leaves_the_group_pending_leaves_the_tile_in_flight() {
+    // `wait_group 1` with one committed group retires nothing: the store after it still traps; `wait_group 0` retires it
+    let mut pending = kernel(Opt::plain(8));
+    for st in &mut pending.body.0 {
+        if let Stmt::WgmmaWait { pending } = st {
+            *pending = 1;
+        }
+    }
+    let at = pending
+        .body
+        .0
+        .iter()
+        .position(|s| matches!(s, Stmt::WgmmaWait { .. }))
+        .expect("the wait");
+    pending.body.0.insert(at + 1, rewrite_a0());
+    assert_eq!(
+        run(&pending, 8),
+        Err(KernelTrap::WriteToInFlightAsyncRead { alloc: 0 })
+    );
+}
+
 #[test]
 fn the_checker_admits_a_shared_or_global_proxy_fence_and_refuses_other_spaces() {
     let with = |space| {

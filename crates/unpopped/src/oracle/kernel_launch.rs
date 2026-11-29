@@ -664,6 +664,9 @@ struct ThreadRun<'a> {
     asyncq: AsyncQueue,
     /// The global elements it wrote through the generic proxy that no `ProxyFence` over `Global` of its own has followed.
     unfenced_global: Vec<(u32, usize)>,
+    /// The `Shared` elements its open and committed `wgmma` operations are still reading.
+    wg_reads_open: Vec<(u32, usize)>,
+    wg_reads: std::collections::VecDeque<Vec<(u32, usize)>>,
     steps: u64,
     started: bool,
     status: Status,
@@ -747,6 +750,8 @@ fn start_block<'a>(b: &BlockRun<'a>) -> BlockState<'a> {
             private: instances(b.k, b.lens, MemorySpace::Private),
             asyncq: AsyncQueue::default(),
             unfenced_global: Vec::new(),
+            wg_reads_open: Vec::new(),
+            wg_reads: std::collections::VecDeque::new(),
             steps: 0,
             started: false,
             status: Status::Runnable,
@@ -889,6 +894,8 @@ fn run_phase<'a>(
         private: std::mem::take(&mut t.private),
         asyncq: std::mem::take(&mut t.asyncq),
         unfenced_global: std::mem::take(&mut t.unfenced_global),
+        wg_reads_open: std::mem::take(&mut t.wg_reads_open),
+        wg_reads: std::mem::take(&mut t.wg_reads),
         block: mem,
         peers,
         peer: None,
@@ -928,6 +935,8 @@ fn run_phase<'a>(
         t.private = c.private;
         t.asyncq = c.asyncq;
         t.unfenced_global = c.unfenced_global;
+        t.wg_reads_open = c.wg_reads_open;
+        t.wg_reads = c.wg_reads;
     }
     t.status = status_after(stop?, t);
     if matches!(t.status, Status::Done) && !t.asyncq.is_empty() {
@@ -1265,6 +1274,8 @@ mod tests {
                 private: Vec::new(),
                 asyncq: AsyncQueue::default(),
                 unfenced_global: Vec::new(),
+                wg_reads_open: Vec::new(),
+                wg_reads: std::collections::VecDeque::new(),
                 steps: 0,
                 started: true,
                 status: *s,
