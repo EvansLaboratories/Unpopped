@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.66.8` — changed: U39 slice A, 17 walker methods in `unpopped-convert` brought under 50 code lines (no behaviour change)
+
+Seventeen methods of the kernel-body walker (`crates/unpopped-convert/src/kernel_body*`: calls, complex, context, cpasync, declarations, inline, memcpy, switch, templates, unrolled) are split so each is under 50 code lines, ROADMAP U39 slice A. No public item changes (0 `pub` lines in the diff) and no behaviour change; the lane pins this by a byte-equal lift-output comparison (scripts under `.lane-state/u39-pin`, in the PR body) and 12 of 14 seeded mutants caught (the lane's account). Fragment written by pm-assist from the lane's READY: the PR carried none.
+
+---
+
 ## `0.66.7` — added: the multimem bitwise ops and the 64-bit and F64 `red` (ROADMAP U24b)
 
 **Additive in the type system; the checker admits more.** A `MulticastLoadReduce` and an `AtomicRmw` on a `Place::Multicast` now take `And`, `Or` and `Xor` on `I32`, `U32`, `I64` and `U64` (the ISA's `.and`/`.or`/`.xor` over `.b32`/`.b64`), and a `red` takes `Add`, `Min`, `Max` on `I64` and `U64` and `Add` on `F64` (PTX ISA 9.5, section 9.7.10.15: a float `.redop` is `.add` only, so a float `And`/`Or`/`Xor` stays refused, and no exchange, increment or decrement exists for either instruction; the refusal messages name these). The oracle already computed every one; the cpu-c serial C agrees with it (`kernel_multicast_emit_agrees.rs`) and a seeded mutant of the 64-bit `and` is caught; `tests/kernel_multicast_gaps.rs` checks every integer op on 32- and 64-bit elements against a host fold. **Consumers:** as for the first slice (U24), a kernel `check_kernel` refused now passes, so an emitter that assumed the refusal set must spell `.and`/`.or`/`.xor` (`.b32`/`.b64`) and the 64-bit `red` forms or decline them by name. Still open and additive: the FP8 packs, `.acc::f32`/`.acc::f16`, the `.vN` vector forms. Patent: standard ISA instructions already in the checker; the family reads of `docs/PATENT-SWEEP.md` hits 21, 25 and 28 ("outside as read"); no read exists for these added forms specifically.
