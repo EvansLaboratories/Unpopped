@@ -97,6 +97,35 @@ impl Machine<'_> {
         }
     }
 
+    /// A `wgmma` read element `i` of `alloc` (a no-op outside `run_launch`).
+    pub(super) fn mark_async_read(&mut self, alloc: u32, i: usize) {
+        if let Some(c) = &mut self.ctx {
+            c.mark_async_read(alloc, i);
+        }
+    }
+
+    /// `wgmma.commit_group` (a no-op outside `run_launch`).
+    pub(super) fn wg_commit_reads(&mut self) {
+        if let Some(c) = &mut self.ctx {
+            c.wg_commit_reads();
+        }
+    }
+
+    /// `wgmma.wait_group pending` (a no-op outside `run_launch`).
+    pub(super) fn wg_retire_reads(&mut self, pending: u32) {
+        if let Some(c) = &mut self.ctx {
+            c.wg_retire_reads(pending);
+        }
+    }
+
+    /// A generic store to element `i` of `alloc` (a no-op outside `run_launch`).
+    pub(super) fn require_not_in_flight(&self, alloc: u32, i: usize) -> Result<(), KernelTrap> {
+        match &self.ctx {
+            Some(c) => c.require_not_in_flight(alloc, i),
+            None => Ok(()),
+        }
+    }
+
     /// An async-proxy write landed on element `i` of `alloc` (a no-op outside `run_launch`).
     pub(super) fn mark_async_written(&mut self, alloc: u32, i: usize) {
         if let Some(c) = &mut self.ctx {

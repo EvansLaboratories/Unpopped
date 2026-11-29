@@ -110,6 +110,17 @@ pub enum KernelTrap {
         /// The buffer parameter index.
         buffer: u32,
     },
+    /// A generic-proxy `Store` to a `Shared` element that a `wgmma` of this block is still reading: the operation has been issued and
+    /// no thread's `WgmmaWait` has yet retired the group that read it (ROADMAP U51, the opposite hazard). PTX ISA 9.5, 9.7.17.4: "The
+    /// completion of a wgmma.mma_async operation is followed by an implicit generic-async proxy fence", so a generic write ordered
+    /// after the completion is safe and one before it is not (8.7.1: conflicting operations that are not morally strong and not
+    /// related in causality order are a data race; the generic and async proxies are not morally strong to each other, 8.7). The
+    /// oracle models the schedule-dependent half: a store that runs while the read is in flight. Hardware may read the old or the
+    /// new value.
+    WriteToInFlightAsyncRead {
+        /// The allocation index.
+        alloc: u32,
+    },
     /// An `mbarrier` used outside its contract: arriving at or waiting on one never initialised, initialised with an
     /// arrival count below 1, more arrivals than are pending, or a parity other than 0 or 1.
     MbarrierMisuse {
