@@ -998,7 +998,27 @@ fn check_load(
     declared_here: &mut Vec<usize>,
 ) -> Result<(), KernelError> {
     let elem = check_load_elem(k, place, sc)?;
-    declare(k, local, Ty::Scalar(elem), sc, declared_here)
+    // a packed destination is a vector load of `lanes` consecutive elements (ROADMAP U15, slice 1): one access, from a buffer or an
+    // allocation element, of the packed local's own element type
+    let ty = match k.locals.get(local as usize).map(|d| d.ty()) {
+        Some(Ty::Packed(e, lanes)) if e == elem => {
+            vector_access_place(place)?;
+            Ty::Packed(e, lanes)
+        }
+        _ => Ty::Scalar(elem),
+    };
+    declare(k, local, ty, sc, declared_here)
+}
+
+/// A vector access reads or writes `lanes` consecutive elements of a buffer or of an allocation, one access; any other kind of
+/// place (a peer, a raw address, a multicast element, a tile) has no such form here and is refused by name.
+fn vector_access_place(place: &Place) -> Result<(), KernelError> {
+    if matches!(place, Place::Logical { .. } | Place::Alloc { .. }) {
+        return Ok(());
+    }
+    Err(KernelError::TypeMismatch {
+        what: "a vector access (a packed local) through a place other than a buffer element or an allocation element",
+    })
 }
 
 /// The element type of a readable `place`.
@@ -1063,10 +1083,12 @@ fn check_store(
             what: "a Store of a sub-byte element outside a Private allocation (shared and global sub-byte buffers are read-only in kernels)",
         });
     }
-    if check_expr(k, value, sc)? != Ty::Scalar(elem) {
-        return Err(KernelError::TypeMismatch { what: "Store" });
+    match check_expr(k, value, sc)? {
+        Ty::Scalar(t) if t == elem => Ok(()),
+        // a packed value stored whole is a vector store of its lanes into consecutive elements (ROADMAP U15, slice 1)
+        Ty::Packed(e, _) if e == elem => vector_access_place(place),
+        _ => Err(KernelError::TypeMismatch { what: "Store" }),
     }
-    Ok(())
 }
 
 /// Whether `place` is an element of a `Private` allocation (one thread's own storage).
