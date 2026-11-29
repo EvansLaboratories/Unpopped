@@ -56,49 +56,50 @@ fn fence(space: MemorySpace) -> Stmt {
     Stmt::ProxyFence { space }
 }
 
-/// Thread 1 announces 16 bytes and bulk-copies elements 0..4 of the input into `tile`, completing on `bar`; thread 0 waits and
-/// publishes the sum to `out[0]`. `before` runs first (the writes, the fences, a barrier).
-fn kernel(before: Vec<Stmt>) -> KernelFn {
-    let init = on(
-        0,
-        vec![Stmt::MbarInit {
-            bar: at(0, 0),
-            count: u(1),
-        }],
-    );
+/// Thread 0 waits on the barrier, then loads the four tile elements and publishes their sum to `out[0]`.
+fn consume() -> Stmt {
     let sum = (1..4).fold(ScalarExpr::Local(0), |a, i| {
         ScalarExpr::Add(Box::new(a), Box::new(ScalarExpr::Local(i)))
     });
-    let mut consume = vec![Stmt::MbarWait {
+    let mut then = vec![Stmt::MbarWait {
         bar: at(0, 0),
         parity: u(0),
     }];
-    consume.extend((0..4).map(|i| Stmt::Load {
+    then.extend((0..4).map(|i| Stmt::Load {
         local: i as u32,
         place: at(1, i64::from(i)),
     }));
-    consume.push(Stmt::Store {
+    then.push(Stmt::Store {
         place: Place::Logical {
             buffer: 1,
             coords: vec![u(0)],
         },
         value: sum,
     });
-    let copy = vec![
-        Stmt::MbarArrive {
-            bar: at(0, 0),
-            tx: Some(u(16)),
-        },
-        Stmt::CopyBulk {
-            dst: at(1, 0),
-            src: input(0),
-            elems: 4,
-            bar: at(0, 0),
-        },
-    ];
-    let mut body = vec![init];
-    body.extend(before);
-    body.extend([Stmt::barrier(Scope::Block), on(0, consume), on(1, copy)]);
+    on(0, then)
+}
+
+/// Thread 1 announces 16 bytes and bulk-copies elements 0..4 of the input into `tile`, completing on `bar`.
+fn copy() -> Stmt {
+    on(
+        1,
+        vec![
+            Stmt::MbarArrive {
+                bar: at(0, 0),
+                tx: Some(u(16)),
+            },
+            Stmt::CopyBulk {
+                dst: at(1, 0),
+                src: input(0),
+                elems: 4,
+                bar: at(0, 0),
+            },
+        ],
+    )
+}
+
+/// The two-thread kernel around `body`: the input and output buffers, the barrier and the four-element tile.
+fn wrap(body: Vec<Stmt>) -> KernelFn {
     let mut k = KernelFn::new(
         "proxy_global",
         U32,
@@ -120,6 +121,21 @@ fn kernel(before: Vec<Stmt>) -> KernelFn {
         AllocDecl::new("tile", MemorySpace::Shared, U32, Extent::Static(4)),
     ];
     k
+}
+
+/// `before` (the writes, the fences) runs first, then a block barrier, then thread 0 consumes what thread 1 copies.
+fn kernel(before: Vec<Stmt>) -> KernelFn {
+    let init = on(
+        0,
+        vec![Stmt::MbarInit {
+            bar: at(0, 0),
+            count: u(1),
+        }],
+    );
+    let mut body = vec![init];
+    body.extend(before);
+    body.extend([Stmt::barrier(Scope::Block), consume(), copy()]);
+    wrap(body)
 }
 
 fn run(k: &KernelFn) -> Result<u32, KernelTrap> {
