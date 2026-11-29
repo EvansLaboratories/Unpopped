@@ -199,3 +199,17 @@ fn a_backend_that_overrides_nothing_is_refused_and_one_that_opts_in_is_admitted(
     assert!(try_build_plan_for(&sum_op(), &key, &Plain).is_err());
     try_build_plan_for(&sum_op(), &key, &Spells).expect("a backend that opts in is admitted");
 }
+
+/// An older implementor of the gate trait that knows nothing of E20 gets the default: refused.
+struct OnlyInts;
+impl IntegerOpsGate for OnlyInts {
+    fn declares_total_integer_ops(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn an_implementor_of_the_gate_that_knows_nothing_of_the_opt_in_is_refused() {
+    let (key, _) = key_for(ROWS, &[ROWS, K], &[LD, 1]);
+    assert!(try_build_plan_for(&sum_op(), &key, &OnlyInts).is_err());
+}
