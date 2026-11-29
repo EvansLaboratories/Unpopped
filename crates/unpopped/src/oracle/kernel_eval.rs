@@ -438,7 +438,7 @@ impl<'a> Machine<'a> {
     pub(super) fn exec_simple(&mut self, st: &Stmt) -> Result<(), KernelTrap> {
         match st {
             Stmt::Let { local, init } => {
-                let v = self.eval_expr(init)?;
+                let v = self.eval_value(*local, init)?;
                 self.locals[*local as usize] = Some(self.settle(*local, v));
             }
             Stmt::Load { local, place } => {
@@ -471,7 +471,7 @@ impl<'a> Machine<'a> {
                 self.locals[*local as usize] = Some(v);
             }
             Stmt::Assign { local, value } => {
-                let v = self.eval_expr(value)?;
+                let v = self.eval_value(*local, value)?;
                 self.locals[*local as usize] = Some(self.settle(*local, v));
             }
             Stmt::Store { place, value } => {
@@ -927,6 +927,15 @@ impl<'a> Machine<'a> {
         Ok(match e {
             ScalarExpr::ConstInt(v, _) => wrap(t, i128::from(*v)),
             ScalarExpr::Local(i) => self.int_local(*i)?,
+            // an integer lane of a packed local (ROADMAP U15): sliced from the local's bits
+            ScalarExpr::Extract(x, _) if matches!(&**x, ScalarExpr::Local(p) if matches!(self.local_tys[*p as usize], Ty::Packed(..))) => {
+                match self.eval_mixed(e)? {
+                    Val::Raw(b, dt) => raw_to_i128(b, dt),
+                    _ => Err(KernelTrap::Unsupported(
+                        "a packed lane that is not integer bits",
+                    ))?,
+                }
+            }
             ScalarExpr::Exec(id) => wrap(t, self.exec_val(*id)?),
             // an F128 source: rounded under the mode, saturated into the integer range, a NaN to 0 (`kernel_f128`)
             ScalarExpr::Cast(x, spec) if self.is_f128(x) => self.f128_cast_to_int(x, spec)?,
@@ -1196,6 +1205,14 @@ impl<'a> Machine<'a> {
     /// dtype. So `Add` of two `f64` locals is rounded at `f64`, and a `Cast` of an `i32` local
     /// reads its operand as `i32`.
     fn eval_mixed(&self, e: &ScalarExpr) -> Result<Val, KernelTrap> {
+        // a lane of a packed local (ROADMAP U15): its bits hold the lanes, lane 0 least significant, as a `BitcastPacked` slices them
+        if let ScalarExpr::Extract(x, lane) = e {
+            if let ScalarExpr::Local(p) = &**x {
+                if let Ty::Packed(elem, lanes) = self.local_tys[*p as usize] {
+                    return self.packed_local_lane(*p, (elem, lanes), *lane);
+                }
+            }
+        }
         match e {
             ScalarExpr::Local(i) => return Ok(self.local_val(*i)),
             ScalarExpr::Const(v) => return Ok(Val::Float(*v)),
@@ -1248,6 +1265,95 @@ impl<'a> Machine<'a> {
             }
         }
         Ok(v)
+    }
+
+    /// `value` for local `local`: a packed local takes the lanes of a packed expression as one word of bits (lane 0 least
+    /// significant, the layout of `BitcastPacked`), every other local the expression's value.
+    fn eval_value(&self, local: u32, value: &ScalarExpr) -> Result<Val, KernelTrap> {
+        let Ty::Packed(elem, lanes) = self.local_tys[local as usize] else {
+            return self.eval_expr(value);
+        };
+        let width = types::typed_bits(elem)
+            .ok_or(KernelTrap::Unsupported("a packed local of an untyped lane"))?;
+        let mut bits = 0u128;
+        for i in 0..lanes {
+            let raw = match self.packed_value_lane(value, i)? {
+                Val::Raw(b, dt) if dt == elem => b,
+                Val::Float(f) if types::int_range(elem).is_none() => super::encode_float(f, elem),
+                _ => {
+                    return Err(KernelTrap::Unsupported(
+                        "a packed lane that is not an element of the local",
+                    ));
+                }
+            };
+            bits |= (raw & ((1u128 << width) - 1)) << (u32::from(i) * width);
+        }
+        Ok(Val::Raw(bits, elem))
+    }
+
+    /// Lane `i` of the packed expression `value`: a `Pack` or a lane-wise operator is its scalar meaning (`types::lane_of`), a
+    /// `BitcastPacked` slices its operand's bits (lane 0 least significant), and a packed local its own bits.
+    fn packed_value_lane(&self, value: &ScalarExpr, i: u8) -> Result<Val, KernelTrap> {
+        match value {
+            ScalarExpr::Local(p) => match self.local_tys[*p as usize] {
+                Ty::Packed(elem, lanes) => self.packed_local_lane(*p, (elem, lanes), i),
+                Ty::Scalar(_) => Err(KernelTrap::Unsupported(
+                    "a scalar local where a packed value is expected",
+                )),
+            },
+            ScalarExpr::BitcastPacked(y, elem, lanes) => {
+                if i >= *lanes {
+                    return Err(KernelTrap::Unsupported("a lane outside a packed value"));
+                }
+                let width = types::typed_bits(*elem)
+                    .ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
+                let Ty::Scalar(from) = types::infer_ty_in(y, self.k.compute, &self.local_tys)
+                    .map_err(|_| KernelTrap::Unsupported("ill-typed packed operand"))?
+                else {
+                    return Err(KernelTrap::Unsupported("a packed operand of a bitcast"));
+                };
+                let bits = match self.eval_expr(y)? {
+                    Val::Raw(b, _) => b,
+                    Val::Float(f) => super::encode_float(f, from),
+                    _ => {
+                        return Err(KernelTrap::Unsupported(
+                            "a packed operand that is not bits or a float",
+                        ));
+                    }
+                };
+                Ok(Val::Raw(
+                    (bits >> (u32::from(i) * width)) & ((1u128 << width) - 1),
+                    *elem,
+                ))
+            }
+            _ => {
+                let lane = types::lane_of(value, i).map_err(|_| {
+                    KernelTrap::Unsupported("a packed expression with no lane form")
+                })?;
+                self.eval_expr(&lane)
+            }
+        }
+    }
+
+    /// Lane `lane` of the packed local `p`, as an element of type `elem`.
+    fn packed_local_lane(
+        &self,
+        p: u32,
+        (elem, lanes): (ElementKind, u8),
+        lane: u8,
+    ) -> Result<Val, KernelTrap> {
+        if lane >= lanes {
+            return Err(KernelTrap::Unsupported("a lane outside a packed local"));
+        }
+        let width = types::typed_bits(elem)
+            .ok_or(KernelTrap::Unsupported("a packed local of an untyped lane"))?;
+        let Val::Raw(bits, _) = self.local_val(p) else {
+            return Err(KernelTrap::Unsupported("a packed local that holds no bits"));
+        };
+        Ok(Val::Raw(
+            (bits >> (u32::from(lane) * width)) & ((1u128 << width) - 1),
+            elem,
+        ))
     }
 
     fn rewrite(&self, e: &ScalarExpr, slots: &mut Vec<u32>) -> Result<ScalarExpr, KernelTrap> {
