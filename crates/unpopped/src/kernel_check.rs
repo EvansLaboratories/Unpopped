@@ -17,7 +17,7 @@ use unpopped_vocab::ElementKind;
 use crate::exec::{Extent, GridDim, MemorySpace, Scope as ExecScope};
 use crate::ir::{BinaryOp, ScalarExpr};
 use crate::kernel::{
-    AtomicOp, BarrierKind, Block, BufferRole, CallArg, GroupKind, KernelError, KernelFn, LocalDecl,
+    AtomicOp, BarrierKind, Block, BufferRole, CallArg, GroupKind, KernelError, KernelFn,
     LocalGroup, MemoryOrder, Param, ParamKind, Place, SpecValue, Stmt,
 };
 use crate::kernel_extern::ExternSig;

@@ -1383,24 +1383,7 @@ impl<'a> Machine<'a> {
         let n = usize::from(lanes);
         let lane = |j: usize| (bits >> (j as u32 * width)) & ((1u128 << width) - 1);
         if let Place::Alloc { alloc, index } = place {
-            let at = self.alloc_index(*alloc, index)?;
-            if at % n != 0 {
-                return Err(KernelTrap::UnalignedVectorAccess { lanes });
-            }
-            let len = self
-                .ctx
-                .as_ref()
-                .and_then(|c| c.mem(*alloc, self.alloc_k.allocs[*alloc as usize].space))
-                .map_or(0, |m| m.init.len());
-            if at + n > len {
-                return Err(KernelTrap::AllocOutOfBounds { alloc: *alloc });
-            }
-            for j in 0..n {
-                self.require_not_in_flight(*alloc, at + j)?;
-                let i = ScalarExpr::ConstInt((at + j) as i64, ElementKind::I64);
-                self.alloc_store(*alloc, &i, Val::Raw(lane(j), elem))?;
-            }
-            return Ok(());
+            return self.store_packed_alloc((*alloc, index), (elem, lanes), bits);
         }
         let (b, off) = self.offset(place)?;
         if off % n != 0 {
@@ -1424,6 +1407,38 @@ impl<'a> Machine<'a> {
                 unreachable!("offset() returned a buffer");
             };
             store_val(Val::Raw(lane(j), elem), dt, &mut tb.bytes, off + j);
+        }
+        Ok(())
+    }
+
+    /// The allocation half of [`Self::store_packed`]: `lanes` consecutive elements from `at`, each a store of the generic proxy.
+    fn store_packed_alloc(
+        &mut self,
+        (alloc, index): (u32, &ScalarExpr),
+        (elem, lanes): (ElementKind, u8),
+        bits: u128,
+    ) -> Result<(), KernelTrap> {
+        let width = types::typed_bits(elem)
+            .ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
+        let n = usize::from(lanes);
+        let at = self.alloc_index(alloc, index)?;
+        if at % n != 0 {
+            return Err(KernelTrap::UnalignedVectorAccess { lanes });
+        }
+        let space = self.alloc_k.allocs[alloc as usize].space;
+        let len = self
+            .ctx
+            .as_ref()
+            .and_then(|c| c.mem(alloc, space))
+            .map_or(0, |m| m.init.len());
+        if at + n > len {
+            return Err(KernelTrap::AllocOutOfBounds { alloc });
+        }
+        for j in 0..n {
+            self.require_not_in_flight(alloc, at + j)?;
+            let i = ScalarExpr::ConstInt((at + j) as i64, ElementKind::I64);
+            let lane = (bits >> (j as u32 * width)) & ((1u128 << width) - 1);
+            self.alloc_store(alloc, &i, Val::Raw(lane, elem))?;
         }
         Ok(())
     }
