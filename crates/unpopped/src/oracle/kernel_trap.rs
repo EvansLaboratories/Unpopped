@@ -121,6 +121,12 @@ pub enum KernelTrap {
         /// The allocation index.
         alloc: u32,
     },
+    /// A vector access (a `Load` into, or a `Store` of, a packed local: ROADMAP U15) whose first element is not a multiple of the
+    /// lane count: one 128-bit access is aligned to its own width, as `uint4` and `float4` accesses are.
+    UnalignedVectorAccess {
+        /// The lanes of the access.
+        lanes: u8,
+    },
     /// An `mbarrier` used outside its contract: arriving at or waiting on one never initialised, initialised with an
     /// arrival count below 1, more arrivals than are pending, or a parity other than 0 or 1.
     MbarrierMisuse {
