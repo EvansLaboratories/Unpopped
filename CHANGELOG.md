@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.66.9` — docs: the memory-model proxies reading (ROADMAP U51): what the PTX text says, what `ProxyFence` already is, what is open
+
+`docs/options-u51-memory-proxies.md` records the PTX ISA 9.5 text on proxies (the four proxies, the morally-strong rule, the bi-directional and uni-directional `fence.proxy` forms, the implicit fence at an async operation's completion) and finds the ruling met by `Stmt::ProxyFence { space }` and the oracle's `MissingProxyFence` (Shared only; checked by `Wgmma` and `Tcgen05Mma`), not by a field on `Fence`. Open: `.async.global` and the opposite hazard (additive), the uni-directional scoped forms (breaking, only on demand), `.alias` (a no-op without an aliasing address model); held: `.tensormap::generic` (no tensor-map object) and the fabric proxy. The ROADMAP U51 row is corrected. Docs only.
+
+---
+
 ## `0.66.8` — changed: U39 slice A, 17 walker methods in `unpopped-convert` brought under 50 code lines (no behaviour change)
 
 Seventeen methods of the kernel-body walker (`crates/unpopped-convert/src/kernel_body*`: calls, complex, context, cpasync, declarations, inline, memcpy, switch, templates, unrolled) are split so each is under 50 code lines, ROADMAP U39 slice A. No public item changes (0 `pub` lines in the diff) and no behaviour change; the lane pins this by a byte-equal lift-output comparison (scripts under `.lane-state/u39-pin`, in the PR body) and 12 of 14 seeded mutants caught (the lane's account). Fragment written by pm-assist from the lane's READY: the PR carried none.
