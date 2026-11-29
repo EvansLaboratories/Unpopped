@@ -11,6 +11,13 @@
 //!   The unit tests then assert that every name in [`ALL`] has exactly one fixture, that every fixture passes
 //!   [`crate::kernel::check_kernel`] / [`crate::kernel::check_module`], and that each fixture really contains a statement of its own variant.
 //!
+//! **The second form** (ROADMAP U62): [`fixtures_simplest`] gives every kernel fixture the smallest launch `check_kernel` admits (an
+//! emitter that stops at a launch shape or an allocation before it reaches the statement arm reaches it here), [`fixtures_integer`]
+//! the fixtures that have an integer-typed form (an emitter that declines every `F32` kernel on its dtype), [`fixtures_u64_compute`]
+//! the `mbarrier` and copy fixtures with a `U64` compute type, and [`launch_needs`] names, per fixture, the launch and
+//! allocation features it needs. **The four `Module` fixtures (`CollectiveTuple`, `Call`, `CallTuple`, `ExternCall`) have no
+//! `lower_kernel` entry**: they are checked with `check_module` and an emitter lowers them through its module entry.
+//!
 //! The fixtures are small and are not meant to compute anything useful (the oracle may trap on some, for example a
 //! fragment read before it is written): they are meant to be *valid* and to contain the one statement.
 
@@ -18,8 +25,8 @@ use crate::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg, CollectiveKind, Effects, ExternDecl,
-    KernelError, KernelFn, LocalDecl, MemoryOrder, Module, OperandLayout, Param, Place, Stmt,
-    TargetBody, Unroll,
+    KernelError, KernelFn, LocalDecl, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place,
+    Stmt, TargetBody, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -1230,6 +1237,186 @@ pub fn divergent_fixtures() -> Vec<(&'static str, KernelFn, KernelError)> {
     ]
 }
 
+// ---- the second form (ROADMAP U62) ------------------------------------------------------------------------------
+
+/// The blocks `fixtures_simplest` tries, smallest first, each with or without a subgroup of 32: one thread, a block of 32, a block of
+/// 128 (a warpgroup).
+const SIMPLEST_BLOCKS: [([u32; 3], bool); 5] = [
+    ([1, 1, 1], false),
+    ([32, 1, 1], false),
+    ([32, 1, 1], true),
+    ([128, 1, 1], false),
+    ([128, 1, 1], true),
+];
+
+/// `k` with the smallest launch `check_kernel` admits: one block, no cluster (unless nothing else is admitted), the devices it
+/// already spans, and only the allocations it already declares. A kernel nothing in the list admits keeps its own launch.
+fn simplest_launch(k: &KernelFn) -> KernelFn {
+    let base = k.launch;
+    let devices = base.map_or(1, |l| l.devices);
+    for cluster in [None, base.and_then(|l| l.cluster)] {
+        for (block, subgroup) in SIMPLEST_BLOCKS {
+            let mut l =
+                LaunchShape::new(block, base.map_or([1, 1, 1], |b| b.grid)).with_devices(devices);
+            if cluster.is_none() {
+                l.grid = [1, 1, 1];
+            }
+            if subgroup {
+                l = l.with_subgroup(32, 32);
+            }
+            if let Some(dims) = cluster {
+                l = l.with_cluster(dims);
+            }
+            let mut cand = k.clone();
+            cand.launch = Some(l);
+            if check_kernel(&cand).is_ok() {
+                return cand;
+            }
+        }
+    }
+    k.clone()
+}
+
+/// [`fixtures`] with every kernel given its simplest launch (ROADMAP U62, baracuda's census of 20 variants whose own launch or
+/// allocation stopped an emitter before the statement arm, and fishstringer's 15 with no launch at all): the smallest launch the
+/// checker admits, no cluster, only the allocations the statement needs. The `Module` fixtures are returned as they are, and have no
+/// `lower_kernel` entry. [`launch_needs`] names what each one needs.
+#[must_use]
+pub fn fixtures_simplest() -> Vec<(&'static str, Fixture)> {
+    fixtures()
+        .into_iter()
+        .map(|(name, f)| match f {
+            Fixture::Kernel(k) => (name, Fixture::Kernel(simplest_launch(&k))),
+            module => (name, module),
+        })
+        .collect()
+}
+
+/// `k` with every `F32` (compute type, buffer elements, scalar parameters, locals, allocations) replaced by `to`, and the float
+/// constants of its statements by integer ones; `None` when what comes out is not a kernel the checker admits or still names a float.
+fn retyped(k: &KernelFn, to: ElementKind) -> Option<KernelFn> {
+    let swap = |e: ElementKind| if e == F32 { to } else { e };
+    let mut out = k.clone();
+    out.compute = swap(out.compute);
+    for p in &mut out.params {
+        match &mut p.kind {
+            ParamKind::Buffer { elem, .. } => *elem = swap(*elem),
+            ParamKind::Scalar { ty, .. } => *ty = swap(*ty),
+            _ => {}
+        }
+    }
+    for d in &mut out.locals {
+        d.elem = swap(d.elem);
+    }
+    for a in &mut out.allocs {
+        a.elem = swap(a.elem);
+    }
+    retype_block(&mut out.body, to);
+    let text = format!("{out:?}");
+    let floats = ["F32", "F16", "Bf16", "Const("];
+    (!floats.iter().any(|f| text.contains(f)) && check_kernel(&out).is_ok()).then_some(out)
+}
+
+/// The float constants in the value positions of `b` (recursing into the bodies of `If`, `For` and `While`), as integers of `to`.
+fn retype_block(b: &mut Block, to: ElementKind) {
+    let int = |e: &mut ScalarExpr| {
+        if let ScalarExpr::Const(v) = e {
+            *e = ScalarExpr::ConstInt(*v as i64, to);
+        }
+    };
+    for st in &mut b.0 {
+        match st {
+            Stmt::Let { init: e, .. }
+            | Stmt::Assign { value: e, .. }
+            | Stmt::Store { value: e, .. }
+            | Stmt::MaskedStore { value: e, .. }
+            | Stmt::MaskedLoad { fill: e, .. }
+            | Stmt::AtomicRmw { value: e, .. } => int(e),
+            Stmt::If { then, els, .. } => {
+                retype_block(then, to);
+                retype_block(els, to);
+            }
+            Stmt::For { body, .. } | Stmt::While { body, .. } => retype_block(body, to),
+            _ => {}
+        }
+    }
+}
+
+/// The fixtures that have an **integer-typed** form (`I32` compute, buffer and locals, integer constants), each at its simplest
+/// launch (ROADMAP U62, vulkane: glsl, wgsl and hlsl refuse every `F32` fixture on its dtype before any statement arm). A fixture
+/// that is float by nature (`Mma`, `MatrixLoad`, `Wgmma`, the tile statements ...) has none and is not listed.
+#[must_use]
+pub fn fixtures_integer() -> Vec<(&'static str, Fixture)> {
+    fixtures_simplest()
+        .into_iter()
+        .filter_map(|(name, f)| match f {
+            Fixture::Kernel(k) => retyped(&k, I32).map(|r| (name, Fixture::Kernel(r))),
+            Fixture::Module { .. } => None,
+        })
+        .collect()
+}
+
+/// The fixtures whose `Shared` 64-bit `mbarrier` (or a copy's barrier) wants a **`U64` compute type** (ROADMAP U62, vulkane: spirv
+/// stops them at "not a static shared array of the compute dtype"): `MbarInit`, `MbarArrive`, `MbarCompleteTx`, `MbarWait`,
+/// `CopyBulk`, `CopyUnpack` and `Tcgen05Commit`, with a `U64` compute type, at their simplest launch.
+#[must_use]
+pub fn fixtures_u64_compute() -> Vec<(&'static str, Fixture)> {
+    const NAMES: [&str; 7] = [
+        "MbarInit",
+        "MbarArrive",
+        "MbarCompleteTx",
+        "MbarWait",
+        "CopyBulk",
+        "CopyUnpack",
+        "Tcgen05Commit",
+    ];
+    fixtures_simplest()
+        .into_iter()
+        .filter(|(name, _)| NAMES.contains(name))
+        .filter_map(|(name, f)| match f {
+            Fixture::Kernel(k) => retyped(&k, U64).map(|r| (name, Fixture::Kernel(r))),
+            Fixture::Module { .. } => None,
+        })
+        .collect()
+}
+
+/// The launch and allocation features the simplest fixture for `name` needs, computed from the fixture (so it cannot drift from it):
+/// `"block 128x1x1, grid 1x1x1, subgroup 32; allocations: bar (Shared U64 Static(1))"`, or for a `Module` fixture a line that says
+/// it has no `lower_kernel` entry. `None` for a name that is not a variant.
+#[must_use]
+pub fn launch_needs(name: &str) -> Option<String> {
+    let (_, f) = fixtures_simplest().into_iter().find(|(n, _)| *n == name)?;
+    let Fixture::Kernel(k) = f else {
+        return Some("a module (checked with check_module): it has no lower_kernel entry".into());
+    };
+    let join = |d: [u32; 3]| format!("{}x{}x{}", d[0], d[1], d[2]);
+    let launch = k.launch.map_or_else(
+        || "no launch".to_string(),
+        |l| {
+            let sub = l
+                .subgroup
+                .map_or(String::new(), |s| format!(", subgroup {s:?}"));
+            let dev = if l.devices > 1 {
+                format!(", {} devices", l.devices)
+            } else {
+                String::new()
+            };
+            format!("block {}, grid {}{sub}{dev}", join(l.block), join(l.grid))
+        },
+    );
+    let allocs: Vec<String> = k
+        .allocs
+        .iter()
+        .map(|a| format!("{} ({:?} {:?} {:?})", a.name, a.space, a.elem, a.extent))
+        .collect();
+    let allocs = if allocs.is_empty() {
+        "none".to_string()
+    } else {
+        allocs.join(", ")
+    };
+    Some(format!("{launch}; allocations: {allocs}"))
+}
+
 /// What the fixture for `name` needs that is unusual, in a few words, or `""` for a plain single-thread kernel:
 /// `"module"` (a `check_module` fixture), `"launch"`, `"warp launch"`, `"warpgroup launch"`, `"multi-device launch"`,
 /// `"tensor memory"`, `"operand layouts"` (a tile layout, here the oracle-only row-major one), `"mbarrier"`
@@ -1373,6 +1560,162 @@ mod tests {
             );
         }
         assert_eq!(fixture("NotAVariant"), None);
+    }
+
+    fn kernel_of(f: &Fixture) -> &KernelFn {
+        let Fixture::Kernel(k) = f else {
+            panic!("a kernel fixture")
+        };
+        k
+    }
+
+    fn has_own_variant(name: &str, f: &Fixture) -> bool {
+        let mut stmts = Vec::new();
+        for func in f.functions() {
+            walk(&func.body.0, &mut stmts);
+        }
+        stmts.iter().any(|st| variant_name(st) == name)
+    }
+
+    #[test]
+    fn the_simplest_form_is_valid_ordered_and_really_the_smallest_launch() {
+        let all = fixtures_simplest();
+        let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, ALL, "the same variants in the same order");
+        for (name, f) in &all {
+            assert_eq!(f.check(), Ok(()), "{name}");
+            let Fixture::Kernel(k) = f else { continue };
+            let l = k.launch.expect("every kernel fixture has a launch");
+            // the launch is the first of the list the checker admits: every smaller candidate is refused (a control that the search
+            // is a search and not a constant)
+            let at = SIMPLEST_BLOCKS
+                .iter()
+                .position(|&(b, sub)| b == l.block && sub == l.subgroup.is_some())
+                .unwrap_or_else(|| panic!("{name}: launch {l:?} is not in the list"));
+            for &(block, sub) in &SIMPLEST_BLOCKS[..at] {
+                let mut smaller = LaunchShape::new(block, [1, 1, 1]).with_devices(l.devices);
+                if sub {
+                    smaller = smaller.with_subgroup(32, 32);
+                }
+                let mut cand = k.clone();
+                cand.launch = Some(smaller);
+                assert!(
+                    check_kernel(&cand).is_err(),
+                    "{name}: {block:?} is admitted"
+                );
+            }
+        }
+        let launch = |n: &str| {
+            let Some((_, f)) = all.iter().find(|(m, _)| *m == n) else {
+                panic!("{n}")
+            };
+            kernel_of(f).launch.expect("a launch")
+        };
+        assert_eq!(
+            launch("Let").block,
+            [1, 1, 1],
+            "a plain kernel needs one thread"
+        );
+        assert_eq!(launch("Mma").block, [32, 1, 1], "a warp");
+        assert!(launch("Mma").subgroup.is_some());
+        assert_eq!(launch("Wgmma").block, [128, 1, 1], "a warpgroup");
+        assert_eq!(
+            launch("MulticastLoadReduce").devices,
+            2,
+            "the devices it needs are kept"
+        );
+    }
+
+    #[test]
+    fn the_integer_form_is_integer_typed_valid_and_has_its_variant() {
+        let all = fixtures_integer();
+        let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
+        for want in [
+            "Let",
+            "Load",
+            "Assign",
+            "Store",
+            "MaskedLoad",
+            "MaskedStore",
+            "If",
+            "For",
+            "While",
+            "Break",
+            "Continue",
+            "Return",
+            "AtomicRmw",
+        ] {
+            assert!(names.contains(&want), "{want} has an integer form");
+        }
+        for float_by_nature in ["Mma", "MatrixLoad", "Wgmma", "TileLoad", "Tcgen05Mma"] {
+            assert!(
+                !names.contains(&float_by_nature),
+                "{float_by_nature} has none"
+            );
+        }
+        for (name, f) in &all {
+            assert_eq!(f.check(), Ok(()), "{name}");
+            let k = kernel_of(f);
+            assert_eq!(k.compute, I32, "{name}");
+            let text = format!("{k:?}");
+            assert!(
+                !text.contains("F32") && !text.contains("Const("),
+                "{name} names a float"
+            );
+            assert!(has_own_variant(name, f), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_u64_compute_form_is_the_mbarrier_and_copy_fixtures() {
+        let all = fixtures_u64_compute();
+        let mut names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
+        names.sort_unstable();
+        let mut want = [
+            "MbarInit",
+            "MbarArrive",
+            "MbarCompleteTx",
+            "MbarWait",
+            "CopyBulk",
+            "CopyUnpack",
+            "Tcgen05Commit",
+        ];
+        want.sort_unstable();
+        assert_eq!(names, want);
+        for (name, f) in &all {
+            assert_eq!(f.check(), Ok(()), "{name}");
+            assert_eq!(kernel_of(f).compute, U64, "{name}");
+            assert!(has_own_variant(name, f), "{name}");
+        }
+    }
+
+    #[test]
+    fn launch_needs_names_the_launch_and_allocations_of_every_fixture() {
+        for name in ALL {
+            let line = launch_needs(name).unwrap_or_else(|| panic!("{name}"));
+            assert!(!line.is_empty(), "{name}");
+            assert_eq!(
+                line.contains("no lower_kernel entry"),
+                needs(name).contains("module"),
+                "{name}"
+            );
+        }
+        assert_eq!(launch_needs("NotAVariant"), None);
+        let wgmma = launch_needs("Wgmma").expect("listed");
+        assert!(
+            wgmma.contains("block 128x1x1") && wgmma.contains("Shared Bf16"),
+            "{wgmma}"
+        );
+        assert!(
+            launch_needs("MbarInit")
+                .expect("listed")
+                .contains("Shared U64")
+        );
+        assert!(
+            launch_needs("MulticastLoadReduce")
+                .expect("listed")
+                .contains("2 devices")
+        );
     }
 
     #[test]

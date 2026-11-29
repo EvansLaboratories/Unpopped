@@ -11,7 +11,7 @@ use unpopped::kernel::{AtomicOp, Block, KernelError, KernelFn, MemoryOrder, Stmt
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
 use unpopped::oracle::kernel_launch::run_launch_devices;
-use unpopped_vocab::ElementKind::{self, F32, F64, I8, I32, I64, U8, U64};
+use unpopped_vocab::ElementKind::{self, F32, F64, I8, I32, I64, U8, U32, U64};
 
 #[allow(
     dead_code,
@@ -294,5 +294,206 @@ fn a_narrower_scope_is_a_race_across_devices_and_runs_when_one_device_reduces() 
         let one_dev = red_on_device_zero(MemoryOrder::Relaxed, scope);
         let out = run(&one_dev, int_devices()).expect("runs");
         assert_eq!(res32(&out), [10, 11, 12, 13], "{scope:?}");
+    }
+}
+
+/// Bytes per element of the 32- and 64-bit types these tests use.
+fn width_of(elem: ElementKind) -> usize {
+    if matches!(elem, I32 | U32) { 4 } else { 8 }
+}
+
+// ---- U24b: the bitwise ops, 64-bit `red`, `F64` `red` -------------------------------------------------------------
+
+/// The ops a bitwise `.and`/`.or`/`.xor` multimem form has (`.b32`, `.b64`), with the host fold that is their meaning.
+const BITWISE: [(AtomicOp, fn(u64, u64) -> u64); 3] = [
+    (AtomicOp::And, |a, b| a & b),
+    (AtomicOp::Or, |a, b| a | b),
+    (AtomicOp::Xor, |a, b| a ^ b),
+];
+
+/// Per device, `inp[i] = base[device] + i` (wrapping) in `elem`'s width, `acc` filled with `init`, `res` zeros.
+fn devices_of(elem: ElementKind, (base, init): ([u64; 3], u64)) -> Vec<Vec<KernelArg>> {
+    let width = width_of(elem);
+    let bytes = |v: &[u64]| -> Vec<u8> {
+        v.iter()
+            .flat_map(|x| x.to_le_bytes()[..width].to_vec())
+            .collect()
+    };
+    (0..D as usize)
+        .map(|d| {
+            let inp: Vec<u64> = (0..N as u64).map(|i| base[d].wrapping_add(i)).collect();
+            let all = |x: u64| vec![x; N];
+            vec![
+                buffer(elem, bytes(&inp)),
+                buffer(elem, bytes(&all(init))),
+                buffer(elem, bytes(&all(0))),
+            ]
+        })
+        .collect()
+}
+
+/// `res` of device 0 as words of `elem`'s width, zero-extended.
+fn res_words(out: &[Vec<KernelArg>], elem: ElementKind) -> Vec<u64> {
+    let width = width_of(elem);
+    let KernelArg::Buffer(b) = &out[0][2] else {
+        unreachable!("a buffer")
+    };
+    b.bytes
+        .chunks(width)
+        .map(|w| {
+            let mut x = [0u8; 8];
+            x[..width].copy_from_slice(w);
+            u64::from_le_bytes(x)
+        })
+        .collect()
+}
+
+/// The word `elem` keeps of a host 64-bit value.
+fn mask(elem: ElementKind, x: u64) -> u64 {
+    if width_of(elem) == 4 {
+        x & 0xFFFF_FFFF
+    } else {
+        x
+    }
+}
+
+#[test]
+fn an_ld_reduce_takes_and_or_xor_on_32_and_64_bit_integers() {
+    let base = [
+        0xF0F0_F0F0_F0F0_F0F0u64,
+        0x0FF0_0FF0_0FF0_0FF0,
+        0x1234_5678_9ABC_DEF0,
+    ];
+    for elem in [I32, U32, I64, U64] {
+        for (op, fold) in BITWISE {
+            let want: Vec<u64> = (0..N as u64)
+                .map(|i| {
+                    mask(
+                        elem,
+                        base.iter()
+                            .map(|b| b.wrapping_add(i))
+                            .fold(None, |a: Option<u64>, x| Some(a.map_or(x, |a| fold(a, x))))
+                            .unwrap(),
+                    )
+                })
+                .collect();
+            let k = reduce_inputs(elem, (op, ACQ));
+            let out = run(&k, devices_of(elem, (base, 0))).expect("runs");
+            assert_eq!(res_words(&out, elem), want, "{elem:?} {op:?}");
+        }
+    }
+}
+
+/// The `init` a `red` by `op` on `elem` starts from, so every device's contribution counts.
+fn red_init(elem: ElementKind, op: AtomicOp) -> u64 {
+    let signed = matches!(elem, I32 | I64);
+    let bits = width_of(elem) * 8;
+    match (op, signed) {
+        (AtomicOp::Min | AtomicOp::And, false) | (AtomicOp::And, true) => mask(elem, u64::MAX),
+        (AtomicOp::Min, true) => (1u64 << (bits - 1)) - 1,
+        (AtomicOp::Max, true) => 1u64 << (bits - 1),
+        _ => 0,
+    }
+}
+
+/// The host meaning of `op` over `a` then `b` as `elem` values.
+fn host_op(elem: ElementKind, op: AtomicOp, (a, b): (u64, u64)) -> u64 {
+    let signed = matches!(elem, I32 | I64);
+    let bits = width_of(elem) * 8;
+    let sx = |x: u64| ((x << (64 - bits)) as i64) >> (64 - bits);
+    let r = match op {
+        AtomicOp::Add => a.wrapping_add(b),
+        AtomicOp::And => a & b,
+        AtomicOp::Or => a | b,
+        AtomicOp::Xor => a ^ b,
+        AtomicOp::Min if signed => sx(a).min(sx(b)) as u64,
+        AtomicOp::Max if signed => sx(a).max(sx(b)) as u64,
+        AtomicOp::Min => a.min(b),
+        _ => a.max(b),
+    };
+    mask(elem, r)
+}
+
+#[test]
+fn a_red_takes_every_op_multimem_has_on_32_and_64_bit_integers() {
+    let base = [3u64, 0x8000_0000_0000_0007, 0xFFFF_FFFF_FFFF_FFF0];
+    let ops = [
+        AtomicOp::Add,
+        AtomicOp::Min,
+        AtomicOp::Max,
+        AtomicOp::And,
+        AtomicOp::Or,
+        AtomicOp::Xor,
+    ];
+    for elem in [I32, U32, I64, U64] {
+        for op in ops {
+            let init = red_init(elem, op);
+            let want: Vec<u64> = (0..N as u64)
+                .map(|i| {
+                    let from = base.iter().map(|b| mask(elem, b.wrapping_add(i)));
+                    from.fold(init, |a, x| host_op(elem, op, (a, x)))
+                })
+                .collect();
+            let k = all_reduce(elem, op, Some(Scope::System));
+            let out = run(&k, devices_of(elem, (base, init))).expect("runs");
+            assert_eq!(res_words(&out, elem), want, "{elem:?} {op:?}");
+        }
+    }
+}
+
+#[test]
+fn a_red_add_on_f64_sums_every_device() {
+    let f = |v: &[f64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let devs: Vec<Vec<KernelArg>> = (0..D as u32)
+        .map(|d| {
+            let inp: Vec<f64> = (0..N)
+                .map(|i| 0.5 * f64::from(d + 1) + 0.25 * i as f64)
+                .collect();
+            vec![
+                buffer(F64, f(&inp)),
+                buffer(F64, f(&[0.0; N])),
+                buffer(F64, f(&[0.0; N])),
+            ]
+        })
+        .collect();
+    let out = run(&all_reduce(F64, AtomicOp::Add, Some(Scope::System)), devs).expect("runs");
+    let got: Vec<f64> = res_words(&out, F64)
+        .into_iter()
+        .map(f64::from_bits)
+        .collect();
+    assert_eq!(got, [3.0, 3.75, 4.5, 5.25]);
+}
+
+fn red_op_refusal(elem: ElementKind, op: AtomicOp) -> Option<&'static str> {
+    let mut k = all_reduce(elem, op, Some(Scope::System));
+    k.params.truncate(3);
+    match check_kernel(&k) {
+        Err(KernelError::MulticastUnsupported { what }) => Some(what),
+        _ => None,
+    }
+}
+
+#[test]
+fn what_the_isa_has_no_form_for_stays_refused_for_the_bitwise_ops_and_the_old_ops() {
+    // `.and`/`.or`/`.xor` take `.b32`/`.b64` only; no exchange, increment or decrement exists for `red` or `ld_reduce`
+    for elem in [F32, F64] {
+        for (op, _) in BITWISE {
+            let why = red_op_refusal(elem, op).unwrap_or_else(|| panic!("{elem:?} {op:?}"));
+            assert!(why.contains(".and/.or/.xor"), "{why}");
+            assert!(ld_reduce_refusal(elem, op).is_some(), "{elem:?} {op:?}");
+        }
+    }
+    for op in [AtomicOp::Exchange, AtomicOp::Inc, AtomicOp::Dec] {
+        assert!(red_op_refusal(I32, op).is_some(), "red {op:?}");
+        assert!(ld_reduce_refusal(I32, op).is_some(), "ld_reduce {op:?}");
+    }
+    // the controls
+    for (elem, op) in [
+        (I64, AtomicOp::Xor),
+        (U32, AtomicOp::And),
+        (U64, AtomicOp::Max),
+        (F64, AtomicOp::Add),
+    ] {
+        assert_eq!(red_op_refusal(elem, op), None, "{elem:?} {op:?}");
     }
 }
