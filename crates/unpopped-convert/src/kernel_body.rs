@@ -520,6 +520,26 @@ impl<'s, 't> Walker<'s, 't> {
         })
     }
 
+    /// The kernel function's own parameters, each read as a buffer or scalar (comments between them are not parameters).
+    fn plain_parameters(&self, plist: Node<'_>) -> R<Vec<(String, PShape)>> {
+        let mut raw = Vec::new();
+        let mut c = plist.walk();
+        for p in plist.named_children(&mut c) {
+            // a comment between parameters is not one (the census over Baracuda's kernels: 94 kernels stopped on it)
+            if p.kind() == "comment" {
+                continue;
+            }
+            if !matches!(
+                p.kind(),
+                "parameter_declaration" | "optional_parameter_declaration"
+            ) {
+                return self.not_yet(p, format!("a `{}` parameter", p.kind()));
+            }
+            raw.push(self.parameter(p)?);
+        }
+        Ok(raw)
+    }
+
     fn function(&mut self, f: Node<'_>, name: &str) -> R<KernelFn> {
         let decl = f.child_by_field_name("declarator");
         let plist = decl.and_then(|d| d.child_by_field_name("parameters"));
@@ -528,26 +548,12 @@ impl<'s, 't> Walker<'s, 't> {
         };
         collect_assigned(f.parent().unwrap_or(f), self.src, &mut self.assigned);
         let entry = self.entry.take();
-        let mut raw = Vec::new();
-        if let Some(m) = &entry {
+        let raw = if let Some(m) = &entry {
             // the resources are the parameters; the entry's own parameters are execution ids (bound below)
-            raw = self.entry_resources(m, f)?;
+            self.entry_resources(m, f)?
         } else {
-            let mut c = plist.walk();
-            for p in plist.named_children(&mut c) {
-                // a comment between parameters is not one (the census over Baracuda's kernels: 94 kernels stopped on it)
-                if p.kind() == "comment" {
-                    continue;
-                }
-                if !matches!(
-                    p.kind(),
-                    "parameter_declaration" | "optional_parameter_declaration"
-                ) {
-                    return self.not_yet(p, format!("a `{}` parameter", p.kind()));
-                }
-                raw.push(self.parameter(p)?);
-            }
-        }
+            self.plain_parameters(plist)?
+        };
         self.compute = pick_compute(&raw);
         for (i, (pname, shape)) in raw.into_iter().enumerate() {
             self.bind_param(i, pname, shape, f)?;
@@ -575,10 +581,9 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(k.with_allocs(std::mem::take(&mut self.allocs)))
     }
 
-    fn parameter(&self, p: Node<'_>) -> R<(String, PShape)> {
-        if let Some(r) = self.struct_parameter(p) {
-            return r;
-        }
+    /// The element of a parameter's type: whether it is `void` (an untyped byte buffer), its vector type through the aliases in
+    /// scope (`float2*`, `cuFloatComplex*`), and the element type a buffer or scalar of it has.
+    fn parameter_element(&self, p: Node<'_>) -> R<(bool, Option<(E, u8)>, E)> {
         // `void*` is an untyped byte buffer (census slice 3): its element is a byte, and the kernel reads it through a cast
         let is_void = p
             .child_by_field_name("type")
@@ -598,6 +603,14 @@ impl<'s, 't> Walker<'s, 't> {
         } else {
             self.type_of(p.child_by_field_name("type"), p)?
         };
+        Ok((is_void, vector, ty))
+    }
+
+    fn parameter(&self, p: Node<'_>) -> R<(String, PShape)> {
+        if let Some(r) = self.struct_parameter(p) {
+            return r;
+        }
+        let (is_void, vector, ty) = self.parameter_element(p)?;
         let mut d = p.child_by_field_name("declarator");
         let mut ptr = false;
         while let Some(x) = d {
