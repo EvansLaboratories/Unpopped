@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.66.5` — added: the multimem forms the PTX ISA has (ROADMAP U24): 64-bit and F64 `ld_reduce`, a `red` at `Relaxed` and at every `multimem` scope
+
+**Additive in the type system; the checker admits more.** A `MulticastLoadReduce` now takes `Add`, `Min`, `Max` on `I64` and `U64` (`I64` `Add` is `.add.u64`) and `Add` on `F64`; an `AtomicRmw` on a `Place::Multicast` now takes `order: Relaxed` as well as `Release` and `scope: Block`, `Cluster` or `Device` as well as `System` (`.relaxed`/`.release`, `.cta`/`.cluster`/`.gpu`/`.sys`). Each was read against the PTX ISA 9.5, section 9.7.10.15 (`docs/options-u24-multimem-gaps.md`). **Stays refused, with the ISA reason in the `MulticastUnsupported` message:** `ld_reduce` `Min`/`Max` on `F32` or `F64` (no `.f32`/`.f64` in `.min`/`.max`), integers narrower than 32 bits, a `red` with an old value (no destination operand), a `red` at `Acquire`, `AcqRel` or `SeqCst` (`.redsem` is `.relaxed` or `.release`). The oracle already computed every admitted form; the cpu-c serial C agrees with it (`kernel_multicast_emit_agrees.rs`), with seeded mutants of the 64-bit spelling caught. **Consumers:** a kernel that `check_kernel` refused now passes, so an emitter that assumed the old refusal set must spell the new forms (`.s64`/`.u64`/`.f64`; `I64` `Add` as `.add.u64`) or decline them by name; a narrower `red` scope is a `DataRace` in the oracle when two devices reduce into the same element, as for any atomic. Gaps found and not built (`And`/`Or`/`Xor`, `red` on 64-bit, FP8 packs, `.acc`, and the missing scalar 16-bit form in the ISA) are in the note. Patent: refusals and standard instructions; none read.
+
+---
+
 ## `0.66.4` — docs: ROADMAP U52 row, A2 built (#549) and what an A1 demand would look like
 
 The ROADMAP U52 row says shape A2 (local groups, #549) is built and what is still open: A1, typed aggregate expressions, which would be a breaking `ScalarExpr` batch (the 32-file chain counted in `docs/options-u52-aggregate-locals.md`), and the three things only A1 can say (a field of a field, an aggregate chosen by a condition, an aggregate stored to or loaded from memory), each refused by name today. A docs change; no source, no test.
