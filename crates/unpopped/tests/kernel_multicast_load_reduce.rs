@@ -279,12 +279,8 @@ fn the_checker_admits_only_the_ld_reduce_forms_multimem_has() {
     ] {
         assert!(refused(&form(I32, AtomicOp::Add, order)), "{order:?}");
     }
-    for op in [
-        AtomicOp::And,
-        AtomicOp::Or,
-        AtomicOp::Xor,
-        AtomicOp::Exchange,
-    ] {
+    // `.and`/`.or`/`.xor` are forms on integers since ROADMAP U24 (`kernel_multicast_gaps.rs`); there is no exchange, increment or decrement
+    for op in [AtomicOp::Exchange, AtomicOp::Inc, AtomicOp::Dec] {
         assert!(refused(&form(I32, op, ACQ)), "{op:?}");
     }
     // f32 only adds; 8-bit elements have no ld_reduce (the 64-bit ones do since ROADMAP U24: `kernel_multicast_gaps.rs`)

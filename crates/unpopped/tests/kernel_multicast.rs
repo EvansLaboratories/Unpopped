@@ -273,7 +273,7 @@ fn the_checker_admits_a_red_and_refuses_an_old_value_or_another_order() {
 }
 
 #[test]
-fn the_checker_refuses_a_red_below_block_scope_or_with_a_bitwise_op() {
+fn the_checker_refuses_a_red_below_block_scope_or_with_an_op_multimem_lacks() {
     // `.cta`, `.cluster`, `.gpu` and `.sys` are the scopes `multimem.red` has (ROADMAP U24); a thread, a subgroup or a warpgroup
     // is none of them
     for scope in [Scope::Thread, Scope::Subgroup, Scope::Warpgroup] {
@@ -286,12 +286,8 @@ fn the_checker_refuses_a_red_below_block_scope_or_with_a_bitwise_op() {
             "{scope:?}"
         );
     }
-    for op in [
-        AtomicOp::And,
-        AtomicOp::Or,
-        AtomicOp::Xor,
-        AtomicOp::Exchange,
-    ] {
+    // `.and`/`.or`/`.xor` are forms on integers since ROADMAP U24 (`kernel_multicast_gaps.rs`); there is no exchange, increment or decrement
+    for op in [AtomicOp::Exchange, AtomicOp::Inc, AtomicOp::Dec] {
         assert!(
             red_refused_with(|s| {
                 if let Stmt::AtomicRmw { op: o, .. } = s {
