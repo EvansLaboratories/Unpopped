@@ -43,6 +43,15 @@ fn is_kernel_tail_call(call: Node<'_>) -> bool {
             == Some(stmt)
 }
 
+/// How an inlined callee runs: its name (for the recursion stack), whether it is a lambda (which sees the caller's scopes), and
+/// whether a tail call to it exits the kernel.
+#[derive(Clone, Copy)]
+struct InlineMode<'a> {
+    name: &'a str,
+    lambda: bool,
+    exits: bool,
+}
+
 impl<'s, 't> Walker<'s, 't> {
     /// Whether `name` is a function defined in this source (so a call to it is inlined).
     pub(super) fn defines(&self, name: &str) -> bool {
@@ -92,30 +101,16 @@ impl<'s, 't> Walker<'s, 't> {
         self.inline_function(call, func, &name, Some(this), out)
     }
 
-    fn inline_function(
+    /// The callee's parameters bound to the call's arguments (plus the instance's own fields inside a method).
+    fn bind_call_params(
         &mut self,
         call: Node<'_>,
         func: Node<'t>,
         name: &str,
         this: Option<&Rc<StructInst>>,
         out: &mut Vec<Stmt>,
-    ) -> R<Option<(ScalarExpr, E)>> {
-        if self.inline_stack.len() >= MAX_DEPTH || self.inline_stack.iter().any(|n| n == name) {
-            return self.not_yet(call, format!("a recursive call to `{name}`"));
-        }
-        let lambda = func.kind() == "lambda_expression";
+    ) -> R<HashMap<String, Sym>> {
         let plist = callee_params(func);
-        let Some(body) = func.child_by_field_name("body") else {
-            return self.not_yet(call, format!("`{name}` without a parameter list or body"));
-        };
-        // `[&] { ... }` has no parameter list; a function always does
-        if plist.is_none() && !lambda {
-            return self.not_yet(call, format!("`{name}` without a parameter list or body"));
-        }
-        if lambda {
-            self.check_lambda_env(call, name)?;
-        }
-        let ret_ty = self.return_type(func)?;
         let args = self.call_args(call);
         // a comment among the parameters (`float /*unused*/`) is not one
         let params: Vec<_> = plist
@@ -152,7 +147,23 @@ impl<'s, 't> Walker<'s, 't> {
             let (pname, sym) = self.bind_argument(p, a, out)?;
             bound.insert(pname, sym);
         }
-        let exits = ret_ty.is_none() && self.inline_stack.is_empty() && is_kernel_tail_call(call);
+        Ok(bound)
+    }
+
+    /// Runs the callee's body with its parameters in scope: a lambda sees the caller's scopes, a function only its own.
+    fn run_inlined(
+        &mut self,
+        body: Node<'t>,
+        ret_ty: Option<E>,
+        mode: InlineMode<'_>,
+        bound: HashMap<String, Sym>,
+        out: &mut Vec<Stmt>,
+    ) -> R<Option<(ScalarExpr, E)>> {
+        let InlineMode {
+            name,
+            lambda,
+            exits,
+        } = mode;
         self.inline_stack.push(name.to_string());
         // a lambda sees the caller's scopes (it captures by reference): its parameters go on top, and the scopes come back as the
         // body left them, so a captured pointer it advanced stays advanced
@@ -172,6 +183,40 @@ impl<'s, 't> Walker<'s, 't> {
         }
         self.inline_stack.pop();
         r
+    }
+
+    fn inline_function(
+        &mut self,
+        call: Node<'_>,
+        func: Node<'t>,
+        name: &str,
+        this: Option<&Rc<StructInst>>,
+        out: &mut Vec<Stmt>,
+    ) -> R<Option<(ScalarExpr, E)>> {
+        if self.inline_stack.len() >= MAX_DEPTH || self.inline_stack.iter().any(|n| n == name) {
+            return self.not_yet(call, format!("a recursive call to `{name}`"));
+        }
+        let lambda = func.kind() == "lambda_expression";
+        let plist = callee_params(func);
+        let Some(body) = func.child_by_field_name("body") else {
+            return self.not_yet(call, format!("`{name}` without a parameter list or body"));
+        };
+        // `[&] { ... }` has no parameter list; a function always does
+        if plist.is_none() && !lambda {
+            return self.not_yet(call, format!("`{name}` without a parameter list or body"));
+        }
+        if lambda {
+            self.check_lambda_env(call, name)?;
+        }
+        let ret_ty = self.return_type(func)?;
+        let bound = self.bind_call_params(call, func, name, this, out)?;
+        let exits = ret_ty.is_none() && self.inline_stack.is_empty() && is_kernel_tail_call(call);
+        let mode = InlineMode {
+            name,
+            lambda,
+            exits,
+        };
+        self.run_inlined(body, ret_ty, mode, bound, out)
     }
 
     /// `auto name = [&](params) -> T { body };` (also `[]`): the lambda becomes an inlinable function under its name. It sees the

@@ -281,6 +281,8 @@ fn wide_reduce_kernels() -> Vec<(&'static str, KernelFn, Vec<Vec<KernelArg>>)> {
     }
     let f64_add = reduce_inputs(ElementKind::F64, (AtomicOp::Add, MemoryOrder::Acquire));
     out.push(("mc_ld_add_f64", f64_add, f64_devices()));
+    out.extend(bitwise_ld_reduce_kernels());
+    out.extend(wide_red_kernels());
     let mut relaxed = all_reduce(I32, AtomicOp::Add, Some(Scope::System));
     for st in &mut relaxed.body.0 {
         if let unpopped::kernel::Stmt::AtomicRmw { order, .. } = st {
@@ -289,6 +291,77 @@ fn wide_reduce_kernels() -> Vec<(&'static str, KernelFn, Vec<Vec<KernelArg>>)> {
     }
     out.push(("mc_red_relaxed", relaxed, int_devices(0)));
     out
+}
+
+/// Three 64-bit words whose bits every one of `and`, `or` and `xor` tells apart.
+const BITS: [u64; 3] = [
+    0xF0F0_F0F0_F0F0_F0F0,
+    0x0FF0_0FF0_0FF0_0FF0,
+    0x1234_5678_9ABC_DEF0,
+];
+
+/// The bitwise `ld_reduce` on 32- and 64-bit integers and the 64-bit and `F64` `red` (ROADMAP U24b); the data of `wide_devices` and
+/// `int_devices` has bits that every one of `and`, `or` and `xor` tells apart.
+fn bitwise_ld_reduce_kernels() -> Vec<(&'static str, KernelFn, Vec<Vec<KernelArg>>)> {
+    let acq = MemoryOrder::Acquire;
+    let (u, i) = (ElementKind::U64, ElementKind::I64);
+    let base = BITS;
+    vec![
+        (
+            "mc_ld_and_u64",
+            reduce_inputs(u, (AtomicOp::And, acq)),
+            wide_devices(u, base),
+        ),
+        (
+            "mc_ld_or_u64",
+            reduce_inputs(u, (AtomicOp::Or, acq)),
+            wide_devices(u, base),
+        ),
+        (
+            "mc_ld_xor_i64",
+            reduce_inputs(i, (AtomicOp::Xor, acq)),
+            wide_devices(i, base),
+        ),
+        (
+            "mc_ld_xor_i32",
+            reduce_inputs(I32, (AtomicOp::Xor, acq)),
+            int_devices(0),
+        ),
+        (
+            "mc_ld_and_i32",
+            reduce_inputs(I32, (AtomicOp::And, acq)),
+            int_devices(0),
+        ),
+    ]
+}
+
+/// The 64-bit and `F64` `red` kernels (ROADMAP U24b), on the same data.
+fn wide_red_kernels() -> Vec<(&'static str, KernelFn, Vec<Vec<KernelArg>>)> {
+    let sys = Some(Scope::System);
+    let (u, i) = (ElementKind::U64, ElementKind::I64);
+    let base = BITS;
+    vec![
+        (
+            "mc_red_add_u64",
+            all_reduce(u, AtomicOp::Add, sys),
+            wide_devices(u, base),
+        ),
+        (
+            "mc_red_xor_i64",
+            all_reduce(i, AtomicOp::Xor, sys),
+            wide_devices(i, base),
+        ),
+        (
+            "mc_red_or_u64",
+            all_reduce(u, AtomicOp::Or, sys),
+            wide_devices(u, base),
+        ),
+        (
+            "mc_red_add_f64",
+            all_reduce(ElementKind::F64, AtomicOp::Add, sys),
+            f64_devices(),
+        ),
+    ]
 }
 
 /// `ld_reduce` of `F16` and `Bf16` for `Add`, `Min` and `Max`, and the store-then-reduce form.
@@ -422,7 +495,15 @@ fn wide_ld_reduce_mutants() -> Vec<Mutant> {
         to,
     };
     let signed = [(-(1i64 << 40)) as u64, 7, 1 << 40];
+    let bits = BITS;
     vec![
+        // a 64-bit `and` becomes an `or`
+        ld(
+            "mc_mut_ld_and_u64",
+            (u, AtomicOp::And),
+            bits,
+            ("r0v & x0", "r0v | x0"),
+        ),
         // the unsigned compare becomes a signed one: 2^63 + i reads as negative and loses
         ld(
             "mc_mut_ld_max_signed",
