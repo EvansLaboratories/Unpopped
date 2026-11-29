@@ -109,6 +109,26 @@ pub(super) fn role_index(
     }
 }
 
+/// The flat offset of row `row` in input `i`: `base` (`row * k`) for a dense input, `row * ld` for a **sliced** row-streamed one
+/// (rank 2, `InnerContig`: the descriptor's row stride; ROADMAP E20). The gate admits the sliced form only for a backend that opts in.
+pub(super) fn input_base(
+    plan: &KernelPlan<'_>,
+    operands: &[OperandDesc],
+    i: usize,
+    (base, row): (i64, i64),
+) -> i64 {
+    let o = plan.key.operands[i];
+    let last = plan.key.rank.saturating_sub(1);
+    if o.contig == unpopped_vocab::Contiguity::InnerContig
+        && plan.key.rank == 2
+        && rr_role(o, last) == RrRole::RowStreamed
+    {
+        row * operands[i].strides[0]
+    } else {
+        base
+    }
+}
+
 /// Allocate a dense (row-major) zeroed output buffer for output operand `j`.
 pub(super) fn alloc_output(
     plan: &KernelPlan<'_>,

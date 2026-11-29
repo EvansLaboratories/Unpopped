@@ -25,6 +25,7 @@ pub(crate) fn check_row_reduce(
     epilogue: &ScalarExpr,
     n_inputs: u8,
     key: &StructureKey,
+    strided: bool,
 ) -> Result<(), PlanError> {
     let dtype = key.dtype;
     require!(
@@ -68,8 +69,11 @@ pub(crate) fn check_row_reduce(
         let o = key.operands[i];
         match rr_role(o, last) {
             RrRole::RowStreamed => {
+                // a sliced input (rank 2, last stride 1, a row stride other than `k`) is admitted only for a backend that says it
+                // spells `row * ld + j` (`Backend::strided_row_reduce`, ROADMAP E20); every other layout stays refused
+                let sliced = strided && o.contig == Contiguity::InnerContig && rank == 2;
                 require!(
-                    o.contig == Contiguity::Contig,
+                    o.contig == Contiguity::Contig || sliced,
                     "RowReduce row-streamed input {i} must be contiguous (base = row*k assumes a dense last axis)"
                 );
                 // `Contiguity::Contig` is |stride|-based (classify_contiguity uses

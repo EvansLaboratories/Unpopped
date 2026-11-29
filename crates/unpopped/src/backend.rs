@@ -722,6 +722,15 @@ pub trait Backend {
     fn total_integer_ops(&self) -> bool {
         false
     }
+    /// Whether this backend spells a **sliced** row-streamed `RowReduce` input (ROADMAP E20, `docs/options-e20-strided-rowreduce.md`): a
+    /// rank-2 input whose last axis has stride 1 and whose row stride `ld` is not the row length (`x[:, a:a+k]` of a wider matrix), read
+    /// as `row * ld + j` instead of `row * k + j`. The default is `false`: the plan gate refuses such an input (`InadmissibleOpInCell`)
+    /// exactly as before, because an emitter that spelled `row * k` would read the wrong elements without a sign. Override to `true` only
+    /// after the backend's `RowReduce` lowering reads the row stride. A transposed, broadcast or flipped streamed input stays refused
+    /// whatever this says.
+    fn strided_row_reduce(&self) -> bool {
+        false
+    }
     /// Lower a kernel plan to source, or say why it cannot.
     ///
     /// # Errors
@@ -2102,5 +2111,8 @@ fn lower_node(
 impl<B: Backend + ?Sized> crate::plan::IntegerOpsGate for B {
     fn declares_total_integer_ops(&self) -> bool {
         self.total_integer_ops()
+    }
+    fn declares_strided_row_reduce(&self) -> bool {
+        self.strided_row_reduce()
     }
 }
