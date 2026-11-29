@@ -30,10 +30,14 @@ against the ISA; where none exists the refusal gets a recorded reason, otherwise
 The oracle already computed all of it (a 64-bit integer wraps on `Add`; `F64` `Add` is `f64`); the cpu-c serial C agrees (`kernel_multicast_emit_agrees.rs`). Order and scope
 are read by the oracle's race detector as for any atomic: a narrower scope is a `DataRace` when two devices' reductions meet on the same element, and runs when they do not.
 
-## Forms the ISA has that this change does not build (open gaps, additive when built)
+## U24b: the bitwise ops and the 64-bit `red` (built after the first slice)
 
-- `And`, `Or`, `Xor` on `.b32`/`.b64` for `ld_reduce` and `red` (refused today; the oracle and the C spelling already compute them).
-- `red` on 64-bit integers (`Min`/`Max` on `.u64`/`.s64`, `Add` on `.u64`) and `F64` `Add`.
+`And`, `Or`, `Xor` on `I32`/`U32`/`I64`/`U64` for `ld_reduce` and `red` (`.b32`/`.b64`), `red` `Add`/`Min`/`Max` on `I64`/`U64`, and `red` `Add` on `F64` are admitted;
+`tests/kernel_multicast_gaps.rs` checks every integer op on 32- and 64-bit elements against a host fold, and the cpu-c serial C agrees. A float `.redop` is `.add` only, so a
+float `And`/`Or`/`Xor` stays refused, and no exchange, increment or decrement exists for either instruction.
+
+## Forms the ISA has that are not built (open gaps, additive when built)
+
 - The FP8 types (`.e5m2`, `.e4m3` and their `x2`/`x4` packs; sm_100a and later): the scalar 8-bit element has no form, only a pack or a `.vN`, so they need packed lanes.
 - `.acc::f32` / `.acc::f16` (a different accumulation precision than the element's), and `.vN` vector forms.
 

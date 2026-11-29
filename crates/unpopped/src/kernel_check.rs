@@ -1120,7 +1120,9 @@ fn check_multicast_red(
         );
     }
     if !multicast_red_ok(red.op, elem) {
-        return refuse("a multicast AtomicRmw other than Add, Min or Max on I32/U32 or Add on F32");
+        return refuse(
+            "a multicast AtomicRmw other than Add, Min, Max, And, Or or Xor on I32/U32/I64/U64, or Add on F32/F64/F16/Bf16 (multimem.red has no exchange, increment or decrement, and .and/.or/.xor take .b32/.b64 only)",
+        );
     }
     if check_expr(k, value, sc)? != Ty::Scalar(elem) {
         return Err(KernelError::TypeMismatch { what: "AtomicRmw" });
@@ -1165,23 +1167,23 @@ fn check_multicast_load_reduce(
     }
     if !multicast_ld_reduce_ok(op, elem) {
         return refuse(
-            "a MulticastLoadReduce other than Add, Min or Max on I32/U32/I64/U64/F16/Bf16 or Add on F32/F64 (multimem.ld_reduce has no .min/.max on .f32 or .f64 and no integer type narrower than 32 bits)",
+            "a MulticastLoadReduce other than Add, Min, Max, And, Or or Xor on I32/U32/I64/U64, Add, Min or Max on F16/Bf16, or Add on F32/F64 (multimem.ld_reduce has no .min/.max on .f32 or .f64, .and/.or/.xor take .b32/.b64 only, and no integer type is narrower than 32 bits)",
         );
     }
     declare(k, local, Ty::Scalar(elem), sc, declared_here)
 }
 
 /// The ops and elements `multimem.ld_reduce` combines (PTX ISA 9.5, section 9.7.10.15; ROADMAP U12 slice 4 and U24): `Add`, `Min`,
-/// `Max` on `I32`, `U32`, `I64`, `U64`, `F16`, `Bf16`; `Add` on `F32` and `F64`. `I64` `Add` is `.add.u64` (the ISA lists `.u64` and
+/// `Max`, `And`, `Or`, `Xor` on `I32`, `U32`, `I64`, `U64`; `Add`, `Min`, `Max` on `F16`, `Bf16`; `Add` on `F32` and `F64`. `I64` `Add` is `.add.u64` (the ISA lists `.u64` and
 /// `.s32` for `.add`; the sum is the same bits). No `.min`/`.max` on `.f32` or `.f64`, and no integer narrower than 32 bits.
 fn multicast_ld_reduce_ok(op: AtomicOp, e: ElementKind) -> bool {
     match e {
-        ElementKind::I32
-        | ElementKind::U32
-        | ElementKind::I64
-        | ElementKind::U64
-        | ElementKind::F16
-        | ElementKind::Bf16 => matches!(op, AtomicOp::Add | AtomicOp::Min | AtomicOp::Max),
+        ElementKind::I32 | ElementKind::U32 | ElementKind::I64 | ElementKind::U64 => {
+            multicast_int_op(op)
+        }
+        ElementKind::F16 | ElementKind::Bf16 => {
+            matches!(op, AtomicOp::Add | AtomicOp::Min | AtomicOp::Max)
+        }
         ElementKind::F32 | ElementKind::F64 => matches!(op, AtomicOp::Add),
         _ => false,
     }
@@ -1199,16 +1201,32 @@ fn multicast_store_elem(e: ElementKind) -> bool {
     )
 }
 
-/// The ops and elements `multimem.red` combines (ROADMAP U12 slice 3): `Add`, `Min`, `Max` on a 32-bit integer, `Add`
-/// on `F32`, `F16` and `Bf16` (ROADMAP U12b: the oracle sums exactly and rounds once).
+/// The ops and elements `multimem.red` combines (PTX ISA 9.5, section 9.7.10.15; ROADMAP U12 slice 3, U12b, U24): `Add`, `Min`, `Max`,
+/// `And`, `Or`, `Xor` on `I32`, `U32`, `I64`, `U64` (`.b32`/`.b64` for the bitwise ops; `I64` `Add` is `.add.u64`), `Add` on `F32`, `F16`,
+/// `Bf16` (the oracle sums exactly and rounds once) and `F64`. A float `.redop` is `.add` only; there is no exchange, increment or decrement.
 fn multicast_red_ok(op: AtomicOp, e: ElementKind) -> bool {
     match e {
-        ElementKind::I32 | ElementKind::U32 => {
-            matches!(op, AtomicOp::Add | AtomicOp::Min | AtomicOp::Max)
+        ElementKind::I32 | ElementKind::U32 | ElementKind::I64 | ElementKind::U64 => {
+            multicast_int_op(op)
         }
-        ElementKind::F32 | ElementKind::F16 | ElementKind::Bf16 => matches!(op, AtomicOp::Add),
+        ElementKind::F32 | ElementKind::F16 | ElementKind::Bf16 | ElementKind::F64 => {
+            matches!(op, AtomicOp::Add)
+        }
         _ => false,
     }
+}
+
+/// The integer combines `multimem.red` and `multimem.ld_reduce` have: `.add`, `.min`, `.max`, `.and`, `.or`, `.xor`.
+fn multicast_int_op(op: AtomicOp) -> bool {
+    matches!(
+        op,
+        AtomicOp::Add
+            | AtomicOp::Min
+            | AtomicOp::Max
+            | AtomicOp::And
+            | AtomicOp::Or
+            | AtomicOp::Xor
+    )
 }
 
 /// The parts of an `AtomicRmw` other than its place and operand.
