@@ -1217,7 +1217,7 @@ fn a_store_to_a_tile_after_a_tcgen05_mma_has_completed_is_legal() {
 /// The plain kernel with `extra` inserted into thread 0's issue block, right before its `Tcgen05Commit` (`before`) or right after it.
 fn with_store_in_issue(before: bool) -> KernelFn {
     let mut k = kernel(Opt::plain(16));
-    let rewrite = vec![
+    let rewrite = [
         Stmt::Load {
             local: 2,
             place: buf(0, u(0)),
@@ -1273,7 +1273,7 @@ fn a_store_right_after_an_mma_that_is_never_committed_traps() {
         ..Opt::plain(16)
     };
     let mut k = kernel(o);
-    let rewrite = vec![
+    let rewrite = [
         Stmt::Load {
             local: 2,
             place: buf(0, u(0)),
