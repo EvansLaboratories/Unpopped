@@ -142,6 +142,22 @@ impl<'s, 't> Walker<'s, 't> {
         self.trait_entry(&head, member.trim())
     }
 
+    /// Each argument with whitespace normalised and its type aliases followed (bounded by `MAX_ALIAS_DEPTH`), spaces removed.
+    fn resolve_alias_args(&self, args: &[String]) -> Vec<String> {
+        args.iter()
+            .map(|a| {
+                let mut a = a.split_whitespace().collect::<Vec<_>>().join(" ");
+                for _ in 0..MAX_ALIAS_DEPTH {
+                    match self.type_aliases.get(&a) {
+                        Some(next) => a = next.clone(),
+                        None => break,
+                    }
+                }
+                a.split_whitespace().collect::<String>()
+            })
+            .collect()
+    }
+
     /// The entry `member` of the trait `head` (`Name<args>`, the arguments read through the type aliases in scope, so a template
     /// parameter bound to `float` is `float`): the specialisation with exactly those arguments, else the primary template.
     fn trait_entry(&self, head: &str, member: &str) -> Option<String> {
@@ -165,34 +181,7 @@ impl<'s, 't> Walker<'s, 't> {
         }
         let name = head[..lt].trim();
         let inner = &head[lt + 1..head.len() - 1];
-        let mut args = Vec::new();
-        let (mut depth, mut cur) = (0usize, String::new());
-        for c in inner.chars() {
-            match c {
-                '<' | '(' => depth += 1,
-                '>' | ')' => depth = depth.saturating_sub(1),
-                ',' if depth == 0 => {
-                    args.push(std::mem::take(&mut cur));
-                    continue;
-                }
-                _ => {}
-            }
-            cur.push(c);
-        }
-        args.push(cur);
-        let args: Vec<String> = args
-            .iter()
-            .map(|a| {
-                let mut a = a.split_whitespace().collect::<Vec<_>>().join(" ");
-                for _ in 0..MAX_ALIAS_DEPTH {
-                    match self.type_aliases.get(&a) {
-                        Some(next) => a = next.clone(),
-                        None => break,
-                    }
-                }
-                a.split_whitespace().collect::<String>()
-            })
-            .collect();
+        let args = self.resolve_alias_args(&split_template_args(inner));
         let key = format!("{name}<{}>", args.join(","));
         self.traits
             .get(&key)
@@ -325,4 +314,24 @@ impl<'s, 't> Walker<'s, 't> {
             _ => None,
         }
     }
+}
+
+/// The top-level comma-separated arguments of a template argument list (commas inside `<>` or `()` do not split).
+fn split_template_args(inner: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let (mut depth, mut cur) = (0usize, String::new());
+    for c in inner.chars() {
+        match c {
+            '<' | '(' => depth += 1,
+            '>' | ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                args.push(std::mem::take(&mut cur));
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(c);
+    }
+    args.push(cur);
+    args
 }
