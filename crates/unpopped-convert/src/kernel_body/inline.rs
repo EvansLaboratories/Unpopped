@@ -219,6 +219,44 @@ impl<'s, 't> Walker<'s, 't> {
         self.run_inlined(body, ret_ty, mode, bound, out)
     }
 
+    /// The decline of a lambda whose return type is deduced from a returned value, or whose name is also a function of the source;
+    /// `None` when it can be inlined.
+    fn lambda_refusal(&self, value: Node<'_>, body: Node<'_>, lname: &str) -> Option<R<()>> {
+        let trailing = value.child_by_field_name("declarator").is_some_and(|d| {
+            d.named_children(&mut d.walk())
+                .any(|k| k.kind() == "trailing_return_type")
+        });
+        if !trailing && returns_value(body) {
+            return Some(self.not_yet(
+                value,
+                "a lambda whose return type is deduced (write `-> T`)",
+            ));
+        }
+        if self.functions.contains_key(lname) && !self.lambda_env.contains_key(lname) {
+            return Some(self.not_yet(
+                value,
+                format!("a lambda named `{lname}`, which is also a function of the source"),
+            ));
+        }
+        None
+    }
+
+    /// The locals in scope by name (`Some` for a scalar, `None` for anything else): what a lambda sees by reference.
+    fn scalar_env(&self) -> Vec<(String, Option<u32>)> {
+        self.scopes
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|(k, v)| {
+                let l = if let Sym::Scalar(l, ..) = v {
+                    Some(*l)
+                } else {
+                    None
+                };
+                (k.clone(), l)
+            })
+            .collect()
+    }
+
     /// `auto name = [&](params) -> T { body };` (also `[]`): the lambda becomes an inlinable function under its name. It sees the
     /// caller's locals by reference; an explicit capture list, a capture by value and a deduced non-`void` return type decline.
     /// `None` when the declaration is not of that shape.
@@ -244,40 +282,15 @@ impl<'s, 't> Walker<'s, 't> {
             ));
         }
         let body = value.child_by_field_name("body")?;
-        let trailing = value.child_by_field_name("declarator").is_some_and(|d| {
-            d.named_children(&mut d.walk())
-                .any(|k| k.kind() == "trailing_return_type")
-        });
-        if !trailing && returns_value(body) {
-            return Some(self.not_yet(
-                value,
-                "a lambda whose return type is deduced (write `-> T`)",
-            ));
-        }
-        if self.functions.contains_key(&lname) && !self.lambda_env.contains_key(&lname) {
-            return Some(self.not_yet(
-                value,
-                format!("a lambda named `{lname}`, which is also a function of the source"),
-            ));
+        if let Some(r) = self.lambda_refusal(value, body, &lname) {
+            return Some(r);
         }
         // the same node of the tree, with its lifetime: found again by byte range
         let root = self.root?;
         let node = root
             .descendant_for_byte_range(value.start_byte(), value.end_byte())
             .filter(|f| f.kind() == "lambda_expression" && f.start_byte() == value.start_byte())?;
-        let env = self
-            .scopes
-            .iter()
-            .flat_map(|s| s.iter())
-            .map(|(k, v)| {
-                let l = if let Sym::Scalar(l, ..) = v {
-                    Some(*l)
-                } else {
-                    None
-                };
-                (k.clone(), l)
-            })
-            .collect();
+        let env = self.scalar_env();
         self.functions.insert(lname.clone(), node);
         self.lambda_env.insert(lname, env);
         Some(Ok(()))
