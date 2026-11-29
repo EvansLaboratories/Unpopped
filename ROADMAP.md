@@ -8,6 +8,8 @@ queue, not the archive: delete a row when it lands.
 
 **A row's status column is a claim: confirm a row is unbuilt with a symbol grep and a control BEFORE naming it as work.** (PM, 2026-11-28, after U53 and U58 were named as work while built.)
 
+**Re-read triggers for US8321849B2 (Nvidia, a PTX patent, active, expires about 2031; pm-kernels 2026-11-29: NEEDS MORE, not a hold, no rename).** The shipped per-thread kernel IR maps on that patent's face and its specification is unread, so STOP at the ROW and `[ASK]` first for anything that: (1) defines the layer, in a doc or a type, as a processor, an ISA or an architecture, or as virtual in any of those senses, with an engine count; (2) adds a register-file type for thread ids or special values; (3) adds a stored, versioned, target-independent BINARY form of `KernelFn` (the serde form exists; a "binary `KernelFn` format" row would trigger); (4) adds a launch-call library (the U49 launch shape). **Wording rule:** say "program model lowered per target" or "machine model"; never describe the layer as virtual (an architecture, a machine or an ISA) in docs. Basis: row U65 below (patents batch 5, 2026-11-29); the specification of US8321849B2 is unread.
+
 ## 1. In flight
 
 | # | Item | State | Waits on |
