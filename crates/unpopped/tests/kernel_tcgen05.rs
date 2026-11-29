@@ -1190,3 +1190,24 @@ fn the_checker_applies_the_copy_unpack_and_fp4_rules() {
     k.params[0] = Param::buffer("a_in", ElementKind::Fp8E4M3FN, BufferRole::Read, Some(1));
     assert!(check_kernel(&k).is_err());
 }
+
+/// A generic store to a tile a `Tcgen05Mma` read, after its commit has been waited on (the mma is complete), is legal: the
+/// async-read marks of a `Wgmma` (ROADMAP U51, the opposite hazard) must not leak onto a `Tcgen05Mma`, which no `WgmmaWait`
+/// ever retires. Regression test for a store that trapped `WriteToInFlightAsyncRead` after the mma had completed.
+#[test]
+fn a_store_to_a_tile_after_a_tcgen05_mma_has_completed_is_legal() {
+    let o = Opt::plain(16);
+    let mut k = kernel(o);
+    k.body.0.push(Stmt::barrier(Scope::Block));
+    k.body.0.push(on_thread0(vec![
+        Stmt::Load {
+            local: 2,
+            place: buf(0, u(0)),
+        },
+        Stmt::Store {
+            place: alloc(0, u(0)),
+            value: local(2),
+        },
+    ]));
+    assert_eq!(run(&k, o), Ok(expected(o)));
+}

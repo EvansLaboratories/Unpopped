@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.66.13` — fixed: a store to a tile after a `Tcgen05Mma` completed trapped `WriteToInFlightAsyncRead` (a regression of 0.66.11)
+
+**0.66.11 trapped a legal `tcgen05` kernel; fixed here.** 0.66.11 (#559) made a generic `Store` to a `Shared` element a `Wgmma` still reads trap as `WriteToInFlightAsyncRead` until its `WgmmaWait`. A `Tcgen05Mma` reads its A and B tiles through the same function and so marked them in flight too, but it completes on an `mbarrier` that no `WgmmaWait` covers, so nothing ever retired the mark: **every later generic store to a `tcgen05` operand tile trapped, even after the mma had completed and its commit was waited on.** The mark is now taken for a `Wgmma` only. Found by the lane while checking the remaining U51 work (the in-flight hazard for `Tcgen05Mma`); the `tcgen05` suites did not store to a tile after the mma, so the gate did not see it. Regression test `a_store_to_a_tile_after_a_tcgen05_mma_has_completed_is_legal` (red on 0.66.11: `Err(WriteToInFlightAsyncRead { alloc: 0 })`). Oracle only; no consumer arm changes. The in-flight hazard for `Tcgen05Mma` itself is still unmodelled, as the 0.66.11 note says.
+
+0.66.5 to 0.66.12 were not published separately (crates.io had 0.66.4 before this); 0.66.11, which carried the regression, never reached crates.io. Their changes ship in the one publish that carries this entry.
+
+---
+
 ## `0.66.12` — changed: U39 slice B, 18 more walker methods in `unpopped-convert` brought under 50 code lines (no behaviour change)
 
 Eighteen more methods of the kernel-body walker (`crates/unpopped-convert/src/kernel_body/`: calls, declarations, places, statements, structs, templates) are split so each is under 50 code lines, ROADMAP U39 slice B. No public item changes (0 `pub` lines in the diff) and no behaviour change; the lane pins this by a byte-equal lift-output comparison (697 results, sha256s in the PR body), 11 suite mutants and 2 pin-only mutants caught and 1 documented survivor (the lane's account). Fragment written by pm-assist from the lane's READY: the PR carried none.
