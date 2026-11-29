@@ -197,7 +197,7 @@ fn apply_entry_model(
     src: &str,
     name: &str,
 ) -> Result<(), KernelLiftError> {
-    let model = read(&tree, src, name).map_err(|e| KernelLiftError::NotYetLifted {
+    let model = read(tree, src, name).map_err(|e| KernelLiftError::NotYetLifted {
         construct: format!("the entry point `{name}`: {}", e.reason),
         line: 0,
     })?;
