@@ -189,14 +189,14 @@ impl Machine<'_> {
             None => None,
         };
         let a_row = if a_frag.is_none() && t < M {
-            Some(self.wgmma_row(a, t, a_layout, K)?)
+            Some(self.wgmma_row(a, t, a_layout, (K, true))?)
         } else {
             None
         };
         let mut b_rows = Vec::new();
         for row in [t, t + WARPGROUP] {
             if row < n {
-                b_rows.push((row, self.wgmma_row(b, row, b_layout, K)?));
+                b_rows.push((row, self.wgmma_row(b, row, b_layout, (K, true))?));
             }
         }
         let scale_d = self.wgmma_int(scale_d)? != 0;
@@ -233,7 +233,7 @@ impl Machine<'_> {
         place: &Place,
         row: usize,
         layout: &OperandLayout,
-        k: usize,
+        (k, in_flight): (usize, bool),
     ) -> Result<Vec<Val>, KernelTrap> {
         let Place::Alloc { alloc, index } = place else {
             return Err(KernelTrap::Unsupported(
@@ -257,8 +257,12 @@ impl Machine<'_> {
                 let v = self.alloc_load(*alloc, &at)?;
                 // the async proxy reads this tile: a generic write to it needs this writer's `ProxyFence` first
                 self.require_proxy_fenced(*alloc, at_i as usize)?;
-                // and keeps reading it until the `WgmmaWait` that covers this operation's group
-                self.mark_async_read(*alloc, at_i as usize);
+                // and keeps reading it until the `WgmmaWait` that covers this operation's group; a `Tcgen05Mma` reads through the same
+                // function but completes on an mbarrier, which retires nothing here, so it must not mark (a mark nothing retires would
+                // trap every later store to the tile)
+                if in_flight {
+                    self.mark_async_read(*alloc, at_i as usize);
+                }
                 Ok(v)
             })
             .collect()
