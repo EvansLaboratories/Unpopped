@@ -26,19 +26,36 @@ impl<'s, 't> Walker<'s, 't> {
             return self.not_yet(arg, "an element of a struct parameter's array used as a place (a parameter is read-only)");
         }
         let Some(Sym::Buffer(_, elem) | Sym::Alloc(_, elem)) = sym else {
-            // not a plain buffer or array: a pointer expression (`p[i]`, `(T*)p`, `(p + k)[i]`), read through a raw place
-            if let Some(p) = self.ptr_expr(arg)? {
-                let one = idx.named_child(0).filter(|_| idx.named_child_count() == 1);
-                let Some(one) = one else {
-                    return self.not_yet(idx, "an index with other than one subscript");
-                };
-                return self.pointer_place(&p, Some(one), n);
+            if let Some(r) = self.pointer_index_place(arg, idx, n)? {
+                return Ok(r);
             }
             return self.not_yet(
                 arg,
                 "indexing something that is not a buffer parameter, a `__shared__` array or a pointer",
             );
         };
+        self.buffer_element_place(sym, idx, elem)
+    }
+
+    /// `p[i]`, `(T*)p[i]`, `(p + k)[i]`: a pointer expression indexed once, read through a raw place; `None` when `arg` is not a pointer.
+    fn pointer_index_place(
+        &mut self,
+        arg: Node<'_>,
+        idx: Node<'_>,
+        n: Node<'_>,
+    ) -> R<Option<(Place, E)>> {
+        let Some(p) = self.ptr_expr(arg)? else {
+            return Ok(None);
+        };
+        let one = idx.named_child(0).filter(|_| idx.named_child_count() == 1);
+        let Some(one) = one else {
+            return self.not_yet(idx, "an index with other than one subscript");
+        };
+        Ok(Some(self.pointer_place(&p, Some(one), n)?))
+    }
+
+    /// `a[i]` of a buffer parameter or an allocation: one integer subscript.
+    fn buffer_element_place(&mut self, sym: Option<Sym>, idx: Node<'_>, elem: E) -> R<(Place, E)> {
         if idx.named_child_count() != 1 {
             return self.not_yet(idx, "an index with other than one subscript");
         }
@@ -95,6 +112,12 @@ impl<'s, 't> Walker<'s, 't> {
                 ),
             );
         }
+        let index = self.row_major_index(indices, &dims)?;
+        Ok(Some((Place::Alloc { alloc, index }, elem)))
+    }
+
+    /// The flat row-major index of `a[i][j]...` (the subscripts written outermost last), every index converted to `I64` first.
+    fn row_major_index(&mut self, mut indices: Vec<Node<'_>>, dims: &[u32]) -> R<ScalarExpr> {
         indices.reverse();
         let mut flat: Option<ScalarExpr> = None;
         for (i, node) in indices.into_iter().enumerate() {
@@ -114,8 +137,7 @@ impl<'s, 't> Walker<'s, 't> {
                 ),
             });
         }
-        let index = flat.expect("at least two dimensions");
-        Ok(Some((Place::Alloc { alloc, index }, elem)))
+        Ok(flat.expect("at least two dimensions"))
     }
 
     /// `*p`: the place a pointer expression points at.
