@@ -1211,3 +1211,93 @@ fn a_store_to_a_tile_after_a_tcgen05_mma_has_completed_is_legal() {
     ]));
     assert_eq!(run(&k, o), Ok(expected(o)));
 }
+
+// ---- the opposite hazard (ROADMAP U51): a generic store to a tile a tcgen05 mma is still reading ----------------------
+
+/// The plain kernel with `extra` inserted into thread 0's issue block, right before its `Tcgen05Commit` (`before`) or right after it.
+fn with_store_in_issue(before: bool) -> KernelFn {
+    let mut k = kernel(Opt::plain(16));
+    let rewrite = vec![
+        Stmt::Load {
+            local: 2,
+            place: buf(0, u(0)),
+        },
+        Stmt::Store {
+            place: alloc(0, u(0)),
+            value: local(2),
+        },
+    ];
+    let mut done = false;
+    for st in &mut k.body.0 {
+        if let Stmt::If { then, .. } = st {
+            if let Some(at) = then
+                .0
+                .iter()
+                .position(|s| matches!(s, Stmt::Tcgen05Commit { .. }))
+            {
+                let at = if before { at } else { at + 1 };
+                for (j, e) in rewrite.iter().cloned().enumerate() {
+                    then.0.insert(at + j, e);
+                }
+                done = true;
+            }
+        }
+    }
+    assert!(done, "the commit is in thread 0's issue block");
+    k
+}
+
+/// PTX ISA 9.5, 9.7.18: `tcgen05.commit` makes the mbarrier track the completion of the prior asynchronous operations; a generic write
+/// to an operand tile before that completion conflicts with the mma's read (8.7.1).
+#[test]
+fn a_store_to_a_tile_a_tcgen05_mma_still_reads_traps_and_the_same_store_after_the_commit_does_not()
+{
+    let o = Opt::plain(16);
+    assert_eq!(
+        run(&with_store_in_issue(true), o),
+        Err(KernelTrap::WriteToInFlightAsyncRead { alloc: 0 })
+    );
+    assert_eq!(
+        run(&with_store_in_issue(false), o),
+        Ok(expected(o)),
+        "the control: after the commit"
+    );
+}
+
+#[test]
+fn a_store_right_after_an_mma_that_is_never_committed_traps() {
+    // no commit is issued at all, so nothing ever ends the read: the store that follows the mma in thread 0 is in flight
+    let o = Opt {
+        commit: false,
+        wait: false,
+        ..Opt::plain(16)
+    };
+    let mut k = kernel(o);
+    let rewrite = vec![
+        Stmt::Load {
+            local: 2,
+            place: buf(0, u(0)),
+        },
+        Stmt::Store {
+            place: alloc(0, u(0)),
+            value: local(2),
+        },
+    ];
+    for st in &mut k.body.0 {
+        if let Stmt::If { then, .. } = st {
+            if let Some(at) = then
+                .0
+                .iter()
+                .position(|s| matches!(s, Stmt::Tcgen05Mma { .. }))
+            {
+                for (j, e) in rewrite.iter().cloned().enumerate() {
+                    then.0.insert(at + 1 + j, e);
+                }
+            }
+        }
+    }
+    assert_eq!(
+        run_unchecked(&k, o),
+        Err(KernelTrap::WriteToInFlightAsyncRead { alloc: 0 })
+    );
+}

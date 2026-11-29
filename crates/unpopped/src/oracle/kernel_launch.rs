@@ -667,6 +667,8 @@ struct ThreadRun<'a> {
     /// The `Shared` elements its open and committed `wgmma` operations are still reading.
     wg_reads_open: Vec<(u32, usize)>,
     wg_reads: std::collections::VecDeque<Vec<(u32, usize)>>,
+    /// The `Shared` elements its `Tcgen05Mma` operations read that no `Tcgen05Commit` of its has covered.
+    tc_reads: Vec<(u32, usize)>,
     steps: u64,
     started: bool,
     status: Status,
@@ -752,6 +754,7 @@ fn start_block<'a>(b: &BlockRun<'a>) -> BlockState<'a> {
             unfenced_global: Vec::new(),
             wg_reads_open: Vec::new(),
             wg_reads: std::collections::VecDeque::new(),
+            tc_reads: Vec::new(),
             steps: 0,
             started: false,
             status: Status::Runnable,
@@ -896,6 +899,7 @@ fn run_phase<'a>(
         unfenced_global: std::mem::take(&mut t.unfenced_global),
         wg_reads_open: std::mem::take(&mut t.wg_reads_open),
         wg_reads: std::mem::take(&mut t.wg_reads),
+        tc_reads: std::mem::take(&mut t.tc_reads),
         block: mem,
         peers,
         peer: None,
@@ -937,6 +941,7 @@ fn run_phase<'a>(
         t.unfenced_global = c.unfenced_global;
         t.wg_reads_open = c.wg_reads_open;
         t.wg_reads = c.wg_reads;
+        t.tc_reads = c.tc_reads;
     }
     t.status = status_after(stop?, t);
     if matches!(t.status, Status::Done) && !t.asyncq.is_empty() {
@@ -1276,6 +1281,7 @@ mod tests {
                 unfenced_global: Vec::new(),
                 wg_reads_open: Vec::new(),
                 wg_reads: std::collections::VecDeque::new(),
+                tc_reads: Vec::new(),
                 steps: 0,
                 started: true,
                 status: *s,
