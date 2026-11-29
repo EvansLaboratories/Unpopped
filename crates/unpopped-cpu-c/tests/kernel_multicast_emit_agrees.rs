@@ -218,7 +218,77 @@ fn reduce_kernels() -> Vec<(&'static str, KernelFn, Vec<Vec<KernelArg>>)> {
     ]
     .into_iter()
     .chain(narrow_reduce_kernels())
+    .chain(wide_reduce_kernels())
     .collect()
+}
+
+/// The high bit of a 64-bit word.
+const HIGH: u64 = 1 << 63;
+
+/// Per device, `inp[i] = base[device] + i` as 64-bit words (wrapping), `acc` and `res` zeros.
+fn wide_devices(dt: ElementKind, base: [u64; 3]) -> Vec<Vec<KernelArg>> {
+    let le = |v: &[u64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    (0..D)
+        .map(|d| {
+            let inp: Vec<u64> = (0..N as u64)
+                .map(|i| base[d as usize].wrapping_add(i))
+                .collect();
+            vec![
+                buffer(dt, le(&inp)),
+                buffer(dt, le(&[0; N])),
+                buffer(dt, le(&[0; N])),
+            ]
+        })
+        .collect()
+}
+
+/// Per device, an `F64` `inp[i] = 0.5 * (device + 1) + 0.25 * i`, `acc` and `res` zeros (every sum exact).
+fn f64_devices() -> Vec<Vec<KernelArg>> {
+    let le = |v: &[f64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    (0..D)
+        .map(|d| {
+            let inp: Vec<f64> = (0..N)
+                .map(|i| 0.5 * (d + 1) as f64 + 0.25 * i as f64)
+                .collect();
+            let f = ElementKind::F64;
+            vec![
+                buffer(f, le(&inp)),
+                buffer(f, le(&[0.0; N])),
+                buffer(f, le(&[0.0; N])),
+            ]
+        })
+        .collect()
+}
+
+/// `ld_reduce` of `I64` and `U64` for `Add`, `Min` and `Max` (data that tells a signed compare from an unsigned one), of `F64` for
+/// `Add`, and a `Relaxed` `red` (ROADMAP U24; the C does not read an order or a scope, the oracle does).
+fn wide_reduce_kernels() -> Vec<(&'static str, KernelFn, Vec<Vec<KernelArg>>)> {
+    let mut out = Vec::new();
+    let signed = [(-(1i64 << 40)) as u64, 7, 1 << 40];
+    for (name, dt, base) in [
+        ("u64", ElementKind::U64, [1, HIGH, 5]),
+        ("i64", ElementKind::I64, signed),
+    ] {
+        for (op_name, op) in [
+            ("add", AtomicOp::Add),
+            ("min", AtomicOp::Min),
+            ("max", AtomicOp::Max),
+        ] {
+            let tag: &'static str = Box::leak(format!("mc_ld_{op_name}_{name}").into_boxed_str());
+            let k = reduce_inputs(dt, (op, MemoryOrder::Acquire));
+            out.push((tag, k, wide_devices(dt, base)));
+        }
+    }
+    let f64_add = reduce_inputs(ElementKind::F64, (AtomicOp::Add, MemoryOrder::Acquire));
+    out.push(("mc_ld_add_f64", f64_add, f64_devices()));
+    let mut relaxed = all_reduce(I32, AtomicOp::Add, Some(Scope::System));
+    for st in &mut relaxed.body.0 {
+        if let unpopped::kernel::Stmt::AtomicRmw { order, .. } = st {
+            *order = MemoryOrder::Relaxed;
+        }
+    }
+    out.push(("mc_red_relaxed", relaxed, int_devices(0)));
+    out
 }
 
 /// `ld_reduce` of `F16` and `Bf16` for `Add`, `Min` and `Max`, and the store-then-reduce form.
@@ -271,6 +341,7 @@ fn mutants() -> Vec<Mutant> {
     let mut all = store_and_red_mutants();
     all.extend(ld_reduce_mutants());
     all.extend(narrow_ld_reduce_mutants());
+    all.extend(wide_ld_reduce_mutants());
     all
 }
 
@@ -337,6 +408,38 @@ fn narrow_ld_reduce_mutants() -> Vec<Mutant> {
             from: "r0v + x0",
             to: "unpopped_f16_load(unp_f16_enc(r0v + x0))",
         },
+    ]
+}
+
+/// The mutants of the 64-bit `ld_reduce` spelling (ROADMAP U24): an unsigned maximum read as a signed one, and a minimum as a maximum.
+fn wide_ld_reduce_mutants() -> Vec<Mutant> {
+    let u = ElementKind::U64;
+    let ld = |tag, (dt, op), base, (from, to)| Mutant {
+        tag,
+        kernel: reduce_inputs(dt, (op, MemoryOrder::Acquire)),
+        args: wide_devices(dt, base),
+        from,
+        to,
+    };
+    let signed = [(-(1i64 << 40)) as u64, 7, 1 << 40];
+    vec![
+        // the unsigned compare becomes a signed one: 2^63 + i reads as negative and loses
+        ld(
+            "mc_mut_ld_max_signed",
+            (u, AtomicOp::Max),
+            [1, HIGH, 5],
+            (
+                "r0v > x0 ? r0v : x0",
+                "(long long)r0v > (long long)x0 ? r0v : x0",
+            ),
+        ),
+        // a signed minimum becomes a maximum
+        ld(
+            "mc_mut_ld_min_i64",
+            (ElementKind::I64, AtomicOp::Min),
+            signed,
+            ("r0v < x0 ? r0v : x0", "r0v > x0 ? r0v : x0"),
+        ),
     ]
 }
 
