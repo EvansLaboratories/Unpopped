@@ -352,11 +352,15 @@ impl Walk<'_> {
             .get(callee as usize)
             .copied()
             .unwrap_or(false);
-        let divergent_arg = args.iter().any(|a| match a {
-            CallArg::Scalar(e) => self.expr(e),
-            CallArg::Struct(vals) => vals.iter().any(|e| self.expr(e)),
-            _ => false,
-        });
+        let divergent_arg =
+            args.iter().any(|a| match a {
+                CallArg::Scalar(e) => self.expr(e),
+                CallArg::Struct(vals) => vals.iter().any(|e| self.expr(e)),
+                CallArg::Group(g) => self.k.groups.get(*g as usize).is_some_and(|grp| {
+                    grp.locals.iter().any(|&l| self.expr(&ScalarExpr::Local(l)))
+                }),
+                _ => false,
+            });
         if reaches && self.check && (div || divergent_arg) {
             return Err(KernelError::BarrierDivergent);
         }

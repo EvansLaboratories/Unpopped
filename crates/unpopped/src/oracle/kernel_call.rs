@@ -193,6 +193,20 @@ impl<'a> Machine<'a> {
                     }
                     bound.bufmap.push(usize::MAX);
                 }
+                (CallArg::Group(g), ParamKind::Struct { fields }) => {
+                    // the group's member locals, read in the caller's frame, become the callee's fields in order
+                    let members = self.k.groups.get(*g as usize).map(|grp| &grp.locals);
+                    let Some(members) = members.filter(|m| m.len() == fields.len()) else {
+                        return Err(KernelTrap::ArgMismatch(
+                            "a group argument and its parameter",
+                        ));
+                    };
+                    for (&l, f) in members.iter().zip(fields) {
+                        let v = self.eval_expr(&ScalarExpr::Local(l))?;
+                        bound.scalars.push((f.local, v));
+                    }
+                    bound.bufmap.push(usize::MAX);
+                }
                 (CallArg::Buffer(b), ParamKind::Buffer { .. }) => {
                     bound.bufmap.push(self.root(*b));
                 }

@@ -1282,6 +1282,10 @@ pub enum CallArg {
     /// A struct passed by value to a [`ParamKind::Struct`] parameter (ROADMAP U23): one expression per field, in the
     /// callee's field order, each of that field's type. Layout only: the callee sees its fields as scalars.
     Struct(Vec<ScalarExpr>),
+    /// The caller's [`LocalGroup`] (by index into [`KernelFn::groups`]) passed by value to a [`ParamKind::Struct`] parameter
+    /// (ROADMAP U52): each member local, in order, becomes the matching field, so the group's locals must be in scope and match
+    /// the parameter's fields in count and element type. Never to a buffer parameter, and an aggregate is never stored to memory.
+    Group(u32),
 }
 
 /// A set of kernels, any of which may [`Stmt::Call`] another. Checked by `check_module` and run
@@ -1693,6 +1697,13 @@ pub struct KernelFn {
     /// revision hash.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spec_consts: Vec<SpecConst>,
+    /// Sets of scalar locals that together form a struct, an optional or a tagged enum value (ROADMAP U52, PM Q7 ruled A,
+    /// `docs/options-u52-aggregate-locals.md`, shape A2). Vocabulary only: each member is still an ordinary scalar local, so
+    /// the oracle and every expression see scalars; the group says what an emitter may reassemble and what [`CallArg::Group`]
+    /// passes. Empty for every kernel that has none; an empty list is not serialized, so a kernel without one keeps its text and
+    /// its revision hash. An emitter that cannot reassemble a group **declines the kernel by name**, never drops a local.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<LocalGroup>,
 }
 
 /// The value a [`SpecConst`] takes when nothing overrides it.
@@ -1722,6 +1733,50 @@ impl SpecConst {
     #[must_use]
     pub fn new(param: u32, default: SpecValue) -> Self {
         Self { param, default }
+    }
+}
+
+/// What a [`LocalGroup`] is, and so how many locals it has and what they hold (`check_kernel` enforces each shape).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum GroupKind {
+    /// A struct: one local per field, in field order; `field_names` names them (distinct, non-empty).
+    Struct {
+        /// The field names, one per local.
+        field_names: Vec<String>,
+    },
+    /// An optional value: exactly two locals, a `U8` flag (0 = absent, 1 = present) then the value.
+    Optional,
+    /// A tagged enum: a `U32` tag local, then the payload slots (each variant's payload is a prefix of them); `variant_names`
+    /// names the variants by tag value (distinct, non-empty, at least one). The value of a slot the tag does not select is
+    /// **unspecified and never relied on** (the oracle leaves it as it was).
+    Enum {
+        /// The variant names, by tag value.
+        variant_names: Vec<String>,
+    },
+}
+
+/// A set of a kernel's scalar locals that form one aggregate value (ROADMAP U52, shape A2). See [`KernelFn::groups`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct LocalGroup {
+    /// The group's name (non-empty): what an emitter calls the reassembled value.
+    pub name: String,
+    /// What it is.
+    pub kind: GroupKind,
+    /// The member locals (indexes into [`KernelFn::locals`]), in the order the kind defines; a local is in at most one group.
+    pub locals: Vec<u32>,
+}
+
+impl LocalGroup {
+    /// A group named `name` of `kind` over `locals`.
+    #[must_use]
+    pub fn new(name: impl Into<String>, kind: GroupKind, locals: Vec<u32>) -> Self {
+        Self {
+            name: name.into(),
+            kind,
+            locals,
+        }
     }
 }
 
@@ -1767,7 +1822,15 @@ impl KernelFn {
             results: Vec::new(),
             schedule: None,
             spec_consts: Vec::new(),
+            groups: Vec::new(),
         }
+    }
+
+    /// The same kernel with `group` declared (see [`LocalGroup`]); its index in [`KernelFn::groups`] is what [`CallArg::Group`] names.
+    #[must_use]
+    pub fn with_group(mut self, group: LocalGroup) -> Self {
+        self.groups.push(group);
+        self
     }
 
     /// The same kernel with scalar parameter `param` a specialization constant of value `default` (see [`SpecConst`]).
@@ -2056,6 +2119,14 @@ pub enum KernelError {
     NonIntegerExponent {
         /// The operation's name, e.g. `"Ldexp"`.
         op: &'static str,
+    },
+    /// A [`LocalGroup`] breaks a rule of `docs/options-u52-aggregate-locals.md` (the reason is named): a local in two groups, a
+    /// shape the kind does not allow, or a name that is empty or repeated.
+    LocalGroup {
+        /// The group's index in [`KernelFn::groups`].
+        group: u32,
+        /// The rule, in words.
+        why: &'static str,
     },
     /// A [`Stmt::ScheduleHint`] is not well formed (the reason is named): a `GroupBarrier` of size 0.
     ScheduleHint {
