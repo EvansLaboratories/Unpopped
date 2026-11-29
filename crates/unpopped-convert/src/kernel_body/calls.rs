@@ -5,27 +5,36 @@ use super::*;
 use unpopped::ir::{ApproxSpelling, QualOp};
 
 impl<'s, 't> Walker<'s, 't> {
-    /// A call statement: only `__syncthreads()` (a block barrier) in slice 2.
-    pub(super) fn call_statement(&mut self, e: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
+    /// A call statement on a member (`group.sync()`, a tile or method call), a `memcpy`, or a functor call; `None` when `e` is
+    /// none of those.
+    fn method_or_functor_statement(&mut self, e: Node<'_>, out: &mut Vec<Stmt>) -> Option<R<()>> {
         if let Some(f) = e
             .child_by_field_name("function")
             .filter(|f| f.kind() == "field_expression")
         {
             if let Some(r) = self.group_statement(e, f, out) {
-                return r;
+                return Some(r);
             }
             if let Some(r) = self.tile_statement(e, f, out) {
-                return r;
+                return Some(r);
             }
-            return self.method_statement(e, f, out);
+            return Some(self.method_statement(e, f, out));
         }
         if let Some(r) = self.memcpy_statement(e, out) {
-            return r;
+            return Some(r);
         }
         if let Some(f) = e.child_by_field_name("function") {
             if let Some(r) = self.functor_call(e, f, out) {
-                return r.map(|_| ());
+                return Some(r.map(|_| ()));
             }
+        }
+        None
+    }
+
+    /// A call statement: only `__syncthreads()` (a block barrier) in slice 2.
+    pub(super) fn call_statement(&mut self, e: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
+        if let Some(r) = self.method_or_functor_statement(e, out) {
+            return r;
         }
         let callee = e
             .child_by_field_name("function")
@@ -138,7 +147,6 @@ impl<'s, 't> Walker<'s, 't> {
     /// `log10 2`, `__fdividef(a, b)` an approximate divide. Each result is the oracle's `approx` node (within a few ulp of exact),
     /// which is the contract of the intrinsic. `None` when `name` is not one.
     fn fast_math(&mut self, call: Node<'_>, name: &str) -> Option<R<(ScalarExpr, E)>> {
-        use std::f32::consts as k;
         let arity = match name {
             "__expf" | "__exp10f" | "__log2f" | "__logf" | "__log10f" => 1,
             "__fdividef" => 2,
@@ -148,54 +156,52 @@ impl<'s, 't> Walker<'s, 't> {
         if args.len() != arity {
             return Some(self.not_yet(call, format!("`{name}` with {} argument(s)", args.len())));
         }
-        Some((|| {
-            let mut v = Vec::new();
-            for a in &args {
-                let (e, t) = self.expr(*a)?;
-                v.push(self.convert(e, t, E::F32, *a)?);
+        Some(self.fast_math_value(call, name, &args))
+    }
+
+    /// One fast-math intrinsic over its f32 arguments: the oracle's `approx` node, within a few ulp of exact.
+    fn fast_math_value(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+        args: &[Node<'_>],
+    ) -> R<(ScalarExpr, E)> {
+        use std::f32::consts as k;
+        let mut v = Vec::new();
+        for a in args {
+            let (e, t) = self.expr(*a)?;
+            v.push(self.convert(e, t, E::F32, *a)?);
+        }
+        // the node names the intrinsic it came from (ROADMAP U37)
+        let spelling = approx_spelling(name);
+        let approx = || unpopped::ir::Numerics {
+            approx: true,
+            spelling: Some(spelling),
+            ..unpopped::ir::Numerics::default()
+        };
+        let c = |x: f32| Box::new(ScalarExpr::Const(f64::from(x)));
+        let un = |op, x: ScalarExpr| {
+            ScalarExpr::Qualified(Box::new(ScalarExpr::Unary(op, Box::new(x))), approx())
+        };
+        let mut it = v.into_iter();
+        let (a, b) = (it.next(), it.next());
+        let e = match (name, a, b) {
+            ("__expf", Some(x), _) => un(UnaryOp::Exp2, ScalarExpr::Mul(Box::new(x), c(k::LOG2_E))),
+            ("__exp10f", Some(x), _) => {
+                un(UnaryOp::Exp2, ScalarExpr::Mul(Box::new(x), c(k::LOG2_10)))
             }
-            // the node names the intrinsic it came from (ROADMAP U37)
-            let spelling = match name {
-                "__expf" => ApproxSpelling::Expf,
-                "__exp10f" => ApproxSpelling::Exp10f,
-                "__log2f" => ApproxSpelling::Log2f,
-                "__logf" => ApproxSpelling::Logf,
-                "__log10f" => ApproxSpelling::Log10f,
-                _ => ApproxSpelling::Fdividef,
-            };
-            let approx = || unpopped::ir::Numerics {
-                approx: true,
-                spelling: Some(spelling),
-                ..unpopped::ir::Numerics::default()
-            };
-            let c = |x: f32| Box::new(ScalarExpr::Const(f64::from(x)));
-            let un = |op, x: ScalarExpr| {
-                ScalarExpr::Qualified(Box::new(ScalarExpr::Unary(op, Box::new(x))), approx())
-            };
-            let mut it = v.into_iter();
-            let (a, b) = (it.next(), it.next());
-            let e = match (name, a, b) {
-                ("__expf", Some(x), _) => {
-                    un(UnaryOp::Exp2, ScalarExpr::Mul(Box::new(x), c(k::LOG2_E)))
-                }
-                ("__exp10f", Some(x), _) => {
-                    un(UnaryOp::Exp2, ScalarExpr::Mul(Box::new(x), c(k::LOG2_10)))
-                }
-                ("__log2f", Some(x), _) => un(UnaryOp::Log2, x),
-                ("__logf", Some(x), _) => {
-                    ScalarExpr::Mul(Box::new(un(UnaryOp::Log2, x)), c(k::LN_2))
-                }
-                ("__log10f", Some(x), _) => {
-                    ScalarExpr::Mul(Box::new(un(UnaryOp::Log2, x)), c(k::LOG10_2))
-                }
-                ("__fdividef", Some(x), Some(y)) => ScalarExpr::Qualified(
-                    Box::new(ScalarExpr::Div(Box::new(x), Box::new(y))),
-                    approx(),
-                ),
-                _ => return self.not_yet(call, format!("`{name}`")),
-            };
-            Ok((e, E::F32))
-        })())
+            ("__log2f", Some(x), _) => un(UnaryOp::Log2, x),
+            ("__logf", Some(x), _) => ScalarExpr::Mul(Box::new(un(UnaryOp::Log2, x)), c(k::LN_2)),
+            ("__log10f", Some(x), _) => {
+                ScalarExpr::Mul(Box::new(un(UnaryOp::Log2, x)), c(k::LOG10_2))
+            }
+            ("__fdividef", Some(x), Some(y)) => ScalarExpr::Qualified(
+                Box::new(ScalarExpr::Div(Box::new(x), Box::new(y))),
+                approx(),
+            ),
+            _ => return self.not_yet(call, format!("`{name}`")),
+        };
+        Ok((e, E::F32))
     }
 
     /// The scalar half intrinsics `__habs`, `__hisnan`, `__hadd`, `__hsub`, `__hmul` and the comparisons `__heq`/`__hne`/`__hlt`/`__hle`/
@@ -213,54 +219,72 @@ impl<'s, 't> Walker<'s, 't> {
         if args.len() != arity {
             return Some(self.not_yet(call, format!("`{name}` with {} argument(s)", args.len())));
         }
-        Some((|| {
-            let mut vals = Vec::new();
-            let mut half = None;
-            for a in &args {
-                let (e, t) = self.expr(*a)?;
-                if !matches!(t, E::F16 | E::Bf16) {
-                    return self.not_yet(
-                        *a,
-                        format!("`{name}` of a {t:?} value (it takes a half or bfloat16)"),
-                    );
-                }
-                if half.is_some_and(|h| h != t) {
-                    return self.not_yet(call, format!("`{name}` of two different half types"));
-                }
-                half = Some(t);
-                vals.push((self.convert(e, t, E::F32, *a)?, E::F32));
+        Some(self.half_intrinsic_value(call, name, &args))
+    }
+
+    /// The `__h*` intrinsic's arguments widened to f32, and their common half type.
+    fn half_operands(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+        args: &[Node<'_>],
+    ) -> R<(Vec<(ScalarExpr, E)>, E)> {
+        let mut vals = Vec::new();
+        let mut half = None;
+        for a in args {
+            let (e, t) = self.expr(*a)?;
+            if !matches!(t, E::F16 | E::Bf16) {
+                return self.not_yet(
+                    *a,
+                    format!("`{name}` of a {t:?} value (it takes a half or bfloat16)"),
+                );
             }
-            let half = half.expect("an intrinsic with an argument");
-            let mut it = vals.into_iter();
-            let (x, y) = (it.next().expect("one argument"), it.next());
-            match (name, y) {
-                ("__habs", None) => {
-                    let abs = ScalarExpr::Unary(UnaryOp::Abs, Box::new(x.0));
-                    Ok((self.convert(abs, E::F32, half, call)?, half))
-                }
-                ("__hisnan", None) => self.binary("!=", x.clone(), x, call),
-                (op, Some(y)) => {
-                    let sym = match op {
-                        "__hadd" => "+",
-                        "__hsub" => "-",
-                        "__hmul" => "*",
-                        "__heq" => "==",
-                        "__hne" => "!=",
-                        "__hlt" => "<",
-                        "__hle" => "<=",
-                        "__hgt" => ">",
-                        _ => ">=",
-                    };
-                    let r = self.binary(sym, x, y, call)?;
-                    if matches!(op, "__hadd" | "__hsub" | "__hmul") {
-                        Ok((self.convert(r.0, E::F32, half, call)?, half))
-                    } else {
-                        Ok(r)
-                    }
-                }
-                _ => self.not_yet(call, format!("`{name}`")),
+            if half.is_some_and(|h| h != t) {
+                return self.not_yet(call, format!("`{name}` of two different half types"));
             }
-        })())
+            half = Some(t);
+            vals.push((self.convert(e, t, E::F32, *a)?, E::F32));
+        }
+        Ok((vals, half.expect("an intrinsic with an argument")))
+    }
+
+    /// One `__h*` intrinsic over its half arguments, computed in f32 and narrowed back where it yields a half.
+    fn half_intrinsic_value(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+        args: &[Node<'_>],
+    ) -> R<(ScalarExpr, E)> {
+        let (vals, half) = self.half_operands(call, name, args)?;
+        let mut it = vals.into_iter();
+        let (x, y) = (it.next().expect("one argument"), it.next());
+        match (name, y) {
+            ("__habs", None) => {
+                let abs = ScalarExpr::Unary(UnaryOp::Abs, Box::new(x.0));
+                Ok((self.convert(abs, E::F32, half, call)?, half))
+            }
+            ("__hisnan", None) => self.binary("!=", x.clone(), x, call),
+            (op, Some(y)) => {
+                let sym = match op {
+                    "__hadd" => "+",
+                    "__hsub" => "-",
+                    "__hmul" => "*",
+                    "__heq" => "==",
+                    "__hne" => "!=",
+                    "__hlt" => "<",
+                    "__hle" => "<=",
+                    "__hgt" => ">",
+                    _ => ">=",
+                };
+                let r = self.binary(sym, x, y, call)?;
+                if matches!(op, "__hadd" | "__hsub" | "__hmul") {
+                    Ok((self.convert(r.0, E::F32, half, call)?, half))
+                } else {
+                    Ok(r)
+                }
+            }
+            _ => self.not_yet(call, format!("`{name}`")),
+        }
     }
 
     /// `__half2float(h)`, `__bfloat162float(b)` (exact widening) and `__float2half[_rn](f)`, `__float2bfloat16[_rn](f)` (round to
@@ -930,4 +954,16 @@ fn rounded_intrinsic(name: &str) -> Option<(QualOp, E, RoundMode)> {
         _ => return None,
     };
     Some((op, ty, round))
+}
+
+/// The spelling an approximate fast-math node records: the intrinsic it came from.
+fn approx_spelling(name: &str) -> ApproxSpelling {
+    match name {
+        "__expf" => ApproxSpelling::Expf,
+        "__exp10f" => ApproxSpelling::Exp10f,
+        "__log2f" => ApproxSpelling::Log2f,
+        "__logf" => ApproxSpelling::Logf,
+        "__log10f" => ApproxSpelling::Log10f,
+        _ => ApproxSpelling::Fdividef,
+    }
 }

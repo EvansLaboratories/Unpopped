@@ -621,14 +621,8 @@ fn type_edits(tree: &Tree, src: &str, inst: &mut Instances) -> Vec<(usize, usize
     edits
 }
 
-/// Registers the class (or struct) a template declaration defines, if it defines one: a primary template, or a specialisation
-/// keyed by its class name with its pattern arguments.
-fn register_class<'t>(
-    decl: Node<'t>,
-    src: &str,
-    primary: &mut HashMap<String, ClassTemplate<'t>>,
-    specs: &mut HashMap<String, Vec<ClassTemplate<'t>>>,
-) {
+/// The children and grandchildren of a template declaration, where its class or struct specifier sits.
+fn class_candidates<'t>(decl: Node<'t>) -> Vec<Node<'t>> {
     let mut c = decl.walk();
     let mut cands: Vec<Node<'t>> = decl.named_children(&mut c).collect();
     let mut deeper: Vec<Node<'t>> = Vec::new();
@@ -637,6 +631,18 @@ fn register_class<'t>(
         deeper.extend(k.named_children(&mut c2));
     }
     cands.extend(deeper);
+    cands
+}
+
+/// Registers the class (or struct) a template declaration defines, if it defines one: a primary template, or a specialisation
+/// keyed by its class name with its pattern arguments.
+fn register_class<'t>(
+    decl: Node<'t>,
+    src: &str,
+    primary: &mut HashMap<String, ClassTemplate<'t>>,
+    specs: &mut HashMap<String, Vec<ClassTemplate<'t>>>,
+) {
+    let cands = class_candidates(decl);
     for n in cands {
         if !matches!(n.kind(), "struct_specifier" | "class_specifier") {
             continue;
@@ -681,6 +687,47 @@ struct MemberDef {
     text: String,
 }
 
+/// The definition, its qualified declarator, the member's name and the class-use key (`AccMin<float>`) of an explicit member
+/// specialisation; `None` for any other shape.
+fn member_specialization_site<'t>(
+    decl: Node<'t>,
+    src: &str,
+) -> Option<(Node<'t>, Node<'t>, Node<'t>, String)> {
+    let mut c = decl.walk();
+    let def = decl
+        .named_children(&mut c)
+        .find(|k| k.kind() == "function_definition")?;
+    let q = def
+        .child_by_field_name("declarator")
+        .filter(|d| d.kind() == "function_declarator")
+        .and_then(|fd| fd.child_by_field_name("declarator"))
+        .filter(|d| d.kind() == "qualified_identifier")?;
+    let (Some(scope), Some(name)) = (
+        q.child_by_field_name("scope"),
+        q.child_by_field_name("name"),
+    ) else {
+        return None;
+    };
+    let (Some(cname), Some(args)) = (
+        scope
+            .child_by_field_name("name")
+            .filter(|_| scope.kind() == "template_type"),
+        scope.child_by_field_name("arguments"),
+    ) else {
+        return None;
+    };
+    let key = format!(
+        "{}<{}>",
+        text(cname, src),
+        template_args(args, src)
+            .iter()
+            .map(|g| bare(g))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    Some((def, q, name, key))
+}
+
 /// `template <> float AccMin<float>::identity() { ... }`: keyed by the class use it names (`AccMin<float>`), with the qualifier removed.
 fn register_member_specialization(
     decl: Node<'_>,
@@ -694,44 +741,9 @@ fn register_member_specialization(
     if !params.is_empty() {
         return;
     }
-    let mut c = decl.walk();
-    let Some(def) = decl
-        .named_children(&mut c)
-        .find(|k| k.kind() == "function_definition")
-    else {
+    let Some((def, q, name, key)) = member_specialization_site(decl, src) else {
         return;
     };
-    let Some(q) = def
-        .child_by_field_name("declarator")
-        .filter(|d| d.kind() == "function_declarator")
-        .and_then(|fd| fd.child_by_field_name("declarator"))
-        .filter(|d| d.kind() == "qualified_identifier")
-    else {
-        return;
-    };
-    let (Some(scope), Some(name)) = (
-        q.child_by_field_name("scope"),
-        q.child_by_field_name("name"),
-    ) else {
-        return;
-    };
-    let (Some(cname), Some(args)) = (
-        scope
-            .child_by_field_name("name")
-            .filter(|_| scope.kind() == "template_type"),
-        scope.child_by_field_name("arguments"),
-    ) else {
-        return;
-    };
-    let key = format!(
-        "{}<{}>",
-        text(cname, src),
-        template_args(args, src)
-            .iter()
-            .map(|g| bare(g))
-            .collect::<Vec<_>>()
-            .join(",")
-    );
     let body = format!(
         "{}{}{}",
         &src[def.start_byte()..q.start_byte()],
@@ -842,25 +854,7 @@ fn class_instance(
     if let Some(n) = inst.by_key.get(&key) {
         return Some(n.clone());
     }
-    let mut best: Option<(&ClassTemplate<'_>, Vec<(String, String)>, usize)> = None;
-    for sp in specs.get(class).into_iter().flatten() {
-        let (_, params) = params_of_decl(sp.decl, src).ok().flatten()?;
-        let pattern = sp.pattern.as_deref()?;
-        if let Some((subs, fixed)) = match_pattern(&params, pattern, given)
-            && best.as_ref().is_none_or(|b| fixed > b.2)
-        {
-            best = Some((sp, subs, fixed));
-        }
-    }
-    let (ct, subs) = match best {
-        Some((ct, subs, _)) => (ct, subs),
-        None => {
-            let ct = primary.get(class)?;
-            let (_, params) = params_of_decl(ct.decl, src).ok().flatten()?;
-            let subs = bind_explicit(&params, given)?;
-            (ct, subs)
-        }
-    };
+    let (ct, subs) = pick_class_template(class, given, (primary, specs), src)?;
     let name = format!("{class}__t{}", inst.by_key.len());
     let (spec, id) = (ct.spec, ct.name);
     inst.text.push('\n');

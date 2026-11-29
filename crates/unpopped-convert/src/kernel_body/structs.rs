@@ -93,14 +93,101 @@ fn struct_fields(body: Node<'_>, src: &str) -> Vec<FieldDef> {
     out
 }
 
-fn field_of(d: Node<'_>, ty: &str, src: &str) -> FieldDef {
-    let bad = |name: &str, why: &str| FieldDef {
+/// The extent of a field array: a positive literal, a named constant, or arithmetic on literals (`(128) / 4`, from `vec_size / 4`).
+fn array_extent(s: Node<'_>, src: &str) -> Option<ArrSize> {
+    // an extent substituted from a template argument arrives parenthesised (`data[(4)]`)
+    let mut t = text(s, src).trim();
+    while let Some(inner) = t.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
+        t = inner.trim();
+    }
+    let ident = !t.is_empty()
+        && !t.starts_with(|c: char| c.is_ascii_digit())
+        && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    match t.parse::<u32>() {
+        Ok(n) if n > 0 => Some(ArrSize::Lit(n)),
+        _ if ident => Some(ArrSize::Named(t.to_string())),
+        // an extent that is arithmetic on literals (`(128) / 4`, from `vec_size / 4`)
+        _ => super::context::literal_expression(text(s, src))
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|v| *v > 0)
+            .map(ArrSize::Lit),
+    }
+}
+
+/// `Select(i == 0, v0, Select(i == 1, v1, ... zero))` over a struct parameter array's element locals.
+fn index_ladder(ie: &ScalarExpr, it: E, locals: &[u32], zero: ScalarExpr) -> ScalarExpr {
+    let mut ladder = zero;
+    for (k, l) in locals.iter().enumerate().rev() {
+        let hit = ScalarExpr::Binary(
+            unpopped::ir::BinaryOp::CmpEq,
+            Box::new(ie.clone()),
+            Box::new(ScalarExpr::ConstInt(
+                i64::try_from(k).unwrap_or(i64::MAX),
+                it,
+            )),
+        );
+        ladder = ScalarExpr::Select(
+            Box::new(hit),
+            Box::new(ScalarExpr::Local(*l)),
+            Box::new(ladder),
+        );
+    }
+    ladder
+}
+
+/// A field the walker cannot model, kept with the reason it declines.
+fn bad_field(ty: &str, name: &str, why: &str) -> FieldDef {
+    FieldDef {
         name: name.to_string(),
         ty: ty.to_string(),
         array: None,
         pointer: false,
         unsupported: Some(why.to_string()),
-    };
+    }
+}
+
+/// A `T name[N]` field: its extent, or the reason it declines.
+fn array_field_of(d: Node<'_>, ty: &str, src: &str) -> FieldDef {
+    let id = d
+        .child_by_field_name("declarator")
+        .filter(|i| i.kind() == "field_identifier");
+    let n = d
+        .child_by_field_name("size")
+        .and_then(|s| array_extent(s, src));
+    match (id, n) {
+        (Some(id), Some(n)) => FieldDef {
+            name: text(id, src).to_string(),
+            ty: ty.to_string(),
+            array: Some(n),
+            pointer: false,
+            unsupported: None,
+        },
+        _ => bad_field(
+            ty,
+            text(d, src),
+            "an array field that is not `T name[N]` with a positive literal or constant `N`",
+        ),
+    }
+}
+
+/// A `T* name` field.
+fn pointer_field_of(d: Node<'_>, ty: &str, src: &str) -> FieldDef {
+    let id = d
+        .child_by_field_name("declarator")
+        .filter(|i| i.kind() == "field_identifier");
+    match id {
+        Some(i) => FieldDef {
+            name: text(i, src).to_string(),
+            ty: ty.to_string(),
+            array: None,
+            pointer: true,
+            unsupported: None,
+        },
+        None => bad_field(ty, text(d, src), "a pointer field that is not `T* name`"),
+    }
+}
+
+fn field_of(d: Node<'_>, ty: &str, src: &str) -> FieldDef {
     match d.kind() {
         "field_identifier" => FieldDef {
             name: text(d, src).to_string(),
@@ -109,59 +196,9 @@ fn field_of(d: Node<'_>, ty: &str, src: &str) -> FieldDef {
             pointer: false,
             unsupported: None,
         },
-        "array_declarator" => {
-            let id = d
-                .child_by_field_name("declarator")
-                .filter(|i| i.kind() == "field_identifier");
-            let n = d.child_by_field_name("size").and_then(|s| {
-                // an extent substituted from a template argument arrives parenthesised (`data[(4)]`)
-                let mut t = text(s, src).trim();
-                while let Some(inner) = t.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
-                    t = inner.trim();
-                }
-                let ident = !t.is_empty()
-                    && !t.starts_with(|c: char| c.is_ascii_digit())
-                    && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-                match t.parse::<u32>() {
-                    Ok(n) if n > 0 => Some(ArrSize::Lit(n)),
-                    _ if ident => Some(ArrSize::Named(t.to_string())),
-                    // an extent that is arithmetic on literals (`(128) / 4`, from `vec_size / 4`)
-                    _ => super::context::literal_expression(text(s, src))
-                        .and_then(|v| u32::try_from(v).ok())
-                        .filter(|v| *v > 0)
-                        .map(ArrSize::Lit),
-                }
-            });
-            match (id, n) {
-                (Some(id), Some(n)) => FieldDef {
-                    name: text(id, src).to_string(),
-                    ty: ty.to_string(),
-                    array: Some(n),
-                    pointer: false,
-                    unsupported: None,
-                },
-                _ => bad(
-                    text(d, src),
-                    "an array field that is not `T name[N]` with a positive literal or constant `N`",
-                ),
-            }
-        }
-        "pointer_declarator" => {
-            let id = d
-                .child_by_field_name("declarator")
-                .filter(|i| i.kind() == "field_identifier");
-            match id {
-                Some(i) => FieldDef {
-                    name: text(i, src).to_string(),
-                    ty: ty.to_string(),
-                    array: None,
-                    pointer: true,
-                    unsupported: None,
-                },
-                None => bad(text(d, src), "a pointer field that is not `T* name`"),
-            }
-        }
-        other => bad(text(d, src), &format!("a `{other}` field")),
+        "array_declarator" => array_field_of(d, ty, src),
+        "pointer_declarator" => pointer_field_of(d, ty, src),
+        other => bad_field(ty, text(d, src), &format!("a `{other}` field")),
     }
 }
 
@@ -432,6 +469,22 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(Sym::Scalar(local, t, Fixed::No))
     }
 
+    /// A struct array field copied into a fresh private allocation of the same static size.
+    fn clone_array_field(&mut self, (a, e): (u32, E), path: String, out: &mut Vec<Stmt>) -> R<Sym> {
+        let Extent::Static(n) = self.allocs[a as usize].extent else {
+            return Err(self.invalid("a struct array field with a dynamic size"));
+        };
+        self.allocs.push(AllocDecl::new(
+            path,
+            MemorySpace::Private,
+            e,
+            Extent::Static(n),
+        ));
+        let alloc = u32::try_from(self.allocs.len() - 1).unwrap_or(u32::MAX);
+        self.copy_array(alloc, a, e, out)?;
+        Ok(Sym::Alloc(alloc, e))
+    }
+
     /// A fresh instance holding `src`'s values: scalars copied into new locals, arrays copied into new allocations, nested
     /// structs cloned, pointers shared (a pointer value is immutable).
     pub(super) fn clone_struct(
@@ -453,20 +506,7 @@ impl<'s, 't> Walker<'s, 't> {
                     });
                     Sym::Scalar(local, *t, Fixed::No)
                 }
-                Sym::Alloc(a, e) => {
-                    let Extent::Static(n) = self.allocs[*a as usize].extent else {
-                        return Err(self.invalid("a struct array field with a dynamic size"));
-                    };
-                    self.allocs.push(AllocDecl::new(
-                        path,
-                        MemorySpace::Private,
-                        *e,
-                        Extent::Static(n),
-                    ));
-                    let alloc = u32::try_from(self.allocs.len() - 1).unwrap_or(u32::MAX);
-                    self.copy_array(alloc, *a, *e, out)?;
-                    Sym::Alloc(alloc, *e)
-                }
+                Sym::Alloc(a, e) => self.clone_array_field((*a, *e), path, out)?,
                 Sym::Struct(inner) => Sym::Struct(self.clone_struct(inner, &path, at, out)?),
                 Sym::Pointer(p)
                     if p.lanes > 1 && matches!(p.base, super::pointer::PBase::Alloc(_)) =>
@@ -743,22 +783,7 @@ impl<'s, 't> Walker<'s, 't> {
             self.hoisted.push(Stmt::Let { local: t, init: ie });
             ScalarExpr::Local(t)
         };
-        let mut ladder = zero;
-        for (k, l) in locals.iter().enumerate().rev() {
-            let hit = ScalarExpr::Binary(
-                unpopped::ir::BinaryOp::CmpEq,
-                Box::new(ie.clone()),
-                Box::new(ScalarExpr::ConstInt(
-                    i64::try_from(k).unwrap_or(i64::MAX),
-                    it,
-                )),
-            );
-            ladder = ScalarExpr::Select(
-                Box::new(hit),
-                Box::new(ScalarExpr::Local(*l)),
-                Box::new(ladder),
-            );
-        }
+        let ladder = index_ladder(&ie, it, &locals, zero);
         Ok(Some((ladder, e)))
     }
 

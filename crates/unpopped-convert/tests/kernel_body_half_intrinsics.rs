@@ -96,3 +96,16 @@ fn comparisons_and_what_is_declined() {
         );
     }
 }
+
+#[test]
+fn two_different_half_types_in_one_intrinsic_decline_by_name() {
+    // U39 mutant pass: accepting `half` with `__nv_bfloat16` survived every other test
+    let src = "void k(float* out, const half* in) { half a = in[0]; __nv_bfloat16 b = __float2bfloat16(1.0f);          out[0] = __half2float(__hadd(a, b)); }";
+    let Err(KernelLiftError::NotYetLifted { construct, .. }) = lift(src) else {
+        panic!("a half and a bfloat16 in one intrinsic must decline");
+    };
+    assert!(
+        construct.contains("two different half types"),
+        "{construct}"
+    );
+}

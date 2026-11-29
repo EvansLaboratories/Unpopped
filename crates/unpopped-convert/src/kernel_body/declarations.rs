@@ -5,6 +5,56 @@ use super::pointer::{PBase, PtrVal};
 use super::*;
 
 impl<'s, 't> Walker<'s, 't> {
+    /// A declaration whose type is a vector (`float4 v`, `float4* p`, `float4 d[N]`).
+    fn vector_typed_declaration(
+        &mut self,
+        n: Node<'_>,
+        (elem, lanes): (E, u8),
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        if declares_pointer(n) {
+            return self.pointer_declaration(n, elem, lanes, out);
+        }
+        if declares_array(n) {
+            // `float4 d[N];`: N vectors, held as one allocation of N * lanes scalars read and written as vectors
+            let space = if text(n, self.src).trim_start().starts_with("__shared__") {
+                MemorySpace::Shared
+            } else {
+                MemorySpace::Private
+            };
+            return self.array_declaration(n, elem, space, lanes, out);
+        }
+        self.vector_declaration(n, (elem, lanes), out)
+    }
+
+    /// A declaration of a scalar-typed name by storage class: pointer, shared or private array, or a scalar.
+    fn typed_declaration(&mut self, n: Node<'_>, ty: E, out: &mut Vec<Stmt>) -> R<()> {
+        let head = text(n, self.src).trim_start();
+        if declares_pointer(n) {
+            return self.pointer_declaration(n, ty, 1, out);
+        }
+        if head.starts_with("__shared__") {
+            return self.array_declaration(n, ty, MemorySpace::Shared, 1, out);
+        }
+        let has_array = declares_array(n);
+        if has_array && head.starts_with("extern") && head.contains("__shared__") {
+            return self.dynamic_shared_declaration(n, ty);
+        }
+        if has_array && !head.starts_with("extern") {
+            return self.array_declaration(n, ty, MemorySpace::Private, 1, out);
+        }
+        if head.starts_with("extern")
+            || head.starts_with("__constant__")
+            || head.starts_with("__device__")
+        {
+            return self.not_yet(
+                n,
+                "a declaration with a storage class other than `__shared__`",
+            );
+        }
+        self.scalar_declaration(n, ty, out)
+    }
+
     pub(super) fn declaration(&mut self, n: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
         if let Some(r) = self.group_declaration(n) {
             return r;
@@ -30,19 +80,7 @@ impl<'s, 't> Walker<'s, 't> {
             .map(|t| self.resolve_alias_text(t))
             .and_then(|t| vector_type(&t));
         if let Some((elem, lanes)) = vector {
-            if declares_pointer(n) {
-                return self.pointer_declaration(n, elem, lanes, out);
-            }
-            if declares_array(n) {
-                // `float4 d[N];`: N vectors, held as one allocation of N * lanes scalars read and written as vectors
-                let space = if text(n, self.src).trim_start().starts_with("__shared__") {
-                    MemorySpace::Shared
-                } else {
-                    MemorySpace::Private
-                };
-                return self.array_declaration(n, elem, space, lanes, out);
-            }
-            return self.vector_declaration(n, (elem, lanes), out);
+            return self.vector_typed_declaration(n, (elem, lanes), out);
         }
         if let Some(r) = self.lambda_declaration(n) {
             return r;
@@ -52,30 +90,7 @@ impl<'s, 't> Walker<'s, 't> {
             return self.scalar_declaration_in(n, None, out);
         }
         let ty = self.type_of(n.child_by_field_name("type"), n)?;
-        let head = text(n, self.src).trim_start();
-        if declares_pointer(n) {
-            return self.pointer_declaration(n, ty, 1, out);
-        }
-        if head.starts_with("__shared__") {
-            return self.array_declaration(n, ty, MemorySpace::Shared, 1, out);
-        }
-        let has_array = declares_array(n);
-        if has_array && head.starts_with("extern") && head.contains("__shared__") {
-            return self.dynamic_shared_declaration(n, ty);
-        }
-        if has_array && !head.starts_with("extern") {
-            return self.array_declaration(n, ty, MemorySpace::Private, 1, out);
-        }
-        if head.starts_with("extern")
-            || head.starts_with("__constant__")
-            || head.starts_with("__device__")
-        {
-            return self.not_yet(
-                n,
-                "a declaration with a storage class other than `__shared__`",
-            );
-        }
-        self.scalar_declaration(n, ty, out)
+        self.typed_declaration(n, ty, out)
     }
 
     /// `T x = e;` and `T x;` (a scalar local, zero when not initialised).
@@ -428,6 +443,30 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// `v.x = e` (and `v.x += e`): an assignment to that lane's local.
+    /// `d[i].x = e` (and `+=`): the lane read, combined, written back.
+    fn store_vector_lane(
+        &mut self,
+        place: Place,
+        elem: E,
+        (lhs, op, rhs): (Node<'_>, &str, Node<'_>),
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let (r, rt) = self.expr(rhs)?;
+        let value = if op.is_empty() {
+            self.convert(r, rt, elem, rhs)?
+        } else {
+            let local = self.new_local(elem);
+            self.hoisted.push(Stmt::Load {
+                local,
+                place: place.clone(),
+            });
+            self.compound(ScalarExpr::Local(local), elem, op, (r, rt), lhs)?
+        };
+        self.flush(out);
+        out.push(Stmt::Store { place, value });
+        Ok(())
+    }
+
     pub(super) fn assign_member(
         &mut self,
         lhs: Node<'_>,
@@ -445,21 +484,7 @@ impl<'s, 't> Walker<'s, 't> {
             return self.not_yet(lhs, "a member assignment of an unexpected shape");
         };
         if let Some((place, elem)) = self.vector_lane_place(a, f)? {
-            // `d[i].x = e` (and `+=`): the lane read, combined, written back
-            let (r, rt) = self.expr(rhs)?;
-            let value = if op.is_empty() {
-                self.convert(r, rt, elem, rhs)?
-            } else {
-                let local = self.new_local(elem);
-                self.hoisted.push(Stmt::Load {
-                    local,
-                    place: place.clone(),
-                });
-                self.compound(ScalarExpr::Local(local), elem, op, (r, rt), lhs)?
-            };
-            self.flush(out);
-            out.push(Stmt::Store { place, value });
-            return Ok(());
+            return self.store_vector_lane(place, elem, (lhs, op, rhs), out);
         }
         // the vector may itself be a field of a struct (`v.head.y = e`)
         let vector = if a.kind() == "field_expression" {
