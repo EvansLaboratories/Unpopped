@@ -92,11 +92,16 @@ impl<'s, 't> Walker<'s, 't> {
     /// pushed on `prologue`.
     fn entry_symbol(
         &mut self,
-        p: Node<'_>,
-        (name, ty, sem): (&str, &str, &Semantic),
+        param: &EntryParam<'_>,
         block: [u32; 3],
         prologue: &mut Vec<Stmt>,
     ) -> R<Sym> {
+        let EntryParam {
+            node: p,
+            name,
+            ty,
+            sem,
+        } = *param;
         Ok(match (ty, sem) {
             ("uint3", Semantic::DispatchThreadId | Semantic::GroupId | Semantic::GroupThreadId) => {
                 let mut ls = [0u32; 4];
@@ -153,11 +158,26 @@ impl<'s, 't> Walker<'s, 't> {
             let ty = p
                 .child_by_field_name("type")
                 .map_or(String::new(), |t| text(t, self.src).trim().to_string());
-            let sym = self.entry_symbol(p, (&name, &ty, sem), block, &mut prologue)?;
+            let param = EntryParam {
+                node: p,
+                name: &name,
+                ty: &ty,
+                sem,
+            };
+            let sym = self.entry_symbol(&param, block, &mut prologue)?;
             self.scopes[0].insert(name, sym);
         }
         Ok(prologue)
     }
+}
+
+/// One entry parameter: its declaration node, name, written type and execution-id semantic.
+#[derive(Clone, Copy)]
+struct EntryParam<'a> {
+    node: Node<'a>,
+    name: &'a str,
+    ty: &'a str,
+    sem: &'a Semantic,
 }
 
 /// The name of a parameter declaration: its declarator's identifier, however the grammar nests the semantic around it.
