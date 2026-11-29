@@ -491,7 +491,7 @@ impl<'a> Machine<'a> {
                 }
             }
             Stmt::Fence { scope, order } => self.fence(*order, *scope),
-            Stmt::ProxyFence { .. } => self.proxy_fence(),
+            Stmt::ProxyFence { space } => self.proxy_fence(*space),
             Stmt::GridDepWait | Stmt::GridDepLaunchDependents => {}
             // a scheduling hint has no meaning: nothing to do (ROADMAP U55)
             Stmt::ScheduleHint { .. } => {}

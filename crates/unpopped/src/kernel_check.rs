@@ -605,9 +605,9 @@ fn check_sync_stmt(
             }
         }
         Stmt::ProxyFence { space } => {
-            if *space != MemorySpace::Shared {
+            if !matches!(space, MemorySpace::Shared | MemorySpace::Global) {
                 return Err(KernelError::SyncUnsupported {
-                    what: "a ProxyFence over a space other than Shared (the .global and .shared::cluster forms are not modelled)",
+                    what: "a ProxyFence over a space other than Shared or Global (the .shared::cluster form is not modelled)",
                 });
             }
         }

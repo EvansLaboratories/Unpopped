@@ -290,6 +290,9 @@ pub(super) struct ThreadCtx<'a> {
     /// The block whose `Shared` memory the access now running reaches, when it is another block's.
     pub(super) peer: Option<u32>,
     pub(super) global: &'a mut Log,
+    /// The global elements this thread wrote through the generic proxy that no `fence.proxy.async.global` of its own has followed
+    /// (ROADMAP U51): one entry per element, so a fence visits only what this thread wrote, not the whole launch's log.
+    pub(super) unfenced_global: Vec<(u32, usize)>,
     /// The launch-wide release/acquire state, and the order and scope of the atomic statement now running.
     pub(super) sync: &'a mut Edges,
     pub(super) site: (MemoryOrder, Scope),
@@ -405,6 +408,36 @@ impl ThreadCtx<'_> {
                 a.unfenced = None;
             }
         }
+    }
+
+    /// `fence.proxy.async.global` by this thread (ROADMAP U51): its earlier generic writes to global buffers are now ordered before
+    /// async-proxy reads (PTX ISA 9.5, 9.7.15.4: a bi-directional proxy fence "take[s] effect within a single thread").
+    pub(super) fn proxy_fence_global_here(&mut self) {
+        let me = (self.block_lin, self.thread_lin);
+        for key in std::mem::take(&mut self.unfenced_global) {
+            if let Some(a) = self.global.get_mut(&key) {
+                if a.unfenced == Some(me) {
+                    a.unfenced = None;
+                }
+            }
+        }
+    }
+
+    /// An async-proxy read of element `off` of global buffer `buffer`: [`KernelTrap::MissingProxyFenceGlobal`] when its last write
+    /// was a generic store that no `ProxyFence` over `Global` of the writer has followed.
+    pub(super) fn require_proxy_fenced_global(
+        &self,
+        buffer: u32,
+        off: usize,
+    ) -> Result<(), KernelTrap> {
+        if self
+            .global
+            .get(&(buffer, off))
+            .is_some_and(|a| a.unfenced.is_some())
+        {
+            return Err(KernelTrap::MissingProxyFenceGlobal { buffer });
+        }
+        Ok(())
     }
 
     /// An async-proxy write landed on element `i` of `alloc` (a `CopyBulk`): its completion carries the implicit
