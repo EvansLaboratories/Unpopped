@@ -110,7 +110,7 @@ impl Machine<'_> {
         k: usize,
     ) -> Result<Vec<Vec<Val>>, KernelTrap> {
         (0..rows)
-            .map(|r| self.wgmma_row(place, r, layout, k))
+            .map(|r| self.wgmma_row(place, r, layout, (k, false)))
             .collect()
     }
 
