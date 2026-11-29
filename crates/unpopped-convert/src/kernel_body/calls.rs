@@ -5,27 +5,36 @@ use super::*;
 use unpopped::ir::{ApproxSpelling, QualOp};
 
 impl<'s, 't> Walker<'s, 't> {
-    /// A call statement: only `__syncthreads()` (a block barrier) in slice 2.
-    pub(super) fn call_statement(&mut self, e: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
+    /// A call statement on a member (`group.sync()`, a tile or method call), a `memcpy`, or a functor call; `None` when `e` is
+    /// none of those.
+    fn method_or_functor_statement(&mut self, e: Node<'_>, out: &mut Vec<Stmt>) -> Option<R<()>> {
         if let Some(f) = e
             .child_by_field_name("function")
             .filter(|f| f.kind() == "field_expression")
         {
             if let Some(r) = self.group_statement(e, f, out) {
-                return r;
+                return Some(r);
             }
             if let Some(r) = self.tile_statement(e, f, out) {
-                return r;
+                return Some(r);
             }
-            return self.method_statement(e, f, out);
+            return Some(self.method_statement(e, f, out));
         }
         if let Some(r) = self.memcpy_statement(e, out) {
-            return r;
+            return Some(r);
         }
         if let Some(f) = e.child_by_field_name("function") {
             if let Some(r) = self.functor_call(e, f, out) {
-                return r.map(|_| ());
+                return Some(r.map(|_| ()));
             }
+        }
+        None
+    }
+
+    /// A call statement: only `__syncthreads()` (a block barrier) in slice 2.
+    pub(super) fn call_statement(&mut self, e: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
+        if let Some(r) = self.method_or_functor_statement(e, out) {
+            return r;
         }
         let callee = e
             .child_by_field_name("function")
