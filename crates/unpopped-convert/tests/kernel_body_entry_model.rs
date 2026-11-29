@@ -271,3 +271,12 @@ fn an_aliased_element_type_is_read_through_the_alias_it_does_not_decline() {
     run_launch(&k, &mut args).expect("runs");
     assert_eq!(out_of(&args, 1), vec![2.0, 3.0, 4.0, 5.0]);
 }
+
+#[test]
+fn the_group_index_is_read_only_like_a_parameter() {
+    // U39 mutant pass: binding the `uint` group index as an ordinary local survived every other test
+    let src = "[[vk::binding(0, 0)]] RWStructuredBuffer<float> output;
+        [shader(\"compute\")] [numthreads(4, 1, 1)]
+        void main(uint gi : SV_GroupIndex) { gi = 3u; output[0] = 1.0; }";
+    not_yet(lift(src, [1, 1, 1], [4, 1, 1]), "parameter");
+}

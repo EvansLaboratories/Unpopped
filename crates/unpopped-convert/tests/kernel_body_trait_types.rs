@@ -122,3 +122,14 @@ fn a_member_that_is_not_a_literal_or_not_there_declines() {
         Err(KernelLiftError::NotYetLifted { .. })
     ));
 }
+
+#[test]
+fn a_template_argument_that_is_itself_a_template_keeps_its_commas() {
+    // U39 mutant pass: splitting the argument list at a comma one level down survived every other test. The specialisation names
+    // `Wrap<double,int>` as ONE argument; read as two, the use falls back to the primary template and the member is a float.
+    let src = "template <typename A, typename B> struct Wrap { };
+        template <typename T, typename U> struct Pick { using type = float; };
+        template <> struct Pick<Wrap<double,int>, int> { using type = double; };
+        void k(float* out, const float* in) {          typename Pick<Wrap<double,int>, int>::type d = in[0]; d = d + 1.0f; out[0] = (float)(d - in[0]); out[1] = 0.0f; }";
+    assert_eq!(run(src), vec![1.0, 0.0]);
+}
