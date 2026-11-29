@@ -52,5 +52,5 @@ fn a_parameter_pack_is_not_a_parameter_and_declines_by_its_kind() {
     let Err(unpopped_convert::KernelLiftError::NotYetLifted { construct, .. }) = r else {
         panic!("a kernel with a parameter pack must decline, got {r:?}");
     };
-    assert!(construct.contains("parameter"), "{construct}");
+    assert_eq!(construct, "a `variadic_parameter_declaration` parameter");
 }
