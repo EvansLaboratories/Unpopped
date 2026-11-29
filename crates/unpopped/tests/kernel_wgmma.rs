@@ -612,6 +612,65 @@ fn a_wait_that_leaves_the_group_pending_leaves_the_tile_in_flight() {
     );
 }
 
+// ---- the happens-before half (ROADMAP U51): the completion of the read is a logged read ---------------------------------
+// The async read ends at the `WgmmaWait` that covers it (PTX ISA 9.5, 9.7.17.4: the completion carries the implicit fence). A write
+// by a thread that is not ordered after that completion conflicts with it (8.7.1), whatever order the oracle happened to run them in.
+
+/// Thread 7 rewrites element 0 of row 3 of `B` (read only by thread 3), fenced; a block barrier sits between the commit and the wait,
+/// so the write is ordered after the ISSUE of every read; `sync_after_wait` puts a second barrier between the wait and the write.
+fn rewrite_b_row3_by_thread7(sync_after_wait: bool) -> KernelFn {
+    let mut k = kernel(Opt::plain(8));
+    let commit = k
+        .body
+        .0
+        .iter()
+        .position(|s| matches!(s, Stmt::WgmmaCommit))
+        .expect("the commit");
+    k.body.0.insert(commit + 1, Stmt::barrier(Scope::Block));
+    let wait = k
+        .body
+        .0
+        .iter()
+        .position(|s| matches!(s, Stmt::WgmmaWait { .. }))
+        .expect("the wait");
+    let mut after = Vec::new();
+    if sync_after_wait {
+        after.push(Stmt::barrier(Scope::Block));
+    }
+    after.push(on(
+        7,
+        vec![
+            Stmt::Load {
+                local: 2,
+                place: buf(1, u(3 * 16)),
+            },
+            Stmt::Store {
+                place: alloc(1, u(3 * 16)),
+                value: local(2),
+            },
+            proxy_fence(),
+        ],
+    ));
+    for (j, st) in after.into_iter().enumerate() {
+        k.body.0.insert(wait + 1 + j, st);
+    }
+    k
+}
+
+#[test]
+fn a_write_not_ordered_after_the_completion_races_even_when_the_read_is_no_longer_in_flight() {
+    // thread 3 has already waited when thread 7 writes (so nothing is in flight), but no barrier orders thread 7 after thread 3's wait
+    assert_eq!(
+        run(&rewrite_b_row3_by_thread7(false), 8),
+        Err(KernelTrap::DataRace)
+    );
+    // the control: a block barrier after the wait orders the write after every completion
+    assert_eq!(
+        run(&rewrite_b_row3_by_thread7(true), 8),
+        Ok(expected(8, false))
+    );
+}
+
 #[test]
 fn the_checker_admits_a_shared_or_global_proxy_fence_and_refuses_other_spaces() {
     let with = |space| {
