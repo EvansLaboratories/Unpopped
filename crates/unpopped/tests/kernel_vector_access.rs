@@ -176,7 +176,16 @@ fn a_vector_access_through_a_shared_allocation_round_trips() {
     ]);
     // in = 1..4 at offset 0; stored to tile[4..8], loaded back: lane 3 is in[3] = 4
     assert_eq!(run(&k, 8).unwrap()[0], 4.0);
-    // an unaligned allocation access traps as a buffer one does
+    // an unaligned allocation load traps as a buffer one does
+    let bad_load = kernel(vec![Stmt::Load {
+        local: 0,
+        place: tile(2),
+    }]);
+    assert_eq!(
+        run(&bad_load, 8),
+        Err(KernelTrap::UnalignedVectorAccess { lanes: 4 })
+    );
+    // an unaligned allocation store traps as a buffer one does
     let bad = kernel(vec![
         load(0, 0, 0),
         Stmt::Store {
