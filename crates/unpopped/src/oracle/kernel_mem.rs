@@ -437,13 +437,24 @@ impl ThreadCtx<'_> {
         }
     }
 
-    /// `tcgen05.commit` by this thread: the operations it issued before are tracked by the barrier, so their reads are no longer in flight.
-    pub(super) fn tc_retire_reads(&mut self) {
+    /// `tcgen05.commit` by this thread: the operations it issued before are tracked by the barrier, so their reads are no longer in flight,
+    /// and each read **ends here** for the race detector (see [`Self::end_async_read`]).
+    pub(super) fn tc_retire_reads(&mut self) -> Result<(), KernelTrap> {
         for key in std::mem::take(&mut self.tc_reads) {
-            if let Some(a) = self.block.log.get_mut(&key) {
-                a.inflight = a.inflight.saturating_sub(1);
-            }
+            self.end_async_read(key)?;
         }
+        Ok(())
+    }
+
+    /// The completion of an asynchronous read of element `key`: it is no longer in flight, and it is logged as a **read by this thread
+    /// at this point**, so a conflicting write that is not ordered after the completion is a `DataRace` (PTX ISA 9.5, 9.7.17.4 and 9.7.18:
+    /// "The completion ... is followed by an implicit generic-async proxy fence", so a generic write is safe only when ordered after it;
+    /// 8.7.1: a conflict not related in causality order is a data race). The read at issue is already logged; this is its end.
+    fn end_async_read(&mut self, key: (u32, usize)) -> Result<(), KernelTrap> {
+        if let Some(a) = self.block.log.get_mut(&key) {
+            a.inflight = a.inflight.saturating_sub(1);
+        }
+        self.log_shared(key.0, key.1, MemorySpace::Shared, AccessKind::Read)
     }
 
     /// `wgmma.commit_group`: the reads of the open operations become one group.
@@ -453,14 +464,13 @@ impl ThreadCtx<'_> {
     }
 
     /// `wgmma.wait_group pending`: the groups older than the newest `pending` complete, and their reads are no longer in flight.
-    pub(super) fn wg_retire_reads(&mut self, pending: u32) {
+    pub(super) fn wg_retire_reads(&mut self, pending: u32) -> Result<(), KernelTrap> {
         while self.wg_reads.len() > pending as usize {
             for key in self.wg_reads.pop_front().unwrap_or_default() {
-                if let Some(a) = self.block.log.get_mut(&key) {
-                    a.inflight = a.inflight.saturating_sub(1);
-                }
+                self.end_async_read(key)?;
             }
         }
+        Ok(())
     }
 
     /// A generic store to element `i` of `alloc`: [`KernelTrap::WriteToInFlightAsyncRead`] while a `wgmma` still reads it.
