@@ -287,10 +287,14 @@ fn the_checker_admits_only_the_ld_reduce_forms_multimem_has() {
     ] {
         assert!(refused(&form(I32, op, ACQ)), "{op:?}");
     }
-    // f32 only adds; 8-bit and 64-bit elements have no ld_reduce here
+    // f32 only adds; 8-bit elements have no ld_reduce (the 64-bit ones do since ROADMAP U24: `kernel_multicast_gaps.rs`)
     assert!(refused(&form(F32, AtomicOp::Min, ACQ)));
     assert!(refused(&form(F32, AtomicOp::Max, ACQ)));
-    for elem in [ElementKind::I8, ElementKind::I64, ElementKind::U8] {
+    assert_eq!(
+        check_kernel(&form(ElementKind::I64, AtomicOp::Add, ACQ)),
+        Ok(())
+    );
+    for elem in [ElementKind::I8, ElementKind::U8] {
         assert!(refused(&form(elem, AtomicOp::Add, ACQ)), "{elem:?}");
     }
 }

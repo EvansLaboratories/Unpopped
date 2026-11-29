@@ -279,10 +279,11 @@ pub enum Place {
     /// `multimem`, one multicast address for the same buffer on all devices). Only two statements take it: a `Store`
     /// (`multimem.st`) writes the value to every device's copy, and an `AtomicRmw` (`multimem.red`) combines the value
     /// into every device's copy. The launch must span more than one device. A `Store` is admitted for `I32`, `U32`,
-    /// `F32`, `F16` and `Bf16`. An `AtomicRmw` must have `scope: System`, `order: Release` (the hardware always
-    /// releases at system scope) and no `old` (a reduction has no single old value); its op and element are `Add`,
-    /// `Min` or `Max` on `I32`/`U32`, or `Add` on `F32` (`F16`/`Bf16` `Add` is refused until the oracle has a 16-bit
-    /// float atomic). A `Load`, `AtomicCas` or `CopyAsync` is refused (a reducing read is a [`Stmt::MulticastLoadReduce`]). Each device's copy is
+    /// `F32`, `F16` and `Bf16`. An `AtomicRmw` must have a `scope` of `Block`, `Cluster`, `Device` or `System` (`.cta`, `.cluster`,
+    /// `.gpu`, `.sys`), an `order` of `Relaxed` or `Release` (`.relaxed`, `.release`) and no `old` (`multimem.red` has no destination
+    /// operand); its op and element are `Add`, `Min` or `Max` on `I32`/`U32`, or `Add` on `F32`, `F16` and `Bf16`
+    /// (the PTX ISA's `.redop` for a float is `.add` only). A `MulticastLoadReduce` also takes 64-bit integers and `F64` `Add`
+    /// (ROADMAP U24). A `Load`, `AtomicCas` or `CopyAsync` is refused (a reducing read is a [`Stmt::MulticastLoadReduce`]). Each device's copy is
     /// ordered like any cross-device access: by a `System` barrier or a `System`-scope release/acquire pair, and an
     /// unordered access is a data race. Float `Add` order across devices is unspecified in a band, as a float atomic's.
     Multicast {
