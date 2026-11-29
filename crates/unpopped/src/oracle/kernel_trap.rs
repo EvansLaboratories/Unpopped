@@ -110,8 +110,9 @@ pub enum KernelTrap {
         /// The buffer parameter index.
         buffer: u32,
     },
-    /// A generic-proxy `Store` to a `Shared` element that a `wgmma` of this block is still reading: the operation has been issued and
-    /// no thread's `WgmmaWait` has yet retired the group that read it (ROADMAP U51, the opposite hazard). PTX ISA 9.5, 9.7.17.4: "The
+    /// A generic-proxy `Store` to a `Shared` element that a `wgmma` of this block is still reading (the operation has been issued and
+    /// no thread's `WgmmaWait` has yet retired the group that read it), or that a `Tcgen05Mma` is still reading (its issuing thread has
+    /// not yet executed a `Tcgen05Commit`) (ROADMAP U51, the opposite hazard). PTX ISA 9.5, 9.7.17.4: "The
     /// completion of a wgmma.mma_async operation is followed by an implicit generic-async proxy fence", so a generic write ordered
     /// after the completion is safe and one before it is not (8.7.1: conflicting operations that are not morally strong and not
     /// related in causality order are a data race; the generic and async proxies are not morally strong to each other, 8.7). The

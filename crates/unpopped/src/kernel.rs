@@ -945,8 +945,10 @@ pub enum Stmt {
     /// `fence.proxy.async` (every space) is a `ProxyFence` of each space in turn. The opposite
     /// hazard (ROADMAP U51): a generic `Store` to a `Shared` element a `Wgmma` has read and no `WgmmaWait` has yet completed is
     /// `KernelTrap::WriteToInFlightAsyncRead` (PTX ISA 9.5, 9.7.17.4: the completion carries the implicit fence, 8.7.1: a conflict
-    /// not ordered is a data race). Not modelled: an atomic as the generic-proxy write, an in-flight read by `Tcgen05Mma` or a
-    /// `CopyBulk` source, and a write that is unordered with the completion but runs after it (a schedule-dependent half).
+    /// not ordered is a data race). The same holds for a tile a `Tcgen05Mma`
+    /// reads, until the `Tcgen05Commit` of the thread that issued it (9.7.18: the commit makes the mbarrier track the completion of the
+    /// prior operations). Not modelled: an atomic as the generic-proxy write, an in-flight read by a `CopyBulk` source, and a write that
+    /// is unordered with the completion but runs after it (a schedule-dependent half).
     ProxyFence {
         /// The state space the fence orders: `Shared` only.
         space: MemorySpace,
