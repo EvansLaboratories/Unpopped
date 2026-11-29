@@ -947,8 +947,10 @@ pub enum Stmt {
     /// `KernelTrap::WriteToInFlightAsyncRead` (PTX ISA 9.5, 9.7.17.4: the completion carries the implicit fence, 8.7.1: a conflict
     /// not ordered is a data race). The same holds for a tile a `Tcgen05Mma`
     /// reads, until the `Tcgen05Commit` of the thread that issued it (9.7.18: the commit makes the mbarrier track the completion of the
-    /// prior operations). Not modelled: an atomic as the generic-proxy write, an in-flight read by a `CopyBulk` source, and a write that
-    /// is unordered with the completion but runs after it (a schedule-dependent half).
+    /// prior operations). The **completion** of either read (the
+    /// `WgmmaWait` or the `Tcgen05Commit`) is also a read by that thread for the race detector, so a write that is not ordered after the
+    /// completion is a `DataRace` even when nothing is in flight any more (the happens-before half). Not modelled: an atomic as the
+    /// generic-proxy write, and an in-flight read by a `CopyBulk` source (`docs/options-u51-deferred-bulk-read.md`).
     ProxyFence {
         /// The state space the fence orders: `Shared` only.
         space: MemorySpace,

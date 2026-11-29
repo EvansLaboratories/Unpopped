@@ -672,6 +672,29 @@ fn a_write_not_ordered_after_the_completion_races_even_when_the_read_is_no_longe
 }
 
 #[test]
+fn a_read_not_ordered_after_the_completion_is_not_a_conflict() {
+    // two reads never race: thread 7 loads the element thread 3's wgmma read, with no barrier after the wait
+    let mut k = kernel(Opt::plain(8));
+    let wait = k
+        .body
+        .0
+        .iter()
+        .position(|s| matches!(s, Stmt::WgmmaWait { .. }))
+        .expect("the wait");
+    k.body.0.insert(
+        wait + 1,
+        on(
+            7,
+            vec![Stmt::Load {
+                local: 2,
+                place: alloc(1, u(3 * 16)),
+            }],
+        ),
+    );
+    assert_eq!(run(&k, 8), Ok(expected(8, false)));
+}
+
+#[test]
 fn the_checker_admits_a_shared_or_global_proxy_fence_and_refuses_other_spaces() {
     let with = |space| {
         let mut k = kernel(Opt::plain(8));
