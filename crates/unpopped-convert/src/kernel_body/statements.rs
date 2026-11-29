@@ -441,6 +441,56 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(())
     }
 
+    /// The condition, the loads it hoists, and the body with the update appended, of a general `for`.
+    fn general_for_parts(
+        &mut self,
+        cond: Node<'_>,
+        upd: Node<'_>,
+        body: Node<'_>,
+    ) -> R<(ScalarExpr, Vec<Stmt>, Block)> {
+        let cond = self.condition(cond)?;
+        let lead = std::mem::take(&mut self.hoisted);
+        let mut body = self.block_of(body)?;
+        let mut update = Vec::new();
+        if upd.kind() == "assignment_expression" {
+            self.assignment(upd, &mut update)?;
+        } else {
+            self.update(upd, &mut update)?;
+        }
+        self.flush(&mut update);
+        body.0.append(&mut update);
+        Ok((cond, lead, body))
+    }
+
+    /// `while (cond) body`; when the condition reads memory it is re-read every pass, `while (1) { loads; if (!c) break; body }`.
+    fn emit_while(
+        &mut self,
+        cond: ScalarExpr,
+        mut lead: Vec<Stmt>,
+        mut body: Block,
+        out: &mut Vec<Stmt>,
+    ) {
+        if lead.is_empty() {
+            out.push(Stmt::While { cond, body });
+            return;
+        }
+        // the condition reads memory: re-read it every pass, `while (1) { loads; if (!c) break; body }`
+        lead.push(Stmt::If {
+            cond: ScalarExpr::Select(
+                Box::new(cond),
+                Box::new(self.constant(0).0),
+                Box::new(self.constant(1).0),
+            ),
+            then: Block(vec![Stmt::Break]),
+            els: Block::default(),
+        });
+        lead.append(&mut body.0);
+        out.push(Stmt::While {
+            cond: ScalarExpr::ConstInt(1, E::I32),
+            body: Block(lead),
+        });
+    }
+
     /// Any other `for (T i = a; cond; update) body` (`k <<= 1`, `j >>= 1`, a condition on a product): `T i = a; while (cond) { body;
     /// update }`. A `continue` in the body would skip the update, so a body with one (outside a nested loop) is left to decline.
     /// `false` when the loop is not of that shape.
@@ -469,41 +519,10 @@ impl<'s, 't> Walker<'s, 't> {
             .last_mut()
             .expect("a scope is open")
             .insert(name, Sym::Scalar(local, ty, Fixed::No));
-        let built = (|| {
-            let cond = self.condition(cond)?;
-            let lead = std::mem::take(&mut self.hoisted);
-            let mut body = self.block_of(body)?;
-            let mut update = Vec::new();
-            if upd.kind() == "assignment_expression" {
-                self.assignment(upd, &mut update)?;
-            } else {
-                self.update(upd, &mut update)?;
-            }
-            self.flush(&mut update);
-            body.0.append(&mut update);
-            Ok::<_, super::KernelLiftError>((cond, lead, body))
-        })();
+        let built = self.general_for_parts(cond, upd, body);
         self.scopes.pop();
-        let (cond, mut lead, mut body) = built?;
-        if lead.is_empty() {
-            out.push(Stmt::While { cond, body });
-            return Ok(true);
-        }
-        // the condition reads memory: re-read it every pass, `while (1) { loads; if (!c) break; body }`
-        lead.push(Stmt::If {
-            cond: ScalarExpr::Select(
-                Box::new(cond),
-                Box::new(self.constant(0).0),
-                Box::new(self.constant(1).0),
-            ),
-            then: Block(vec![Stmt::Break]),
-            els: Block::default(),
-        });
-        lead.append(&mut body.0);
-        out.push(Stmt::While {
-            cond: ScalarExpr::ConstInt(1, E::I32),
-            body: Block(lead),
-        });
+        let (cond, lead, body) = built?;
+        self.emit_while(cond, lead, body, out);
         Ok(true)
     }
 
