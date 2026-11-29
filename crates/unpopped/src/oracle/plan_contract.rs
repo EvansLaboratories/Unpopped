@@ -301,7 +301,14 @@ pub(super) fn eval_row_reduce(
                         inputs,
                         operands,
                         i as usize,
-                        role_index(plan, i as usize, last, base, j, row),
+                        role_index(
+                            plan,
+                            i as usize,
+                            last,
+                            input_base(plan, operands, i as usize, (base, row)),
+                            j,
+                            row,
+                        ),
                     )
                 };
                 let reduced_leaf = |s: u8| reduced_vals[s as usize];
@@ -353,7 +360,14 @@ pub(super) fn eval_row_reduce(
                     inputs,
                     operands,
                     i as usize,
-                    role_index(plan, i as usize, last, base, j, row),
+                    role_index(
+                        plan,
+                        i as usize,
+                        last,
+                        input_base(plan, operands, i as usize, (base, row)),
+                        j,
+                        row,
+                    ),
                 )
             };
             let reduced_leaf = |s: u8| reduced_vals[s as usize];

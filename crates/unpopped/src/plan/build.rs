@@ -46,7 +46,7 @@ pub fn try_build_plan<'a>(
     op: &'a OpDef,
     key: &'a StructureKey,
 ) -> Result<KernelPlan<'a>, PlanError> {
-    try_build_plan_with(op, key, false)
+    try_build_plan_with(op, key, (false, false))
 }
 
 /// [`try_build_plan`] for a backend that declares [`Backend::total_integer_ops`](crate::backend::Backend::total_integer_ops): integer `Div`
@@ -61,6 +61,10 @@ pub fn try_build_plan<'a>(
 pub trait IntegerOpsGate {
     /// The backend's `total_integer_ops`.
     fn declares_total_integer_ops(&self) -> bool;
+    /// The backend's `strided_row_reduce` (ROADMAP E20): `false` unless it says it spells a sliced row-streamed `RowReduce` input.
+    fn declares_strided_row_reduce(&self) -> bool {
+        false
+    }
 }
 
 /// As [`try_build_plan`].
@@ -69,7 +73,14 @@ pub fn try_build_plan_for<'a, B: IntegerOpsGate + ?Sized>(
     key: &'a StructureKey,
     backend: &B,
 ) -> Result<KernelPlan<'a>, PlanError> {
-    try_build_plan_with(op, key, backend.declares_total_integer_ops())
+    try_build_plan_with(
+        op,
+        key,
+        (
+            backend.declares_total_integer_ops(),
+            backend.declares_strided_row_reduce(),
+        ),
+    )
 }
 
 /// [`build_plan`] for a backend that declares [`Backend::total_integer_ops`](crate::backend::Backend::total_integer_ops); see
@@ -89,7 +100,7 @@ pub fn build_plan_for<'a, B: IntegerOpsGate + ?Sized>(
 pub(super) fn try_build_plan_with<'a>(
     op: &'a OpDef,
     key: &'a StructureKey,
-    total_ints: bool,
+    (total_ints, strided_rr): (bool, bool),
 ) -> Result<KernelPlan<'a>, PlanError> {
     check_dtype_is_a_compute_dtype(key.dtype)?;
     check_no_half_nextafter(op, key.dtype)?;
@@ -105,7 +116,7 @@ pub(super) fn try_build_plan_with<'a>(
         ref epilogue,
     } = op.access
     {
-        check_row_reduce(stages, epilogue, op.n_inputs, key)?;
+        check_row_reduce(stages, epilogue, op.n_inputs, key, strided_rr)?;
     }
     if let Access::Scan {
         axis,
