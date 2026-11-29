@@ -125,6 +125,35 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
+    /// A scalar kept in memory (its address is taken): a store, a read-modify-write for `+=`.
+    fn assign_memory_scalar(
+        &mut self,
+        (alloc, elem): (u32, E),
+        lhs: Node<'_>,
+        op: &str,
+        rhs: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        // a scalar kept in memory (its address is taken): a store, a read-modify-write for `+=`
+        let (r, rt) = self.expr(rhs)?;
+        let value = if op.is_empty() {
+            self.convert(r, rt, elem, rhs)?
+        } else {
+            let cur = self.vecalloc_lanes(alloc, (elem, 1))[0].clone();
+            self.compound(cur, elem, op, (r, rt), lhs)?
+        };
+        self.flush(out);
+        out.push(Stmt::Store {
+            place: Place::AllocRaw {
+                alloc,
+                byte_offset: ScalarExpr::ConstInt(0, E::I64),
+                elem,
+            },
+            value,
+        });
+        Ok(())
+    }
+
     pub(super) fn assign_local(
         &mut self,
         lhs: Node<'_>,
@@ -143,24 +172,7 @@ impl<'s, 't> Walker<'s, 't> {
             return self.move_pointer(lhs, &p, op, rhs, out);
         }
         if let Some(Sym::VecAlloc(alloc, elem, 1)) = self.lookup(name) {
-            // a scalar kept in memory (its address is taken): a store, a read-modify-write for `+=`
-            let (r, rt) = self.expr(rhs)?;
-            let value = if op.is_empty() {
-                self.convert(r, rt, elem, rhs)?
-            } else {
-                let cur = self.vecalloc_lanes(alloc, (elem, 1))[0].clone();
-                self.compound(cur, elem, op, (r, rt), lhs)?
-            };
-            self.flush(out);
-            out.push(Stmt::Store {
-                place: Place::AllocRaw {
-                    alloc,
-                    byte_offset: ScalarExpr::ConstInt(0, E::I64),
-                    elem,
-                },
-                value,
-            });
-            return Ok(());
+            return self.assign_memory_scalar((alloc, elem), lhs, op, rhs, out);
         }
         let Some(Sym::Scalar(local, ty, fixed)) = self.lookup(name) else {
             return self.not_yet(
@@ -526,6 +538,29 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(true)
     }
 
+    /// The bound and the operator of a counted loop's condition `counter OP bound` (`<`, `<=`, `>`, `>=`, `!=`); `None` for any
+    /// other condition.
+    fn counted_condition<'n>(&self, cond: Node<'n>, name: &str) -> Option<(Node<'n>, &'s str)> {
+        let (Some(b), Some(op)) = (
+            cond.child_by_field_name("right"),
+            cond.child_by_field_name("operator"),
+        ) else {
+            return None;
+        };
+        let lhs_is_counter = cond
+            .child_by_field_name("left")
+            .is_some_and(|l| text(l, self.src) == name);
+        let op = text(op, self.src);
+        let down = matches!(op, ">" | ">=");
+        if cond.kind() != "binary_expression"
+            || !(matches!(op, "<" | "<=" | "!=") || down)
+            || !lhs_is_counter
+        {
+            return None;
+        }
+        Some((b, op))
+    }
+
     /// The pieces of `for (T i = a; i < b; i += s) body`, or `None` for any other shape.
     #[allow(
         clippy::type_complexity,
@@ -546,27 +581,14 @@ impl<'s, 't> Walker<'s, 't> {
         let Some((name, ty, a)) = self.for_init(init)? else {
             return Ok(None);
         };
-        let (Some(b), Some(op)) = (
-            cond.child_by_field_name("right"),
-            cond.child_by_field_name("operator"),
-        ) else {
+        let Some((b, op)) = self.counted_condition(cond, &name) else {
             return Ok(None);
         };
-        let lhs_is_counter = cond
-            .child_by_field_name("left")
-            .is_some_and(|l| text(l, self.src) == name);
-        let op = text(op, self.src);
         // `i < b` and `i <= b` count up; `i > b` and `i >= b` count down (a signed counter only: an unsigned `i >= 0` never ends in C)
         let down = matches!(op, ">" | ">=");
         // `i != b`: the direction is the update's (`i++`/`i += s` up, `i--`/`i -= s` down). The IR stops when the counter is no
         // longer below (above) `b`; C stops only on reaching it, so the two agree wherever the C loop ends at all.
         let ne = op == "!=";
-        if cond.kind() != "binary_expression"
-            || !(matches!(op, "<" | "<=" | "!=") || down)
-            || !lhs_is_counter
-        {
-            return Ok(None);
-        }
         if down && int_range(ty).is_some_and(|(lo, _)| lo == 0) {
             return Ok(None);
         }
@@ -582,19 +604,13 @@ impl<'s, 't> Walker<'s, 't> {
         };
         self.require_invariant(b, &assigned)?;
         let (be, bt) = self.expr(b)?;
-        let mut be = self.convert(be, bt, ty, b)?;
+        let be = self.convert(be, bt, ty, b)?;
         // a `!=` loop whose start and bound are both known now is left to the constant-loop path, which runs it as C does and
         // declines one that never ends; the IR's stop-when-past refinement is only for bounds known at run time
         if ne && self.launch_fold(&a).is_some() && self.launch_fold(&be).is_some() {
             return Ok(None);
         }
-        if op == ">=" {
-            // the IR's limit is exclusive: `i >= b` stops above `b - 1`
-            be = ScalarExpr::Sub(Box::new(be), Box::new(ScalarExpr::ConstInt(1, ty)));
-        } else if op == "<=" {
-            // `i <= b` stops at `b + 1`
-            be = ScalarExpr::Add(Box::new(be), Box::new(ScalarExpr::ConstInt(1, ty)));
-        }
+        let be = exclusive_limit(op, be, ty);
         Ok(Some((name, ty, a, be, step, body)))
     }
 
@@ -788,4 +804,13 @@ fn has_continue(n: Node<'_>) -> bool {
     }
     let mut c = n.walk();
     n.children(&mut c).any(has_continue)
+}
+
+/// The IR's limit is exclusive: `i >= b` stops above `b - 1`, `i <= b` stops at `b + 1`.
+fn exclusive_limit(op: &str, be: ScalarExpr, ty: E) -> ScalarExpr {
+    match op {
+        ">=" => ScalarExpr::Sub(Box::new(be), Box::new(ScalarExpr::ConstInt(1, ty))),
+        "<=" => ScalarExpr::Add(Box::new(be), Box::new(ScalarExpr::ConstInt(1, ty))),
+        _ => be,
+    }
 }
