@@ -114,6 +114,27 @@ fn array_extent(s: Node<'_>, src: &str) -> Option<ArrSize> {
     }
 }
 
+/// `Select(i == 0, v0, Select(i == 1, v1, ... zero))` over a struct parameter array's element locals.
+fn index_ladder(ie: &ScalarExpr, it: E, locals: &[u32], zero: ScalarExpr) -> ScalarExpr {
+    let mut ladder = zero;
+    for (k, l) in locals.iter().enumerate().rev() {
+        let hit = ScalarExpr::Binary(
+            unpopped::ir::BinaryOp::CmpEq,
+            Box::new(ie.clone()),
+            Box::new(ScalarExpr::ConstInt(
+                i64::try_from(k).unwrap_or(i64::MAX),
+                it,
+            )),
+        );
+        ladder = ScalarExpr::Select(
+            Box::new(hit),
+            Box::new(ScalarExpr::Local(*l)),
+            Box::new(ladder),
+        );
+    }
+    ladder
+}
+
 /// A field the walker cannot model, kept with the reason it declines.
 fn bad_field(ty: &str, name: &str, why: &str) -> FieldDef {
     FieldDef {
@@ -762,22 +783,7 @@ impl<'s, 't> Walker<'s, 't> {
             self.hoisted.push(Stmt::Let { local: t, init: ie });
             ScalarExpr::Local(t)
         };
-        let mut ladder = zero;
-        for (k, l) in locals.iter().enumerate().rev() {
-            let hit = ScalarExpr::Binary(
-                unpopped::ir::BinaryOp::CmpEq,
-                Box::new(ie.clone()),
-                Box::new(ScalarExpr::ConstInt(
-                    i64::try_from(k).unwrap_or(i64::MAX),
-                    it,
-                )),
-            );
-            ladder = ScalarExpr::Select(
-                Box::new(hit),
-                Box::new(ScalarExpr::Local(*l)),
-                Box::new(ladder),
-            );
-        }
+        let ladder = index_ladder(&ie, it, &locals, zero);
         Ok(Some((ladder, e)))
     }
 
