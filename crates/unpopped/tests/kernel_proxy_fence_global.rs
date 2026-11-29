@@ -192,6 +192,26 @@ fn a_later_write_unfences_the_element_again() {
 }
 
 #[test]
+fn a_fence_does_not_clear_a_later_writers_store_to_the_same_element() {
+    // thread 1 writes all four and, after a block barrier, thread 0 writes element 2 again; thread 1's fence follows. Element 2's
+    // last write is thread 0's and no fence of thread 0 has followed it, so the async read still traps (the guard is who wrote last)
+    let barrier = Stmt::barrier(Scope::Block);
+    let rewritten = written_by_one(vec![
+        barrier,
+        on(0, vec![write(2, 99)]),
+        on(1, vec![fence(MemorySpace::Global)]),
+    ]);
+    assert_eq!(run(&rewritten), MISSING);
+    // the control: thread 0 fences its own rewrite too, and the copy delivers 10 + 20 + 99 + 40
+    let both = written_by_one(vec![
+        Stmt::barrier(Scope::Block),
+        on(0, vec![write(2, 99), fence(MemorySpace::Global)]),
+        on(1, vec![fence(MemorySpace::Global)]),
+    ]);
+    assert_eq!(run(&both), Ok(169));
+}
+
+#[test]
 fn the_checker_admits_a_global_proxy_fence_and_refuses_the_spaces_with_no_async_form() {
     let with = |space| check_kernel(&written_by_one(vec![fence(space)]));
     assert_eq!(with(MemorySpace::Shared), Ok(()));
