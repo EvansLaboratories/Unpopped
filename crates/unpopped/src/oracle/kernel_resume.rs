@@ -85,6 +85,8 @@ impl<'a> Frame<'a> {
 pub(super) enum Stop {
     /// The program finished (fell off the end, or `Return`).
     Done,
+    /// Just past an atomic or a fence, under a seeded launch scheduler.
+    Yield,
     /// At a barrier statement (`at` identifies it) waiting for the rest of `scope`.
     Barrier { scope: Scope, at: usize },
     /// Arrived at the named barrier `id` in its phase `phase`, waiting for it to open.
@@ -197,8 +199,6 @@ impl<'a> Machine<'a> {
             | Stmt::Assign { .. }
             | Stmt::Store { .. }
             | Stmt::MaskedStore { .. }
-            | Stmt::AtomicRmw { .. }
-            | Stmt::AtomicCas { .. }
             | Stmt::MulticastLoadReduce { .. }
             | Stmt::CopyAsync { .. }
             | Stmt::CopyBulk { .. }
@@ -214,9 +214,13 @@ impl<'a> Machine<'a> {
             | Stmt::GridDepLaunchDependents
             | Stmt::ProxyFence { .. }
             | Stmt::Assume { .. }
-            | Stmt::ScheduleHint { .. }
-            | Stmt::Fence { .. } => {
+            | Stmt::ScheduleHint { .. } => {
                 self.exec_simple(st)?;
+            }
+            // the schedule points: where another block can observe this one
+            Stmt::AtomicRmw { .. } | Stmt::AtomicCas { .. } | Stmt::Fence { .. } => {
+                self.exec_simple(st)?;
+                return Ok(self.yields.then_some(Stop::Yield));
             }
             Stmt::TileLoad { .. }
             | Stmt::TileMma { .. }

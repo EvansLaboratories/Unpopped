@@ -90,6 +90,8 @@ pub(super) struct Machine<'a> {
     pub(super) steps: u64,
     /// The statements a thread may execute before [`KernelTrap::StepLimit`] ([`STEP_LIMIT`] unless a launch lowers it).
     pub(super) limit: u64,
+    /// Stop after each atomic or fence so the launch scheduler can switch blocks.
+    pub(super) yields: bool,
     /// Present only under `run_launch`: which thread this is, and the memory it shares.
     pub(super) ctx: Option<ThreadCtx<'a>>,
 }
@@ -129,6 +131,7 @@ impl<'a> Machine<'a> {
             alloc_k: k,
             steps: 0,
             limit: STEP_LIMIT,
+            yields: false,
             ctx,
         }
     }
