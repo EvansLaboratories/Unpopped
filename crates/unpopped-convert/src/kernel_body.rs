@@ -114,6 +114,7 @@ mod templates;
 mod tree;
 mod unrolled;
 mod vecmem;
+mod vectors;
 use scalars::{
     Lit, c_type, collect_assigned, declares_array, declares_pointer, has_const, int_rank,
     is_unsigned, lane_of, parse_literal, promote, vector_type,
