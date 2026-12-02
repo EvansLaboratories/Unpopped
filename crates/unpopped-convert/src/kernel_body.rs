@@ -97,6 +97,7 @@ mod groups;
 mod inline;
 mod memcpy;
 mod methods;
+mod parameters;
 mod places;
 mod pointer;
 mod returns;
@@ -106,12 +107,14 @@ mod statements;
 mod structs;
 mod switch;
 mod templates;
+mod tree;
 mod unrolled;
 mod vecmem;
 use scalars::{
     Lit, c_type, collect_assigned, declares_array, declares_pointer, has_const, int_rank,
     is_unsigned, lane_of, parse_literal, promote, vector_type,
 };
+use tree::{all_functions, collect_consts, find_function, first_error, pick_compute};
 
 type R<T> = Result<T, KernelLiftError>;
 
@@ -270,96 +273,6 @@ fn lift_preprocessed(
     let k = w.function(func, name)?;
     check_kernel(&k).map_err(KernelLiftError::Invalid)?;
     Ok(k)
-}
-
-/// Every function defined in the source, by name.
-fn all_functions<'t>(root: Node<'t>, src: &str) -> HashMap<String, Node<'t>> {
-    let mut out = HashMap::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        if n.kind() == "function_definition" {
-            let id = n
-                .child_by_field_name("declarator")
-                .and_then(|d| d.child_by_field_name("declarator"));
-            if let Some(i) = id.filter(|i| i.kind() == "identifier") {
-                out.insert(text(i, src).to_string(), n);
-            }
-        }
-        let mut c = n.walk();
-        stack.extend(n.children(&mut c));
-    }
-    out
-}
-
-/// The file-scope `constexpr` and `const` constants (namespace members included) with an initialiser, by name.
-fn collect_consts<'t>(root: Node<'t>, src: &str) -> HashMap<String, (String, Node<'t>)> {
-    let mut out = HashMap::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        if n.kind() == "declaration" && at_file_scope(n) {
-            let quals: Vec<&str> = {
-                let mut c = n.walk();
-                n.children(&mut c)
-                    .filter(|k| k.kind() == "type_qualifier")
-                    .map(|k| text(k, src))
-                    .collect()
-            };
-            let ty = n.child_by_field_name("type").map(|t| {
-                text(t, src)
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            });
-            let is_const = quals.iter().any(|q| matches!(*q, "constexpr" | "const"));
-            if let (true, Some(ty)) = (is_const, ty) {
-                let mut c = n.walk();
-                for d in n.children_by_field_name("declarator", &mut c) {
-                    let id = d
-                        .child_by_field_name("declarator")
-                        .filter(|i| i.kind() == "identifier");
-                    if let (Some(id), Some(v)) = (id, d.child_by_field_name("value")) {
-                        out.insert(text(id, src).to_string(), (ty.clone(), v));
-                    }
-                }
-            }
-        }
-        if !matches!(n.kind(), "function_definition" | "compound_statement") {
-            let mut c = n.walk();
-            stack.extend(n.children(&mut c));
-        }
-    }
-    out
-}
-
-/// Whether `n` sits directly in the translation unit or a namespace body (not in a function).
-fn at_file_scope(n: Node<'_>) -> bool {
-    n.parent()
-        .is_some_and(|p| matches!(p.kind(), "translation_unit" | "declaration_list"))
-}
-
-fn first_error(n: Node<'_>) -> Option<Node<'_>> {
-    if n.is_error() || n.is_missing() {
-        return Some(n);
-    }
-    let mut c = n.walk();
-    n.children(&mut c).find_map(first_error)
-}
-
-fn find_function<'t>(root: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> {
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        if n.kind() == "function_definition" {
-            let id = n
-                .child_by_field_name("declarator")
-                .and_then(|d| d.child_by_field_name("declarator"));
-            if id.is_some_and(|i| text(i, src) == name) {
-                return Some(n);
-            }
-        }
-        let mut c = n.walk();
-        stack.extend(n.children(&mut c));
-    }
-    None
 }
 
 fn text<'a>(n: Node<'_>, src: &'a str) -> &'a str {
@@ -525,184 +438,6 @@ impl<'s, 't> Walker<'s, 't> {
         })
     }
 
-    /// The kernel function's own parameters, each read as a buffer or scalar (comments between them are not parameters).
-    fn plain_parameters(&self, plist: Node<'_>) -> R<Vec<(String, PShape)>> {
-        let mut raw = Vec::new();
-        let mut c = plist.walk();
-        for p in plist.named_children(&mut c) {
-            // a comment between parameters is not one (the census over Baracuda's kernels: 94 kernels stopped on it)
-            if p.kind() == "comment" {
-                continue;
-            }
-            if !matches!(
-                p.kind(),
-                "parameter_declaration" | "optional_parameter_declaration"
-            ) {
-                return self.not_yet(p, format!("a `{}` parameter", p.kind()));
-            }
-            raw.push(self.parameter(p)?);
-        }
-        Ok(raw)
-    }
-
-    fn function(&mut self, f: Node<'_>, name: &str) -> R<KernelFn> {
-        let decl = f.child_by_field_name("declarator");
-        let plist = decl.and_then(|d| d.child_by_field_name("parameters"));
-        let (Some(plist), Some(body)) = (plist, f.child_by_field_name("body")) else {
-            return self.not_yet(f, "a function without a parameter list or body");
-        };
-        collect_assigned(f.parent().unwrap_or(f), self.src, &mut self.assigned);
-        let entry = self.entry.take();
-        let raw = if let Some(m) = &entry {
-            // the resources are the parameters; the entry's own parameters are execution ids (bound below)
-            self.entry_resources(m, f)?
-        } else {
-            self.plain_parameters(plist)?
-        };
-        self.compute = pick_compute(&raw);
-        for (i, (pname, shape)) in raw.into_iter().enumerate() {
-            self.bind_param(i, pname, shape, f)?;
-        }
-        let mut prologue = Vec::new();
-        if let Some(m) = &entry {
-            let shape = self.launch.map_or([1, 1, 1], |l| l.block);
-            prologue = self.bind_entry_semantics(m, plist, shape)?;
-        }
-        let mut block = self.block_of(body)?;
-        if !prologue.is_empty() {
-            prologue.append(&mut block.0);
-            block.0 = prologue;
-        }
-        let (params, locals, compute) = (
-            std::mem::take(&mut self.params),
-            std::mem::take(&mut self.locals),
-            self.compute,
-        );
-        let mut k = KernelFn::new(name, compute, params, locals, block);
-        roles::refine_roles(&mut k);
-        if let Some(l) = self.launch.take() {
-            k = k.with_launch(l);
-        }
-        Ok(k.with_allocs(std::mem::take(&mut self.allocs)))
-    }
-
-    /// The element of a parameter's type: whether it is `void` (an untyped byte buffer), its vector type through the aliases in
-    /// scope (`float2*`, `cuFloatComplex*`), and the element type a buffer or scalar of it has.
-    fn parameter_element(&self, p: Node<'_>) -> R<(bool, Option<(E, u8)>, E)> {
-        // `void*` is an untyped byte buffer (census slice 3): its element is a byte, and the kernel reads it through a cast
-        let is_void = p
-            .child_by_field_name("type")
-            .is_some_and(|t| text(t, self.src).trim() == "void");
-        // `const float2* z` / `cuFloatComplex* z`: a vector element type (through the aliases in scope)
-        let vector = p.child_by_field_name("type").and_then(|t| {
-            let written = text(t, self.src)
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            vector_type(&self.resolve_alias_text(&written))
-        });
-        let ty = if is_void {
-            E::U8
-        } else if let Some((lane, _)) = vector {
-            lane
-        } else {
-            self.type_of(p.child_by_field_name("type"), p)?
-        };
-        Ok((is_void, vector, ty))
-    }
-
-    fn parameter(&self, p: Node<'_>) -> R<(String, PShape)> {
-        if let Some(r) = self.struct_parameter(p) {
-            return r;
-        }
-        let (is_void, vector, ty) = self.parameter_element(p)?;
-        let mut d = p.child_by_field_name("declarator");
-        let mut ptr = false;
-        while let Some(x) = d {
-            match x.kind() {
-                "pointer_declarator" => {
-                    if ptr {
-                        return self.not_yet(x, "a pointer to a pointer");
-                    }
-                    ptr = true;
-                    d = x.child_by_field_name("declarator");
-                }
-                "identifier" => {
-                    let is_const = has_const(p, self.src);
-                    if is_void && !ptr {
-                        return self.not_yet(x, "a parameter of type `void`");
-                    }
-                    let shape = match (ptr, vector) {
-                        (true, Some((lane, lanes))) => PShape::VecBuffer(lane, lanes, is_const),
-                        (false, Some(_)) => {
-                            return self.not_yet(x, "a parameter of a vector type passed by value");
-                        }
-                        (true, None) => PShape::Buffer(ty, is_const),
-                        (false, None) => PShape::Scalar(ty),
-                    };
-                    return Ok((text(x, self.src).to_string(), shape));
-                }
-                other => return self.not_yet(x, format!("a `{other}` parameter declarator")),
-            }
-        }
-        self.not_yet(p, "an unnamed parameter")
-    }
-
-    fn bind_param(&mut self, index: usize, name: String, shape: PShape, at: Node<'_>) -> R<()> {
-        let sym = match shape {
-            PShape::Buffer(elem, is_const) => {
-                let role = if is_const {
-                    BufferRole::Read
-                } else {
-                    BufferRole::ReadWrite
-                };
-                self.params
-                    .push(Param::buffer(name.clone(), elem, role, Some(1)));
-                Sym::Buffer(u32::try_from(index).unwrap_or(u32::MAX), elem)
-            }
-            PShape::VecBuffer(elem, lanes, is_const) => {
-                let role = if is_const {
-                    BufferRole::Read
-                } else {
-                    BufferRole::ReadWrite
-                };
-                self.params
-                    .push(Param::buffer(name.clone(), elem, role, Some(1)));
-                // the buffer holds the lanes; the parameter is a pointer that reads `lanes` of them at a time
-                Sym::Pointer(pointer::PtrVal {
-                    base: pointer::PBase::Buffer(u32::try_from(index).unwrap_or(u32::MAX)),
-                    pointee: elem,
-                    lanes,
-                    off: ScalarExpr::ConstInt(0, E::I64),
-                })
-            }
-            PShape::Scalar(ty) => {
-                let local = self.new_local(ty);
-                self.params.push(Param::scalar(name.clone(), ty, local));
-                Sym::Scalar(local, ty, Fixed::Param)
-            }
-            PShape::Struct(sname) => self.bind_struct_param(&name, &sname, at)?,
-        };
-        self.scopes[0].insert(name, sym);
-        Ok(())
-    }
-
-    /// A parameter of struct type passed by value (`const S p`), or `None` if the parameter is not one.
-    fn struct_parameter(&self, p: Node<'_>) -> Option<R<(String, PShape)>> {
-        let sname = self.struct_named(p.child_by_field_name("type")?)?;
-        let d = p.child_by_field_name("declarator")?;
-        if d.kind() != "identifier" {
-            return Some(self.not_yet(
-                d,
-                format!("a `{}` parameter of struct type (only by value)", d.kind()),
-            ));
-        }
-        Some(Ok((
-            text(d, self.src).to_string(),
-            PShape::Struct(sname.to_string()),
-        )))
-    }
-
     /// A defect in the walker's own bookkeeping, reported as a decline rather than a panic.
     pub(super) fn invalid(&self, what: &str) -> KernelLiftError {
         KernelLiftError::NotYetLifted {
@@ -750,31 +485,4 @@ enum PShape {
     Scalar(E),
     /// A struct passed by value (its type name).
     Struct(String),
-}
-
-fn pick_compute(raw: &[(String, PShape)]) -> E {
-    let types = raw.iter().filter_map(|(_, s)| match s {
-        PShape::Buffer(t, _) | PShape::VecBuffer(t, _, _) | PShape::Scalar(t) => Some(*t),
-        PShape::Struct(_) => None,
-    });
-    // a compute float is `F32` or `F64`; a narrow float (`half`) is an element type, never the compute type
-    let mut types = types.collect::<Vec<_>>();
-    if let Some(f) = types.iter().find(|t| matches!(t, E::F32 | E::F64)) {
-        return *f;
-    }
-    // a narrow float anywhere (`__half* dst`) makes the kernel float arithmetic: its literals are `float`, not the type of a
-    // leading byte buffer (`const void* vx`)
-    if types.iter().any(|t| matches!(t, E::F16 | E::Bf16)) {
-        return E::F32;
-    }
-    let first_buffer = raw.iter().find_map(|(_, s)| match s {
-        PShape::Buffer(t, _) | PShape::VecBuffer(t, _, _) => Some(*t),
-        PShape::Scalar(_) | PShape::Struct(_) => None,
-    });
-    types.clear();
-    match first_buffer {
-        Some(E::F16 | E::Bf16) => E::F32,
-        Some(t) => t,
-        None => E::I32,
-    }
 }
