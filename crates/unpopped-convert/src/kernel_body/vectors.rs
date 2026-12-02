@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Vector declarations of the walker: brace lists, make_ calls, vector values, lane and member assignment (split out of `declarations.rs`, ROADMAP U39 slice C2).
+
+use super::*;
+
+impl<'s, 't> Walker<'s, 't> {
+    /// A declaration whose type is a vector (`float4 v`, `float4* p`, `float4 d[N]`).
+    pub(super) fn vector_typed_declaration(
+        &mut self,
+        n: Node<'_>,
+        (elem, lanes): (E, u8),
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        if declares_pointer(n) {
+            return self.pointer_declaration(n, elem, lanes, out);
+        }
+        if declares_array(n) {
+            // `float4 d[N];`: N vectors, held as one allocation of N * lanes scalars read and written as vectors
+            let space = if text(n, self.src).trim_start().starts_with("__shared__") {
+                MemorySpace::Shared
+            } else {
+                MemorySpace::Private
+            };
+            return self.array_declaration(n, elem, space, lanes, out);
+        }
+        self.vector_declaration(n, (elem, lanes), out)
+    }
+
+    /// `float4 v = make_float4(a, b, c, d);` or `float4 v = w;`: one scalar local per lane.
+    pub(super) fn vector_declaration(
+        &mut self,
+        n: Node<'_>,
+        (elem, lanes): (E, u8),
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let mut c = n.walk();
+        let decls: Vec<_> = n.children_by_field_name("declarator", &mut c).collect();
+        for d in decls {
+            let (id, value) = match d.kind() {
+                "init_declarator" => (
+                    d.child_by_field_name("declarator"),
+                    d.child_by_field_name("value"),
+                ),
+                _ => (Some(d), None),
+            };
+            let Some(id) = id else {
+                return self.not_yet(d, "a vector local declarator of an unexpected shape");
+            };
+            if id.kind() != "identifier" {
+                return self.not_yet(id, format!("a `{}` declarator", id.kind()));
+            }
+            let init = match value {
+                Some(v) => self.vector_value(v, (elem, lanes))?,
+                // no initializer: only for a vector whose address is taken (it is then filled through the pointer); zero
+                None if self.address_taken(text(id, self.src)) => {
+                    let zero = self.zero_of(elem, id)?;
+                    vec![zero; usize::from(lanes)]
+                }
+                None => return self.not_yet(d, "a vector local without an initializer"),
+            };
+            self.flush(out);
+            if self.address_taken(text(id, self.src)) {
+                self.vector_alloc_declaration(text(id, self.src), (elem, lanes), init, out)?;
+                continue;
+            }
+            let mut ls = [0u32; 4];
+            for (k, v) in init.into_iter().enumerate() {
+                ls[k] = self.new_local(elem);
+                out.push(Stmt::Let {
+                    local: ls[k],
+                    init: v,
+                });
+            }
+            self.scopes
+                .last_mut()
+                .expect("a scope is open")
+                .insert(text(id, self.src).to_string(), Sym::Vector(ls, elem, lanes));
+        }
+        Ok(())
+    }
+
+    /// `float4 s = {a, b}`: the lanes in order, the rest zero (aggregate initialisation).
+    pub(super) fn vector_brace_list(
+        &mut self,
+        n: Node<'_>,
+        (elem, lanes): (E, u8),
+    ) -> R<Vec<ScalarExpr>> {
+        let mut c = n.walk();
+        let els: Vec<_> = n
+            .named_children(&mut c)
+            .filter(|e| e.kind() != "comment")
+            .collect();
+        if els.len() > usize::from(lanes) {
+            return self.not_yet(
+                n,
+                format!("{} initialisers for a vector of {lanes} lanes", els.len()),
+            );
+        }
+        let mut xs = Vec::new();
+        for e in els {
+            let (v, t) = self.expr(e)?;
+            xs.push(self.convert(v, t, elem, e)?);
+        }
+        while xs.len() < usize::from(lanes) {
+            xs.push(self.zero_of(elem, n)?);
+        }
+        Ok(xs)
+    }
+
+    /// The lanes of `make_<type>(a, b, ...)`, each converted to the element type.
+    pub(super) fn vector_make_args(
+        &mut self,
+        n: Node<'_>,
+        callee: &str,
+        (elem, lanes): (E, u8),
+    ) -> R<Vec<ScalarExpr>> {
+        let args = self.call_args(n);
+        if args.len() != usize::from(lanes) {
+            return self.not_yet(n, format!("`{callee}` with {} argument(s)", args.len()));
+        }
+        let mut xs = Vec::new();
+        for a in args {
+            let (v, t) = self.expr(a)?;
+            xs.push(self.convert(v, t, elem, a)?);
+        }
+        Ok(xs)
+    }
+
+    /// A vector-typed value as its lane expressions: `make_<type>(lanes...)` or another vector local of the same type.
+    pub(super) fn vector_value(
+        &mut self,
+        n: Node<'_>,
+        (elem, lanes): (E, u8),
+    ) -> R<Vec<ScalarExpr>> {
+        if n.kind() == "identifier"
+            && let Some(Sym::VecAlloc(i, e, k)) = self.lookup(text(n, self.src))
+            && (e, k) == (elem, lanes)
+        {
+            return Ok(self.vecalloc_lanes(i, (e, k)));
+        }
+        if let Some(v) = self.vector_convert(n, (elem, lanes))? {
+            return Ok(v);
+        }
+        if n.kind() == "identifier" {
+            return match self.lookup(text(n, self.src)) {
+                Some(Sym::Vector(ls, e, k)) if (e, k) == (elem, lanes) => Ok(ls[..usize::from(k)]
+                    .iter()
+                    .map(|l| ScalarExpr::Local(*l))
+                    .collect()),
+                _ => self.not_yet(
+                    n,
+                    "a vector value that is not a vector local of the same type",
+                ),
+            };
+        }
+        if let Some(v) = self.vector_load(n, (elem, lanes))? {
+            return Ok(v);
+        }
+        if n.kind() == "initializer_list" {
+            return self.vector_brace_list(n, (elem, lanes));
+        }
+        if let Some(v) = self.complex_lanes(n, (elem, lanes))? {
+            return Ok(v);
+        }
+        let callee = (n.kind() == "call_expression")
+            .then(|| n.child_by_field_name("function").map(|f| text(f, self.src)))
+            .flatten();
+        let Some(callee) = callee
+            .filter(|c| c.starts_with("make_") && vector_type(&c[5..]) == Some((elem, lanes)))
+        else {
+            return self.not_yet(
+                n,
+                "a vector value that is neither `make_<type>(...)` nor a vector local",
+            );
+        };
+        self.vector_make_args(n, callee, (elem, lanes))
+    }
+
+    /// `v = make_float4(...)` or `v = w`. Every lane value is computed into a temporary first, so `v = make_float2(v.y, v.x)`
+    /// reads the old lanes.
+    pub(super) fn assign_vector(
+        &mut self,
+        ls: [u32; 4],
+        shape: (E, u8),
+        op: &str,
+        rhs: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        if !op.is_empty() {
+            return self.not_yet(
+                rhs,
+                "a compound assignment to a whole vector (operators on vector types are not C)",
+            );
+        }
+        let values = self.vector_value(rhs, shape)?;
+        self.flush(out);
+        let mut temps = Vec::new();
+        for v in values {
+            let t = self.new_local(shape.0);
+            out.push(Stmt::Let { local: t, init: v });
+            temps.push(t);
+        }
+        for (k, t) in temps.into_iter().enumerate() {
+            out.push(Stmt::Assign {
+                local: ls[k],
+                value: ScalarExpr::Local(t),
+            });
+        }
+        Ok(())
+    }
+
+    /// `v.x = e` (and `v.x += e`): an assignment to that lane's local.
+    /// `d[i].x = e` (and `+=`): the lane read, combined, written back.
+    pub(super) fn store_vector_lane(
+        &mut self,
+        place: Place,
+        elem: E,
+        (lhs, op, rhs): (Node<'_>, &str, Node<'_>),
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let (r, rt) = self.expr(rhs)?;
+        let value = if op.is_empty() {
+            self.convert(r, rt, elem, rhs)?
+        } else {
+            let local = self.new_local(elem);
+            self.hoisted.push(Stmt::Load {
+                local,
+                place: place.clone(),
+            });
+            self.compound(ScalarExpr::Local(local), elem, op, (r, rt), lhs)?
+        };
+        self.flush(out);
+        out.push(Stmt::Store { place, value });
+        Ok(())
+    }
+
+    pub(super) fn assign_member(
+        &mut self,
+        lhs: Node<'_>,
+        op: &str,
+        rhs: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        if let Some(m) = self.resolve_member(lhs)? {
+            return self.assign_struct_member(m, lhs, op, rhs, out);
+        }
+        let (Some(a), Some(f)) = (
+            lhs.child_by_field_name("argument"),
+            lhs.child_by_field_name("field"),
+        ) else {
+            return self.not_yet(lhs, "a member assignment of an unexpected shape");
+        };
+        if let Some((place, elem)) = self.vector_lane_place(a, f)? {
+            return self.store_vector_lane(place, elem, (lhs, op, rhs), out);
+        }
+        // the vector may itself be a field of a struct (`v.head.y = e`)
+        let vector = if a.kind() == "field_expression" {
+            self.resolve_member(a)?
+        } else {
+            self.lookup(text(a, self.src))
+        };
+        let Some(Sym::Vector(ls, elem, lanes)) = vector else {
+            return self.not_yet(
+                lhs,
+                "an assignment to a member of something that is not a vector local",
+            );
+        };
+        let Some(i) = lane_of(text(f, self.src), lanes) else {
+            return self.not_yet(
+                f,
+                format!(
+                    "the member `{}` of a {lanes}-lane vector",
+                    text(f, self.src)
+                ),
+            );
+        };
+        let local = ls[usize::from(i)];
+        let (r, rt) = self.expr(rhs)?;
+        let value = self.compound(ScalarExpr::Local(local), elem, op, (r, rt), lhs)?;
+        self.flush(out);
+        out.push(Stmt::Assign { local, value });
+        Ok(())
+    }
+}

@@ -87,6 +87,9 @@ mod asm;
 mod context;
 pub use context::LiftContext;
 mod calls;
+mod calls_half;
+mod calls_math;
+mod class_templates;
 mod complex;
 mod cpasync;
 mod declarations;
@@ -95,18 +98,32 @@ mod expressions;
 mod globals;
 mod groups;
 mod inline;
+mod loops;
+mod loops_support;
 mod memcpy;
 mod methods;
+mod parameters;
 mod places;
 mod pointer;
 mod returns;
 mod roles;
+mod scalars;
 mod statements;
+mod struct_copy;
+mod struct_params;
 mod structs;
 mod switch;
+mod template_alias;
 mod templates;
+mod tree;
 mod unrolled;
 mod vecmem;
+mod vectors;
+use scalars::{
+    Lit, c_type, collect_assigned, declares_array, declares_pointer, has_const, int_rank,
+    is_unsigned, lane_of, parse_literal, promote, vector_type,
+};
+use tree::{all_functions, collect_consts, find_function, first_error, pick_compute};
 
 type R<T> = Result<T, KernelLiftError>;
 
@@ -183,7 +200,7 @@ fn expand_kernel_source(
     // template helpers called with explicit arguments become plain functions (census slice 2)
     let expanded = templates::expand_calls(fe.parse, src.to_string())?;
     // class templates used with explicit arguments become plain structs (U38b-1)
-    let expanded = templates::expand_types(fe.parse, expanded)?;
+    let expanded = class_templates::expand_types(fe.parse, expanded)?;
     let expanded = switch::expand_switches(fe.parse, expanded)?;
     Ok(expanded)
 }
@@ -265,96 +282,6 @@ fn lift_preprocessed(
     let k = w.function(func, name)?;
     check_kernel(&k).map_err(KernelLiftError::Invalid)?;
     Ok(k)
-}
-
-/// Every function defined in the source, by name.
-fn all_functions<'t>(root: Node<'t>, src: &str) -> HashMap<String, Node<'t>> {
-    let mut out = HashMap::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        if n.kind() == "function_definition" {
-            let id = n
-                .child_by_field_name("declarator")
-                .and_then(|d| d.child_by_field_name("declarator"));
-            if let Some(i) = id.filter(|i| i.kind() == "identifier") {
-                out.insert(text(i, src).to_string(), n);
-            }
-        }
-        let mut c = n.walk();
-        stack.extend(n.children(&mut c));
-    }
-    out
-}
-
-/// The file-scope `constexpr` and `const` constants (namespace members included) with an initialiser, by name.
-fn collect_consts<'t>(root: Node<'t>, src: &str) -> HashMap<String, (String, Node<'t>)> {
-    let mut out = HashMap::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        if n.kind() == "declaration" && at_file_scope(n) {
-            let quals: Vec<&str> = {
-                let mut c = n.walk();
-                n.children(&mut c)
-                    .filter(|k| k.kind() == "type_qualifier")
-                    .map(|k| text(k, src))
-                    .collect()
-            };
-            let ty = n.child_by_field_name("type").map(|t| {
-                text(t, src)
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            });
-            let is_const = quals.iter().any(|q| matches!(*q, "constexpr" | "const"));
-            if let (true, Some(ty)) = (is_const, ty) {
-                let mut c = n.walk();
-                for d in n.children_by_field_name("declarator", &mut c) {
-                    let id = d
-                        .child_by_field_name("declarator")
-                        .filter(|i| i.kind() == "identifier");
-                    if let (Some(id), Some(v)) = (id, d.child_by_field_name("value")) {
-                        out.insert(text(id, src).to_string(), (ty.clone(), v));
-                    }
-                }
-            }
-        }
-        if !matches!(n.kind(), "function_definition" | "compound_statement") {
-            let mut c = n.walk();
-            stack.extend(n.children(&mut c));
-        }
-    }
-    out
-}
-
-/// Whether `n` sits directly in the translation unit or a namespace body (not in a function).
-fn at_file_scope(n: Node<'_>) -> bool {
-    n.parent()
-        .is_some_and(|p| matches!(p.kind(), "translation_unit" | "declaration_list"))
-}
-
-fn first_error(n: Node<'_>) -> Option<Node<'_>> {
-    if n.is_error() || n.is_missing() {
-        return Some(n);
-    }
-    let mut c = n.walk();
-    n.children(&mut c).find_map(first_error)
-}
-
-fn find_function<'t>(root: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> {
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        if n.kind() == "function_definition" {
-            let id = n
-                .child_by_field_name("declarator")
-                .and_then(|d| d.child_by_field_name("declarator"));
-            if id.is_some_and(|i| text(i, src) == name) {
-                return Some(n);
-            }
-        }
-        let mut c = n.walk();
-        stack.extend(n.children(&mut c));
-    }
-    None
 }
 
 fn text<'a>(n: Node<'_>, src: &'a str) -> &'a str {
@@ -520,184 +447,6 @@ impl<'s, 't> Walker<'s, 't> {
         })
     }
 
-    /// The kernel function's own parameters, each read as a buffer or scalar (comments between them are not parameters).
-    fn plain_parameters(&self, plist: Node<'_>) -> R<Vec<(String, PShape)>> {
-        let mut raw = Vec::new();
-        let mut c = plist.walk();
-        for p in plist.named_children(&mut c) {
-            // a comment between parameters is not one (the census over Baracuda's kernels: 94 kernels stopped on it)
-            if p.kind() == "comment" {
-                continue;
-            }
-            if !matches!(
-                p.kind(),
-                "parameter_declaration" | "optional_parameter_declaration"
-            ) {
-                return self.not_yet(p, format!("a `{}` parameter", p.kind()));
-            }
-            raw.push(self.parameter(p)?);
-        }
-        Ok(raw)
-    }
-
-    fn function(&mut self, f: Node<'_>, name: &str) -> R<KernelFn> {
-        let decl = f.child_by_field_name("declarator");
-        let plist = decl.and_then(|d| d.child_by_field_name("parameters"));
-        let (Some(plist), Some(body)) = (plist, f.child_by_field_name("body")) else {
-            return self.not_yet(f, "a function without a parameter list or body");
-        };
-        collect_assigned(f.parent().unwrap_or(f), self.src, &mut self.assigned);
-        let entry = self.entry.take();
-        let raw = if let Some(m) = &entry {
-            // the resources are the parameters; the entry's own parameters are execution ids (bound below)
-            self.entry_resources(m, f)?
-        } else {
-            self.plain_parameters(plist)?
-        };
-        self.compute = pick_compute(&raw);
-        for (i, (pname, shape)) in raw.into_iter().enumerate() {
-            self.bind_param(i, pname, shape, f)?;
-        }
-        let mut prologue = Vec::new();
-        if let Some(m) = &entry {
-            let shape = self.launch.map_or([1, 1, 1], |l| l.block);
-            prologue = self.bind_entry_semantics(m, plist, shape)?;
-        }
-        let mut block = self.block_of(body)?;
-        if !prologue.is_empty() {
-            prologue.append(&mut block.0);
-            block.0 = prologue;
-        }
-        let (params, locals, compute) = (
-            std::mem::take(&mut self.params),
-            std::mem::take(&mut self.locals),
-            self.compute,
-        );
-        let mut k = KernelFn::new(name, compute, params, locals, block);
-        roles::refine_roles(&mut k);
-        if let Some(l) = self.launch.take() {
-            k = k.with_launch(l);
-        }
-        Ok(k.with_allocs(std::mem::take(&mut self.allocs)))
-    }
-
-    /// The element of a parameter's type: whether it is `void` (an untyped byte buffer), its vector type through the aliases in
-    /// scope (`float2*`, `cuFloatComplex*`), and the element type a buffer or scalar of it has.
-    fn parameter_element(&self, p: Node<'_>) -> R<(bool, Option<(E, u8)>, E)> {
-        // `void*` is an untyped byte buffer (census slice 3): its element is a byte, and the kernel reads it through a cast
-        let is_void = p
-            .child_by_field_name("type")
-            .is_some_and(|t| text(t, self.src).trim() == "void");
-        // `const float2* z` / `cuFloatComplex* z`: a vector element type (through the aliases in scope)
-        let vector = p.child_by_field_name("type").and_then(|t| {
-            let written = text(t, self.src)
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            vector_type(&self.resolve_alias_text(&written))
-        });
-        let ty = if is_void {
-            E::U8
-        } else if let Some((lane, _)) = vector {
-            lane
-        } else {
-            self.type_of(p.child_by_field_name("type"), p)?
-        };
-        Ok((is_void, vector, ty))
-    }
-
-    fn parameter(&self, p: Node<'_>) -> R<(String, PShape)> {
-        if let Some(r) = self.struct_parameter(p) {
-            return r;
-        }
-        let (is_void, vector, ty) = self.parameter_element(p)?;
-        let mut d = p.child_by_field_name("declarator");
-        let mut ptr = false;
-        while let Some(x) = d {
-            match x.kind() {
-                "pointer_declarator" => {
-                    if ptr {
-                        return self.not_yet(x, "a pointer to a pointer");
-                    }
-                    ptr = true;
-                    d = x.child_by_field_name("declarator");
-                }
-                "identifier" => {
-                    let is_const = has_const(p, self.src);
-                    if is_void && !ptr {
-                        return self.not_yet(x, "a parameter of type `void`");
-                    }
-                    let shape = match (ptr, vector) {
-                        (true, Some((lane, lanes))) => PShape::VecBuffer(lane, lanes, is_const),
-                        (false, Some(_)) => {
-                            return self.not_yet(x, "a parameter of a vector type passed by value");
-                        }
-                        (true, None) => PShape::Buffer(ty, is_const),
-                        (false, None) => PShape::Scalar(ty),
-                    };
-                    return Ok((text(x, self.src).to_string(), shape));
-                }
-                other => return self.not_yet(x, format!("a `{other}` parameter declarator")),
-            }
-        }
-        self.not_yet(p, "an unnamed parameter")
-    }
-
-    fn bind_param(&mut self, index: usize, name: String, shape: PShape, at: Node<'_>) -> R<()> {
-        let sym = match shape {
-            PShape::Buffer(elem, is_const) => {
-                let role = if is_const {
-                    BufferRole::Read
-                } else {
-                    BufferRole::ReadWrite
-                };
-                self.params
-                    .push(Param::buffer(name.clone(), elem, role, Some(1)));
-                Sym::Buffer(u32::try_from(index).unwrap_or(u32::MAX), elem)
-            }
-            PShape::VecBuffer(elem, lanes, is_const) => {
-                let role = if is_const {
-                    BufferRole::Read
-                } else {
-                    BufferRole::ReadWrite
-                };
-                self.params
-                    .push(Param::buffer(name.clone(), elem, role, Some(1)));
-                // the buffer holds the lanes; the parameter is a pointer that reads `lanes` of them at a time
-                Sym::Pointer(pointer::PtrVal {
-                    base: pointer::PBase::Buffer(u32::try_from(index).unwrap_or(u32::MAX)),
-                    pointee: elem,
-                    lanes,
-                    off: ScalarExpr::ConstInt(0, E::I64),
-                })
-            }
-            PShape::Scalar(ty) => {
-                let local = self.new_local(ty);
-                self.params.push(Param::scalar(name.clone(), ty, local));
-                Sym::Scalar(local, ty, Fixed::Param)
-            }
-            PShape::Struct(sname) => self.bind_struct_param(&name, &sname, at)?,
-        };
-        self.scopes[0].insert(name, sym);
-        Ok(())
-    }
-
-    /// A parameter of struct type passed by value (`const S p`), or `None` if the parameter is not one.
-    fn struct_parameter(&self, p: Node<'_>) -> Option<R<(String, PShape)>> {
-        let sname = self.struct_named(p.child_by_field_name("type")?)?;
-        let d = p.child_by_field_name("declarator")?;
-        if d.kind() != "identifier" {
-            return Some(self.not_yet(
-                d,
-                format!("a `{}` parameter of struct type (only by value)", d.kind()),
-            ));
-        }
-        Some(Ok((
-            text(d, self.src).to_string(),
-            PShape::Struct(sname.to_string()),
-        )))
-    }
-
     /// A defect in the walker's own bookkeeping, reported as a decline rather than a panic.
     pub(super) fn invalid(&self, what: &str) -> KernelLiftError {
         KernelLiftError::NotYetLifted {
@@ -732,59 +481,6 @@ impl<'s, 't> Walker<'s, 't> {
     // ---- statements ----
 }
 
-/// The lane type and count of a CUDA vector type name (`float4`, `int2`, ...).
-fn vector_type(t: &str) -> Option<(E, u8)> {
-    let (base, n) = t.split_at(t.len().checked_sub(1)?);
-    let lanes: u8 = n.parse().ok().filter(|k| matches!(k, 2 | 4))?;
-    let elem = match base {
-        "float" => E::F32,
-        "double" => E::F64,
-        "int" => E::I32,
-        "uint" => E::U32,
-        "half" => E::F16,
-        _ => return None,
-    };
-    Some((elem, lanes))
-}
-
-/// The lane a member name selects in a `lanes`-lane vector (`x`, `y`, then `z`, `w` for four).
-fn lane_of(member: &str, lanes: u8) -> Option<u8> {
-    let i = match member {
-        "x" => 0,
-        "y" => 1,
-        "z" => 2,
-        "w" => 3,
-        _ => return None,
-    };
-    (i < lanes).then_some(i)
-}
-
-/// Whether a declaration declares a pointer (`T* p = ...`).
-fn declares_pointer(n: Node<'_>) -> bool {
-    let mut c = n.walk();
-    n.children_by_field_name("declarator", &mut c).any(|d| {
-        let inner = if d.kind() == "init_declarator" {
-            d.child_by_field_name("declarator")
-        } else {
-            Some(d)
-        };
-        inner.is_some_and(|i| i.kind() == "pointer_declarator")
-    })
-}
-
-/// Whether a declaration declares an array (`T a[N]`, with or without an initializer).
-fn declares_array(n: Node<'_>) -> bool {
-    let mut c = n.walk();
-    n.children_by_field_name("declarator", &mut c).any(|d| {
-        let inner = if d.kind() == "init_declarator" {
-            d.child_by_field_name("declarator")
-        } else {
-            Some(d)
-        };
-        inner.is_some_and(|i| i.kind() == "array_declarator")
-    })
-}
-
 fn push(out: &mut Vec<Stmt>, s: Stmt) -> R<()> {
     out.push(s);
     Ok(())
@@ -798,164 +494,4 @@ enum PShape {
     Scalar(E),
     /// A struct passed by value (its type name).
     Struct(String),
-}
-
-fn pick_compute(raw: &[(String, PShape)]) -> E {
-    let types = raw.iter().filter_map(|(_, s)| match s {
-        PShape::Buffer(t, _) | PShape::VecBuffer(t, _, _) | PShape::Scalar(t) => Some(*t),
-        PShape::Struct(_) => None,
-    });
-    // a compute float is `F32` or `F64`; a narrow float (`half`) is an element type, never the compute type
-    let mut types = types.collect::<Vec<_>>();
-    if let Some(f) = types.iter().find(|t| matches!(t, E::F32 | E::F64)) {
-        return *f;
-    }
-    // a narrow float anywhere (`__half* dst`) makes the kernel float arithmetic: its literals are `float`, not the type of a
-    // leading byte buffer (`const void* vx`)
-    if types.iter().any(|t| matches!(t, E::F16 | E::Bf16)) {
-        return E::F32;
-    }
-    let first_buffer = raw.iter().find_map(|(_, s)| match s {
-        PShape::Buffer(t, _) | PShape::VecBuffer(t, _, _) => Some(*t),
-        PShape::Scalar(_) | PShape::Struct(_) => None,
-    });
-    types.clear();
-    match first_buffer {
-        Some(E::F16 | E::Bf16) => E::F32,
-        Some(t) => t,
-        None => E::I32,
-    }
-}
-
-fn has_const(p: Node<'_>, src: &str) -> bool {
-    let mut c = p.walk();
-    p.children(&mut c)
-        .any(|k| k.kind() == "type_qualifier" && text(k, src) == "const")
-}
-
-/// Every name that is the target of an assignment or an increment in `n`.
-fn collect_assigned(n: Node<'_>, src: &str, out: &mut HashSet<String>) {
-    let target = match n.kind() {
-        "assignment_expression" => n.child_by_field_name("left"),
-        "update_expression" => n.child_by_field_name("argument"),
-        _ => None,
-    };
-    if let Some(t) = target.filter(|t| t.kind() == "identifier") {
-        out.insert(text(t, src).to_string());
-    }
-    let mut c = n.walk();
-    for k in n.named_children(&mut c) {
-        collect_assigned(k, src, out);
-    }
-}
-
-/// The element type of a C type name, or why there is none.
-fn c_type(t: &str) -> Result<E, String> {
-    Ok(match t {
-        "float" => E::F32,
-        "double" => E::F64,
-        "int" | "signed" | "signed int" | "int32_t" => E::I32,
-        "unsigned" | "unsigned int" | "uint32_t" | "uint" => E::U32,
-        "short" | "signed short" | "int16_t" => E::I16,
-        "unsigned short" | "uint16_t" => E::U16,
-        "signed char" | "int8_t" => E::I8,
-        "unsigned char" | "uint8_t" => E::U8,
-        "long long" | "long long int" | "int64_t" => E::I64,
-        "unsigned long long" | "uint64_t" | "size_t" => E::U64,
-        // a C `bool` is a byte holding 0 or 1 (an initialiser is normalised: any non-zero value is 1)
-        "bool" => E::U8,
-        "half" | "__half" => E::F16,
-        "__nv_bfloat16" | "nv_bfloat16" => E::Bf16,
-        "char" => return Err("`char` (its signedness is implementation-defined)".into()),
-        "long" | "unsigned long" => {
-            return Err(format!(
-                "`{t}` (its width differs by ABI; spell it `long long` or `int64_t`)"
-            ));
-        }
-        other => return Err(format!("the type `{other}`")),
-    })
-}
-
-enum Lit {
-    Int(i64, E),
-    Float(f64, E),
-}
-
-fn parse_literal(s: &str) -> Option<Lit> {
-    let lower = s.to_ascii_lowercase();
-    if lower.starts_with("-0x") {
-        return None;
-    }
-    if let Some(hex) = lower.strip_prefix("0x") {
-        return parse_hex(hex);
-    }
-    if lower.contains('.') || lower.contains('e') {
-        let (digits, ty) = match lower.strip_suffix('f') {
-            Some(d) => (d, E::F32),
-            None => (lower.as_str(), E::F64),
-        };
-        let v: f64 = digits.parse().ok()?;
-        // an `f` literal is the nearest f32: keep exactly that value
-        return Some(Lit::Float(
-            if ty == E::F32 { f64::from(v as f32) } else { v },
-            ty,
-        ));
-    }
-    let digits = lower.trim_end_matches(['u', 'l']);
-    let suffix = &lower[digits.len()..];
-    let v: i64 = digits.parse().ok()?;
-    let ty = match suffix {
-        "" if i32::try_from(v).is_ok() => E::I32,
-        "" => E::I64,
-        "u" if u32::try_from(v).is_ok() => E::U32,
-        "u" => E::U64,
-        "ll" | "l" => E::I64,
-        "ull" | "ul" | "lu" | "llu" => E::U64,
-        _ => return None,
-    };
-    Some(Lit::Int(v, ty))
-}
-
-/// A hexadecimal integer literal (the digits after `0x`), typed as C types it: the first of `int`, `unsigned int`, `long long`,
-/// `unsigned long long` that holds it (`u` skips the signed types, `l`/`ll` the 32-bit ones). A value above `i64::MAX` is not
-/// representable here and declines.
-fn parse_hex(hex: &str) -> Option<Lit> {
-    let digits = hex.trim_end_matches(['u', 'l']);
-    let suffix = &hex[digits.len()..];
-    if digits.is_empty() {
-        return None;
-    }
-    let v = i64::from_str_radix(digits, 16).ok()?;
-    let fits32 = i32::try_from(v).is_ok();
-    let fitsu32 = u32::try_from(v).is_ok();
-    let ty = match suffix {
-        "" if fits32 => E::I32,
-        "" if fitsu32 => E::U32,
-        "" => E::I64,
-        "u" if fitsu32 => E::U32,
-        "u" | "ull" | "ul" | "lu" | "llu" => E::U64,
-        "l" | "ll" => E::I64,
-        _ => return None,
-    };
-    Some(Lit::Int(v, ty))
-}
-
-/// C's integer promotion: anything narrower than `int` becomes `int`.
-fn promote(t: E) -> E {
-    match t {
-        E::I8 | E::I16 | E::U8 | E::U16 | E::Bool => E::I32,
-        other => other,
-    }
-}
-
-fn int_rank(t: E) -> u32 {
-    match t {
-        E::I32 | E::U32 => 32,
-        E::I64 | E::U64 => 64,
-        _ => 0,
-    }
-}
-
-fn is_unsigned(t: E) -> bool {
-    matches!(t, E::U8 | E::U16 | E::U32 | E::U64)
 }
