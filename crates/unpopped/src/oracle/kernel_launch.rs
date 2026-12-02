@@ -37,9 +37,8 @@
 //!
 //! Neither trap says the kernel is wrong: it says this interpreter cannot interleave blocks. A kernel that needs forward progress
 //! between blocks without a `Device` barrier (a decoupled look-back scan, a persistent-block work queue, a stream-K fix-up wait)
-//! is outside what the oracle can run today; ROADMAP U76 is the lift (a resident-block scheduler that interleaves blocks at
-//! atomic and fence statements, deterministically seeded), and until it lands such a kernel is checked by `check_kernel` and by
-//! the emitters' own tests, not by an oracle run.
+//! runs under [`run_launch_scheduled`] (ROADMAP U76), which keeps every block resident and interleaves them at atomics and
+//! fences, deterministically seeded. The sequential order stays the default.
 
 use std::ops::Range;
 
@@ -53,6 +52,7 @@ use super::kernel_matrix::{
 use super::kernel_mem::{AllocMem, AsyncQueue, BlockMem, Log, Peers, ThreadCtx, cluster_of};
 use super::kernel_mma::{MmaContribution, compute};
 use super::kernel_resume::{Frame, Stop, initial_stack};
+use super::kernel_sched::Seeded;
 use super::kernel_sync::Edges;
 use super::kernel_wgmma::{WgmmaContribution, compute as wgmma_compute};
 use crate::exec::{AllocDecl, Extent, LaunchShape, MemorySpace, Scope};
@@ -81,6 +81,32 @@ pub fn run_launch_with_subgroup(
 ) -> Result<(), KernelTrap> {
     check_kernel(k).map_err(KernelTrap::Malformed)?;
     launch_checked(k, None, args, (subgroup, STEP_LIMIT, Leniency::default()))
+}
+
+/// [`run_launch`] with every block resident (ROADMAP U76, `docs/design-resident-block-scheduler.md`): after each atomic
+/// or fence the oracle may switch to another block, chosen by a generator seeded with `seed`. The same seed gives the
+/// same interleaving. A block may therefore wait for a flag a later block sets, which [`run_launch`] cannot run. This is
+/// a randomised search over interleavings, not an exhaustive one. A wait with no producer ends at
+/// [`KernelTrap::StepLimit`], after `max_steps` statements of one thread.
+///
+/// # Errors
+///
+/// A [`KernelTrap`].
+pub fn run_launch_scheduled(
+    k: &KernelFn,
+    args: &mut [KernelArg],
+    seed: u64,
+    max_steps: u64,
+) -> Result<(), KernelTrap> {
+    check_kernel(k).map_err(KernelTrap::Malformed)?;
+    let mut sched = Some(Seeded::new(seed));
+    launch_scheduled(
+        k,
+        None,
+        args,
+        (None, max_steps, Leniency::default()),
+        &mut sched,
+    )
 }
 
 /// What [`run_launch_lenient`] tolerates that [`run_launch`] refuses. Both are things real kernels do on purpose and hardware
@@ -246,7 +272,18 @@ fn launch_checked(
     k: &KernelFn,
     module: Option<(&Module, u32)>,
     args: &mut [KernelArg],
+    options: (Option<u32>, u64, Leniency),
+) -> Result<(), KernelTrap> {
+    launch_scheduled(k, module, args, options, &mut None)
+}
+
+/// [`launch_checked`] with the blocks in index order (`sched` is `None`) or interleaved by it.
+fn launch_scheduled(
+    k: &KernelFn,
+    module: Option<(&Module, u32)>,
+    args: &mut [KernelArg],
     (subgroup, limit, lenient): (Option<u32>, u64, Leniency),
+    sched: &mut Option<Seeded>,
 ) -> Result<(), KernelTrap> {
     let Some(launch) = k.launch else {
         return Err(KernelTrap::ArgMismatch(
@@ -296,6 +333,7 @@ fn launch_checked(
                         lin: dev * per_device + gx + launch.grid[0] * (gy + launch.grid[1] * gz),
                         limit,
                         lenient,
+                        yields: sched.is_some(),
                         place: DevicePlace {
                             device: dev,
                             block_base: dev * per_device,
@@ -317,22 +355,40 @@ fn launch_checked(
     loop {
         // Blocks run in order, each to its end or to a `Device` barrier. With no device barrier this is one block
         // after another; with one, every block is resident and the barrier is a rendezvous of the whole grid.
-        for (i, (b, st)) in runs.iter().zip(states.iter_mut()).enumerate() {
-            if stops[i].is_some() {
-                continue;
-            }
+        // Under a seeded scheduler a block that yields stays unstopped and is picked again.
+        let mut next = 0;
+        loop {
+            let i = match sched {
+                Some(s) => match s.pick(&stops) {
+                    Some(i) => i,
+                    None => break,
+                },
+                None => {
+                    while next < stops.len() && stops[next].is_some() {
+                        next += 1;
+                    }
+                    if next == stops.len() {
+                        break;
+                    }
+                    next
+                }
+            };
+            let (b, st) = (&runs[i], &mut states[i]);
             let (before, rest) = mems.split_at_mut(i);
             let (own, after) = rest.split_first_mut().expect("block i has memory");
             let peers = Peers { before, after };
-            stops[i] = Some(
-                match advance(b, (st, own, peers), args, &mut global, &mut edges) {
-                    // a runaway after an acquire, with blocks still to run, is a wait on one of them
-                    Err(KernelTrap::StepLimit) if edges.acquired && i + 1 < runs.len() => {
-                        return Err(KernelTrap::CrossBlockWait);
-                    }
-                    r => r?,
+            stops[i] = match advance(b, (st, own, peers), args, &mut global, &mut edges) {
+                // a runaway after an acquire, with blocks still to run, is a wait on one of them
+                Err(KernelTrap::StepLimit)
+                    if sched.is_none() && edges.acquired && i + 1 < runs.len() =>
+                {
+                    return Err(KernelTrap::CrossBlockWait);
+                }
+                r => match r? {
+                    BlockStop::Yield => None,
+                    stop => Some(stop),
                 },
-            );
+            };
         }
         let Some(go) = release_devices(&stops, &clusters, per_device as usize)? else {
             let launched = std::mem::take(&mut edges.launched);
@@ -660,6 +716,8 @@ struct BlockRun<'a> {
     /// The block's index in the launch, devices end to end.
     lin: u32,
     limit: u64,
+    /// Whether threads stop at atomics and fences for the launch scheduler.
+    yields: bool,
     /// What the launch tolerates (`run_launch_lenient`).
     lenient: Leniency,
     place: DevicePlace,
@@ -685,6 +743,8 @@ enum Status {
         scope: Scope,
         at: usize,
     },
+    /// Stopped at a schedule point; runnable when its block is next picked.
+    Yielded,
     /// Blocked at a named barrier until the phase it arrived in has opened.
     NamedWait {
         id: u32,
@@ -752,7 +812,12 @@ struct BlockState<'a> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum BlockStop {
     Done,
-    Wait { scope: Scope, at: usize },
+    Wait {
+        scope: Scope,
+        at: usize,
+    },
+    /// A thread stopped at a schedule point: the block has more to do.
+    Yield,
 }
 
 /// A block's memory at the start: its `Shared` arrays, an empty access log and no barrier released.
@@ -840,6 +905,19 @@ fn advance<'a>(
                 after: &mut *peers.after,
             };
             run_phase(b, t, ((&mut *own, peers), global, &mut *edges), args)?;
+        }
+        // a yielded thread goes back to the scheduler before any barrier of the block is judged
+        let mut yielded = false;
+        for t in &mut st.threads {
+            if t.status == Status::Yielded {
+                t.status = Status::Runnable;
+                yielded = true;
+            }
+        }
+        if yielded {
+            wake_mbar_waiters(&mut st.threads, own);
+            wake_named_waiters(&mut st.threads, own);
+            return Ok(BlockStop::Yield);
         }
         if st.threads.iter().all(|t| t.status == Status::Done) {
             own.tmem.check_released()?;
@@ -965,6 +1043,7 @@ fn run_phase<'a>(
     m.locals = std::mem::take(&mut t.locals);
     m.steps = t.steps;
     m.limit = b.limit;
+    m.yields = b.yields;
     let pending = std::mem::take(&mut t.pending);
     if let Some((id, phase)) = t.named_acq.take() {
         m.named_acquire(id, phase);
@@ -1005,6 +1084,7 @@ fn run_phase<'a>(
 fn status_after(stop: Stop, t: &mut ThreadRun<'_>) -> Status {
     match stop {
         Stop::Done => Status::Done,
+        Stop::Yield => Status::Yielded,
         Stop::Barrier { scope, at } => Status::Waiting { scope, at },
         Stop::NamedWait { id, phase } => Status::NamedWait { id, phase },
         Stop::Collective { scope, at, c } => {

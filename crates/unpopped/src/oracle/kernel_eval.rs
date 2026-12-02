@@ -94,6 +94,8 @@ pub(super) struct Machine<'a> {
     pub(super) launched: Vec<super::kernel_launch_grid::Launched>,
     /// The statements a thread may execute before [`KernelTrap::StepLimit`] ([`STEP_LIMIT`] unless a launch lowers it).
     pub(super) limit: u64,
+    /// Stop after each atomic or fence so the launch scheduler can switch blocks.
+    pub(super) yields: bool,
     /// Present only under `run_launch`: which thread this is, and the memory it shares.
     pub(super) ctx: Option<ThreadCtx<'a>>,
 }
@@ -135,6 +137,7 @@ impl<'a> Machine<'a> {
             callers: Vec::new(),
             launched: Vec::new(),
             limit: STEP_LIMIT,
+            yields: false,
             ctx,
         }
     }
