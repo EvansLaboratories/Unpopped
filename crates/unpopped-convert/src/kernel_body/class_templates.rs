@@ -79,9 +79,17 @@ pub(super) fn type_edits(
         };
         let class = text(name, src);
         let given = template_args(args, src);
-        if let Some(instance) =
-            class_instance(src, class, &given, (&primary, &specs, &members), inst)
-        {
+        if let Some(instance) = class_instance(
+            src,
+            class,
+            &given,
+            &ClassDefs {
+                primary: &primary,
+                specs: &specs,
+                members: &members,
+            },
+            inst,
+        ) {
             edits.push((u.start_byte(), u.end_byte(), instance));
         }
     }
@@ -303,18 +311,27 @@ pub(super) fn match_pattern(
     Some((subs, fixed))
 }
 
+/// The class-template tables one expansion round reads: the primary templates, the specialisations and the member definitions.
+#[derive(Clone, Copy)]
+pub(super) struct ClassDefs<'a, 't> {
+    pub(super) primary: &'a HashMap<String, ClassTemplate<'t>>,
+    pub(super) specs: &'a HashMap<String, Vec<ClassTemplate<'t>>>,
+    pub(super) members: &'a HashMap<String, Vec<MemberDef>>,
+}
+
 /// The name of the class template `class` instantiated with `given`, creating the plain struct on first use.
 pub(super) fn class_instance(
     src: &str,
     class: &str,
     given: &[String],
-    (primary, specs, members): (
-        &HashMap<String, ClassTemplate<'_>>,
-        &HashMap<String, Vec<ClassTemplate<'_>>>,
-        &HashMap<String, Vec<MemberDef>>,
-    ),
+    defs: &ClassDefs<'_, '_>,
     inst: &mut Instances,
 ) -> Option<String> {
+    let ClassDefs {
+        primary,
+        specs,
+        members,
+    } = *defs;
     let key = format!(
         "{class}<{}>",
         given.iter().map(|g| bare(g)).collect::<Vec<_>>().join(",")
