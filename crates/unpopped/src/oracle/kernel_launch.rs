@@ -1341,6 +1341,7 @@ mod tests {
             lin: 0,
             limit: STEP_LIMIT,
             lenient: Leniency::default(),
+            yields: false,
             place: DevicePlace {
                 device: 0,
                 block_base: 0,
