@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
-# Design (no code): bounded recursion, the separable half of ROADMAP U49 (option C of CireSnave board 530)
+# Design (BUILT 2026-12-02, board 539): bounded recursion, the separable half of ROADMAP U49 (option C of CireSnave board 530)
+
+**Built:** `KernelFn::max_depth`, `KernelTrap::DepthExceeded`, `tests/kernel_bounded_recursion.rs`. Differences from the note below: the bounds of the functions on cycles sum to at most 64; a cycle through a `LaunchGrid` stays refused; `unpopped-cpu-c` declines a `max_depth` by name instead of spelling recursion (not built). The text below is the note as written.
 
 Written 2026-11-29 by `unpopped-leaves` at pm-kernels' notice `board-530`: the launch-and-wait statement of U49 **stays HELD** (the two file wrappers, 17/169,283 and 16/746,714, are unreadable to a lane); the **recursion with a depth bound** is the part no read has put a claim limb on, so it is written up as the option-C candidate. **A note: no code.** `docs/design-device-launch-and-recursion.md` states the proposal in two paragraphs; this note is what it needs.
 

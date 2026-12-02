@@ -25,8 +25,8 @@ use crate::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg, CollectiveKind, Effects, ExternDecl,
-    KernelError, KernelFn, LocalDecl, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place,
-    Stmt, TargetBody, Unroll, check_kernel,
+    KernelError, KernelFn, LaunchStream, LocalDecl, MemoryOrder, Module, OperandLayout, Param,
+    ParamKind, Place, Stmt, TargetBody, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -150,6 +150,7 @@ variants! {
     AsyncWait { .. },
     Call { .. },
     CallTuple { .. },
+    LaunchGrid { .. },
     ExternCall { .. },
 }
 
@@ -1093,6 +1094,39 @@ fn call_tuple() -> Fixture {
     }
 }
 
+/// `LaunchGrid`: start a grid of a module function. Needs a module; only a CUDA target spells it (see the patent note on
+/// the statement).
+fn launch_grid() -> Fixture {
+    let child = kernel(
+        "child",
+        U32,
+        Some((U32, BufferRole::ReadWrite)),
+        &[],
+        vec![Stmt::Store {
+            place: buf0(),
+            value: u(1),
+        }],
+    );
+    let entry = kernel(
+        "launch_grid",
+        U32,
+        Some((U32, BufferRole::ReadWrite)),
+        &[],
+        vec![Stmt::LaunchGrid {
+            callee: 1,
+            grid: [u(1), u(1), u(1)],
+            block: [1, 1, 1],
+            stream: LaunchStream::Null,
+            args: vec![CallArg::Buffer(0)],
+        }],
+    )
+    .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    Fixture::Module {
+        module: Module::new(vec![entry, child]),
+        entry: 0,
+    }
+}
+
 /// `ExternCall`: call a pure opaque declaration. Needs a module (the declaration lives in it).
 fn extern_call() -> Fixture {
     let decl =
@@ -1178,6 +1212,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("AsyncWait", k(async_wait())),
         ("Call", call()),
         ("CallTuple", call_tuple()),
+        ("LaunchGrid", launch_grid()),
         ("ExternCall", extern_call()),
     ]
 }
@@ -1449,7 +1484,7 @@ pub fn needs(name: &str) -> &'static str {
         "Tcgen05Ld" => "warpgroup launch, tensor memory",
         "Tcgen05Alloc" | "Tcgen05Dealloc" => "warpgroup launch, tensor memory",
         "Tcgen05RelinquishPermit" => "warpgroup launch",
-        "CollectiveTuple" | "Call" | "CallTuple" | "ExternCall" => "module",
+        "CollectiveTuple" | "Call" | "CallTuple" | "LaunchGrid" | "ExternCall" => "module",
         _ => "",
     }
 }
@@ -1488,8 +1523,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 52 variants on this base
-        assert_eq!(ALL.len(), 52, "the Stmt variants this list was written for");
+        // the positive control: the enum has 53 variants on this base
+        assert_eq!(ALL.len(), 53, "the Stmt variants this list was written for");
     }
 
     #[test]

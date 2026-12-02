@@ -61,6 +61,8 @@ pub(super) type ElemKey = (u8, u32, u32, usize);
 /// The launch-wide synchronization state.
 #[derive(Default)]
 pub(super) struct Edges {
+    /// The grids launched so far by this grid's threads, in the order the threads launched them.
+    pub(super) launched: Vec<super::kernel_launch_grid::Launched>,
     seq: u64,
     know: HashMap<Tid, Clock>,
     records: HashMap<ElemKey, Vec<Record>>,

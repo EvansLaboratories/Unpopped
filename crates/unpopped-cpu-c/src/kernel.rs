@@ -271,6 +271,12 @@ impl Emitter<'_> {
                 args,
                 results,
             } => self.extern_stmt(*decl, args, results)?,
+            // CireSnave 2026-12-02 (board 539): only CUDA targets spell a device-side launch (`docs/PATENT-SWEEP.md`)
+            Stmt::LaunchGrid { .. } => {
+                return Err(refuse(
+                    "a LaunchGrid is not spelled for a non-CUDA target (see the patent note on Stmt::LaunchGrid)",
+                ));
+            }
             Stmt::Mma { .. } => return Err(refuse("a Stmt::Mma is block-level only")),
             Stmt::TileLoad { .. }
             | Stmt::TileMma { .. }

@@ -120,6 +120,24 @@ pub(super) struct Bound {
     pub(super) bufmap: Vec<usize>,
 }
 
+/// Trap if one more activation of `callee` would pass its `max_depth`.
+fn check_depth(
+    callee: u32,
+    f: &KernelFn,
+    running: impl Iterator<Item = u32>,
+) -> Result<(), KernelTrap> {
+    let Some(limit) = f.max_depth else {
+        return Ok(());
+    };
+    if running.filter(|r| *r == callee).count() >= limit as usize {
+        return Err(KernelTrap::DepthExceeded {
+            function: callee,
+            limit,
+        });
+    }
+    Ok(())
+}
+
 impl<'a> Machine<'a> {
     /// `results = callee(args...)` on the calling thread: the callee's values, in order, into `results`.
     pub(super) fn exec_call(
@@ -137,8 +155,17 @@ impl<'a> Machine<'a> {
         if !f.allocs.is_empty() {
             return Err(KernelTrap::Unsupported("a callee with allocations"));
         }
+        let running = self
+            .callers
+            .iter()
+            .copied()
+            .chain(std::iter::once(self.fn_idx));
+        check_depth(callee, f, running)?;
         let bound = self.bind_call(f, args)?;
-        let values = self.run_frame((callee, f), bound)?;
+        self.callers.push(self.fn_idx);
+        let values = self.run_frame((callee, f), bound);
+        self.callers.pop();
+        let values = values?;
         for (dst, v) in results.iter().zip(values) {
             self.locals[*dst as usize] = Some(v);
         }
@@ -230,6 +257,12 @@ impl<'a> Machine<'a> {
         if !f.allocs.is_empty() {
             return Err(KernelTrap::Unsupported("a callee with allocations"));
         }
+        // the running activations are the current function and the callers on the stack
+        let running = std::iter::once(self.fn_idx).chain(stack.iter().filter_map(|fr| match fr {
+            Frame::Call { caller, .. } => Some(*caller),
+            _ => None,
+        }));
+        check_depth(callee, f, running)?;
         let bound = self.bind_call(f, args)?;
         let locals = std::mem::replace(&mut self.locals, vec![None; f.locals.len()]);
         stack.push(Frame::Call {

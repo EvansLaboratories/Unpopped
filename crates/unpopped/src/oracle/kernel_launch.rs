@@ -46,6 +46,7 @@ use std::ops::Range;
 use super::Val;
 use super::kernel_collective::{Contribution, TupleContribution, results, tuple_results};
 use super::kernel_eval::{KernelArg, KernelTrap, Machine, STEP_LIMIT};
+use super::kernel_launch_grid::{LaunchArg, Launched, MAX_LAUNCHES};
 use super::kernel_matrix::{
     MatrixContribution, PendingStore, StoreContribution, assemble, distribute,
 };
@@ -56,7 +57,7 @@ use super::kernel_sync::Edges;
 use super::kernel_wgmma::{WgmmaContribution, compute as wgmma_compute};
 use crate::exec::{AllocDecl, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::ScalarExpr;
-use crate::kernel::{KernelFn, MemoryOrder, Module, check_kernel, check_module};
+use crate::kernel::{KernelFn, LaunchStream, MemoryOrder, Module, check_kernel, check_module};
 
 /// Run every thread of `k`'s launch on `args` (one per parameter), choosing the smallest subgroup
 /// size the launch allows.
@@ -334,7 +335,8 @@ fn launch_checked(
             );
         }
         let Some(go) = release_devices(&stops, &clusters, per_device as usize)? else {
-            return Ok(());
+            let launched = std::mem::take(&mut edges.launched);
+            return run_launched(module, args, launched, (limit, lenient));
         };
         edges.sys_epoch += u32::from(go.system);
         for d in &go.devices {
@@ -359,6 +361,50 @@ fn launch_checked(
             }
         }
     }
+}
+
+/// Run the grids a finished grid launched: the `Null` and fire-and-forget ones in launch order, then the tail ones. Each
+/// runs to its end, with everything it launched, before the next (`kernel_launch_grid`).
+fn run_launched(
+    module: Option<(&Module, u32)>,
+    args: &mut [KernelArg],
+    mut launched: Vec<Launched>,
+    (limit, lenient): (u64, Leniency),
+) -> Result<(), KernelTrap> {
+    // a stable sort: launch order is kept within each of the two groups
+    launched.sort_by_key(|l| l.stream == LaunchStream::Tail);
+    for l in launched {
+        let Some((m, _)) = module else {
+            return Err(KernelTrap::Unsupported(
+                "a LaunchGrid outside run_launch_module",
+            ));
+        };
+        let mut child = m.fns[l.callee as usize].clone();
+        child.launch = Some(LaunchShape::new(l.block, l.grid));
+        // the parent's buffers are moved into the child's arguments for its run and moved back
+        let mut moved = Vec::new();
+        let mut child_args = Vec::with_capacity(l.args.len());
+        for (at, a) in l.args.into_iter().enumerate() {
+            child_args.push(match a {
+                LaunchArg::Value(v) => v,
+                LaunchArg::Buffer(i) => {
+                    moved.push((at, i));
+                    std::mem::replace(&mut args[i], KernelArg::Int(0))
+                }
+            });
+        }
+        let ran = launch_checked(
+            &child,
+            Some((m, l.callee)),
+            &mut child_args,
+            (None, limit, lenient),
+        );
+        for (at, i) in moved {
+            args[i] = std::mem::replace(&mut child_args[at], KernelArg::Int(0));
+        }
+        ran?;
+    }
+    Ok(())
 }
 
 /// What may go on in a launch of several devices once every block has stopped: every block of the launch (a `System`
@@ -935,6 +981,7 @@ fn run_phase<'a>(
     t.steps = m.steps;
     t.fn_idx = m.fn_idx;
     t.bufmap = std::mem::take(&mut m.bufmap);
+    let launched = std::mem::take(&mut m.launched);
     if let Some(c) = m.ctx.take() {
         t.private = c.private;
         t.asyncq = c.asyncq;
@@ -942,6 +989,10 @@ fn run_phase<'a>(
         t.wg_reads_open = c.wg_reads_open;
         t.wg_reads = c.wg_reads;
         t.tc_reads = c.tc_reads;
+    }
+    edges.launched.extend(launched);
+    if edges.launched.len() > MAX_LAUNCHES {
+        return Err(KernelTrap::Unsupported("more than 2048 launched grids"));
     }
     t.status = status_after(stop?, t);
     if matches!(t.status, Status::Done) && !t.asyncq.is_empty() {
