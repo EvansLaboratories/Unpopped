@@ -66,6 +66,12 @@ pub enum KernelTrap {
     /// oracle runs blocks in order, so a wait on a later block's write can never be satisfied: this is that wait, named,
     /// not a hang (`docs/question-u4-memory-model.md`, sub-question 1; the `Device` barrier model of S6 would run it).
     CrossBlockWait,
+    /// Under [`run_launch_scheduled`](super::kernel_launch::run_launch_scheduled): the running blocks kept switching and
+    /// nothing a thread can read changed, so no interleaving of them finishes (a wait with no producer).
+    NoProgress {
+        /// The launch-wide indices of the blocks still running.
+        blocks: Vec<u32>,
+    },
     /// A read of a `Shared` element no thread has stored. Shared memory is not zero-filled: a
     /// zero would hide the missing-barrier bug the memory space exists to catch.
     UninitializedShared {
