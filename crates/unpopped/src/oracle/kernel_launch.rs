@@ -51,7 +51,7 @@ use super::kernel_matrix::{
 use super::kernel_mem::{AllocMem, AsyncQueue, BlockMem, Log, Peers, ThreadCtx, cluster_of};
 use super::kernel_mma::{MmaContribution, compute};
 use super::kernel_resume::{Frame, Stop, initial_stack};
-use super::kernel_sched::Seeded;
+use super::kernel_sched::{Seeded, Watch};
 use super::kernel_sync::Edges;
 use super::kernel_wgmma::{WgmmaContribution, compute as wgmma_compute};
 use crate::exec::{AllocDecl, Extent, LaunchShape, MemorySpace, Scope};
@@ -86,7 +86,8 @@ pub fn run_launch_with_subgroup(
 /// or fence the oracle may switch to another block, chosen by a generator seeded with `seed`. The same seed gives the
 /// same interleaving. A block may therefore wait for a flag a later block sets, which [`run_launch`] cannot run. This is
 /// a randomised search over interleavings, not an exhaustive one. A wait with no producer ends at
-/// [`KernelTrap::StepLimit`], after `max_steps` statements of one thread.
+/// [`KernelTrap::NoProgress`] once the launch's state stops changing; a spin that keeps changing state (a retry counter)
+/// ends at [`KernelTrap::StepLimit`], after `max_steps` statements of one thread.
 ///
 /// # Errors
 ///
@@ -351,6 +352,7 @@ fn launch_scheduled(
     let clusters: Vec<u32> = runs.iter().map(|b| b.place.cluster).collect();
     edges.cluster_epoch = vec![0; (clusters_per * launch.devices) as usize];
     edges.dev_epoch = vec![0; launch.devices as usize];
+    let mut watch = Watch::default();
     loop {
         // Blocks run in order, each to its end or to a `Device` barrier. With no device barrier this is one block
         // after another; with one, every block is resident and the barrier is a rendezvous of the whole grid.
@@ -388,6 +390,15 @@ fn launch_scheduled(
                     stop => Some(stop),
                 },
             };
+            if sched.is_some() && stops[i].is_none() {
+                let running: Vec<bool> = stops.iter().map(Option::is_none).collect();
+                if watch.stuck(i, &running, || snapshot(args, &states, &mems)) {
+                    let blocks = runs.iter().zip(&running).filter(|(_, r)| **r);
+                    return Err(KernelTrap::NoProgress {
+                        blocks: blocks.map(|(b, _)| b.lin).collect(),
+                    });
+                }
+            }
         }
         let Some(go) = release_devices(&stops, &clusters, per_device as usize)? else {
             return Ok(());
@@ -413,6 +424,29 @@ fn launch_scheduled(
             for t in &mut st.threads {
                 t.status = Status::Runnable;
             }
+        }
+    }
+}
+
+/// Everything a thread can read, rendered for comparison: the arguments, every `Shared` and `Private` array, and each
+/// thread's locals and status. Step counts and access logs are left out, since they grow while nothing happens.
+fn snapshot(args: &[KernelArg], states: &[BlockState<'_>], mems: &[BlockMem]) -> String {
+    let mut out = format!("{args:?}");
+    for mem in mems {
+        push_arrays(&mut out, &mem.shared);
+    }
+    for t in states.iter().flat_map(|s| &s.threads) {
+        out += &format!("{:?}{:?}", t.status, t.locals);
+        push_arrays(&mut out, &t.private);
+    }
+    out
+}
+
+fn push_arrays(out: &mut String, arrays: &[Option<AllocMem>]) {
+    for a in arrays {
+        match a {
+            Some(a) => *out += &format!("{:?}{:?}", a.bytes, a.init),
+            None => out.push('-'),
         }
     }
 }

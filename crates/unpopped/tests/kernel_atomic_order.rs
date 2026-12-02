@@ -503,8 +503,35 @@ fn a_seeded_scheduler_lets_a_later_block_publish() {
 }
 
 #[test]
-fn a_seeded_wait_with_no_producer_is_a_step_limit() {
+fn a_seeded_wait_with_no_producer_is_no_progress() {
     let k = kernel(1, 2, vec![when(is(true, 0), spin_and_read(Acquire))]);
+    for seed in 0..4 {
+        assert_eq!(
+            run_seeded(&k, seed),
+            Err(KernelTrap::NoProgress { blocks: vec![0] }),
+            "{seed}"
+        );
+    }
+}
+
+/// The same wait counting its own passes: the state keeps changing, so it is not called stuck.
+#[test]
+fn a_seeded_wait_that_counts_is_still_a_step_limit() {
+    let count = Stmt::Assign {
+        local: 1,
+        value: ScalarExpr::Add(Box::new(local(1)), Box::new(c(1))),
+    };
+    let body = vec![
+        Stmt::Let {
+            local: 1,
+            init: c(0),
+        },
+        Stmt::While {
+            cond: c(1),
+            body: Block(vec![observe(0, (Acquire, DEV)), count]),
+        },
+    ];
+    let k = kernel(1, 2, vec![when(is(true, 0), body)]);
     assert_eq!(run_seeded(&k, 7), Err(KernelTrap::StepLimit));
 }
 
