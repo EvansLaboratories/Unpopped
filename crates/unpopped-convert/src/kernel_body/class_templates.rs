@@ -69,6 +69,11 @@ pub(super) fn type_edits(
         let mut c = n.walk();
         stack.extend(n.children(&mut c));
     }
+    let defs = ClassDefs {
+        primary: &primary,
+        specs: &specs,
+        members: &members,
+    };
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     for u in uses {
         let (Some(name), Some(args)) = (
@@ -79,17 +84,7 @@ pub(super) fn type_edits(
         };
         let class = text(name, src);
         let given = template_args(args, src);
-        if let Some(instance) = class_instance(
-            src,
-            class,
-            &given,
-            &ClassDefs {
-                primary: &primary,
-                specs: &specs,
-                members: &members,
-            },
-            inst,
-        ) {
+        if let Some(instance) = class_instance(src, class, &given, &defs, inst) {
             edits.push((u.start_byte(), u.end_byte(), instance));
         }
     }
