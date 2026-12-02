@@ -272,6 +272,13 @@ impl<'a> Machine<'a> {
                     c: Box::new(self.matrix_contribution(st)?),
                 }));
             }
+            Stmt::LaunchGrid {
+                callee,
+                grid,
+                block,
+                stream,
+                args,
+            } => self.launch_grid(module, (*callee, grid, *block, *stream, args))?,
             Stmt::Call {
                 callee,
                 args,

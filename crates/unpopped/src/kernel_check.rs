@@ -5,6 +5,7 @@
 mod async_copy;
 mod collective;
 mod extern_call;
+mod launch_grid;
 mod matrix;
 mod mbar;
 mod mma;
@@ -650,6 +651,13 @@ fn check_sync_stmt(
             args,
             result,
         } => check_call(k, (*callee, args, *result), sc, declared_here)?,
+        Stmt::LaunchGrid {
+            callee,
+            grid,
+            block,
+            args,
+            ..
+        } => launch_grid::check_launch_grid(k, (*callee, grid, *block, args), sc)?,
         Stmt::CallTuple {
             callee,
             args,
@@ -942,6 +950,7 @@ fn check_stmt(
         | Stmt::Call { .. }
         | Stmt::CallTuple { .. }
         | Stmt::ExternCall { .. }
+        | Stmt::LaunchGrid { .. }
         | Stmt::Barrier { .. } => check_sync_stmt(k, st, sc, declared_here)?,
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
         // a hint has no operands and no meaning; only a group of no instructions is malformed

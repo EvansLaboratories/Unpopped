@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::exec::MemorySpace;
+use crate::exec::{LaunchShape, MemorySpace};
 use crate::kernel::{Block, CollectiveKind, ExternDecl, KernelError, KernelFn, Module, Stmt};
 use crate::kernel_check::{CalleeSig, check_kernel_with};
 use crate::kernel_extern::ExternSig;
@@ -27,16 +27,33 @@ pub fn check_module(m: &Module, entry: u32) -> Result<(), KernelError> {
     }
     crate::kernel_extern::check_extern_decls(m)?;
     let edges = call_edges(m)?;
-    no_cycle(&edges)?;
+    let launches = launch_edges(m)?;
+    // a cycle through a launch is a cycle: recursion has no stated bound yet
+    let both: Vec<Vec<u32>> = edges
+        .iter()
+        .zip(&launches)
+        .map(|(c, l)| c.iter().copied().chain(l.iter().map(|(f, _)| *f)).collect())
+        .collect();
+    no_cycle(&both)?;
     let called: BTreeSet<u32> = edges.iter().flatten().copied().collect();
     for f in called.iter().copied() {
         plain_function(&m.fns[f as usize])?;
     }
     let sigs = signatures(m, &edges)?;
     let externs = extern_sigs(m);
+    let launched = launched_functions(m, &called, &launches)?;
+    for (f, block) in &launched {
+        let mut g = m.fns[*f as usize].clone();
+        g.launch = Some(LaunchShape::new(*block, [1, 1, 1]));
+        check_kernel_with(&g, sigs.clone(), externs.clone(), true)?;
+    }
     let reach = reachable(&edges, entry);
     let launch = m.fns[entry as usize].launch;
     for (i, f) in m.fns.iter().enumerate() {
+        // a launched function was checked above, under each block shape it is launched with
+        if launched.iter().any(|(l, _)| *l as usize == i) {
+            continue;
+        }
         let is_called = u32::try_from(i).is_ok_and(|i| called.contains(&i));
         let inside = u32::try_from(i).is_ok_and(|i| i != entry && reach.contains(&i));
         if inside && launch.is_some() {
@@ -98,6 +115,59 @@ fn collect_calls(b: &Block, out: &mut Vec<u32>) {
             _ => {}
         }
     }
+}
+
+/// The `(callee, block)` of every `LaunchGrid` of each function, by index.
+type LaunchEdges = Vec<Vec<(u32, [u32; 3])>>;
+
+fn launch_edges(m: &Module) -> Result<LaunchEdges, KernelError> {
+    let mut edges = Vec::with_capacity(m.fns.len());
+    for f in &m.fns {
+        let mut out = Vec::new();
+        collect_launches(&f.body, &mut out);
+        if let Some((bad, _)) = out.iter().find(|(c, _)| (*c as usize) >= m.fns.len()) {
+            return Err(KernelError::BadCallee { callee: *bad });
+        }
+        edges.push(out);
+    }
+    Ok(edges)
+}
+
+fn collect_launches(b: &Block, out: &mut Vec<(u32, [u32; 3])>) {
+    for st in &b.0 {
+        match st {
+            Stmt::LaunchGrid { callee, block, .. } => out.push((*callee, *block)),
+            Stmt::If { then, els, .. } => {
+                collect_launches(then, out);
+                collect_launches(els, out);
+            }
+            Stmt::For { body, .. } | Stmt::While { body, .. } => collect_launches(body, out),
+            _ => {}
+        }
+    }
+}
+
+/// The launched functions with each distinct block shape: a launched function is a kernel (no launch or result of its
+/// own, not also called), and a called function launches nothing.
+fn launched_functions(
+    m: &Module,
+    called: &BTreeSet<u32>,
+    launches: &LaunchEdges,
+) -> Result<BTreeSet<(u32, [u32; 3])>, KernelError> {
+    let refuse = |what| Err(KernelError::CallUnsupported { what });
+    if called.iter().any(|f| !launches[*f as usize].is_empty()) {
+        return refuse("a LaunchGrid in a called function");
+    }
+    let launched: BTreeSet<(u32, [u32; 3])> = launches.iter().flatten().copied().collect();
+    for (f, _) in &launched {
+        if called.contains(f) {
+            return refuse("a function both called and launched");
+        }
+        if m.fns[*f as usize].launch.is_some() {
+            return refuse("a launched kernel with a launch shape of its own");
+        }
+    }
+    Ok(launched)
 }
 
 /// A depth-first search with a visiting set; a back edge is a cycle.
