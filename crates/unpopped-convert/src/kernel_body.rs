@@ -89,6 +89,7 @@ pub use context::LiftContext;
 mod calls;
 mod calls_half;
 mod calls_math;
+mod class_templates;
 mod complex;
 mod cpasync;
 mod declarations;
@@ -112,6 +113,7 @@ mod struct_copy;
 mod struct_params;
 mod structs;
 mod switch;
+mod template_alias;
 mod templates;
 mod tree;
 mod unrolled;
@@ -198,7 +200,7 @@ fn expand_kernel_source(
     // template helpers called with explicit arguments become plain functions (census slice 2)
     let expanded = templates::expand_calls(fe.parse, src.to_string())?;
     // class templates used with explicit arguments become plain structs (U38b-1)
-    let expanded = templates::expand_types(fe.parse, expanded)?;
+    let expanded = class_templates::expand_types(fe.parse, expanded)?;
     let expanded = switch::expand_switches(fe.parse, expanded)?;
     Ok(expanded)
 }
