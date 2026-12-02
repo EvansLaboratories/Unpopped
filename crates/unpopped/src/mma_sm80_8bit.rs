@@ -149,6 +149,24 @@ impl MmaAtom {
         Self::m16n8k32_fp8(ElementKind::F4E2M1, ElementKind::F4E2M1, "e2m1")
     }
 
+    /// `mma.sync.aligned.m16n8k32` with `kind::f8f6f4`: `a` and `b` each any of e4m3, e5m2, e3m2, e2m3 and e2m1, and an
+    /// `f16` or `f32` accumulator (PTX ISA 9.5 s9.7.16.5.14). The same-type `f32` atoms above are cases of it.
+    ///
+    /// # Panics
+    /// If `a` or `b` is not one of the five types, or `acc` is neither `F16` nor `F32`.
+    #[must_use]
+    pub fn nvidia_m16n8k32_f8f6f4(a: ElementKind, b: ElementKind, acc: ElementKind) -> Self {
+        let (ta, tb) = (f8f6f4_tag(a), f8f6f4_tag(b));
+        // an `A == B` atom names its type once, as the constructors above do
+        let pair = if a == b {
+            ta.to_owned()
+        } else {
+            format!("{ta}{tb}")
+        };
+        let name = format!("nvidia.mma.sync.m16n8k32.{pair}.{}", acc_tag(acc));
+        Self::m16n8k32_with(a, b, acc, &name)
+    }
+
     fn m16n8k32_fp8(a: ElementKind, b: ElementKind, tag: &str) -> Self {
         let name = format!("nvidia.mma.sync.m16n8k32.{tag}.f32");
         Self::m16n8k32_with(a, b, ElementKind::F32, &name)
@@ -163,5 +181,26 @@ impl MmaAtom {
         let la = flat(&[(4, 64), (8, 1), (4, 16), (2, 8), (2, 256)]);
         let lb = flat(&[(4, 4), (8, 32), (4, 1), (2, 16)]);
         build(name, (16, 8, 32), (a, b, acc), [&la, &lb, &c_m16n8()])
+    }
+}
+
+/// The PTX spelling of a `kind::f8f6f4` operand type.
+fn f8f6f4_tag(t: ElementKind) -> &'static str {
+    match t {
+        ElementKind::Fp8E4M3FN => "e4m3",
+        ElementKind::Fp8E5M2 => "e5m2",
+        ElementKind::F6E3M2 => "e3m2",
+        ElementKind::F6E2M3 => "e2m3",
+        ElementKind::F4E2M1 => "e2m1",
+        other => panic!("not a kind::f8f6f4 operand type: {other:?}"),
+    }
+}
+
+/// The accumulator suffix of the fp8 atoms.
+pub(crate) fn acc_tag(acc: ElementKind) -> &'static str {
+    match acc {
+        ElementKind::F16 => "f16",
+        ElementKind::F32 => "f32",
+        other => panic!("the accumulator is f16 or f32, not {other:?}"),
     }
 }
