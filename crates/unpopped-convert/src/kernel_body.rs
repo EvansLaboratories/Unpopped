@@ -87,6 +87,8 @@ mod asm;
 mod context;
 pub use context::LiftContext;
 mod calls;
+mod calls_half;
+mod calls_math;
 mod complex;
 mod cpasync;
 mod declarations;

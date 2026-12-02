@@ -1,0 +1,395 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The half, rounded, fast-math and conversion intrinsics of the call walker (split out of `calls.rs`, ROADMAP U39 slice C2).
+
+use super::*;
+use unpopped::ir::{ApproxSpelling, QualOp};
+
+impl<'s, 't> Walker<'s, 't> {
+    /// `__float2int_rn(x)` and the rest of the CUDA conversion intrinsics `__{float,double}2{int,uint,ll,ull}_{rn,rz,rd,ru}` and
+    /// `__{int,uint,ll,ull}2{float,double}_{rn,rz,rd,ru}`: one [`ScalarExpr::Cast`] with the named rounding. Float to integer
+    /// clamps to the integer's range (NaN gives 0), as the intrinsic does. `None` when `name` is not one.
+    pub(super) fn convert_intrinsic(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+    ) -> Option<R<(ScalarExpr, E)>> {
+        let (from, to, round) = conversion_intrinsic(name)?;
+        let args = self.call_args(call);
+        let [x] = args.as_slice() else {
+            return Some(self.not_yet(call, format!("`{name}` with {} argument(s)", args.len())));
+        };
+        Some((|| {
+            let (e, t) = self.expr(*x)?;
+            let e = self.convert(e, t, from, *x)?;
+            let sat = if int_range(to).is_some() {
+                Saturation::Clamp
+            } else {
+                Saturation::Wrap
+            };
+            Ok((
+                ScalarExpr::Cast(Box::new(e), CastSpec { to, round, sat }),
+                to,
+            ))
+        })())
+    }
+
+    /// `__fadd_rn(a, b)` and the other rounding-named arithmetic intrinsics (`__f{add,sub,mul,div,rcp,sqrt,maf}_{rn,rz,rd,ru}`,
+    /// single-precision only): the plain operation wrapped in `Qualified` with that rounding, which also keeps
+    /// a compiler from contracting it. A direction the operation does not take (`__frcp_rz`) declines. `None` when `name` is not one.
+    pub(super) fn rounded_arithmetic(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+    ) -> Option<R<(ScalarExpr, E)>> {
+        let (op, ty, round) = rounded_intrinsic(name)?;
+        if round != RoundMode::NearestEven && !op.takes_directed_round() {
+            return Some(self.not_yet(
+                call,
+                format!("`{name}`: that operation takes no rounding but to nearest"),
+            ));
+        }
+        let args = self.call_args(call);
+        if args.len() != op.arity() {
+            return Some(self.not_yet(call, format!("`{name}` with {} argument(s)", args.len())));
+        }
+        Some((|| {
+            let mut v = Vec::new();
+            for a in &args {
+                let (e, t) = self.expr(*a)?;
+                v.push(Box::new(self.convert(e, t, ty, *a)?));
+            }
+            let mut it = v.into_iter();
+            let (a, b, c) = (it.next(), it.next(), it.next());
+            let plain = match (op, a, b, c) {
+                (QualOp::Add, Some(a), Some(b), _) => ScalarExpr::Add(a, b),
+                (QualOp::Sub, Some(a), Some(b), _) => ScalarExpr::Sub(a, b),
+                (QualOp::Mul, Some(a), Some(b), _) => ScalarExpr::Mul(a, b),
+                (QualOp::Div, Some(a), Some(b), _) => ScalarExpr::Div(a, b),
+                (QualOp::Fma, Some(a), Some(b), Some(c)) => ScalarExpr::Fma(a, b, c),
+                (QualOp::Sqrt, Some(x), _, _) => ScalarExpr::Unary(UnaryOp::Sqrt, x),
+                (QualOp::Recip, Some(x), _, _) => ScalarExpr::Unary(UnaryOp::Recip, x),
+                _ => return self.not_yet(call, format!("`{name}`")),
+            };
+            let n = unpopped::ir::Numerics {
+                round,
+                ..unpopped::ir::Numerics::default()
+            };
+            Ok((ScalarExpr::Qualified(Box::new(plain), n), ty))
+        })())
+    }
+
+    /// The CUDA fast-math intrinsics, written as the hardware sequences they are: `__expf(x)` is `ex2.approx(x * log2 e)`,
+    /// `__exp10f` the same with `log2 10`, `__log2f` is `lg2.approx(x)`, `__logf` and `__log10f` scale that by `ln 2` and
+    /// `log10 2`, `__fdividef(a, b)` an approximate divide. Each result is the oracle's `approx` node (within a few ulp of exact),
+    /// which is the contract of the intrinsic. `None` when `name` is not one.
+    pub(super) fn fast_math(&mut self, call: Node<'_>, name: &str) -> Option<R<(ScalarExpr, E)>> {
+        let arity = match name {
+            "__expf" | "__exp10f" | "__log2f" | "__logf" | "__log10f" => 1,
+            "__fdividef" => 2,
+            _ => return None,
+        };
+        let args = self.call_args(call);
+        if args.len() != arity {
+            return Some(self.not_yet(call, format!("`{name}` with {} argument(s)", args.len())));
+        }
+        Some(self.fast_math_value(call, name, &args))
+    }
+
+    /// One fast-math intrinsic over its f32 arguments: the oracle's `approx` node, within a few ulp of exact.
+    pub(super) fn fast_math_value(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+        args: &[Node<'_>],
+    ) -> R<(ScalarExpr, E)> {
+        use std::f32::consts as k;
+        let mut v = Vec::new();
+        for a in args {
+            let (e, t) = self.expr(*a)?;
+            v.push(self.convert(e, t, E::F32, *a)?);
+        }
+        // the node names the intrinsic it came from (ROADMAP U37)
+        let spelling = approx_spelling(name);
+        let approx = || unpopped::ir::Numerics {
+            approx: true,
+            spelling: Some(spelling),
+            ..unpopped::ir::Numerics::default()
+        };
+        let c = |x: f32| Box::new(ScalarExpr::Const(f64::from(x)));
+        let un = |op, x: ScalarExpr| {
+            ScalarExpr::Qualified(Box::new(ScalarExpr::Unary(op, Box::new(x))), approx())
+        };
+        let mut it = v.into_iter();
+        let (a, b) = (it.next(), it.next());
+        let e = match (name, a, b) {
+            ("__expf", Some(x), _) => un(UnaryOp::Exp2, ScalarExpr::Mul(Box::new(x), c(k::LOG2_E))),
+            ("__exp10f", Some(x), _) => {
+                un(UnaryOp::Exp2, ScalarExpr::Mul(Box::new(x), c(k::LOG2_10)))
+            }
+            ("__log2f", Some(x), _) => un(UnaryOp::Log2, x),
+            ("__logf", Some(x), _) => ScalarExpr::Mul(Box::new(un(UnaryOp::Log2, x)), c(k::LN_2)),
+            ("__log10f", Some(x), _) => {
+                ScalarExpr::Mul(Box::new(un(UnaryOp::Log2, x)), c(k::LOG10_2))
+            }
+            ("__fdividef", Some(x), Some(y)) => ScalarExpr::Qualified(
+                Box::new(ScalarExpr::Div(Box::new(x), Box::new(y))),
+                approx(),
+            ),
+            _ => return self.not_yet(call, format!("`{name}`")),
+        };
+        Ok((e, E::F32))
+    }
+
+    /// The scalar half intrinsics `__habs`, `__hisnan`, `__hadd`, `__hsub`, `__hmul` and the comparisons `__heq`/`__hne`/`__hlt`/`__hle`/
+    /// `__hgt`/`__hge`, on `half` or `__nv_bfloat16` values. Each works at f32 (widening a half is exact) and narrows the result back:
+    /// for `+`, `-`, `*` the f32 result rounded to half equals the half operation's (a 24-bit significand is at least 2 * 11 + 2, so
+    /// double rounding cannot differ); `__hfma` is not here, since an f32 fma then a narrowing is not that. `None` when `name` is not one.
+    pub(super) fn half_intrinsic(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+    ) -> Option<R<(ScalarExpr, E)>> {
+        let arity = match name {
+            "__habs" | "__hisnan" => 1,
+            "__hadd" | "__hsub" | "__hmul" | "__heq" | "__hne" | "__hlt" | "__hle" | "__hgt"
+            | "__hge" => 2,
+            _ => return None,
+        };
+        let args = self.call_args(call);
+        if args.len() != arity {
+            return Some(self.not_yet(call, format!("`{name}` with {} argument(s)", args.len())));
+        }
+        Some(self.half_intrinsic_value(call, name, &args))
+    }
+
+    /// The `__h*` intrinsic's arguments widened to f32, and their common half type.
+    pub(super) fn half_operands(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+        args: &[Node<'_>],
+    ) -> R<(Vec<(ScalarExpr, E)>, E)> {
+        let mut vals = Vec::new();
+        let mut half = None;
+        for a in args {
+            let (e, t) = self.expr(*a)?;
+            if !matches!(t, E::F16 | E::Bf16) {
+                return self.not_yet(
+                    *a,
+                    format!("`{name}` of a {t:?} value (it takes a half or bfloat16)"),
+                );
+            }
+            if half.is_some_and(|h| h != t) {
+                return self.not_yet(call, format!("`{name}` of two different half types"));
+            }
+            half = Some(t);
+            vals.push((self.convert(e, t, E::F32, *a)?, E::F32));
+        }
+        Ok((vals, half.expect("an intrinsic with an argument")))
+    }
+
+    /// One `__h*` intrinsic over its half arguments, computed in f32 and narrowed back where it yields a half.
+    pub(super) fn half_intrinsic_value(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+        args: &[Node<'_>],
+    ) -> R<(ScalarExpr, E)> {
+        let (vals, half) = self.half_operands(call, name, args)?;
+        let mut it = vals.into_iter();
+        let (x, y) = (it.next().expect("one argument"), it.next());
+        match (name, y) {
+            ("__habs", None) => {
+                let abs = ScalarExpr::Unary(UnaryOp::Abs, Box::new(x.0));
+                Ok((self.convert(abs, E::F32, half, call)?, half))
+            }
+            ("__hisnan", None) => self.binary("!=", x.clone(), x, call),
+            (op, Some(y)) => {
+                let sym = match op {
+                    "__hadd" => "+",
+                    "__hsub" => "-",
+                    "__hmul" => "*",
+                    "__heq" => "==",
+                    "__hne" => "!=",
+                    "__hlt" => "<",
+                    "__hle" => "<=",
+                    "__hgt" => ">",
+                    _ => ">=",
+                };
+                let r = self.binary(sym, x, y, call)?;
+                if matches!(op, "__hadd" | "__hsub" | "__hmul") {
+                    Ok((self.convert(r.0, E::F32, half, call)?, half))
+                } else {
+                    Ok(r)
+                }
+            }
+            _ => self.not_yet(call, format!("`{name}`")),
+        }
+    }
+
+    /// `__half2float(h)`, `__bfloat162float(b)` (exact widening) and `__float2half[_rn](f)`, `__float2bfloat16[_rn](f)` (round to
+    /// nearest even): one `Cast`. The widening takes only an argument of the 16-bit type it names (C would not compile any
+    /// other); a narrowing overflows to infinity, as the intrinsic does. `None` when `name` is not one.
+    pub(super) fn half_conversion(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+    ) -> Option<R<(ScalarExpr, E)>> {
+        let (from, to) = match name {
+            "__half2float" => (Some(E::F16), E::F32),
+            "__bfloat162float" => (Some(E::Bf16), E::F32),
+            "__float2half" | "__float2half_rn" => (None, E::F16),
+            "__float2bfloat16" | "__float2bfloat16_rn" => (None, E::Bf16),
+            _ => return None,
+        };
+        let args = self.call_args(call);
+        let [x] = args.as_slice() else {
+            return Some(self.not_yet(call, format!("`{name}` with {} argument(s)", args.len())));
+        };
+        Some((|| {
+            let (e, t) = self.expr(*x)?;
+            if let Some(want) = from
+                && t != want
+            {
+                return self.not_yet(*x, format!("`{name}` of a {t:?} value (it takes {want:?})"));
+            }
+            let e = if from.is_none() {
+                self.convert(e, t, E::F32, *x)?
+            } else {
+                e
+            };
+            let spec = CastSpec {
+                to,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            };
+            Ok((ScalarExpr::Cast(Box::new(e), spec), to))
+        })())
+    }
+
+    /// `__low2half(h)`, `__high2half(h)` (a lane of a `half2`, as `half`) and `__low2float(h)`, `__high2float(h)` (as `float`).
+    /// `None` when `name` is not one.
+    pub(super) fn half2_lane(&mut self, call: Node<'_>, name: &str) -> Option<R<(ScalarExpr, E)>> {
+        let (lane, to) = match name {
+            "__low2half" => (0, E::F16),
+            "__high2half" => (1, E::F16),
+            "__low2float" => (0, E::F32),
+            "__high2float" => (1, E::F32),
+            _ => return None,
+        };
+        let args = self.call_args(call);
+        let [x] = args.as_slice() else {
+            return Some(self.not_yet(call, format!("`{name}` with {} argument(s)", args.len())));
+        };
+        Some((|| {
+            let mut lanes = self.vector_value(*x, (E::F16, 2))?;
+            let v = lanes.swap_remove(lane);
+            if to == E::F16 {
+                return Ok((v, E::F16));
+            }
+            let spec = CastSpec {
+                to,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            };
+            Ok((ScalarExpr::Cast(Box::new(v), spec), to))
+        })())
+    }
+
+    /// `isnan(x)`, `isinf(x)`, `isfinite(x)` on a float: `x != x`; `|x| == inf`; `x - x == 0` (NaN and infinity both make
+    /// `x - x` not equal to zero). `None` when `name` is not one.
+    pub(super) fn float_class(&mut self, call: Node<'_>, name: &str) -> Option<R<(ScalarExpr, E)>> {
+        if !matches!(name, "isnan" | "isinf" | "isfinite") {
+            return None;
+        }
+        let args = self.call_args(call);
+        let [x] = args.as_slice() else {
+            return Some(self.not_yet(call, format!("`{name}` with {} argument(s)", args.len())));
+        };
+        Some((|| {
+            let (e, t) = self.expr(*x)?;
+            if !matches!(t, E::F32 | E::F64) {
+                return self.not_yet(
+                    *x,
+                    format!("`{name}` of a {t:?} value (it takes a float or double)"),
+                );
+            }
+            let x2 = || (e.clone(), t);
+            match name {
+                "isnan" => self.binary("!=", x2(), x2(), call),
+                "isinf" => {
+                    let abs = ScalarExpr::Unary(UnaryOp::Abs, Box::new(e.clone()));
+                    self.binary("==", (abs, t), (ScalarExpr::Const(f64::INFINITY), t), call)
+                }
+                _ => {
+                    let diff = self.binary("-", x2(), x2(), call)?;
+                    self.binary("==", diff, (ScalarExpr::Const(0.0), t), call)
+                }
+            }
+        })())
+    }
+}
+
+/// The source type, destination type and rounding of a CUDA conversion intrinsic name.
+pub(crate) fn conversion_intrinsic(name: &str) -> Option<(E, E, RoundMode)> {
+    let rest = name.strip_prefix("__")?;
+    let (kinds, mode) = rest.rsplit_once('_')?;
+    let round = match mode {
+        "rn" => RoundMode::NearestEven,
+        "rz" => RoundMode::TowardZero,
+        "rd" => RoundMode::TowardNegInf,
+        "ru" => RoundMode::TowardPosInf,
+        _ => return None,
+    };
+    let (a, b) = kinds.split_once('2')?;
+    let ty = |s: &str| {
+        Some(match s {
+            "float" => E::F32,
+            "double" => E::F64,
+            "int" => E::I32,
+            "uint" => E::U32,
+            "ll" => E::I64,
+            "ull" => E::U64,
+            _ => return None,
+        })
+    };
+    let (from, to) = (ty(a)?, ty(b)?);
+    // exactly one side is a float
+    (matches!(from, E::F32 | E::F64) != matches!(to, E::F32 | E::F64)).then_some((from, to, round))
+}
+
+/// The operation, element type and rounding of a rounding-named arithmetic intrinsic (`__fadd_rn`, `__fmul_rz`, `__fmaf_rd`).
+pub(crate) fn rounded_intrinsic(name: &str) -> Option<(QualOp, E, RoundMode)> {
+    let rest = name.strip_prefix("__")?;
+    let (stem, mode) = rest.rsplit_once('_')?;
+    let round = match mode {
+        "rn" => RoundMode::NearestEven,
+        "rz" => RoundMode::TowardZero,
+        "rd" => RoundMode::TowardNegInf,
+        "ru" => RoundMode::TowardPosInf,
+        _ => return None,
+    };
+    let (op, ty) = match stem {
+        "fadd" => (QualOp::Add, E::F32),
+        "fsub" => (QualOp::Sub, E::F32),
+        "fmul" => (QualOp::Mul, E::F32),
+        "fdiv" => (QualOp::Div, E::F32),
+        "frcp" => (QualOp::Recip, E::F32),
+        "fsqrt" => (QualOp::Sqrt, E::F32),
+        "fmaf" => (QualOp::Fma, E::F32),
+        _ => return None,
+    };
+    Some((op, ty, round))
+}
+
+/// The spelling an approximate fast-math node records: the intrinsic it came from.
+pub(crate) fn approx_spelling(name: &str) -> ApproxSpelling {
+    match name {
+        "__expf" => ApproxSpelling::Expf,
+        "__exp10f" => ApproxSpelling::Exp10f,
+        "__log2f" => ApproxSpelling::Log2f,
+        "__logf" => ApproxSpelling::Logf,
+        "__log10f" => ApproxSpelling::Log10f,
+        _ => ApproxSpelling::Fdividef,
+    }
+}
