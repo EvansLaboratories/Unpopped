@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.66.24` — Docs: PATENT-SWEEP batch 7, U49 file-wrapper reads of US12650881B2 and US 12,801,436 (patents-2)
+
+Docs only. `docs/PATENT-SWEEP.md` gains the patents-2 batch 7 reads (claim history and allowed claims, verdict words only). No code changes.
+
+---
+
 ## `0.66.23` — a 3-D convolution conformance kernel (CUTLASS row 46)
 
 `crates/unpopped/tests/kernel_conv_3d.rs`: an NDHWC 3-D convolution with a different stride, dilation and asymmetric padding on
