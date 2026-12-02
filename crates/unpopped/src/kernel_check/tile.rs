@@ -8,7 +8,7 @@ use crate::exec::{AllocDecl, Extent, MemorySpace};
 use crate::ir::ScalarExpr;
 use crate::kernel::{BufferRole, KernelError, KernelFn, Place, Stmt};
 use crate::types::Ty;
-use unpopped_vocab::ElementKind::{self, Bf16, F16, F32, F64};
+use unpopped_vocab::ElementKind::{self, Bf16, F16, F32, F64, I4, I8, I32, U4, U8};
 
 fn refuse(alloc: u32, why: &'static str) -> KernelError {
     KernelError::Tile { alloc, why }
@@ -37,10 +37,10 @@ pub(super) fn check_tile_alloc(a: &AllocDecl, alloc: u32) -> Result<(), KernelEr
                     "a layout or alignment on a Tile (no element is addressable)",
                 ));
             }
-            if !matches!(a.elem, F16 | Bf16 | F32 | F64) {
+            if !matches!(a.elem, F16 | Bf16 | F32 | F64 | I32 | I8 | U8 | I4 | U4) {
                 return Err(refuse(
                     alloc,
-                    "a tile of an element type other than F16, BF16, F32 or F64",
+                    "a tile of an element type other than F16, BF16, F32, F64, S32, S8, U8, S4 or U4",
                 ));
             }
             Ok(())
@@ -101,7 +101,8 @@ pub(super) fn check_tile(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Kern
                 origin,
             },
             false,
-        ),
+        )
+        .and_then(|()| check_stored_tile(k, *a)),
         Stmt::TileFill { d, value } => check_tile_fill(k, sc, *d, value),
         Stmt::TileMma { d, a, b, c } => check_tile_mma(k, [*d, *a, *b, *c]),
         _ => unreachable!("check_tile is called for a tile statement"),
@@ -121,6 +122,14 @@ fn check_tile_fill(
             d,
             "a TileFill value whose type is not the tile's element type",
         ));
+    }
+    Ok(())
+}
+
+/// A sub-byte tile is not stored: a store of a sub-byte element outside a `Private` allocation is refused (ROADMAP U9b).
+fn check_stored_tile(k: &KernelFn, tile: u32) -> Result<(), KernelError> {
+    if crate::types::is_subbyte_int(tile_of(k, tile)?.2) {
+        return Err(refuse(tile, "a TileStore of a sub-byte tile"));
     }
     Ok(())
 }
@@ -193,7 +202,8 @@ fn tile_move(k: &KernelFn, sc: &Scope, mv: &Move<'_>, load: bool) -> Result<(), 
 }
 
 /// A `TileMma` over `[d, a, b, c]`: `a` is `m x k`, `b` is `k x n`, `c` and `d` are `m x n`; `a` and `b` share an element type, `c`
-/// and `d` share the accumulator type (`F32` over any, `F64` over `F64`, `F16` or `BF16` over `F16`/`BF16` operands).
+/// and `d` share the accumulator type (`F32` over any float, `F64` over `F64`, `F16` or `BF16` over `F16`/`BF16`, `S32` over
+/// `S8`/`U8`/`S4`/`U4` operands).
 fn check_tile_mma(k: &KernelFn, [d, a, b, c]: [u32; 4]) -> Result<(), KernelError> {
     let (da, db, dc, dd) = (
         tile_of(k, a)?,
@@ -221,11 +231,15 @@ fn check_tile_mma(k: &KernelFn, [d, a, b, c]: [u32; 4]) -> Result<(), KernelErro
         ));
     }
     let half = |t| matches!(t, F16 | Bf16);
-    let acc_ok = dc.2 == F32 || (dc.2 == F64 && da.2 == F64) || (half(dc.2) && half(da.2));
+    let float = |t| half(t) || matches!(t, F32 | F64);
+    let acc_ok = (dc.2 == F32 && float(da.2))
+        || (dc.2 == F64 && da.2 == F64)
+        || (half(dc.2) && half(da.2))
+        || (dc.2 == I32 && matches!(da.2, I8 | U8 | I4 | U4));
     if !acc_ok {
         return Err(refuse(
             c,
-            "a TileMma accumulator other than F32, F64 over F64, or F16/BF16 over F16/BF16",
+            "a TileMma accumulator other than F32 over a float, F64 over F64, F16/BF16 over F16/BF16, or S32 over S8/U8/S4/U4",
         ));
     }
     Ok(())

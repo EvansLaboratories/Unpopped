@@ -4,10 +4,11 @@
 //! a tile statement together with the same operands, so every lane's copy of a tile holds the same elements and the tile
 //! behaves as one value held by the subgroup. `TileLoad` is an ordinary logged load on every lane (a read is no race);
 //! `TileStore` is performed by the subgroup's first lane only, so the race log sees one writer; `TileMma` is the contract of
-//! `Stmt::Mma`: exact `f64` products, the sum of `C` and the products taken in ascending `k`, rounded once to the accumulator.
+//! `Stmt::Mma`: exact `f64` products, the sum of `C` and the products taken in ascending `k`, rounded once to the accumulator;
+//! an integer accumulator is exact and wraps.
 
-use super::kernel_eval::{KernelTrap, Machine};
-use super::{Val, store_val};
+use super::kernel_eval::{KernelTrap, Machine, wrap};
+use super::{Val, int_val, store_val};
 use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
 use crate::kernel::{Place, Stmt};
@@ -183,6 +184,13 @@ impl Machine<'_> {
         let mut out = Vec::with_capacity((m * n) as usize);
         for i in 0..m as usize {
             for j in 0..n as usize {
+                if types::int_range(acc).is_some() {
+                    let sum = (0..k as usize).fold(cv[i * n as usize + j].i128(), |s, l| {
+                        s + av[i * k as usize + l].i128() * bv[l * n as usize + j].i128()
+                    });
+                    out.push(int_val(wrap(acc, sum), acc));
+                    continue;
+                }
                 let sum = (0..k as usize).fold(cv[i * n as usize + j].f64(), |s, l| {
                     s + av[i * k as usize + l].f64() * bv[l * n as usize + j].f64()
                 });
