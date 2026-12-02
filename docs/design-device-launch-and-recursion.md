@@ -1,19 +1,29 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
-# Design (HELD, no code): device-side launch and bounded recursion (ROADMAP U49, PM Q9 ruled A for both)
+# Device-side launch (ROADMAP U49): `Stmt::LaunchGrid`
 
-Written 2026-11-28 by `unpopped-leaves`. **Design note only: U49 stays HELD, no code, until the patent read below is done** (pm-kernels, from unpopped-patents-2's read of 2026-11-28; findings not advice, not a clearance): `US10915364B2`, `US9436504B2`/`US20130305250A1`, `US9891949B2` and `US9928109B2` are **outside as read**; **`US12650881B2` is NEEDS MORE**: claims 1 and 11 recite a thread synchronization barrier holding the parent thread arrays until the child grids complete, plus a cache-store step to GPU memory visible to the child grids, and the first half tracks launch plus wait. Its specification, prosecution history and family are the **open read**. No claim read recites the recursion depth bound.
+Built 2026-12-02 on CireSnave's board 539 ruling, verbatim: *"539: CDP2 is a feature built into CUDA by Nvidia.  As such, using that feature with CUDA on Nvidia devices should be considered allowed.  However, you are right to be concerned about lowering it to other targets.  Lets include it but, as we have done with other Nvidia-only features, add a note to other emitter creators that implementing it for non-CUDA targets would likely violate that patent."* The PM ruled it **launch only, no parent wait**. Patent chart and guard: `docs/PATENT-SWEEP.md`, "U49 guard" (findings, not a clearance).
 
-## What is proposed (so a reader can judge it, not to be built yet)
+## What the CUDA documentation says
 
-- **Recursion with a stated depth bound** (the part no claim read recites): lift the `KernelError::CallCycle` refusal (`kernel_module.rs`, a back edge in the call graph) for a function that **declares** `max_depth` (a new `KernelFn` field, `serde(default)`, additive); the oracle keeps a call-depth counter and traps `KernelTrap::DepthExceeded { limit }` past it; `check_module` refuses a cycle through a function with no declared bound (the current error, unchanged). Emitters: C recursion with a depth guard argument; an emitter that cannot recurse declines by name. This is separable from the launch and could be built alone if the patent record allows it (a question for pm-kernels, not decided here).
-- **Device-side launch**: a statement `Stmt::LaunchGrid { callee, grid, block, args }` that starts a child grid of a named function of the module, run by the oracle as a nested launch whose memory view includes the parent's earlier writes, with an **explicit** wait statement before the parent reads the child's results. **This is the part the open read touches** (a barrier that holds the parent until the child grids complete, with the child's stores visible to it is exactly "launch, then wait, then see"); any design here must be re-read against `US12650881B2` before a line is written, and the wording of the wait (a statement, a scope) may need to change.
+Quoted from the CUDA C++ Programming Guide v13.5 (pages last updated 2026-10-31), read by the unpopped lane 2026-12-02.
 
-## What is not claimed
+- 4.21.4.2.3: "As it is not possible to explicitly synchronize child work from a parent thread, there is no way to guarantee that changes occurring in child grids are visible to threads within the parent grid."
+- 4.21.2.1: "the parent grid is not considered complete until all child grids created by its threads have completed".
+- 4.21.3.1: "All global memory operations in the parent thread prior to the child grid's invocation are visible to the child grid." The only way to see a child's writes before the parent grid exits "is via a kernel launched into the cudaStreamTailLaunch stream".
+- 4.21.3: "Child grids can never access the local or shared memory of parent grids".
+- 4.21.4.2.1.1: a child "is not guaranteed to begin execution until the launching thread reaches an implicit launch-synchronization point".
+- 5.7.4.8.3: "A parent grid's tail launch does not launch until the parent grid and all work launched by the parent grid to ordinary streams or per-thread or fire-and-forget streams have completed."
 
-No semantics for relaxed visibility between parent and child, no streams or graphs inside a launch, no dynamic parallelism limits (pending launch count, nesting depth of the hardware): all deferred until the read and a consumer's measured need.
+## The statement
 
-## Patent
+`LaunchGrid { callee, grid, block, stream, args }`, `stream` one of `Null`, `FireAndForget`, `Tail`. `callee` is a module function with no launch or result of its own, not also called; `grid` is three `U32` values; `args` are scalars and the parent's buffers, each buffer once (a child reaches no `Shared` or `Private` storage). A `LaunchGrid` appears in a launched kernel, never in a called function, and not in a launch of several devices.
 
-As above: four outside as read, one open. The word for any doc is "outside as read", never "clear".
+## The oracle
 
-— lane: unpopped-leaves
+Launched grids run after the parent grid: `Null` and fire-and-forget in launch order, then tail grids in order, each with everything it launched. This is one legal schedule. It does **not** report the race of a parent touching, after the launch, memory the child writes. At most 2048 launches per grid (the device runtime's default pending-launch count). A grid extent of zero traps.
+
+## Not built
+
+Named streams and events, dynamic shared memory per launch, recursion through a launch (a cycle through a `LaunchGrid` is `CallCycle`), launch error codes. Bounded recursion of calls is `docs/design-bounded-recursion.md`.
+
+— lane: unpopped
