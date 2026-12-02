@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.66.20` — Docs: PATENT-SWEEP batch 3, U49 launch, U48 device effects, R7-D22 assume, Hypot charted (patents-2)
+
+Docs only. `docs/PATENT-SWEEP.md` gains the patents-2 reads for U49, U48, rockfish R7-D22 and `BinaryOp::Hypot` (independent claims, quoted deciding limbs, verdict words only). No code changes.
+
+---
+
 ## `0.66.19` — refactor: the C-family walker split into smaller files, no behaviour change
 
 Six `unpopped-convert` source files over 500 lines (`kernel_body/context.rs`, `kernel_body.rs`, `calls.rs`, `templates.rs`, `structs.rs`, `statements.rs`, and the vector part of `declarations.rs`) are split into smaller modules: pure moves of functions and impl blocks, one file per commit, with no change to what any source lifts to. Verified by a byte-equal dump of the lift result over the corpus before and after, a multiset comparison of every function body (one hand-reviewed path edit), the workspace suite, clippy and fmt (ROADMAP U39).
