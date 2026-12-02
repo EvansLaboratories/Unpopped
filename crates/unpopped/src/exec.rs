@@ -390,6 +390,11 @@ pub struct TileShape {
     /// mantissa bits (ties away from zero) before the products. `A` and `B` only, both or neither. Not written when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tf32: bool,
+    /// The bit operation of a `B1` operand tile (ROADMAP U75): a `TileMma` combines the bits of `A` and `B` with it and
+    /// counts the set bits into its `S32` sum. Every `B1` tile has one and no other tile does. Statement only: lowering is
+    /// held on a patent read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bit_op: Option<crate::mma::BitOp>,
 }
 
 impl TileShape {
@@ -400,6 +405,7 @@ impl TileShape {
             rows,
             cols,
             tf32: false,
+            bit_op: None,
         }
     }
 }
@@ -523,6 +529,17 @@ impl AllocDecl {
         let mut a = Self::tile(name, ElementKind::F32, rows, cols);
         a.tile = Some(TileShape {
             tf32: true,
+            ..TileShape::new(rows, cols)
+        });
+        a
+    }
+
+    /// A `B1` operand tile with the bit operation `op` ([`TileShape::bit_op`]).
+    #[must_use]
+    pub fn b1_tile(name: impl Into<String>, rows: u32, cols: u32, op: crate::mma::BitOp) -> Self {
+        let mut a = Self::tile(name, ElementKind::B1, rows, cols);
+        a.tile = Some(TileShape {
+            bit_op: Some(op),
             ..TileShape::new(rows, cols)
         });
         a
