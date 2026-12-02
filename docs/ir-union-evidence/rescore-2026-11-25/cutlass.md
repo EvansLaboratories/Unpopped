@@ -123,6 +123,18 @@ Order is by (1) what clears several rows per PR, (2) what the Unpopped lane can 
 
 Themes 1 plus 2 (READY) = 35 rows, 30-37 PRs; row 12 (U9c, 2-3 PRs) is the only theme 1 row with a ROADMAP row.
 
+## Stale since this rescore (the table above is as scored; these rows have kernel-layer tests now)
+
+All paths are under `crates/unpopped/tests/`. Found by file listing and each file's module doc; statuses are not re-scored.
+
+- Row 6: `kernel_interleaved.rs` (#439).
+- Rows 46, 48: `kernel_conv_grouped.rs` (#439: grouped, depthwise, dilation, asymmetric padding, transposed, output padding);
+  `kernel_conv_family.rs` (#323); row 46 3-D: `kernel_conv_3d.rs`. 1-D: `kernel_splitk_conv.rs` (#454).
+- Row 47: the NCxHWx test is in `kernel_interleaved.rs` (#439); plan-layer Im2Col is not covered by it.
+- Row 50: the serial-reduction form is `kernel_splitk_conv.rs` (#454); stream-K is held and not modelled.
+- Row 56, rasterization half: `kernel_raster_group.rs` tests grouped block rasterization (its own doc says "survey row 31",
+  which is not row 31 of this table). This note claims nothing about the swizzle half.
+
 ## Judgement calls and what I did not verify
 
 - Nothing was run; no cargo, no build. Every status rests on a symbol read in the tree and a test name that exists (grepped), at b21af35c. A name present is not proof it asserts the claim; I opened and read the bodies or docs of only: `kernel_named_barrier.rs` (producer/consumer test, checker refusals), `kernel_packed.rs`, parts of `packed_values.rs`, the `Wgmma`/`Tcgen05*`/`CopyBulk`/`CopyAsync`/`MatrixLoad` doc comments in `kernel.rs`, and the test lists of `kernel_mbar.rs`, `kernel_copy_bulk.rs`, `kernel_wgmma.rs`, `kernel_tcgen05.rs`, `kernel_matrix_*.rs`, `kernel_grid_dep.rs`, `kernel_unroll_copy_forms.rs`, `kernel_attention_backward.rs`. I did not open the oracle sources (`oracle/kernel_matrix.rs`, `kernel_tcgen05.rs`, `kernel_wgmma.rs`, `kernel_mbar.rs`) line by line.
