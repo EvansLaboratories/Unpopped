@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.66.27` — additive: a tile can be flagged TF32 (ROADMAP U73)
+
+`TileShape` (non-exhaustive) gains `tf32: bool`, made with `AllocDecl::tf32_tile(name, rows, cols)`: an `F32` tile whose
+elements `TileMma` rounds to 10 mantissa bits, ties away from zero (the tf32 atoms' rule), before the products: the
+`wmma` `f32.tf32.tf32.f32` form. A and B are both flagged or neither, C and D are plain `F32`. Not written to JSON when
+false. `unpopped-cpu-c` still declines every tile statement. Tests: `tests/kernel_tile_tf32.rs`.
+
+---
+
 ## `0.66.26` — additive: `TileMma` multiplies integer tiles into an `S32` accumulator (ROADMAP U74)
 
 Tiles may now hold `I32`, `I8`, `U8`, `I4` or `U4` elements, and `Stmt::TileMma` takes `S8`/`U8`/`S4`/`U4` operands (A and
