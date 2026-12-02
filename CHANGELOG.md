@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.67.0` — **BREAKING**: `Stmt::LaunchGrid`, a device-side grid launch with no parent wait (U49)
+
+A function that declares `max_depth` may be on a cycle of calls; every function on the cycle must declare one, the bounds on cycles sum to at most 64, and a call past a bound traps `KernelTrap::DepthExceeded`. A cycle without the bound, or through a `LaunchGrid`, stays `KernelError::CallCycle`. `unpopped-cpu-c` declines a function with a `max_depth` by name.
+
+`Stmt` gains `LaunchGrid { callee, grid, block, stream, args }` and there is a new `LaunchStream` (`Null`, `FireAndForget`, `Tail`): CUDA dynamic parallelism (CDP2). There is no wait statement, as CDP2 has none. `check_module` checks it, `run_launch_module` runs the launched grids after the parent grid (tail grids last), and `unpopped-cpu-c` declines it by name. Emitters for non-CUDA targets must decline it: see the patent note on the statement.
+
+---
+
 ## `0.66.29` — additive: every `kind::f8f6f4` pairing and the `f16` accumulator for the fp8 atoms (ROADMAP U7 theme 3)
 
 `MmaAtom::nvidia_m16n8k32_f8f6f4(a, b, acc)` takes any of e4m3, e5m2, e3m2, e2m3, e2m1 for A and for B with an `F16` or
