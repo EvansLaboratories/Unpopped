@@ -88,6 +88,8 @@ pub(super) struct Machine<'a> {
     /// The function whose `allocs` an allocation index names: always the entry, since only it declares any.
     pub(super) alloc_k: &'a KernelFn,
     pub(super) steps: u64,
+    /// The functions waiting on a call of the recursive evaluator, outermost first (what a `max_depth` counts).
+    pub(super) callers: Vec<u32>,
     /// The grids this thread launched in the phase it is running (`Stmt::LaunchGrid`).
     pub(super) launched: Vec<super::kernel_launch_grid::Launched>,
     /// The statements a thread may execute before [`KernelTrap::StepLimit`] ([`STEP_LIMIT`] unless a launch lowers it).
@@ -130,6 +132,7 @@ impl<'a> Machine<'a> {
             fn_idx: 0,
             alloc_k: k,
             steps: 0,
+            callers: Vec::new(),
             launched: Vec::new(),
             limit: STEP_LIMIT,
             ctx,

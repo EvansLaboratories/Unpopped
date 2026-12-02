@@ -44,6 +44,11 @@ pub fn lower_module(m: &Module, entry: u32) -> Result<GeneratedKernel, LowerErro
     for f in &m.fns {
         crate::kernel::admit_schedule(f)?;
     }
+    if m.fns.iter().any(|f| f.max_depth.is_some()) {
+        return Err(refuse(
+            "a function with a max_depth (bounded recursion) is not spelled by this emitter yet",
+        ));
+    }
     if k.launch.is_some() {
         refuse_callee_barriers(m, entry)?;
     }

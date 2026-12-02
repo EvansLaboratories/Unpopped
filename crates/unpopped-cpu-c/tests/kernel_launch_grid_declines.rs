@@ -48,3 +48,12 @@ fn a_launch_grid_is_declined_by_name() {
     assert!(format!("{err:?}").contains("LaunchGrid"), "{err:?}");
     assert!(lower_module(&module(vec![]), 0).is_ok(), "control");
 }
+
+#[test]
+fn a_bounded_recursive_function_is_declined_by_name() {
+    let mut m = module(vec![]);
+    m.fns[1] = m.fns[1].clone().with_max_depth(2);
+    check_module(&m, 0).expect("the module checks");
+    let err = lower_module(&m, 0).expect_err("cpu_c declines");
+    assert!(format!("{err:?}").contains("max_depth"), "{err:?}");
+}
