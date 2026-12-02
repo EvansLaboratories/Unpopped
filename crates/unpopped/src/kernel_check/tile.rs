@@ -8,7 +8,7 @@ use crate::exec::{AllocDecl, Extent, MemorySpace};
 use crate::ir::ScalarExpr;
 use crate::kernel::{BufferRole, KernelError, KernelFn, Place, Stmt};
 use crate::types::Ty;
-use unpopped_vocab::ElementKind::{self, Bf16, F16, F32, F64, I4, I8, I32, U4, U8};
+use unpopped_vocab::ElementKind::{self, B1, Bf16, F16, F32, F64, I4, I8, I32, U4, U8};
 
 fn refuse(alloc: u32, why: &'static str) -> KernelError {
     KernelError::Tile { alloc, why }
@@ -37,18 +37,35 @@ pub(super) fn check_tile_alloc(a: &AllocDecl, alloc: u32) -> Result<(), KernelEr
                     "a layout or alignment on a Tile (no element is addressable)",
                 ));
             }
-            if !matches!(a.elem, F16 | Bf16 | F32 | F64 | I32 | I8 | U8 | I4 | U4) {
+            if !matches!(
+                a.elem,
+                F16 | Bf16 | F32 | F64 | I32 | I8 | U8 | I4 | U4 | B1
+            ) {
                 return Err(refuse(
                     alloc,
-                    "a tile of an element type other than F16, BF16, F32, F64, S32, S8, U8, S4 or U4",
+                    "a tile of an element type other than F16, BF16, F32, F64, S32, S8, U8, S4, U4 or B1",
                 ));
             }
             if t.tf32 && a.elem != F32 {
                 return Err(refuse(alloc, "a TF32 flag on a tile that is not F32"));
             }
+            if t.bit_op.is_some() != (a.elem == B1) {
+                return Err(refuse(
+                    alloc,
+                    "a B1 tile without a bit operation, or a bit operation on a tile that is not B1",
+                ));
+            }
             Ok(())
         }
     }
+}
+
+/// The bit operation of the tile `alloc`.
+fn bit_op(k: &KernelFn, alloc: u32) -> Option<crate::mma::BitOp> {
+    k.allocs
+        .get(alloc as usize)
+        .and_then(|a| a.tile)
+        .and_then(|t| t.bit_op)
 }
 
 /// Whether the tile `alloc` is flagged TF32.
@@ -157,7 +174,7 @@ fn check_tile_fill(
 
 /// A sub-byte tile is not stored: a store of a sub-byte element outside a `Private` allocation is refused (ROADMAP U9b).
 fn check_stored_tile(k: &KernelFn, tile: u32) -> Result<(), KernelError> {
-    if crate::types::is_subbyte_int(tile_of(k, tile)?.2) {
+    if matches!(tile_of(k, tile)?.2, I4 | U4 | B1) {
         return Err(refuse(tile, "a TileStore of a sub-byte tile"));
     }
     Ok(())
@@ -232,7 +249,7 @@ fn tile_move(k: &KernelFn, sc: &Scope, mv: &Move<'_>, load: bool) -> Result<(), 
 
 /// A `TileMma` over `[d, a, b, c]`: `a` is `m x k`, `b` is `k x n`, `c` and `d` are `m x n`; `a` and `b` share an element type, `c`
 /// and `d` share the accumulator type (`F32` over any float, `F64` over `F64`, `F16` or `BF16` over `F16`/`BF16`, `S32` over
-/// `S8`/`U8`/`S4`/`U4` operands).
+/// `S8`/`U8`/`S4`/`U4`/`B1` operands; `B1` operands share one bit operation).
 fn check_tile_mma(k: &KernelFn, [d, a, b, c]: [u32; 4]) -> Result<(), KernelError> {
     let (da, db, dc, dd) = (
         tile_of(k, a)?,
@@ -260,16 +277,22 @@ fn check_tile_mma(k: &KernelFn, [d, a, b, c]: [u32; 4]) -> Result<(), KernelErro
         ));
     }
     check_tf32_mma(k, [d, a, b, c], dc.2)?;
+    if bit_op(k, a) != bit_op(k, b) {
+        return Err(refuse(
+            a,
+            "a TileMma whose A and B have different bit operations",
+        ));
+    }
     let half = |t| matches!(t, F16 | Bf16);
     let float = |t| half(t) || matches!(t, F32 | F64);
     let acc_ok = (dc.2 == F32 && float(da.2))
         || (dc.2 == F64 && da.2 == F64)
         || (half(dc.2) && half(da.2))
-        || (dc.2 == I32 && matches!(da.2, I8 | U8 | I4 | U4));
+        || (dc.2 == I32 && matches!(da.2, I8 | U8 | I4 | U4 | B1));
     if !acc_ok {
         return Err(refuse(
             c,
-            "a TileMma accumulator other than F32 over a float, F64 over F64, F16/BF16 over F16/BF16, or S32 over S8/U8/S4/U4",
+            "a TileMma accumulator other than F32 over a float, F64 over F64, F16/BF16 over F16/BF16, or S32 over S8/U8/S4/U4/B1",
         ));
     }
     Ok(())
