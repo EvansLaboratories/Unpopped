@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.66.23` — a 3-D convolution conformance kernel (CUTLASS row 46)
+
+`crates/unpopped/tests/kernel_conv_3d.rs`: an NDHWC 3-D convolution with a different stride, dilation and asymmetric padding on
+each spatial axis, checker-valid, run on the oracle and compared with a host scatter reference; three axis mutants fail by value.
+The CUTLASS survey notes which of its theme 1 rows already have kernel-layer tests.
+
+---
+
 ## `0.66.22` — Docs: PATENT-SWEEP batch 4, U49 family follow-up, U48(a), U65, U15 charted (patents-2)
 
 Docs only. `docs/PATENT-SWEEP.md` gains the patents-2 batch 4 reads (independent claims, quoted deciding limbs, verdict words only). No code changes.
