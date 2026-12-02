@@ -19,7 +19,7 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 A function that declares `max_depth` may be on a cycle of calls; every function on the cycle must declare one, the bounds on cycles sum to at most 64, and a call past a bound traps `KernelTrap::DepthExceeded`. A cycle without the bound, or through a `LaunchGrid`, stays `KernelError::CallCycle`. `unpopped-cpu-c` declines a function with a `max_depth` by name.
 
-`Stmt` gains `LaunchGrid { callee, grid, block, stream, args }` and there is a new `LaunchStream` (`Null`, `FireAndForget`, `Tail`): CUDA dynamic parallelism (CDP2). There is no wait statement, as CDP2 has none. `check_module` checks it, `run_launch_module` runs the launched grids after the parent grid (tail grids last), and `unpopped-cpu-c` declines it by name. Emitters for non-CUDA targets must decline it: see the patent note on the statement.
+`Stmt` gains `LaunchGrid { callee, grid, block, stream, args }` and there is a new `LaunchStream` (`Null`, `FireAndForget`, `Tail`): CUDA dynamic parallelism (CDP2). There is no wait statement, as CDP2 has none (the NVIDIA sentences are quoted in `docs/design-device-launch-and-recursion.md`). `check_module` checks it, `run_launch_module` runs the launched grids after the parent grid (tail grids last), and `unpopped-cpu-c` declines it by name. Emitters for non-CUDA targets must decline it: see the patent note on the statement.
 
 ---
 

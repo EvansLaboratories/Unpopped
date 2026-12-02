@@ -14,6 +14,21 @@ Quoted from the CUDA C++ Programming Guide v13.5 (pages last updated 2026-10-31)
 - 4.21.4.2.1.1: a child "is not guaranteed to begin execution until the launching thread reaches an implicit launch-synchronization point".
 - 5.7.4.8.3: "A parent grid's tail launch does not launch until the parent grid and all work launched by the parent grid to ordinary streams or per-thread or fire-and-forget streams have completed."
 
+### No parent-side wait
+
+CUDA Programming Guide v13.5, section 4.21 "CUDA Dynamic Parallelism" and section 5.7.4 "CUDA Device Runtime" (both pages last updated 2026-10-31), read by the unpopped lane 2026-12-02. Both sections describe CDP2, "the default in CUDA 12.0 and later".
+
+- 4.21.3.1: "With the removal of cudaDeviceSynchronize(), it is no longer possible to access the modifications made by the threads in the child grid from the parent grid."
+- 4.21.5.3, CDP2 (the default), at compilation: "Compile error if device code references cudaDeviceSynchronize."
+- 4.21.4.2.2: "cudaStreamWaitEvent() is supported, but cudaEventSynchronize(), cudaEventElapsedTime(), and cudaEventQuery() are not."
+- 5.7.4.8: "cudaStreamSynchronize() and cudaStreamQuery() are unsupported by the device runtime. A kernel launched into the cudaStreamTailLaunch stream should be used instead when the application needs to know that stream-launched child kernels have completed."
+- 5.7.4.8.2, fire-and-forget: "No other grid launches can depend on the completion of a fire-and-forget launch, except through the implicit synchronization at the end of the parent grid."
+- 5.7.4.8.3, tail: "Grids launched into the tail launch stream will not launch until the completion of all work by the parent grid, including all other grids (and their descendants) launched by the parent in all non-tail launched streams, including work executed or launched after the tail launch."
+
+Two sentences can be read as a wait at a tail launch, so they are quoted too. 4.21.4.2.1.1: the launching thread "will continue to execute until it hits an implicit launch-synchronization point, such as at a kernel launched into the cudaStreamTailLaunch stream". A comment in the 4.21.4.1 example, above a tail launch: "implicitly synchronizes: waits for child to complete". Our reading: what waits is the tail grid's launch, since by 5.7.4.8.3 the parent goes on executing and launching after the tail launch statement.
+
+Legacy CDP1 (opt-in with `-DCUDA_FORCE_CDP1_IF_SUPPORTED`, compute capability below 9.0) does keep `cudaDeviceSynchronize` in device code. `LaunchGrid` models CDP2 only.
+
 ## The statement
 
 `LaunchGrid { callee, grid, block, stream, args }`, `stream` one of `Null`, `FireAndForget`, `Tail`. `callee` is a module function with no launch or result of its own, not also called; `grid` is three `U32` values; `args` are scalars and the parent's buffers, each buffer once (a child reaches no `Shared` or `Private` storage). A `LaunchGrid` appears in a launched kernel, never in a called function, and not in a launch of several devices.
