@@ -92,6 +92,14 @@ impl Machine<'_> {
             .ok_or(KernelTrap::Unsupported("a tile statement over a non-Tile"))
     }
 
+    fn tile_elem(&self, tile: u32) -> Result<ElementKind, KernelTrap> {
+        self.alloc_k
+            .allocs
+            .get(tile as usize)
+            .map(|a| a.elem)
+            .ok_or(KernelTrap::Unsupported("a tile statement over a non-Tile"))
+    }
+
     /// The row stride and the origin, evaluated.
     fn tile_origin(
         &self,
@@ -171,14 +179,18 @@ impl Machine<'_> {
             self.private_all(b)?,
             self.private_all(c)?,
         );
+        let acc = self.tile_elem(d)?;
         let mut out = Vec::with_capacity((m * n) as usize);
         for i in 0..m as usize {
             for j in 0..n as usize {
                 let sum = (0..k as usize).fold(cv[i * n as usize + j].f64(), |s, l| {
                     s + av[i * k as usize + l].f64() * bv[l * n as usize + j].f64()
                 });
-                // the one rounding to the accumulator type is the store's (`F32`) or none (`F64`)
-                out.push(Val::Float(sum));
+                // the one rounding to the accumulator type: here for a half type, the store's for `F32`, none for `F64`
+                out.push(Val::Float(match acc {
+                    ElementKind::F16 | ElementKind::Bf16 => super::round_to_compute(sum, acc),
+                    _ => sum,
+                }));
             }
         }
         for (i, v) in out.into_iter().enumerate() {

@@ -193,7 +193,7 @@ fn tile_move(k: &KernelFn, sc: &Scope, mv: &Move<'_>, load: bool) -> Result<(), 
 }
 
 /// A `TileMma` over `[d, a, b, c]`: `a` is `m x k`, `b` is `k x n`, `c` and `d` are `m x n`; `a` and `b` share an element type, `c`
-/// and `d` share the accumulator type (`F32` over any, `F64` over `F64`).
+/// and `d` share the accumulator type (`F32` over any, `F64` over `F64`, `F16` or `BF16` over `F16`/`BF16` operands).
 fn check_tile_mma(k: &KernelFn, [d, a, b, c]: [u32; 4]) -> Result<(), KernelError> {
     let (da, db, dc, dd) = (
         tile_of(k, a)?,
@@ -220,11 +220,12 @@ fn check_tile_mma(k: &KernelFn, [d, a, b, c]: [u32; 4]) -> Result<(), KernelErro
             "a TileMma whose shapes are not (m x k) (k x n) + (m x n) -> (m x n)",
         ));
     }
-    let acc_ok = dc.2 == F32 || (dc.2 == F64 && da.2 == F64);
+    let half = |t| matches!(t, F16 | Bf16);
+    let acc_ok = dc.2 == F32 || (dc.2 == F64 && da.2 == F64) || (half(dc.2) && half(da.2));
     if !acc_ok {
         return Err(refuse(
             c,
-            "a TileMma accumulator other than F32, or F64 over F64",
+            "a TileMma accumulator other than F32, F64 over F64, or F16/BF16 over F16/BF16",
         ));
     }
     Ok(())

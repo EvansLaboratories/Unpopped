@@ -187,6 +187,8 @@ pub(crate) fn decode(ty: ElementKind, b: &[u8]) -> f64 {
         I32 => f64::from(i32::from_le_bytes(b.try_into().unwrap())),
         F32 => f64::from(f32::from_le_bytes(b.try_into().unwrap())),
         F64 => f64::from_le_bytes(b.try_into().unwrap()),
+        F16 => half::f16::from_le_bytes(b.try_into().unwrap()).to_f64(),
+        Bf16 => half::bf16::from_le_bytes(b.try_into().unwrap()).to_f64(),
         other => panic!("no host decoder for {other:?}"),
     }
 }
