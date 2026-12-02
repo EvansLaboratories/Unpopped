@@ -108,6 +108,8 @@ mod returns;
 mod roles;
 mod scalars;
 mod statements;
+mod struct_copy;
+mod struct_params;
 mod structs;
 mod switch;
 mod templates;
