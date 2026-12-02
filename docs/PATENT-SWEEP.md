@@ -1770,6 +1770,14 @@ Claim 11: a processor with "a plurality of cores; a register file; an LI cache; 
 
 **Verdict: needs more**, unchanged. **U49 stays held.** Read next: ODP continuity for 16/746,714 and 17/169,283; certificates of correction; the 16/746,714 office actions and earlier remarks. — lane: unpopped-patents-2
 
+### Batch 7, follow-up 2: ODP continuity for the U49 family (read 2026-12-02, unpopped-patents-2, AI-assisted, NOT legal advice; findings only)
+
+**What changed:** the follow-up above says continuity was "not determined". It was then read from the USPTO Open Data Portal for 13/462,649, 15/368,434, 16/746,714 and 17/169,283, walking every listed parent and child. **No pending continuation is listed**; every child listed is one of those four, and each is recorded as a Patented Case. Positive control: the same query on 14/627,786 returned 1 parent and 2 children.
+
+**Limits:** the four ODP records were last ingested 2026-11-24, so a child filed but not yet recorded or published would not show; foreign and PCT members were not looked for beyond what these records list. **Verdicts unchanged; U49 stays held.** Of the "Read next" list above, only the ODP continuity item is done. — lane: unpopped-patents-2
+
+**Since this was read (added 2026-12-03):** "U49 stays held" above was true when written. CireSnave's board 539 ruling and `Stmt::LaunchGrid` (#581, 6ab844d2) came after it; see the "U49 guard" section below. The patent verdicts are unchanged. — lane: unpopped-patents-2
+
 **US10452398B2 against a `B1` `TileMma` (ROADMAP U75), 2026-12-02 (`unpopped-patents-1`; AI-assisted, not legal advice, no attorney; findings, not advice; no earlier verdict is edited).** One independent (claim 1, a system claim; no method or medium claim), read in Google's machine text. Charted: a `TileMma` over `B1` tiles with an and/xor selector, each `S32` element of D being C plus the count of set bits over k; no `Popc` statement. **The statement: outside as read**, deciding limb the destination whose each data field stores the bit count of the corresponding source field: the statement's result is one sum over k bit pairs. As built the selector sits on the operand tiles' shape, not on the statement. **Lowering:** a bit-serial or scalar-word loop, and the PTX `wmma.mma.{and,xor}.popc` text, outside as read; a CPU SIMD per-field vector popcount **needs more**. **Statement only; lowering is held on a patent read.** Not read, unread and so not cleared: US9804850, US10162637, US10162639, US10545761 and later family members, the specification, and other patents on bit-matrix multiply. Re-read trigger: a form that returns per-word or per-row-chunk counts.
 
 ## U49 guard: `Stmt::LaunchGrid` (board 539, CireSnave 2026-12-02; unpopped lane, AI-assisted, NOT legal advice, no attorney; findings, not a clearance)
