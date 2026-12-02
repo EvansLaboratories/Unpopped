@@ -1331,7 +1331,8 @@ fn retype_block(b: &mut Block, to: ElementKind) {
             | Stmt::Store { value: e, .. }
             | Stmt::MaskedStore { value: e, .. }
             | Stmt::MaskedLoad { fill: e, .. }
-            | Stmt::AtomicRmw { value: e, .. } => int(e),
+            | Stmt::AtomicRmw { value: e, .. }
+            | Stmt::TileFill { value: e, .. } => int(e),
             Stmt::If { then, els, .. } => {
                 retype_block(then, to);
                 retype_block(els, to);
@@ -1344,7 +1345,7 @@ fn retype_block(b: &mut Block, to: ElementKind) {
 
 /// The fixtures that have an **integer-typed** form (`I32` compute, buffer and locals, integer constants), each at its simplest
 /// launch (ROADMAP U62, vulkane: glsl, wgsl and hlsl refuse every `F32` fixture on its dtype before any statement arm). A fixture
-/// that is float by nature (`Mma`, `MatrixLoad`, `Wgmma`, the tile statements ...) has none and is not listed.
+/// that is float by nature (`Mma`, `MatrixLoad`, `Wgmma`, `TileMma` ...) has none and is not listed.
 #[must_use]
 pub fn fixtures_integer() -> Vec<(&'static str, Fixture)> {
     fixtures_simplest()
@@ -1644,10 +1645,13 @@ mod tests {
             "Continue",
             "Return",
             "AtomicRmw",
+            "TileLoad",
+            "TileFill",
+            "TileStore",
         ] {
             assert!(names.contains(&want), "{want} has an integer form");
         }
-        for float_by_nature in ["Mma", "MatrixLoad", "Wgmma", "TileLoad", "Tcgen05Mma"] {
+        for float_by_nature in ["Mma", "MatrixLoad", "Wgmma", "TileMma", "Tcgen05Mma"] {
             assert!(
                 !names.contains(&float_by_nature),
                 "{float_by_nature} has none"

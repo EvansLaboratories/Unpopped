@@ -892,7 +892,10 @@ pub enum Stmt {
     /// `d = a * b + c` over tiles: `a` is `m x k`, `b` is `k x n`, `c` and `d` are `m x n` (`d` may be `c`). The element of
     /// `D` is the sum of `C` and the `k` products, the products exact, summed in ascending `k` and rounded **once** to the
     /// accumulator type (the contract of [`Stmt::Mma`]), so a device that sums in another order or at another width is compared
-    /// within a tolerance, never by bytes. `a` and `b` have one element type and `c` and `d` another (`F32`, or `F64` over `F64`).
+    /// within a tolerance, never by bytes. `a` and `b` have one element type and `c` and `d` another: `F32` over any float, `F64`
+    /// over `F64`, `F16`/`BF16` over `F16`/`BF16`, or `S32` over `S8`/`U8`/`S4`/`U4`, where the sum is exact and wraps (no
+    /// `.satfinite`). A sub-byte tile cannot be a [`Stmt::TileStore`] source. For the 8-bit and 4-bit forms, US12314717B2:
+    /// applies 519 B; wrapper read 2026-11-27; not a clearance; no attorney; findings not advice.
     /// Uniform control, like [`Stmt::TileLoad`]. The tile patent text on [`Stmt::TileLoad`] applies.
     TileMma {
         /// The result tile.
