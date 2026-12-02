@@ -40,8 +40,13 @@ pub(super) fn check_launch_grid(
     if sig.result.is_some() || !sig.extra.is_empty() {
         return refuse("a launched kernel with a result (the launching thread never reads one)");
     }
+    check_launch_args(args, &sig.params)
+}
+
+/// Each argument is a plain scalar or a global buffer passed once.
+fn check_launch_args(args: &[CallArg], params: &[ParamKind]) -> Result<(), KernelError> {
     let mut buffers = Vec::new();
-    for (arg, param) in args.iter().zip(&sig.params) {
+    for (arg, param) in args.iter().zip(params) {
         match arg {
             CallArg::Scalar(_) => {
                 let ParamKind::Scalar { ty, .. } = param else {
