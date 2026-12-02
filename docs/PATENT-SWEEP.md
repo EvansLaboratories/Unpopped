@@ -1713,3 +1713,45 @@ Queries: "patent hypot function compiler intermediate representation node scaled
 **US10152310B2** was not reached: not charted (batch 5 listed it as incidental; low).
 
 **What changed:** nothing above this heading is edited; no earlier verdict is changed. **Needs a person:** Patent Center (board 530); a person's reading of the specification against `run_launch`. — lane: unpopped-patents-2
+
+## Batch 7: U49 USPTO file-wrapper reads, US12650881B2 claim history and the US 12,801,436 claims (2026-12-02, unpopped-patents-2, AI-assisted, NOT legal advice, no attorney; findings, not advice; verdict words only: outside as read / needs more / NOT CLEARED, unread; the merge of this section clears nothing)
+
+**Task:** pm-kernels [TASK] `read-ODP-wrappers`. **Source:** USPTO Open Data Portal documents at `C:/Projects/.lane-state/patents-odp/` (107 files, mostly page images; read as images). Public record; no AMD documents opened (board 525 C). Unpopped read at `origin/main` 52001dc5.
+
+### READ 1: US12650881B2 (application 17/169,283), how the cache-store limb entered
+
+| Claim listing | Independent claim 1 |
+|---|---|
+| 2021-02-05 (as filed) | "execute a parent thread within a first multiprocessor; launch a child thread within a second multiprocessor; and in response to a synchronization function call, block execution of the parent thread while waiting for the child thread to complete" |
+| 2023-04-11 | only "prevent one or more first threads from being performed by a processor until one or more second threads ... have completed" (an API) |
+| 2024-06-07 | the wait limb is struck; only "cause information stored in a first thread's exclusive memory to be stored in memory shared by at least one other thread" |
+| 2024-12-20 | unchanged from 2024-06-07 |
+| 2025-06-09 | wait and store combined: "prevent one or more first threads from being performed until one or more second threads have been completed, and to cause information stored as cache data ... to be stored in a shared memory" |
+| 2026-02-13 (allowed) | launch, then "call a thread synchronization barrier to prevent ... and, in response to the thread synchronization barrier, cause cache data of the one or more parent thread arrays to be stored in a graphics processing unit (GPU) memory accessible by the one or more child thread grids" |
+
+**Answer to the question asked: yes, the store limb was added by amendment**; claim 1 as filed had none. It first appears 2024-06-07. The launch limb is absent on 2025-06-09 and is existing text in the 2026-02-13 markup, so it was added between them (inference: the 2025-12-01 amendment, which was not read).
+
+**Remarks, 2026-02-13:** against Marongiu (an OpenMP compiler for a CPU multiprocessor) the applicant says Marongiu discloses a barrier that stops a thread until another completes and stores cache data to global memory, and amends to "parent thread arrays", "child thread grids" and a "graphics processing unit (GPU) memory", "unique to GPU parallelism". The same paper rescinds "any prior disclaimer of claim scope". Both allowance notices (2026-03-30, corrected 2026-04-15) allow claims 1-20 and attach no statement of reasons and no examiner's amendment.
+
+**Verdict, unchanged: needs more.** Read next: the other remarks and the office actions (not read).
+
+### READ 2: US 12,801,436 (application 16/746,714; issue date 2026-11-17 per the USPTO eGrant notice) against U49
+
+**This changes a status read earlier:** batch 4 charted US20200151016A1 as Pending. It has since issued. That line is not edited.
+
+**Text charted:** the 2026-04-27 claim listing. The 2026-07-14 notice of allowability answers that listing, allows claims 1-23 and checks no examiner's amendment. **The printed patent was not read**, so numbering at issue and any certificate of correction are unconfirmed. Independent claims: 1 and 11.
+
+| Claim 1 limb, quoted | Against the U49 mechanism (design only; `git grep` finds no device-launch or child-wait `Stmt` in `crates/unpopped/src/*`; control: the same pathspec finds `Stmt::Barrier`) |
+|---|---|
+| "launch a kernel to execute a parent thread within a multiprocessor" | a kernel launch by whoever runs the emitted code; not an IR statement |
+| "launch, from within the kernel, a child thread grid comprising one or more child thread arrays within the multiprocessor" | the device launch statement maps to "launch, from within the kernel, a child thread grid"; whether "within the multiprocessor" (the parent's) limits a statement that places nothing is unclear |
+| "in response to a synchronization function call, block execution of the parent thread while waiting for the child thread grid to complete" | the explicit wait statement maps on its face |
+| "de-allocate resources used by the parent thread" | no U49 construct named for it; a runtime action, and the specification was not read for what it covers |
+
+Claim 11: a processor with "a plurality of cores; a register file; an LI cache; a crossbar unit; an instruction cache; a scheduler" performing the same four steps; the construct lacks the hardware limbs. Dependents seen: continuation state buffer (10, 14, 21), child priority above the parent (20, 22), a command stream generated by the parent (23).
+
+**Remarks, 2026-04-27:** over Schuster, Nickolls and Steffen the applicant relies on "a child thread grid comprising one or more child thread arrays within the multiprocessor"; Steffen is said to launch threads from a kernel but no child thread grid.
+
+**Verdict: needs more.** No cache-store limb: this is the closest document read to the U49 mechanism, now granted. **U49 stays held** (sent as `[FINDING]` to pm-kernels and unpopped). Read next: the printed grant, the specification (de-allocation, "within the multiprocessor"), the earlier amendments and office actions, and whether another continuation of the family pends.
+
+**Not read:** every office action; the remarks of 2023-04-11, 2024-06-07, 2024-12-20, 2025-06-09 and 2025-12-01 (17/169,283); all 16/746,714 papers before 2026-04-27. **What changed:** nothing above this heading is edited. — lane: unpopped-patents-2
