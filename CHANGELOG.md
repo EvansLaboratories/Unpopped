@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.66.19` — refactor: the C-family walker split into smaller files, no behaviour change
+
+Six `unpopped-convert` source files over 500 lines (`kernel_body/context.rs`, `kernel_body.rs`, `calls.rs`, `templates.rs`, `structs.rs`, `statements.rs`, and the vector part of `declarations.rs`) are split into smaller modules: pure moves of functions and impl blocks, one file per commit, with no change to what any source lifts to. Verified by a byte-equal dump of the lift result over the corpus before and after, a multiset comparison of every function body (one hand-reviewed path edit), the workspace suite, clippy and fmt (ROADMAP U39).
+
+---
+
 ## `0.66.18` — refactor: the C-family walker methods split under 50 lines, no behaviour change
 
 The C-family lift walker (`unpopped-convert`) had 17 methods over 50 lines and one over 8 parameters. Each is split into smaller helpers, one commit per method, with no change to what any source lifts to. Verified by a dump of the lift result over the 685-kernel corpus that is byte-equal before and after, a mutant pass over the split dispatch and early-return paths, the workspace suite, clippy and fmt (ROADMAP U39).
