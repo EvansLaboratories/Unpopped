@@ -135,6 +135,15 @@ fn the_apple_8x8_shapes_are_tile_products() {
 }
 
 #[test]
+fn the_half_accumulator_shapes_are_tile_products() {
+    // WMMA `.f16.f16` and Apple's `half` accumulator; small integer values keep every partial sum exact in f16.
+    for (m, n, k) in [(16, 16, 16), (8, 32, 16), (32, 8, 16)] {
+        check(m, n, k, F16, F16);
+    }
+    check(8, 8, 8, F16, F16);
+}
+
+#[test]
 fn a_shape_with_the_wrong_k_is_refused_by_the_checker() {
     // control: the wmma shapes above pass; a B tile whose rows are not the A tile's columns does not.
     let mut k = product(16, 16, 16, F16, F32);
