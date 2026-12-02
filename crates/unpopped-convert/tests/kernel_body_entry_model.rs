@@ -22,9 +22,8 @@ fn parse(src: &str) -> Option<tree_sitter::Tree> {
     p.parse(src, None)
 }
 
-/// The test reader: resources from `[[vk::binding(N, 0)]] KIND<T> name;` lines, the block from `numthreads(x, y, z)`, semantics from
-/// `name : SV_*` in the entry's signature. (fishstringer's reader works over the CST; this one only has to be right for these sources.)
-fn read(_tree: &tree_sitter::Tree, src: &str, _entry: &str) -> Result<EntryModel, EntryModelError> {
+/// The `[[vk::binding(N, 0)]] KIND<T> name;` lines of the source as resources.
+fn read_resources(src: &str) -> Result<Vec<Resource>, EntryModelError> {
     let mut resources = Vec::new();
     for line in src.lines() {
         let Some(rest) = line.trim().strip_prefix("[[vk::binding(") else {
@@ -61,16 +60,11 @@ fn read(_tree: &tree_sitter::Tree, src: &str, _entry: &str) -> Result<EntryModel
             slot,
         ));
     }
-    let block = src.split_once("numthreads(").map(|(_, r)| {
-        let nums: Vec<u32> = r
-            .split(')')
-            .next()
-            .unwrap_or("")
-            .split(',')
-            .filter_map(|n| n.trim().parse().ok())
-            .collect();
-        [nums[0], nums[1], nums[2]]
-    });
+    Ok(resources)
+}
+
+/// Each `name : SV_*` semantic of the entry's signature.
+fn read_semantics(src: &str) -> Result<Vec<(String, Semantic)>, EntryModelError> {
     let mut semantics = Vec::new();
     for part in src.split("SV_").skip(1) {
         let sem = part
@@ -94,6 +88,24 @@ fn read(_tree: &tree_sitter::Tree, src: &str, _entry: &str) -> Result<EntryModel
         };
         semantics.push((name.to_string(), s));
     }
+    Ok(semantics)
+}
+
+/// The test reader: resources from `[[vk::binding(N, 0)]] KIND<T> name;` lines, the block from `numthreads(x, y, z)`, semantics from
+/// `name : SV_*` in the entry's signature. (fishstringer's reader works over the CST; this one only has to be right for these sources.)
+fn read(_tree: &tree_sitter::Tree, src: &str, _entry: &str) -> Result<EntryModel, EntryModelError> {
+    let resources = read_resources(src)?;
+    let block = src.split_once("numthreads(").map(|(_, r)| {
+        let nums: Vec<u32> = r
+            .split(')')
+            .next()
+            .unwrap_or("")
+            .split(',')
+            .filter_map(|n| n.trim().parse().ok())
+            .collect();
+        [nums[0], nums[1], nums[2]]
+    });
+    let semantics = read_semantics(src)?;
     Ok(EntryModel::new(block, semantics, resources))
 }
 
@@ -258,4 +270,13 @@ fn an_aliased_element_type_is_read_through_the_alias_it_does_not_decline() {
     let mut args = vec![f32s(&[1.0, 2.0, 3.0, 4.0]), f32s(&[0.0; 4])];
     run_launch(&k, &mut args).expect("runs");
     assert_eq!(out_of(&args, 1), vec![2.0, 3.0, 4.0, 5.0]);
+}
+
+#[test]
+fn the_group_index_is_read_only_like_a_parameter() {
+    // U39 mutant pass: binding the `uint` group index as an ordinary local survived every other test
+    let src = "[[vk::binding(0, 0)]] RWStructuredBuffer<float> output;
+        [shader(\"compute\")] [numthreads(4, 1, 1)]
+        void main(uint gi : SV_GroupIndex) { gi = 3u; output[0] = 1.0; }";
+    not_yet(lift(src, [1, 1, 1], [4, 1, 1]), "parameter");
 }

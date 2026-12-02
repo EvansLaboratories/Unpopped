@@ -88,6 +88,51 @@ impl<'s, 't> Walker<'s, 't> {
             .collect()
     }
 
+    /// The symbol one entry parameter binds: a `uint3` id as three locals, a `uint` group index as one; its prologue statements are
+    /// pushed on `prologue`.
+    fn entry_symbol(
+        &mut self,
+        param: &EntryParam<'_>,
+        block: [u32; 3],
+        prologue: &mut Vec<Stmt>,
+    ) -> R<Sym> {
+        let EntryParam {
+            node: p,
+            name,
+            ty,
+            sem,
+        } = *param;
+        Ok(match (ty, sem) {
+            ("uint3", Semantic::DispatchThreadId | Semantic::GroupId | Semantic::GroupThreadId) => {
+                let mut ls = [0u32; 4];
+                for axis in 0u8..3 {
+                    let l = self.new_local(E::U32);
+                    prologue.push(Stmt::Let {
+                        local: l,
+                        init: axis_value(*sem, axis, block),
+                    });
+                    ls[usize::from(axis)] = l;
+                }
+                ls[3] = ls[2];
+                Sym::Vector(ls, E::U32, 3)
+            }
+            ("uint", Semantic::GroupIndex) => {
+                let l = self.new_local(E::U32);
+                prologue.push(Stmt::Let {
+                    local: l,
+                    init: axis_value(*sem, 0, block),
+                });
+                Sym::Scalar(l, E::U32, super::Fixed::Param)
+            }
+            (other, s) => {
+                return self.not_yet(
+                p,
+                format!("the entry parameter `{name}` of type `{other}` with the semantic {s:?} (a `uint3` takes an id, a `uint` the group index)"),
+            );
+            }
+        })
+    }
+
     /// Every entry parameter must be a semantic one: bind each as a local (a `uint3` as three), computed in the returned prologue.
     pub(super) fn bind_entry_semantics(
         &mut self,
@@ -113,42 +158,26 @@ impl<'s, 't> Walker<'s, 't> {
             let ty = p
                 .child_by_field_name("type")
                 .map_or(String::new(), |t| text(t, self.src).trim().to_string());
-            let sym = match (ty.as_str(), sem) {
-                (
-                    "uint3",
-                    Semantic::DispatchThreadId | Semantic::GroupId | Semantic::GroupThreadId,
-                ) => {
-                    let mut ls = [0u32; 4];
-                    for axis in 0u8..3 {
-                        let l = self.new_local(E::U32);
-                        prologue.push(Stmt::Let {
-                            local: l,
-                            init: axis_value(*sem, axis, block),
-                        });
-                        ls[usize::from(axis)] = l;
-                    }
-                    ls[3] = ls[2];
-                    Sym::Vector(ls, E::U32, 3)
-                }
-                ("uint", Semantic::GroupIndex) => {
-                    let l = self.new_local(E::U32);
-                    prologue.push(Stmt::Let {
-                        local: l,
-                        init: axis_value(*sem, 0, block),
-                    });
-                    Sym::Scalar(l, E::U32, super::Fixed::Param)
-                }
-                (other, s) => {
-                    return self.not_yet(
-                        p,
-                        format!("the entry parameter `{name}` of type `{other}` with the semantic {s:?} (a `uint3` takes an id, a `uint` the group index)"),
-                    );
-                }
+            let param = EntryParam {
+                node: p,
+                name: &name,
+                ty: &ty,
+                sem,
             };
+            let sym = self.entry_symbol(&param, block, &mut prologue)?;
             self.scopes[0].insert(name, sym);
         }
         Ok(prologue)
     }
+}
+
+/// One entry parameter: its declaration node, name, written type and execution-id semantic.
+#[derive(Clone, Copy)]
+struct EntryParam<'a> {
+    node: Node<'a>,
+    name: &'a str,
+    ty: &'a str,
+    sem: &'a Semantic,
 }
 
 /// The name of a parameter declaration: its declarator's identifier, however the grammar nests the semantic around it.

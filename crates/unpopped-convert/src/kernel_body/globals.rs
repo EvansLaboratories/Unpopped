@@ -217,12 +217,32 @@ pub(super) fn fold(e: &ScalarExpr) -> Option<i128> {
     fold_with(e, &|_| None)
 }
 
+/// A binary operator folded over two known integers; `None` for an operator with no integer fold or a shift out of range.
+fn fold_binary(op: unpopped::ir::BinaryOp, x: i128, y: i128) -> Option<i128> {
+    use unpopped::ir::BinaryOp as B;
+    Some(match op {
+        B::Shl if (0..64).contains(&y) => x << y,
+        B::Shr if (0..64).contains(&y) => x >> y,
+        B::BitAnd => x & y,
+        B::BitOr => x | y,
+        B::BitXor => x ^ y,
+        B::Min => x.min(y),
+        B::Max => x.max(y),
+        B::CmpEq => i128::from(x == y),
+        B::CmpNe => i128::from(x != y),
+        B::CmpLt => i128::from(x < y),
+        B::CmpLe => i128::from(x <= y),
+        B::CmpGt => i128::from(x > y),
+        B::CmpGe => i128::from(x >= y),
+        _ => return None,
+    })
+}
+
 /// [`fold`] where `leaf` may give a value to an expression the plain fold cannot (a launch extent, a known constant local).
 pub(super) fn fold_with(
     e: &ScalarExpr,
     leaf: &dyn Fn(&ScalarExpr) -> Option<i128>,
 ) -> Option<i128> {
-    use unpopped::ir::BinaryOp as B;
     let fold = |x: &ScalarExpr| fold_with(x, leaf);
     let two = |a: &ScalarExpr, b: &ScalarExpr| Some((fold(a)?, fold(b)?));
     Some(match e {
@@ -246,22 +266,7 @@ pub(super) fn fold_with(
         }
         ScalarExpr::Binary(op, a, b) => {
             let (x, y) = two(a, b)?;
-            match op {
-                B::Shl if (0..64).contains(&y) => x << y,
-                B::Shr if (0..64).contains(&y) => x >> y,
-                B::BitAnd => x & y,
-                B::BitOr => x | y,
-                B::BitXor => x ^ y,
-                B::Min => x.min(y),
-                B::Max => x.max(y),
-                B::CmpEq => i128::from(x == y),
-                B::CmpNe => i128::from(x != y),
-                B::CmpLt => i128::from(x < y),
-                B::CmpLe => i128::from(x <= y),
-                B::CmpGt => i128::from(x > y),
-                B::CmpGe => i128::from(x >= y),
-                _ => return None,
-            }
+            return fold_binary(*op, x, y);
         }
         ScalarExpr::Select(c, a, b) => {
             if fold(c)? != 0 {

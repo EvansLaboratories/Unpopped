@@ -257,6 +257,69 @@ impl<'s, 't> Walker<'s, 't> {
         })())
     }
 
+    /// One `__shfl*_sync` over the subgroup: the value moved as an integer, F32 or F64 and converted back.
+    fn shuffle_value(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+        mode: ShuffleMode,
+        args: &[Node<'_>],
+    ) -> R<(ScalarExpr, E)> {
+        let (mask, v, operand, width) = match args {
+            [m, v, o] => (*m, *v, *o, None),
+            [m, v, o, w] => (*m, *v, *o, Some(*w)),
+            _ => {
+                return self.not_yet(call, format!("`{name}` with {} argument(s)", args.len()));
+            }
+        };
+        self.check_full_shuffle(call, name, mask, width)?;
+        let (value, vt) = self.expr(v)?;
+        let (op, ot) = self.expr(operand)?;
+        let operand = self.convert(op, ot, E::U32, operand)?;
+        // a half is moved as an F32 (exact both ways): the checker's collective values are integers, F32 and F64
+        let wt = collective_type(vt);
+        let value = self.convert(value, vt, wt, v)?;
+        let result = self.new_local(wt);
+        self.hoisted.push(Stmt::Collective {
+            kind: CollectiveKind::Shuffle { mode, operand },
+            value,
+            result,
+            scope: Scope::Subgroup,
+        });
+        Ok((self.convert(ScalarExpr::Local(result), wt, vt, v)?, vt))
+    }
+
+    /// A shuffle must be full participation: mask all ones, width (when given) 32, and a launch whose subgroup, when it names
+    /// one, is exactly 32.
+    fn check_full_shuffle(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+        mask: Node<'_>,
+        width: Option<Node<'_>>,
+    ) -> R<()> {
+        if self.const_value(mask)? != Some(0xffff_ffff) {
+            return self.not_yet(
+                mask,
+                format!("`{name}` with a member mask other than 0xffffffff"),
+            );
+        }
+        if let Some(w) = width
+            && self.const_value(w)? != Some(32)
+        {
+            return self.not_yet(w, format!("`{name}` with a width other than 32"));
+        }
+        if let Some(s) = self.launch.and_then(|l| l.subgroup)
+            && !(s.min == 32 && s.max == 32)
+        {
+            return self.not_yet(
+                call,
+                format!("`{name}` (32 lanes) in a launch whose subgroup is not exactly 32"),
+            );
+        }
+        Ok(())
+    }
+
     /// `__shfl_sync(mask, v, lane[, width])`, `__shfl_up_sync`, `__shfl_down_sync`, `__shfl_xor_sync`: a shuffle over the subgroup.
     /// The mask must be all ones and the width (when given) 32, which must be the launch's subgroup when it names one: a
     /// partial mask or a narrower segment is not a full-participation subgroup collective. `None` when `name` is not one.
@@ -273,48 +336,7 @@ impl<'s, 't> Walker<'s, 't> {
             _ => return None,
         };
         let args = self.call_args(call);
-        Some((|| {
-            let (mask, v, operand, width) = match args.as_slice() {
-                [m, v, o] => (*m, *v, *o, None),
-                [m, v, o, w] => (*m, *v, *o, Some(*w)),
-                _ => {
-                    return self.not_yet(call, format!("`{name}` with {} argument(s)", args.len()));
-                }
-            };
-            if self.const_value(mask)? != Some(0xffff_ffff) {
-                return self.not_yet(
-                    mask,
-                    format!("`{name}` with a member mask other than 0xffffffff"),
-                );
-            }
-            if let Some(w) = width
-                && self.const_value(w)? != Some(32)
-            {
-                return self.not_yet(w, format!("`{name}` with a width other than 32"));
-            }
-            if let Some(s) = self.launch.and_then(|l| l.subgroup)
-                && !(s.min == 32 && s.max == 32)
-            {
-                return self.not_yet(
-                    call,
-                    format!("`{name}` (32 lanes) in a launch whose subgroup is not exactly 32"),
-                );
-            }
-            let (value, vt) = self.expr(v)?;
-            let (op, ot) = self.expr(operand)?;
-            let operand = self.convert(op, ot, E::U32, operand)?;
-            // a half is moved as an F32 (exact both ways): the checker's collective values are integers, F32 and F64
-            let wt = collective_type(vt);
-            let value = self.convert(value, vt, wt, v)?;
-            let result = self.new_local(wt);
-            self.hoisted.push(Stmt::Collective {
-                kind: CollectiveKind::Shuffle { mode, operand },
-                value,
-                result,
-                scope: Scope::Subgroup,
-            });
-            Ok((self.convert(ScalarExpr::Local(result), wt, vt, v)?, vt))
-        })())
+        Some(self.shuffle_value(call, name, mode, &args))
     }
 
     /// `cg::reduce(tile, v, cg::plus<T>())` (also `cg::greater`, `cg::less`): every lane receives the fold over the tile. `None`
