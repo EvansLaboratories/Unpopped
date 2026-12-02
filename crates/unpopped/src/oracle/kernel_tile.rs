@@ -5,8 +5,9 @@
 //! behaves as one value held by the subgroup. `TileLoad` is an ordinary logged load on every lane (a read is no race);
 //! `TileStore` is performed by the subgroup's first lane only, so the race log sees one writer; `TileMma` is the contract of
 //! `Stmt::Mma`: exact `f64` products, the sum of `C` and the products taken in ascending `k`, rounded once to the accumulator;
-//! an integer accumulator is exact and wraps.
+//! an integer accumulator is exact and wraps. A TF32 tile's elements are rounded with the atom path's `tf32` first.
 
+use super::accum_policy::tf32;
 use super::kernel_eval::{KernelTrap, Machine, wrap};
 use super::{Val, int_val, store_val};
 use crate::exec::{ExecId, MemorySpace};
@@ -181,6 +182,14 @@ impl Machine<'_> {
             self.private_all(c)?,
         );
         let acc = self.tile_elem(d)?;
+        // A and B are both TF32 or neither (`check_kernel`)
+        let narrow = self
+            .alloc_k
+            .allocs
+            .get(a as usize)
+            .and_then(|x| x.tile)
+            .is_some_and(|t| t.tf32);
+        let operand = |v: Val| if narrow { tf32(v.f64()) } else { v.f64() };
         let mut out = Vec::with_capacity((m * n) as usize);
         for i in 0..m as usize {
             for j in 0..n as usize {
@@ -192,7 +201,7 @@ impl Machine<'_> {
                     continue;
                 }
                 let sum = (0..k as usize).fold(cv[i * n as usize + j].f64(), |s, l| {
-                    s + av[i * k as usize + l].f64() * bv[l * n as usize + j].f64()
+                    s + operand(av[i * k as usize + l]) * operand(bv[l * n as usize + j])
                 });
                 // the one rounding to the accumulator type: here for a half type, the store's for `F32`, none for `F64`
                 out.push(Val::Float(match acc {
