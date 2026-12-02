@@ -19,6 +19,7 @@ use unpopped::kernel::{
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
+use unpopped::oracle::kernel_launch::run_launch_scheduled;
 use unpopped::oracle::kernel_launch::run_launch_with_limit;
 use unpopped_vocab::ElementKind;
 
@@ -472,4 +473,61 @@ fn a_runaway_in_the_last_block_is_not_a_cross_block_wait() {
     // nothing is left to run that could satisfy it
     let k = kernel(1, 1, spin_and_read(Acquire));
     assert_eq!(run(&k), Err(KernelTrap::StepLimit));
+}
+
+/// `out[0]` of the same kernel with every block resident under `seed`.
+fn run_seeded(k: &KernelFn, seed: u64) -> Result<i32, KernelTrap> {
+    let mut args = vec![buf(4), buf(4), buf(4)];
+    run_launch_scheduled(k, &mut args, seed, 20_000)?;
+    let KernelArg::Buffer(out) = &args[2] else {
+        unreachable!()
+    };
+    Ok(i32::from_le_bytes(out.bytes[..4].try_into().unwrap()))
+}
+
+#[test]
+fn a_seeded_scheduler_lets_a_later_block_publish() {
+    for seed in 0..16 {
+        assert_eq!(
+            run_seeded(&spin_then_publish(Acquire), seed),
+            Ok(42),
+            "{seed}"
+        );
+        // interleaving blocks adds no ordering: a relaxed spin still races on the data
+        assert_eq!(
+            run_seeded(&spin_then_publish(Relaxed), seed),
+            Err(KernelTrap::DataRace),
+            "{seed}"
+        );
+    }
+}
+
+#[test]
+fn a_seeded_wait_with_no_producer_is_a_step_limit() {
+    let k = kernel(1, 2, vec![when(is(true, 0), spin_and_read(Acquire))]);
+    assert_eq!(run_seeded(&k, 7), Err(KernelTrap::StepLimit));
+}
+
+/// Both blocks exchange their own number into `out[0]`: the last one picked wins.
+#[test]
+fn the_seed_fixes_the_interleaving() {
+    let swap = |v| Stmt::AtomicRmw {
+        op: AtomicOp::Exchange,
+        place: at(2, 0),
+        value: c(v),
+        old: None,
+        order: Relaxed,
+        scope: DEV,
+    };
+    let k = kernel(
+        1,
+        2,
+        vec![
+            when(is(true, 0), vec![publish(1, 1, (Relaxed, DEV)), swap(10)]),
+            when(is(true, 1), vec![swap(20)]),
+        ],
+    );
+    let all: Vec<_> = (0..32).map(|s| run_seeded(&k, s)).collect();
+    assert_eq!(all, (0..32).map(|s| run_seeded(&k, s)).collect::<Vec<_>>());
+    assert!(all.contains(&Ok(10)) && all.contains(&Ok(20)), "{all:?}");
 }
