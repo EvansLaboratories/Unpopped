@@ -112,9 +112,10 @@ impl Machine<'_> {
     }
 
     /// `tcgen05.commit` (a no-op outside `run_launch`).
-    pub(super) fn tc_retire_reads(&mut self) {
-        if let Some(c) = &mut self.ctx {
-            c.tc_retire_reads();
+    pub(super) fn tc_retire_reads(&mut self) -> Result<(), KernelTrap> {
+        match &mut self.ctx {
+            Some(c) => c.tc_retire_reads(),
+            None => Ok(()),
         }
     }
 
@@ -126,9 +127,10 @@ impl Machine<'_> {
     }
 
     /// `wgmma.wait_group pending` (a no-op outside `run_launch`).
-    pub(super) fn wg_retire_reads(&mut self, pending: u32) {
-        if let Some(c) = &mut self.ctx {
-            c.wg_retire_reads(pending);
+    pub(super) fn wg_retire_reads(&mut self, pending: u32) -> Result<(), KernelTrap> {
+        match &mut self.ctx {
+            Some(c) => c.wg_retire_reads(pending),
+            None => Ok(()),
         }
     }
 

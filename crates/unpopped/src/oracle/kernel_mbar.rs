@@ -76,7 +76,7 @@ impl Machine<'_> {
             }
             Stmt::Tcgen05Commit { bar } => {
                 // the operations this thread issued are now tracked by the barrier: their tile reads are no longer in flight
-                self.tc_retire_reads();
+                self.tc_retire_reads()?;
                 self.arrive(bar, 0)?
             }
             Stmt::MbarCompleteTx { bar, bytes } => {
