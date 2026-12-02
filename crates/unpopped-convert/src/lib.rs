@@ -46,10 +46,17 @@
 //! parser are Vulkane's: `vulkane-slang-emit`, `vulkane-slang-parse`). The tests build their own
 //! Slang `Frontend` from a dev-dependency.
 
+mod bindings;
 mod entry_model;
+mod finish;
 mod kernel_body;
+mod multi;
+use finish::{finished, reject_markers};
+use multi::{U8_SPELLINGS, compute_spellings, multi_stores, predicate_of, strip_store_cast};
 mod reduce_store;
 mod scan_store;
+mod walk;
+use bindings::{find_out_store, first_input_index, local_bindings, subscript_index};
 pub use entry_model::{
     EntryModel, EntryModelError, EntryModelFn, Resource, ResourceKind, Semantic,
 };
@@ -58,6 +65,7 @@ pub use kernel_body::{
 };
 use reduce_store::{find_accumulation, lift_reduce_store};
 use scan_store::{enclosing_for, lift_scan_store};
+use walk::Walk;
 
 use tree_sitter::{Node, Tree};
 use unpopped::ir::{BinaryOp, Expr, OpDef, ReduceOp, ScalarExpr, UnaryOp};
@@ -238,35 +246,6 @@ pub fn lift_elementwise_with(
     lift_store(&tree, src, name, dtypes, &names).map(|l| finished(l, resources))
 }
 
-/// The `(index, rhs)` of each store to `{out}0 .. {out}{n-1}`: refused when one has no store, when `{out}{n}` is stored
-/// (an undeclared output), or when the stores are not all at one index.
-fn multi_stores<'t>(
-    tree: &'t Tree,
-    src: &str,
-    out: &str,
-    n: usize,
-) -> Result<Vec<(String, Node<'t>)>, LiftError> {
-    let out_of = |k: usize| format!("{out}{k}");
-    if find_out_store(tree.root_node(), src, &out_of(n)).is_some() {
-        return Err(LiftError::Unrecognized(format!(
-            "a store to `{}` but only {n} output(s) declared",
-            out_of(n)
-        )));
-    }
-    let mut stores = Vec::with_capacity(n);
-    for k in 0..n {
-        let store = find_out_store(tree.root_node(), src, &out_of(k))
-            .ok_or_else(|| LiftError::Unrecognized(format!("no `{}[i] = ..` store", out_of(k))))?;
-        stores.push(store);
-    }
-    if stores.iter().any(|(i, _)| *i != stores[0].0) {
-        return Err(LiftError::Unrecognized(
-            "the output stores are not all at one index".into(),
-        ));
-    }
-    Ok(stores)
-}
-
 /// Lift a grid-stride / dispatch elementwise kernel that **stores several outputs** (ROADMAP U67).
 ///
 /// Output `K` is the buffer named `{out_name}{K}` (`output0`, `output1`, ... for a frontend whose
@@ -322,66 +301,6 @@ pub fn lift_elementwise_multi(
         OpDef::elementwise_multi_hetero(name, n_inputs, dtypes, bodies),
         n_inputs,
     ))
-}
-
-/// C spellings of a compute dtype, for the casts that are the identity on it (`float` on `F32`).
-fn compute_spellings(dtypes: &[ElementKind]) -> &'static [&'static str] {
-    match dtypes.first() {
-        Some(ElementKind::F32 | ElementKind::F32Strict) => &["float"],
-        Some(ElementKind::F64) => &["double"],
-        _ => &[],
-    }
-}
-
-/// C spellings of `U8`, for the store-site conversion of a mask output (`(uint8_t)tmp0`).
-const U8_SPELLINGS: &[&str] = &["uint8_t", "unsigned char", "uchar"];
-
-/// `rhs` without the conversion to the output's own element type that a store carries (the IR applies it at
-/// the store site, so it is not part of the body): `(uint8_t)v` and `((uint8_t)v)` give `v`.
-fn strip_store_cast<'t>(rhs: Node<'t>, src: &str, spellings: &[&str]) -> Node<'t> {
-    match rhs.kind() {
-        "parenthesized_expression" => rhs
-            .named_child(0)
-            .map_or(rhs, |c| strip_store_cast(c, src, spellings)),
-        "cast_expression" => {
-            let ty = rhs
-                .child_by_field_name("type")
-                .and_then(|t| t.utf8_text(src.as_bytes()).ok())
-                .map(str::trim);
-            match (ty, rhs.child_by_field_name("value")) {
-                (Some(t), Some(v)) if spellings.contains(&t) => v,
-                _ => rhs,
-            }
-        }
-        _ => rhs,
-    }
-}
-
-/// A `U8` mask output's body must be a comparison. The Slang emitter spells a comparison as the 0/1 float
-/// `(c ? 1.0 : 0.0)`; that is exactly `c` as a mask, so `Select(c, 1.0, 0.0)` with `c` a comparison is `c`.
-fn predicate_of(e: ScalarExpr) -> ScalarExpr {
-    match e {
-        ScalarExpr::Select(c, one, zero)
-            if matches!(*c, ScalarExpr::Binary(op, ..) if is_cmp(op))
-                && matches!(*one, ScalarExpr::Const(v) if v == 1.0)
-                && matches!(*zero, ScalarExpr::Const(v) if v == 0.0) =>
-        {
-            *c
-        }
-        other => other,
-    }
-}
-
-fn is_cmp(op: BinaryOp) -> bool {
-    matches!(
-        op,
-        BinaryOp::CmpEq
-            | BinaryOp::CmpNe
-            | BinaryOp::CmpLt
-            | BinaryOp::CmpLe
-            | BinaryOp::CmpGt
-            | BinaryOp::CmpGe
-    )
 }
 
 /// The names a lift resolves buffers and `Params` through: the frontend's naming
@@ -440,17 +359,6 @@ impl<'a> Names<'a> {
                 .and_then(|d| d.parse().ok()),
         }
     }
-}
-
-/// Stamp how the buffers were found onto a finished lift.
-fn finished(mut lifted: Lifted, map: Option<&ResourceMap>) -> Lifted {
-    lifted.provenance = if map.is_some() {
-        LiftProvenance::Declared
-    } else {
-        LiftProvenance::Inferred
-    };
-    lifted.resources = map.cloned();
-    lifted
 }
 
 /// Lift a naive accumulator-loop full **reduction** into an [`OpDef`].
@@ -541,17 +449,6 @@ pub fn lift_with(
         .or_else(|_| lift_scan_with(fe, src, name, dtypes, resources))
 }
 
-/// Refuse the first construct we cannot express in the IR — it belongs in the
-/// source language (residue).
-fn reject_markers(src: &str, markers: &[&str]) -> Result<(), LiftError> {
-    for m in markers {
-        if src.contains(m) {
-            return Err(LiftError::Inexpressible((*m).to_string()));
-        }
-    }
-    Ok(())
-}
-
 /// Shared tail: find the `{out_name}[i] = <rhs>` store, walk the RHS into a
 /// `ScalarExpr` (`{in_prefix}{K}[i]` → `Input(K)`), and build the [`OpDef`].
 fn lift_store(
@@ -579,376 +476,6 @@ fn lift_store(
         OpDef::elementwise(name, n_inputs, dtypes, Expr(body)),
         n_inputs,
     ))
-}
-
-/// The index identifier of the first `{in_prefix}{K}[idx]` read in `node` — the
-/// reduced-axis loop variable the body iterates over.
-fn first_input_index(node: Node, src: &str, names: &Names) -> Option<String> {
-    if node.kind() == "subscript_expression"
-        && let Some(base) = node
-            .child_by_field_name("argument")
-            .and_then(|a| a.utf8_text(src.as_bytes()).ok())
-        && names.input(base).is_some()
-    {
-        return subscript_index(node, src);
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if let Some(idx) = first_input_index(child, src, names) {
-            return Some(idx);
-        }
-    }
-    None
-}
-
-/// Find the `{out_name}[<idx>] = <rhs>` store (an `assignment_expression` whose
-/// LHS is a `subscript_expression` on `out_name`) and return `(idx_var, rhs)`.
-fn find_out_store<'t>(node: Node<'t>, src: &str, out_name: &str) -> Option<(String, Node<'t>)> {
-    if node.kind() == "assignment_expression"
-        && let (Some(lhs), Some(rhs)) = (
-            node.child_by_field_name("left"),
-            node.child_by_field_name("right"),
-        )
-        && lhs.kind() == "subscript_expression"
-        && lhs
-            .child_by_field_name("argument")
-            .and_then(|a| a.utf8_text(src.as_bytes()).ok())
-            == Some(out_name)
-        && let Some(idx) = subscript_index(lhs, src)
-    {
-        return Some((idx, rhs));
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if let Some(hit) = find_out_store(child, src, out_name) {
-            return Some(hit);
-        }
-    }
-    None
-}
-
-/// The single index identifier inside a `subscript_expression`'s `indices`, or
-/// `None` if it isn't a lone identifier.
-fn subscript_index(sub: Node, src: &str) -> Option<String> {
-    let indices = sub.child_by_field_name("indices")?;
-    let mut cursor = indices.walk();
-    let kids: Vec<Node> = indices.named_children(&mut cursor).collect();
-    if kids.len() != 1 {
-        return None;
-    }
-    flat_index_text(kids[0], src)
-}
-
-/// The index expression as text without spaces: a lone identifier (`i`), or a row-major flattening
-/// built only from identifiers, `*`, `+` and parentheses (`y * w + x` is `y*w+x`; ROADMAP E18). Two
-/// reads agree on the index exactly when their texts do, which is all an elementwise or row-reduction
-/// lift needs from it.
-fn flat_index_text(n: Node, src: &str) -> Option<String> {
-    match n.kind() {
-        "identifier" => Some(n.utf8_text(src.as_bytes()).ok()?.to_string()),
-        "parenthesized_expression" => {
-            Some(format!("({})", flat_index_text(n.named_child(0)?, src)?))
-        }
-        "binary_expression" => {
-            let op = n
-                .child_by_field_name("operator")?
-                .utf8_text(src.as_bytes())
-                .ok()?;
-            if op != "*" && op != "+" {
-                return None;
-            }
-            let l = flat_index_text(n.child_by_field_name("left")?, src)?;
-            let r = flat_index_text(n.child_by_field_name("right")?, src)?;
-            Some(format!("{l}{op}{r}"))
-        }
-        _ => None,
-    }
-}
-
-/// Names assigned exactly once in the whole tree, mapped to the single
-/// expression node that value came from: either a declaration's initializer
-/// (`TYPE x = <expr>;`) or the sole plain reassignment of an
-/// already-declared name (`x = <expr>;`, LHS a bare identifier, never a
-/// buffer subscript). A name assigned more than once — declared then
-/// reassigned, or reassigned more than once — is deliberately absent: this
-/// scan does not choose among competing definitions, it only recognizes the
-/// case where there is exactly one.
-///
-/// # Why this is safe where a blind text substitution was not
-///
-/// This is consulted in exactly one place — [`Walk::expr`]'s `identifier`
-/// arm, evaluating a name that appears as a VALUE inside the store's RHS
-/// expression. It never touches the store-shape scanners
-/// (`find_out_store`/`find_scalar_out_store`/`find_running_out_store`,
-/// `find_accumulation`) that run on the raw tree BEFORE a [`Walk`] exists —
-/// those look for `{out_name}[i] = <ident>` and `acc <op>= <expr>` by
-/// structural shape, never through this map, so a scan/reduction
-/// accumulator's own name cannot be silently resolved out from under them
-/// the way a global text substitution did (sized in fishstringer's `docs/slang-second-blocker-sizing.md`).
-fn local_bindings<'t>(root: Node<'t>, src: &str) -> Vec<(String, Node<'t>)> {
-    let mut sites: Vec<(String, Node<'t>)> = Vec::new();
-    let mut mutations: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
-    collect_binding_sites(root, src, &mut sites, &mut mutations);
-
-    sites
-        .into_iter()
-        .filter(|(name, _)| mutations.get(name) == Some(&1))
-        .collect()
-}
-
-/// Every `(name, value-node)` a bare identifier is assigned at via a
-/// declaration's initializer or a plain (`=`) reassignment — candidate
-/// substitution values. `mutations` separately counts EVERY way a bare
-/// identifier's value changes, plain assignment included, but ALSO
-/// compound assignment (`+=`/`-=`/…) and increment/decrement (`++`/`--`),
-/// none of which contribute a candidate value but all of which must still
-/// disqualify a name from the single-assignment fast path.
-///
-/// Counting compound assignment is not optional: `float acc = 0.0f; ... acc
-/// += in0[i]; out[i] = acc;` declares `acc` exactly once by the narrower
-/// (declaration-or-`=`) count, so a scanner that only watched `=` would
-/// treat `acc` as "safely bound to 0.0" and let a scan's own running
-/// accumulator get folded into a bogus constant elementwise store — caught
-/// by `scan_reduction_elementwise_are_disjoint` failing exactly that way
-/// before this counter existed.
-fn collect_binding_sites<'t>(
-    n: Node<'t>,
-    src: &str,
-    sites: &mut Vec<(String, Node<'t>)>,
-    mutations: &mut std::collections::HashMap<String, u32>,
-) {
-    if n.kind() == "init_declarator"
-        && let (Some(decl), Some(value)) = (
-            n.child_by_field_name("declarator"),
-            n.child_by_field_name("value"),
-        )
-        && decl.kind() == "identifier"
-        && let Ok(name) = decl.utf8_text(src.as_bytes())
-    {
-        sites.push((name.to_string(), value));
-        *mutations.entry(name.to_string()).or_insert(0) += 1;
-    } else if n.kind() == "assignment_expression"
-        && let (Some(left), Some(op), Some(right)) = (
-            n.child_by_field_name("left"),
-            n.child_by_field_name("operator"),
-            n.child_by_field_name("right"),
-        )
-        && left.kind() == "identifier"
-        && let Ok(name) = left.utf8_text(src.as_bytes())
-    {
-        *mutations.entry(name.to_string()).or_insert(0) += 1;
-        if op.utf8_text(src.as_bytes()) == Ok("=") {
-            sites.push((name.to_string(), right));
-        }
-    } else if matches!(n.kind(), "update_expression")
-        && let Some(arg) = n.named_child(0)
-        && arg.kind() == "identifier"
-        && let Ok(name) = arg.utf8_text(src.as_bytes())
-    {
-        // `x++` / `--x` — no substitutable value, but still a mutation.
-        *mutations.entry(name.to_string()).or_insert(0) += 1;
-    }
-    let mut cursor = n.walk();
-    for child in n.named_children(&mut cursor) {
-        collect_binding_sites(child, src, sites, mutations);
-    }
-}
-
-struct Walk<'a> {
-    src: &'a str,
-    idx_var: String,
-    names: &'a Names<'a>,
-    max_input: Option<u8>,
-    /// See [`local_bindings`]. Consulted only when [`Walk::expr`] hits a bare
-    /// `identifier` it cannot otherwise place — never used to rewrite source,
-    /// never touching the store/accumulator scanners.
-    locals: Vec<(String, Node<'a>)>,
-    /// Names currently being resolved through `locals`, so a self-referential
-    /// or mutually-referential binding declines as a typed miss instead of
-    /// recursing forever.
-    resolving: Vec<String>,
-    /// C spellings of the compute type: `(float)x` is the identity on a float kernel and lifts as `x`. Empty (every
-    /// cast refused) except in [`lift_elementwise_multi`].
-    identity_casts: &'static [&'static str],
-}
-
-impl<'a> Walk<'a> {
-    fn text(&self, n: Node) -> &'a str {
-        n.utf8_text(self.src.as_bytes()).unwrap_or("")
-    }
-
-    fn expr(&mut self, n: Node) -> Result<ScalarExpr, LiftError> {
-        match n.kind() {
-            "parenthesized_expression" => {
-                let inner = n
-                    .named_child(0)
-                    .ok_or_else(|| LiftError::Unrecognized("()".into()))?;
-                self.expr(inner)
-            }
-            "binary_expression" => self.binary_expr(n),
-            // `cond ? a : b` -> the IR's own ternary, ScalarExpr::Select —
-            // already spec'd (KISS-CLASSIFY, the dropout-scaling use) and
-            // already lowered by unpopped-cpu-c (F32/F32Strict/F64) and
-            // unpopped-slang; no Backend/Lowering change needed here.
-            "conditional_expression" => self.conditional_expr(n),
-            "unary_expression" => {
-                let op = self.field(n, "operator")?;
-                let a = self.field(n, "argument")?;
-                match self.text(op) {
-                    "-" => Ok(ScalarExpr::Unary(UnaryOp::Neg, Box::new(self.expr(a)?))),
-                    other => Err(LiftError::Unrecognized(format!("unary '{other}'"))),
-                }
-            }
-            "subscript_expression" => self.subscript_expr(n),
-            "number_literal" => {
-                let t = self
-                    .text(n)
-                    .trim_end_matches(['f', 'F', 'l', 'L', 'u', 'U']);
-                t.parse::<f64>()
-                    .map(ScalarExpr::Const)
-                    .map_err(|_| LiftError::Unrecognized(format!("literal {t}")))
-            }
-            "call_expression" => self.call_expr(n),
-            "identifier" => self.identifier_expr(n),
-            "cast_expression" => {
-                let ty = self.text(self.field(n, "type")?).trim();
-                if self.identity_casts.contains(&ty) {
-                    self.expr(self.field(n, "value")?)
-                } else {
-                    Err(LiftError::Unrecognized(format!("cast to '{ty}'")))
-                }
-            }
-            other => Err(LiftError::Unrecognized(format!("node '{other}'"))),
-        }
-    }
-
-    /// A binary operator or comparison.
-    fn binary_expr(&mut self, n: Node) -> Result<ScalarExpr, LiftError> {
-        let l = self.field(n, "left")?;
-        let r = self.field(n, "right")?;
-        let op = self.field(n, "operator")?;
-        let (le, re) = (self.expr(l)?, self.expr(r)?);
-        Ok(match self.text(op) {
-            "+" => ScalarExpr::Add(Box::new(le), Box::new(re)),
-            "-" => ScalarExpr::Sub(Box::new(le), Box::new(re)),
-            "*" => ScalarExpr::Mul(Box::new(le), Box::new(re)),
-            "/" => ScalarExpr::Div(Box::new(le), Box::new(re)),
-            // Comparisons — never reachable as a store's own value
-            // without `conditional_expression` below, which is the
-            // only place a Cmp* result gets consumed (as a Select
-            // condition). Kept here rather than duplicated: the
-            // grammar parses `a < b` as an ordinary binary_expression
-            // whether it sits inside `? :` or not.
-            "==" => ScalarExpr::Binary(BinaryOp::CmpEq, Box::new(le), Box::new(re)),
-            "!=" => ScalarExpr::Binary(BinaryOp::CmpNe, Box::new(le), Box::new(re)),
-            "<" => ScalarExpr::Binary(BinaryOp::CmpLt, Box::new(le), Box::new(re)),
-            "<=" => ScalarExpr::Binary(BinaryOp::CmpLe, Box::new(le), Box::new(re)),
-            ">" => ScalarExpr::Binary(BinaryOp::CmpGt, Box::new(le), Box::new(re)),
-            ">=" => ScalarExpr::Binary(BinaryOp::CmpGe, Box::new(le), Box::new(re)),
-            other => return Err(LiftError::Unrecognized(format!("operator '{other}'"))),
-        })
-    }
-
-    /// `cond ? a : b` as the IR ternary.
-    fn conditional_expr(&mut self, n: Node) -> Result<ScalarExpr, LiftError> {
-        let cond = self.field(n, "condition")?;
-        let cons = self.field(n, "consequence")?;
-        let alt = self.field(n, "alternative")?;
-        Ok(ScalarExpr::Select(
-            Box::new(self.expr(cond)?),
-            Box::new(self.expr(cons)?),
-            Box::new(self.expr(alt)?),
-        ))
-    }
-
-    /// An input read `in_k[idx]`.
-    fn subscript_expr(&mut self, n: Node) -> Result<ScalarExpr, LiftError> {
-        let base = self.text(self.field(n, "argument")?);
-        let k: u8 = self.names.input(base).ok_or_else(|| {
-            if self.names.declared() {
-                LiftError::UndeclaredResource(base.to_string())
-            } else {
-                LiftError::Unrecognized(format!(
-                    "read '{base}[..]' (not {}K)",
-                    self.names.in_prefix
-                ))
-            }
-        })?;
-        let idx =
-            subscript_index(n, self.src).ok_or_else(|| LiftError::Unrecognized("index".into()))?;
-        if idx != self.idx_var {
-            return Err(LiftError::Unrecognized(format!(
-                "non-elementwise index [{idx}] (expected [{}])",
-                self.idx_var
-            )));
-        }
-        self.max_input = Some(self.max_input.map_or(k, |m| m.max(k)));
-        Ok(ScalarExpr::Input(k))
-    }
-
-    /// A one- or two-argument call of a named unary or binary function.
-    fn call_expr(&mut self, n: Node) -> Result<ScalarExpr, LiftError> {
-        let fname = self.text(self.field(n, "function")?);
-        let args_node = self.field(n, "arguments")?;
-        let mut cursor = args_node.walk();
-        let args: Vec<Node> = args_node.named_children(&mut cursor).collect();
-        match args.len() {
-            1 => {
-                let op = (self.names.unary_fn)(fname)
-                    .ok_or_else(|| LiftError::Unrecognized(format!("call '{fname}(_)'")))?;
-                Ok(ScalarExpr::Unary(op, Box::new(self.expr(args[0])?)))
-            }
-            2 => {
-                let op = (self.names.binary_fn)(fname)
-                    .ok_or_else(|| LiftError::Unrecognized(format!("call '{fname}(_,_)'")))?;
-                Ok(ScalarExpr::Binary(
-                    op,
-                    Box::new(self.expr(args[0])?),
-                    Box::new(self.expr(args[1])?),
-                ))
-            }
-            n => Err(LiftError::Unrecognized(format!(
-                "call '{fname}' with {n} args"
-            ))),
-        }
-    }
-
-    /// A bound local (resolved by substitution), a parameter, or an undeclared name.
-    fn identifier_expr(&mut self, n: Node) -> Result<ScalarExpr, LiftError> {
-        let name = self.text(n).to_string();
-        let bound = self
-            .locals
-            .iter()
-            .find(|(bn, _)| *bn == name)
-            .map(|(_, v)| *v);
-        match bound {
-            Some(_) if self.resolving.contains(&name) => Err(LiftError::Unrecognized(format!(
-                "identifier '{name}' (self-referential binding)"
-            ))),
-            Some(value) => {
-                self.resolving.push(name.clone());
-                let result = self.expr(value);
-                self.resolving.pop();
-                result
-            }
-            None => {
-                if let Some(k) = self.names.params.iter().position(|p| *p == name) {
-                    u8::try_from(k)
-                        .map(ScalarExpr::Param)
-                        .map_err(|_| LiftError::BadResourceMap("more than 255 Params".into()))
-                } else if self.names.declared() {
-                    Err(LiftError::UndeclaredResource(name))
-                } else {
-                    Err(LiftError::Unrecognized(format!("identifier '{name}'")))
-                }
-            }
-        }
-    }
-
-    fn field<'t>(&self, n: Node<'t>, name: &str) -> Result<Node<'t>, LiftError> {
-        n.child_by_field_name(name)
-            .ok_or_else(|| LiftError::Unrecognized(format!("missing {name} in {}", n.kind())))
-    }
 }
 
 #[cfg(test)]
