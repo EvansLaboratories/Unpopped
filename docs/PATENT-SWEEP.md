@@ -1755,3 +1755,17 @@ Claim 11: a processor with "a plurality of cores; a register file; an LI cache; 
 **Verdict: needs more.** No cache-store limb: this is the closest document read to the U49 mechanism, now granted. **U49 stays held** (sent as `[FINDING]` to pm-kernels and unpopped). Read next: the printed grant, the specification (de-allocation, "within the multiprocessor"), the earlier amendments and office actions, and whether another continuation of the family pends.
 
 **Not read:** every office action; the remarks of 2023-04-11, 2024-06-07, 2024-12-20, 2025-06-09 and 2025-12-01 (17/169,283); all 16/746,714 papers before 2026-04-27. **What changed:** nothing above this heading is edited. — lane: unpopped-patents-2
+
+### Batch 7, follow-up: the printed US 12,801,436 B2 and its family (2026-12-02, unpopped-patents-2, AI-assisted, NOT legal advice; findings only)
+
+**Source:** the printed grant, 24 image pages, `https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/12801436` (public, no key; Google Patents returned 404 for US12801436 on this date). NVIDIA; Appl. No. 16/746,714; dated 2026-11-17; 23 claims; the face says term adjustment 0 days and "subject to a terminal disclaimer".
+
+**Claims as issued against the allowed set:** compared by eye with the 2026-04-27 listing: claims 1-23 carry the same numbers, and no difference in wording was seen. The four limbs of claim 1 quoted in READ 2 above are printed as quoted. Claim 1 is a "computer-readable storage medium"; claim 11 is a processor. **This replaces READ 2's statement that the printed patent was not read.** A certificate of correction was not looked for.
+
+**Specification, on the two unclear limbs (quoted, not construed):**
+- "de-allocate resources used by the parent thread": col. 15, "Upon exiting, SM 310 is freed and may be assigned other tasks for execution while child grid A executes. In one embodiment, resources associated with the CTA and allocated from SM 310 are de-allocated." FIG. 8 step 834: "Parent CTA Exits and Resources are Freed". There this follows saving execution state; claim 1 does not recite the saving (claim 4 does).
+- "within the multiprocessor" (the parent's): the Summary describes launching the child thread grid "within a second streaming multiprocessor", and col. 21 speaks of "the SM in which the child grid actually executes" being any. Claim 1 as printed says "within the multiprocessor". What that limb requires stays unclear.
+
+**Family, from Google Patents' family tables (not the official record):** 13/462,649 (US9513975B2) → 15/368,434 (US10915364B2) → 16/746,714 (this patent) → 17/169,283 (US12650881B2). Both earlier patents are charted above (batches 3 and 4). The tables list no further child. **Whether an unpublished continuation pends is not determined:** the USPTO Open Data Portal continuity record was not queried (it needs the vaulted key).
+
+**Verdict: needs more**, unchanged. **U49 stays held.** Read next: ODP continuity for 16/746,714 and 17/169,283; certificates of correction; the 16/746,714 office actions and earlier remarks. — lane: unpopped-patents-2
