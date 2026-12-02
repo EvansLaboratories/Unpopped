@@ -43,9 +43,38 @@ pub(super) fn check_tile_alloc(a: &AllocDecl, alloc: u32) -> Result<(), KernelEr
                     "a tile of an element type other than F16, BF16, F32, F64, S32, S8, U8, S4 or U4",
                 ));
             }
+            if t.tf32 && a.elem != F32 {
+                return Err(refuse(alloc, "a TF32 flag on a tile that is not F32"));
+            }
             Ok(())
         }
     }
+}
+
+/// Whether the tile `alloc` is flagged TF32.
+fn is_tf32(k: &KernelFn, alloc: u32) -> bool {
+    k.allocs
+        .get(alloc as usize)
+        .and_then(|a| a.tile)
+        .is_some_and(|t| t.tf32)
+}
+
+/// The TF32 rules of a `TileMma` over `[d, a, b, c]` (`docs/design-tf32-tile.md`).
+fn check_tf32_mma(
+    k: &KernelFn,
+    [d, a, b, c]: [u32; 4],
+    acc: ElementKind,
+) -> Result<(), KernelError> {
+    if is_tf32(k, c) || is_tf32(k, d) {
+        return Err(refuse(c, "a TileMma with a TF32 tile as C or D"));
+    }
+    if is_tf32(k, a) != is_tf32(k, b) {
+        return Err(refuse(a, "a TileMma with one TF32 operand"));
+    }
+    if is_tf32(k, a) && acc != F32 {
+        return Err(refuse(c, "a TF32 TileMma without an F32 C and D"));
+    }
+    Ok(())
 }
 
 /// The tile `alloc` of a statement: it must exist and be a `Tile` (its shape and element come back).
@@ -230,6 +259,7 @@ fn check_tile_mma(k: &KernelFn, [d, a, b, c]: [u32; 4]) -> Result<(), KernelErro
             "a TileMma whose shapes are not (m x k) (k x n) + (m x n) -> (m x n)",
         ));
     }
+    check_tf32_mma(k, [d, a, b, c], dc.2)?;
     let half = |t| matches!(t, F16 | Bf16);
     let float = |t| half(t) || matches!(t, F32 | F64);
     let acc_ok = (dc.2 == F32 && float(da.2))

@@ -386,13 +386,21 @@ pub struct TileShape {
     pub rows: u32,
     /// Columns.
     pub cols: u32,
+    /// A TF32 tile (ROADMAP U73, `docs/design-tf32-tile.md`): an `F32` container whose elements a `TileMma` rounds to 10
+    /// mantissa bits (ties away from zero) before the products. `A` and `B` only, both or neither. Not written when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tf32: bool,
 }
 
 impl TileShape {
     /// A tile of `rows` by `cols` elements.
     #[must_use]
     pub const fn new(rows: u32, cols: u32) -> Self {
-        Self { rows, cols }
+        Self {
+            rows,
+            cols,
+            tf32: false,
+        }
     }
 }
 
@@ -506,6 +514,17 @@ impl AllocDecl {
             Extent::Static(rows.saturating_mul(cols)),
         );
         a.tile = Some(TileShape::new(rows, cols));
+        a
+    }
+
+    /// An opaque TF32 tile: an `F32` tile with [`TileShape::tf32`] set.
+    #[must_use]
+    pub fn tf32_tile(name: impl Into<String>, rows: u32, cols: u32) -> Self {
+        let mut a = Self::tile(name, ElementKind::F32, rows, cols);
+        a.tile = Some(TileShape {
+            tf32: true,
+            ..TileShape::new(rows, cols)
+        });
         a
     }
 

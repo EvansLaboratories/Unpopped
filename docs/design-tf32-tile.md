@@ -8,8 +8,8 @@ mantissa bits.
 
 ## Decision: a flag on the tile's shape
 
-`TileShape` gets `tf32: bool` (`#[serde(default)]`, not written when false), set by a builder,
-`AllocDecl::with_tf32_tile()`. `TileShape` is `#[non_exhaustive]`, so this is additive. It follows `MmaAtom`'s
+`TileShape` gets `tf32: bool` (`#[serde(default)]`, not written when false), set by a constructor,
+`AllocDecl::tf32_tile(name, rows, cols)` (a builder on a non-tile allocation would drop the flag silently). `TileShape` is `#[non_exhaustive]`, so this is additive. It follows `MmaAtom`'s
 `tf32_inputs`: an `F32` container, and a compute rule at the multiply.
 
 Rejected:
