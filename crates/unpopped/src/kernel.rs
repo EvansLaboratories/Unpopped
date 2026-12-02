@@ -1754,6 +1754,10 @@ pub struct KernelFn {
     /// its revision hash. An emitter that cannot reassemble a group **declines the kernel by name**, never drops a local.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<LocalGroup>,
+    /// How many activations of this function one thread may have at once (`Some` is what lets the function lie on a cycle
+    /// of the call graph; ROADMAP U49, `docs/design-bounded-recursion.md`). A call past it traps `DepthExceeded`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_depth: Option<u32>,
 }
 
 /// The value a [`SpecConst`] takes when nothing overrides it.
@@ -1873,7 +1877,15 @@ impl KernelFn {
             schedule: None,
             spec_consts: Vec::new(),
             groups: Vec::new(),
+            max_depth: None,
         }
+    }
+
+    /// The same function with at most `depth` activations at once, so it may call itself (see [`KernelFn::max_depth`]).
+    #[must_use]
+    pub fn with_max_depth(mut self, depth: u32) -> Self {
+        self.max_depth = Some(depth);
+        self
     }
 
     /// The same kernel with `group` declared (see [`LocalGroup`]); its index in [`KernelFn::groups`] is what [`CallArg::Group`] names.
@@ -2009,7 +2021,8 @@ pub enum KernelError {
         /// What is wrong.
         what: &'static str,
     },
-    /// The call graph has a cycle through this function.
+    /// The call graph has a cycle through this function, and it declares no [`KernelFn::max_depth`] (or the cycle goes
+    /// through a `LaunchGrid`, which has no bound).
     CallCycle {
         /// The index of a function on the cycle.
         callee: u32,

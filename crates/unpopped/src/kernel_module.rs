@@ -28,13 +28,7 @@ pub fn check_module(m: &Module, entry: u32) -> Result<(), KernelError> {
     crate::kernel_extern::check_extern_decls(m)?;
     let edges = call_edges(m)?;
     let launches = launch_edges(m)?;
-    // a cycle through a launch is a cycle: recursion has no stated bound yet
-    let both: Vec<Vec<u32>> = edges
-        .iter()
-        .zip(&launches)
-        .map(|(c, l)| c.iter().copied().chain(l.iter().map(|(f, _)| *f)).collect())
-        .collect();
-    no_cycle(&both)?;
+    check_cycles(m, &edges, &launches)?;
     let called: BTreeSet<u32> = edges.iter().flatten().copied().collect();
     for f in called.iter().copied() {
         plain_function(&m.fns[f as usize])?;
@@ -170,32 +164,59 @@ fn launched_functions(
     Ok(launched)
 }
 
-/// A depth-first search with a visiting set; a back edge is a cycle.
-fn no_cycle(edges: &[Vec<u32>]) -> Result<(), KernelError> {
-    // 0 = unvisited, 1 = on the stack, 2 = done
-    let mut state = vec![0u8; edges.len()];
-    for start in 0..edges.len() {
-        visit(start, edges, &mut state)?;
+/// The most activations all the functions on cycles may declare together, so no declared bound can overflow the
+/// interpreter's own stack.
+pub(crate) const MAX_RECURSION_DEPTH: u32 = 64;
+
+/// A cycle of calls is admitted when every function on it declares `max_depth`; a cycle through a `LaunchGrid` never is.
+fn check_cycles(m: &Module, calls: &[Vec<u32>], launches: &LaunchEdges) -> Result<(), KernelError> {
+    let both: Vec<Vec<u32>> = calls
+        .iter()
+        .zip(launches)
+        .map(|(c, l)| c.iter().copied().chain(l.iter().map(|(f, _)| *f)).collect())
+        .collect();
+    let mut total: u64 = 0;
+    for (i, f) in m.fns.iter().enumerate() {
+        let me = u32::try_from(i).unwrap_or(u32::MAX);
+        if f.max_depth == Some(0) {
+            return Err(KernelError::CallUnsupported {
+                what: "a max_depth of 0 (no call of the function could run)",
+            });
+        }
+        let after = successors(&both, me);
+        if !after.contains(&me) {
+            continue;
+        }
+        let Some(depth) = f.max_depth else {
+            return Err(KernelError::CallCycle { callee: me });
+        };
+        total += u64::from(depth);
+        // the launches this function makes must not lead back to it
+        if launches[i]
+            .iter()
+            .any(|(c, _)| *c == me || successors(&both, *c).contains(&me))
+        {
+            return Err(KernelError::CallCycle { callee: me });
+        }
+    }
+    if total > u64::from(MAX_RECURSION_DEPTH) {
+        return Err(KernelError::CallUnsupported {
+            what: "recursive functions whose max_depth bounds sum to more than 64",
+        });
     }
     Ok(())
 }
 
-fn visit(f: usize, edges: &[Vec<u32>], state: &mut [u8]) -> Result<(), KernelError> {
-    match state[f] {
-        1 => {
-            return Err(KernelError::CallCycle {
-                callee: u32::try_from(f).unwrap_or(u32::MAX),
-            });
+/// The functions reachable from `f` by at least one edge.
+fn successors(edges: &[Vec<u32>], f: u32) -> BTreeSet<u32> {
+    let mut seen = BTreeSet::new();
+    let mut todo = edges[f as usize].clone();
+    while let Some(n) = todo.pop() {
+        if seen.insert(n) {
+            todo.extend(edges[n as usize].iter().copied());
         }
-        2 => return Ok(()),
-        _ => {}
     }
-    state[f] = 1;
-    for c in &edges[f] {
-        visit(*c as usize, edges, state)?;
-    }
-    state[f] = 2;
-    Ok(())
+    seen
 }
 
 /// A callee runs on the calling thread: no launch of its own and only private allocations (a barrier is
@@ -250,23 +271,26 @@ fn extern_sigs(m: &Module) -> Vec<ExternSig> {
         .collect()
 }
 
-/// Whether each function reaches a barrier, directly or through its calls (the graph is acyclic here).
+/// Whether each function reaches a barrier, directly or through its calls: iterated to a fixed point, since the call graph
+/// may have cycles.
 fn reaches_barrier(m: &Module, edges: &[Vec<u32>]) -> Vec<bool> {
-    fn go(f: usize, m: &Module, edges: &[Vec<u32>], memo: &mut [Option<bool>]) -> bool {
-        if let Some(v) = memo[f] {
-            return v;
+    let mut reach: Vec<bool> = m
+        .fns
+        .iter()
+        .map(|f| holds_barrier(&f.body, &m.externs))
+        .collect();
+    loop {
+        let mut changed = false;
+        for (f, callees) in edges.iter().enumerate() {
+            if !reach[f] && callees.iter().any(|c| reach[*c as usize]) {
+                reach[f] = true;
+                changed = true;
+            }
         }
-        let mut v = holds_barrier(&m.fns[f].body, &m.externs);
-        for c in &edges[f] {
-            v |= go(*c as usize, m, edges, memo);
+        if !changed {
+            return reach;
         }
-        memo[f] = Some(v);
-        v
     }
-    let mut memo = vec![None; m.fns.len()];
-    (0..m.fns.len())
-        .map(|f| go(f, m, edges, &mut memo))
-        .collect()
 }
 
 fn signatures(m: &Module, edges: &[Vec<u32>]) -> Result<Vec<CalleeSig>, KernelError> {

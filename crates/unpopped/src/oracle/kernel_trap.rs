@@ -15,6 +15,13 @@ pub enum KernelTrap {
     ArgMismatch(&'static str),
     /// A `For` with `step == 0`.
     ZeroStep,
+    /// A call would give a function more activations than its `max_depth` (ROADMAP U49).
+    DepthExceeded {
+        /// The index of the function in the module.
+        function: u32,
+        /// Its declared bound.
+        limit: u32,
+    },
     /// More than `STEP_LIMIT` (`kernel_eval`) statements.
     StepLimit,
     /// A coordinate outside its buffer's logical shape.
