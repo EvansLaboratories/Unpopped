@@ -1301,3 +1301,60 @@ fn a_store_right_after_an_mma_that_is_never_committed_traps() {
         Err(KernelTrap::WriteToInFlightAsyncRead { alloc: 0 })
     );
 }
+
+/// `if threadIdx.x == t { body }`.
+fn on_thread(t: i64, body: Vec<Stmt>) -> Stmt {
+    Stmt::If {
+        cond: ScalarExpr::Binary(BinaryOp::CmpEq, Box::new(tid()), Box::new(u(t))),
+        then: Block(body),
+        els: Block(vec![]),
+    }
+}
+
+/// The plain kernel with thread 5 rewriting element 0 of tile A (fenced), placed before (`wait_first == false`) or after the
+/// `MbarWait` on the commit's barrier. After the wait, thread 5 has acquired from the commit; before it, nothing orders it.
+fn rewrite_a0_by_thread5(wait_first: bool) -> KernelFn {
+    let mut k = kernel(Opt::plain(16));
+    let wait = k
+        .body
+        .0
+        .iter()
+        .position(|s| matches!(s, Stmt::MbarWait { .. }))
+        .expect("the wait on the commit's barrier");
+    let rewrite = on_thread(
+        5,
+        vec![
+            Stmt::Load {
+                local: 2,
+                place: buf(0, u(0)),
+            },
+            Stmt::Store {
+                place: alloc(0, u(0)),
+                value: local(2),
+            },
+            Stmt::ProxyFence {
+                space: MemorySpace::Shared,
+            },
+        ],
+    );
+    k.body
+        .0
+        .insert(if wait_first { wait + 1 } else { wait }, rewrite);
+    k
+}
+
+/// PTX ISA 9.5, 9.7.18: the commit makes the mbarrier track the completion; a write ordered after the completion only through the
+/// barrier (an acquire on it) is legal, and one that is not is a data race with the mma's read (8.7.1), though nothing is in flight.
+#[test]
+fn a_write_not_ordered_after_the_commit_races_and_one_after_the_barrier_wait_does_not() {
+    let o = Opt::plain(16);
+    assert_eq!(
+        run(&rewrite_a0_by_thread5(false), o),
+        Err(KernelTrap::DataRace)
+    );
+    assert_eq!(
+        run(&rewrite_a0_by_thread5(true), o),
+        Ok(expected(o)),
+        "the control: after the wait"
+    );
+}

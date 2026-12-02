@@ -252,7 +252,7 @@ impl<'a> Machine<'a> {
                 return Ok(Some(Stop::WgmmaCommit));
             }
             Stmt::WgmmaWait { pending } => {
-                self.wg_retire_reads(*pending);
+                self.wg_retire_reads(*pending)?;
                 return Ok(Some(Stop::WgmmaWait { pending: *pending }));
             }
             Stmt::MbarInit { .. }
