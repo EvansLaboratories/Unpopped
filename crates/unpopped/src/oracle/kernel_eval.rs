@@ -88,6 +88,8 @@ pub(super) struct Machine<'a> {
     /// The function whose `allocs` an allocation index names: always the entry, since only it declares any.
     pub(super) alloc_k: &'a KernelFn,
     pub(super) steps: u64,
+    /// The grids this thread launched in the phase it is running (`Stmt::LaunchGrid`).
+    pub(super) launched: Vec<super::kernel_launch_grid::Launched>,
     /// The statements a thread may execute before [`KernelTrap::StepLimit`] ([`STEP_LIMIT`] unless a launch lowers it).
     pub(super) limit: u64,
     /// Present only under `run_launch`: which thread this is, and the memory it shares.
@@ -128,6 +130,7 @@ impl<'a> Machine<'a> {
             fn_idx: 0,
             alloc_k: k,
             steps: 0,
+            launched: Vec::new(),
             limit: STEP_LIMIT,
             ctx,
         }
@@ -387,6 +390,11 @@ impl<'a> Machine<'a> {
                 args,
                 results,
             } => self.exec_extern(*decl, args, results)?,
+            Stmt::LaunchGrid { .. } => {
+                return Err(KernelTrap::Unsupported(
+                    "a LaunchGrid runs only under run_launch_module",
+                ));
+            }
             Stmt::Call {
                 callee,
                 args,

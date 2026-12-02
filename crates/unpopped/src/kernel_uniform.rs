@@ -385,6 +385,7 @@ impl Walk<'_> {
                 self.control(st, div, poisoned)?;
             }
             Stmt::Store { .. }
+            | Stmt::LaunchGrid { .. }
             | Stmt::MaskedStore { .. }
             | Stmt::Assume { .. }
             | Stmt::ScheduleHint { .. }

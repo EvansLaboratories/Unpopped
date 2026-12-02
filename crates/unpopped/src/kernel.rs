@@ -1267,6 +1267,28 @@ pub enum Stmt {
         /// The locals that receive the callee's values, one per value, in order.
         results: Vec<u32>,
     },
+    /// Start a new grid of a module function from inside a running kernel (CUDA dynamic parallelism, CDP2; ROADMAP U49,
+    /// `docs/design-device-launch-and-recursion.md`). The launching thread continues at once: **there is no statement that
+    /// waits for the child grid** (CDP2 has none), and the parent never sees the child's writes except through a
+    /// [`LaunchStream::Tail`] grid. The child sees global memory only: its buffer arguments are the parent's buffers,
+    /// distinct from one another, and no `Shared` or `Private` storage is passed. The parent grid completes only after
+    /// every grid it launched has. `run_launch_module` runs it.
+    ///
+    /// **Patent note (CireSnave 2026-12-02, board 539; `docs/PATENT-SWEEP.md`):** NVIDIA CUDA targets may lower this.
+    /// **Emitters for other targets must decline it by name:** implementing it for non-CUDA targets would likely violate
+    /// US 12,650,881 or US 12,801,436 (findings, not a clearance, not legal advice).
+    LaunchGrid {
+        /// Index of the launched kernel in [`Module::fns`]. It declares no launch of its own and no result.
+        callee: u32,
+        /// Blocks per axis (x, y, z), integer values read by the launching thread; each must be at least 1.
+        grid: [ScalarExpr; 3],
+        /// Threads per block, per axis.
+        block: [u32; 3],
+        /// Which stream orders this grid.
+        stream: LaunchStream,
+        /// The arguments, in the callee's parameter order: scalars by value, and the parent's buffer parameters.
+        args: Vec<CallArg>,
+    },
     /// Call the opaque [`ExternDecl`] `decl` of the module (ROADMAP U11; `docs/options-u11-extern-and-inline-asm.md`):
     /// `results = decl(args...)`. A statement, not an expression, because an effectful call has an order. The
     /// declaration states the effects (`pure`, `sync`, `volatile`), which the checker holds it to and which every
@@ -1281,6 +1303,19 @@ pub enum Stmt {
         /// The locals that receive the results, one per declared result, declared by this statement.
         results: Vec<u32>,
     },
+}
+
+/// The device stream a [`Stmt::LaunchGrid`] uses (CUDA Programming Guide v13.5, sections 4.21.2.4 and 5.7.4.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum LaunchStream {
+    /// The implicit stream: shared by the threads of one block, whose launches into it run in order.
+    Null,
+    /// No dependency on any earlier launch; only the end of the parent grid waits for it.
+    FireAndForget,
+    /// The parent grid's tail launch stream: starts after the parent grid and all its other launched work (and theirs)
+    /// have completed; two tail launches run one after the other.
+    Tail,
 }
 
 /// One argument of a [`Stmt::Call`], matched to the callee's parameter of the same position
