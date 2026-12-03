@@ -80,7 +80,13 @@ pub(crate) fn collect_assigned(n: Node<'_>, src: &str, out: &mut HashSet<String>
 
 /// The element type of a C type name, or why there is none.
 pub(crate) fn c_type(t: &str) -> Result<E, String> {
-    Ok(match t {
+    // `std::int32_t` and `::size_t` are the `<cstdint>`/`<cstddef>` names; no other `std::` type is a scalar here
+    let global = t.strip_prefix("::").unwrap_or(t);
+    let name = global
+        .strip_prefix("std::")
+        .filter(|n| n.ends_with("_t"))
+        .unwrap_or(global);
+    Ok(match name {
         "float" => E::F32,
         "double" => E::F64,
         "int" | "signed" | "signed int" | "int32_t" => E::I32,
@@ -89,8 +95,10 @@ pub(crate) fn c_type(t: &str) -> Result<E, String> {
         "unsigned short" | "uint16_t" => E::U16,
         "signed char" | "int8_t" => E::I8,
         "unsigned char" | "uint8_t" => E::U8,
-        "long long" | "long long int" | "int64_t" => E::I64,
-        "unsigned long long" | "uint64_t" | "size_t" => E::U64,
+        "long long" | "long long int" | "signed long long" | "signed long long int" | "int64_t" => {
+            E::I64
+        }
+        "unsigned long long" | "unsigned long long int" | "uint64_t" | "size_t" => E::U64,
         // a C `bool` is a byte holding 0 or 1 (an initialiser is normalised: any non-zero value is 1)
         "bool" => E::U8,
         "half" | "__half" => E::F16,
@@ -101,7 +109,7 @@ pub(crate) fn c_type(t: &str) -> Result<E, String> {
                 "`{t}` (its width differs by ABI; spell it `long long` or `int64_t`)"
             ));
         }
-        other => return Err(format!("the type `{other}`")),
+        _ => return Err(format!("the type `{t}`")),
     })
 }
 

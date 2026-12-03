@@ -206,10 +206,11 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(t) = known {
             let short = (op == "&&") != t;
             if short {
-                return Ok(self.constant(i64::from(t)));
+                return Ok((ScalarExpr::ConstInt(i64::from(t), E::I32), E::I32));
             }
             let rv = self.truth_expr(r)?;
-            return Ok(self.logical(op, lv.0, rv.0));
+            let v = self.logical(op, lv.0, rv.0);
+            return self.c_int(v, n);
         }
         let before = self.hoisted.len();
         let rv = if logical {
@@ -221,9 +222,16 @@ impl<'s, 't> Walker<'s, 't> {
             if self.hoisted.len() != before {
                 return self.not_yet(r, "a memory read in the right operand of `&&`/`||` (it is conditionally evaluated)");
             }
-            return Ok(self.logical(op, lv.0, rv.0));
+            let v = self.logical(op, lv.0, rv.0);
+            return self.c_int(v, n);
         }
         self.binary(op, lv, rv, n)
+    }
+
+    /// The value of a comparison, `&&`, `||` or `!` is C's `int` 0 or 1, where the IR types it as the compute type.
+    /// `truth_expr` takes the cast off again where the value is only tested.
+    fn c_int(&self, v: (ScalarExpr, E), at: Node<'_>) -> R<(ScalarExpr, E)> {
+        Ok((self.convert(v.0, v.1, E::I32, at)?, E::I32))
     }
 
     pub(super) fn logical(&self, op: &str, l: ScalarExpr, r: ScalarExpr) -> (ScalarExpr, E) {
@@ -269,6 +277,9 @@ impl<'s, 't> Walker<'s, 't> {
             other => return self.not_yet(at, format!("the operator `{other}`")),
         };
         let t = self.ty_of(&e, at)?;
+        if matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=") {
+            return self.c_int((e, t), at);
+        }
         Ok((e, t))
     }
 
@@ -397,10 +408,8 @@ impl<'s, 't> Walker<'s, 't> {
             "!" => {
                 let (one, _) = self.constant(1);
                 let (zero, _) = self.constant(0);
-                Ok((
-                    ScalarExpr::Select(Box::new(v), Box::new(zero), Box::new(one)),
-                    self.compute,
-                ))
+                let e = ScalarExpr::Select(Box::new(v), Box::new(zero), Box::new(one));
+                self.c_int((e, self.compute), n)
             }
             other => self.not_yet(n, format!("the unary operator `{other}`")),
         }

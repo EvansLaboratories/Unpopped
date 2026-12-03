@@ -108,7 +108,14 @@ impl<'s, 't> Walker<'s, 't> {
                 return Ok(self.constant(i64::from(!self.pointer_is_null(name))));
             }
         }
-        self.expr(n)
+        let (v, t) = self.expr(n)?;
+        Ok(match v {
+            // a comparison or logical value only being tested: the IR's own 0/1, without the cast to `int`
+            ScalarExpr::Cast(inner, spec) if spec.to == E::I32 && is_truth(&inner) => {
+                (*inner, self.compute)
+            }
+            v => (v, t),
+        })
     }
 
     /// `sizeof(T)` and `sizeof(T*)`: a `U64` constant. A grammar that does not know `T` as a type (`half`) parses `sizeof(T)` as
@@ -277,4 +284,19 @@ pub(super) fn fold_with(
         }
         _ => return leaf(e),
     })
+}
+
+/// A comparison, or the `Select` of 0 and 1 that `&&`, `||` and `!` lift to.
+fn is_truth(e: &ScalarExpr) -> bool {
+    let bit = |a: &ScalarExpr| match a {
+        ScalarExpr::ConstInt(v, _) => matches!(v, 0 | 1),
+        ScalarExpr::Const(v) => *v == 0.0 || *v == 1.0,
+        ScalarExpr::Select(..) => is_truth(a),
+        _ => false,
+    };
+    match e {
+        ScalarExpr::Binary(op, ..) => op.is_cmp(),
+        ScalarExpr::Select(_, a, b) => bit(a) && bit(b),
+        _ => false,
+    }
 }

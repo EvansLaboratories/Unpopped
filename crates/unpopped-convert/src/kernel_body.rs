@@ -16,7 +16,7 @@
 //!
 //! Types follow C's usual arithmetic conversions, made explicit with `Cast`s: integer types narrower than `int` promote to
 //! `int`, a mixed pair converts to the wider (the unsigned one at equal width), an integer meeting a float converts to the
-//! float. A comparison has the IR's type (the kernel's compute type, 0 or 1), not C's `int`. The kernel's **compute type** is
+//! float. A comparison, `&&`, `||` and `!` have C's `int` value, 0 or 1. The kernel's **compute type** is
 //! the first floating-point parameter type, else the first buffer's element type, else `I32`; a floating-point literal must
 //! have that type.
 

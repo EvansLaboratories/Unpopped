@@ -914,7 +914,13 @@ impl<'a> Machine<'a> {
                 }
             }
             Ty::Scalar(t) if types::int_range(t).is_some() => Ok(int_val(self.eval_int(e, t)?, t)),
-            Ty::Scalar(t) => self.eval_float(e, t),
+            Ty::Scalar(t) => Ok(match self.eval_float(e, t)? {
+                // a comparison of integers is typed as the compute type: its 0/1 is a value of that float type
+                Val::Int(i) if matches!(e, ScalarExpr::Binary(op, ..) if op.is_cmp()) => {
+                    Val::Float(i as f64)
+                }
+                v => v,
+            }),
         }
     }
 
@@ -975,6 +981,14 @@ impl<'a> Machine<'a> {
             ScalarExpr::Cast(x, spec) if spec.to == t && spec.sat == Saturation::Wrap => {
                 wrap(t, self.eval_operand_int(x)?)
             }
+            // a float-to-integer `Cast` inside integer arithmetic (`i + (int)x`): the same node-by-node conversion as at the top
+            ScalarExpr::Cast(..) if self.is_float_to_int_cast(e) => match self.eval_mixed(e)? {
+                Val::Raw(bits, dt) => raw_to_i128(bits, dt),
+                Val::Int(i) => i,
+                _ => Err(KernelTrap::Unsupported(
+                    "a float-to-integer cast that is not an integer",
+                ))?,
+            },
             ScalarExpr::Add(a, b) => {
                 let (x, y) = two(a, b)?;
                 wrap(t, x + y)
@@ -1205,6 +1219,13 @@ impl<'a> Machine<'a> {
             ScalarExpr::Local(i) => self.local_tys[*i as usize] == Ty::Scalar(self.k.compute),
             // An execution id is a U32, never a compute-dtype local; its parent runs node by node.
             ScalarExpr::Exec(_) => false,
+            // an integer value made inside a float kernel (a `Cast` to an integer) is computed by the integer rules
+            ScalarExpr::Cast(_, spec)
+                if types::int_range(spec.to).is_some()
+                    && types::int_range(self.k.compute).is_none() =>
+            {
+                false
+            }
             _ => types::operands(e)
                 .into_iter()
                 .all(|c| self.reads_only_compute_locals(c)),
