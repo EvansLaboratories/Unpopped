@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.67.5` — the walker lifts the double rounding intrinsics (U43b)
+
+The walker lifts `__dadd_*`, `__dsub_*`, `__dmul_*`, `__ddiv_*`, `__dsqrt_*` and `__fma_*` at f64 (ROADMAP U43b, the lift half).
+
+`check_kernel` and the oracle take `Add`, `Sub`, `Mul`, `Div`, `Fma` and `Sqrt` under a rounding mode at F16 and BF16 (`numerics_f64::eval_qualified_half`), which were refused before. `ftz` and `approx` stay refused, and cpu_c declines them by name. A plan now admits a rounding mode at F64, F16 and BF16 compute (it refused every qualifier outside f32/f32s); a half `Fma` stays out of a plan.
+
+---
+
 ## `0.67.4` — fix: the reference oracle evaluates a qualified operation at its operand type
 
 The reference oracle now evaluates a `Qualified` operation at its operand type.

@@ -560,6 +560,29 @@ fn the_legal_cells_of_the_qualifier_table_plan() {
 }
 
 #[test]
+fn f64_and_half_compute_plan_a_rounding_mode() {
+    for dtype in [ElementKind::F64, ElementKind::F16, ElementKind::Bf16] {
+        for round in MODES {
+            let mut bodies = vec![
+                (input(0) + input(1)).rounded(round),
+                (input(0) - input(1)).rounded(round),
+                (input(0) * input(1)).rounded(round),
+                (input(0) / input(1)).rounded(round),
+                input(0).unary(unpopped::ir::UnaryOp::Sqrt).rounded(round),
+            ];
+            // A half Fma has no single-rounding spelling, so the Fma gate keeps it out of a plan.
+            if dtype == ElementKind::F64 {
+                bodies.push(input(0).fma(input(1), konst(1.0)).rounded(round));
+            }
+            for body in bodies {
+                let op = OpDef::elementwise("q", 2, &[dtype], body);
+                plan(&op, dtype).unwrap_or_else(|e| panic!("{dtype:?} {round:?}: {e:?}"));
+            }
+        }
+    }
+}
+
+#[test]
 fn each_illegal_cell_is_a_typed_decline_naming_it() {
     use unpopped::ir::UnaryOp;
     // A rounding mode on an op that takes none.
@@ -592,14 +615,35 @@ fn each_illegal_cell_is_a_typed_decline_naming_it() {
         "not one of",
     );
     declines(plan(&elementwise(input(0).ftz()), F32), "not one of");
-    // f64 and half compute.
+    // f64 and half compute take a rounding mode only.
+    for dtype in [ElementKind::F64, ElementKind::F16, ElementKind::Bf16] {
+        declines(
+            plan(&elementwise((input(0) + input(1)).ftz()), dtype),
+            "a rounding mode only",
+        );
+        declines(
+            plan(&elementwise((input(0) / input(1)).approx()), dtype),
+            "a rounding mode only",
+        );
+        declines(
+            plan(
+                &elementwise(
+                    input(0)
+                        .unary(UnaryOp::Exp2)
+                        .rounded(RoundMode::NearestEven),
+                ),
+                dtype,
+            ),
+            "a rounding mode only",
+        );
+    }
+    // No other compute dtype takes a qualifier.
     declines(
-        plan(&elementwise((input(0) + input(1)).ftz()), ElementKind::F64),
-        "f32/f32s",
-    );
-    declines(
-        plan(&elementwise((input(0) + input(1)).ftz()), ElementKind::F16),
-        "f32/f32s",
+        plan(
+            &elementwise((input(0) + input(1)).rounded(RoundMode::TowardZero)),
+            ElementKind::I32,
+        ),
+        "qualifiers",
     );
     // Combined with a Cast.
     declines(
@@ -758,15 +802,11 @@ fn a_qualifier_needs_f32_operands_at_the_type_check_for_every_other_float() {
         infer(&q.0, ElementKind::F32Strict),
         Ok(ElementKind::F32Strict)
     );
-    // ROADMAP U43: f64 types under a directed rounding (an exact integer reference, `numerics_f64`); a PLAN still does not admit it
-    // (`plan/admissibility.rs`), so the oracle never sees one from a plan. The half types compute through f32: a named error, not a
-    // panic in the oracle (`oracle/expr_eval.rs`).
+    // ROADMAP U43: f64 types under a directed rounding (an exact integer reference, `numerics_f64`). F16 and BF16 type the same
+    // way (ROADMAP U43b), and a plan admits all three (`f64_and_half_compute_plan_a_rounding_mode`).
     assert_eq!(infer(&q.0, ElementKind::F64), Ok(ElementKind::F64));
     for dtype in [ElementKind::F16, ElementKind::Bf16] {
-        assert!(
-            matches!(infer(&q.0, dtype), Err(TypeError::IllegalQualifier { .. })),
-            "{dtype:?}"
-        );
+        assert_eq!(infer(&q.0, dtype), Ok(dtype));
     }
     // f64 has no ftz form: the same operation with ftz is refused by name
     let flush = ScalarExpr::Qualified(

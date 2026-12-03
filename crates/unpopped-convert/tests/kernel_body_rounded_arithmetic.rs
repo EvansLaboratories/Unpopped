@@ -77,7 +77,6 @@ fn what_does_not_exist_or_takes_no_direction_declines() {
         "__fadd_rx(1.0f, 2.0f)",
         "__fadd_rn(1.0f)",
         "__fmaf_rn(1.0f, 2.0f)",
-        "__dmul_rn(1.0f, 2.0f)",
     ] {
         let src = format!("void k(float* out) {{ out[0] = {call}; }}");
         assert!(lift(&src).is_err(), "{call}");
