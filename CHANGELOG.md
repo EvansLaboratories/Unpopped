@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.67.6` — the oracle traps a store to a bulk copy's global source while the copy is in flight (ROADMAP U51)
+
+A global element a `CopyBulk` or `CopyUnpack` reads is in flight until a thread of the issuing block completes an `MbarWait` covering the copy; a generic `Store` to it before that is the new `KernelTrap::WriteToInFlightAsyncReadGlobal` (additive: `KernelTrap` is non-exhaustive). **Behaviour change:** such a kernel ran before. No copied byte moves. A raw source is not marked, an atomic writer is not checked, and the roadmap commit also records the US8321849B2 re-read triggers.
+
+---
+
 ## `0.67.5` — the walker lifts the double rounding intrinsics (U43b)
 
 The walker lifts `__dadd_*`, `__dsub_*`, `__dmul_*`, `__ddiv_*`, `__dsqrt_*` and `__fma_*` at f64 (ROADMAP U43b, the lift half).
