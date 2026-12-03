@@ -163,30 +163,34 @@ pub(super) fn eval(e: &ScalarExpr, ev: &Eval<'_>) -> Val {
             let n = val_to_num(eval(x, ev), from);
             Val::Raw(crate::cast_ref::cast_bits(n, from, *spec), spec.to)
         }
-        // A qualified operation: operands rounded to the compute dtype (the device
-        // holds f32 values), then `numerics::eval_qualified_f32` applies the
-        // operand flush, the operation in its stated rounding mode, and the result
-        // flush. f32/f32s compute only; the plan gate rejects the rest.
+        // A qualified operation rounds at its OPERAND type, which in a kernel need not be the
+        // compute dtype (`__fadd_ru` in a double kernel rounds at f32): f32 operands go through
+        // `numerics::eval_qualified_f32` (operand flush, the operation in its stated rounding
+        // mode, result flush), f64 through `numerics_f64`. The checkers reject other types.
         ScalarExpr::Qualified(x, n) => {
+            // kernel typing: locals are already rewritten to `Input` leaves, and kernel-only integer operators may occur
+            let Ok(crate::types::Ty::Scalar(t)) = crate::types::infer_ty_in(x, ev.dtype, &[])
+            else {
+                panic!("oracle: ill-typed Qualified (the plan gate rejects this)");
+            };
             assert!(
                 matches!(
-                    ev.dtype,
+                    t,
                     ElementKind::F32 | ElementKind::F32Strict | ElementKind::F64
                 ),
-                "oracle: Qualified at {:?} (the plan gate rejects this)",
-                ev.dtype
+                "oracle: Qualified at {t:?} (the plan gate rejects this)"
             );
             let (op, kids) = crate::ir::QualOp::of(x).expect(
                 "oracle: Qualified over a non-qualifiable node (the plan gate rejects this)",
             );
-            if ev.dtype == ElementKind::F64 {
+            if t == ElementKind::F64 {
                 // f64: a rounding mode only, exact integer reference (ROADMAP U43, `numerics_f64`)
                 let args: Vec<f64> = kids.iter().map(|k| eval(k, ev).f64()).collect();
                 return Val::Float(crate::numerics_f64::eval_qualified_f64(op, *n, &args));
             }
             let args: Vec<f32> = kids
                 .iter()
-                .map(|k| round_to_compute(eval(k, ev).f64(), ev.dtype) as f32)
+                .map(|k| round_to_compute(eval(k, ev).f64(), t) as f32)
                 .collect();
             Val::Float(f64::from(crate::numerics::eval_qualified_f32(
                 op, *n, &args,
