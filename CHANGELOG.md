@@ -22,9 +22,9 @@ read through a pointer) or struct member it is given: every read of the name see
 one evaluated at the call, as C++ does (ROADMAP U19). Verified by oracle runs in `kernel_body_const_ref_element.rs`.
 
 `QualOp` (exhaustive) gains `Cos` and `ApproxSpelling` gains `Cosf`: the kernel-body walker lifts `__cosf(x)` as an `approx`
-`Qualified` cosine (ROADMAP U37). The bound is `numerics::COS_APPROX_ABS`, absolute 2^-21.41 for an operand in `[-pi, pi]`,
-as the CUDA C++ Programming Guide states it for `__cosf` (5.6.9.2; "not guaranteed"); outside that interval nothing is
-promised. `unpopped-cpu-c` declines a `Qualified(Cos, ..)` by name. A match on `QualOp` needs the new arm.
+`Qualified` cosine (ROADMAP U37). The bound is `numerics::COS_APPROX_ABS`, absolute, for an operand in `[-pi, pi]`: the CUDA
+Programming Guide lists 2^-21.41 (v13.5) and 2^-21.19 (v10.2 and earlier); the larger is used (corrected after 0.68.0,
+which shipped the smaller). Outside that interval nothing is promised. `unpopped-cpu-c` declines a `Qualified(Cos, ..)` by name. A match on `QualOp` needs the new arm.
 
 ---
 
