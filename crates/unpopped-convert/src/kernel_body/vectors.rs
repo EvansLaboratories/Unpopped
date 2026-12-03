@@ -51,12 +51,12 @@ impl<'s, 't> Walker<'s, 't> {
             }
             let init = match value {
                 Some(v) => self.vector_value(v, (elem, lanes))?,
-                // no initializer: only for a vector whose address is taken (it is then filled through the pointer); zero
-                None if self.address_taken(text(id, self.src)) => {
+                // `float4 v;` is indeterminate in C until written; like a scalar and a struct field it starts at zero (a
+                // refinement: reading a lane before writing it is undefined in C)
+                None => {
                     let zero = self.zero_of(elem, id)?;
                     vec![zero; usize::from(lanes)]
                 }
-                None => return self.not_yet(d, "a vector local without an initializer"),
             };
             self.flush(out);
             if self.address_taken(text(id, self.src)) {

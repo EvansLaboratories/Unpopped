@@ -268,6 +268,11 @@ impl<'s, 't> Walker<'s, 't> {
         if void_ptr {
             return self.bind_pointer_argument(d, None, arg, out);
         }
+        if d.kind() != "pointer_declarator"
+            && let Some(shape) = self.vector_parameter(p)
+        {
+            return self.bind_vector_argument(p, d, shape, arg, out);
+        }
         let ty = self.type_of(p.child_by_field_name("type"), p)?;
         if d.kind() == "pointer_declarator" {
             return self.bind_pointer_argument(d, Some(ty), arg, out);
@@ -280,6 +285,10 @@ impl<'s, 't> Walker<'s, 't> {
                     return self.not_yet(d, "a reference parameter of an unexpected shape");
                 };
                 if super::has_const(p, self.src) {
+                    // a plain local of `T` is bound as itself; any other argument binds a temporary
+                    if let Some(same) = self.local_of_type(arg, ty) {
+                        return Ok((text(id, self.src).to_string(), same));
+                    }
                     (Bind::Value(ty), id)
                 } else {
                     (Bind::Reference(ty), id)
@@ -297,6 +306,74 @@ impl<'s, 't> Walker<'s, 't> {
             Bind::Value(t) => self.bind_value(pname, t, arg, out),
             Bind::Reference(t) => self.bind_reference(pname, t, arg),
         }
+    }
+
+    /// The argument's own symbol when it is a plain scalar local of type `t`.
+    fn local_of_type(&self, arg: Node<'_>, t: E) -> Option<Sym> {
+        if arg.kind() != "identifier" {
+            return None;
+        }
+        match self.lookup(text(arg, self.src)) {
+            Some(s @ Sym::Scalar(_, at, _)) if at == t => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The vector shape a parameter declaration is typed with (through the aliases in scope).
+    fn vector_parameter(&self, p: Node<'_>) -> Option<(E, u8)> {
+        let written = text(p.child_by_field_name("type")?, self.src)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        super::vector_type(&self.resolve_alias_text(&written))
+    }
+
+    /// A vector parameter: `T& v` and `const T& v` name the caller's vector of the same type, `T v` is a copy of its lanes.
+    fn bind_vector_argument(
+        &mut self,
+        p: Node<'_>,
+        d: Node<'_>,
+        (elem, lanes): (E, u8),
+        arg: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<(String, Sym)> {
+        let (by_ref, id) = match d.kind() {
+            "identifier" => (false, Some(d)),
+            "reference_declarator" => (true, d.named_child(0).filter(|i| i.kind() == "identifier")),
+            other => return self.not_yet(d, format!("a `{other}` parameter of vector type")),
+        };
+        let Some(id) = id else {
+            return self.not_yet(d, "a vector parameter of an unexpected shape");
+        };
+        let pname = text(id, self.src).to_string();
+        let same = (arg.kind() == "identifier")
+            .then(|| self.lookup(text(arg, self.src)))
+            .flatten()
+            .filter(|s| {
+                matches!(s, Sym::Vector(_, e, k) | Sym::VecAlloc(_, e, k) if (*e, *k) == (elem, lanes))
+            });
+        if by_ref {
+            if let Some(same) = same {
+                return Ok((pname, same));
+            }
+            if !super::has_const(p, self.src) {
+                return self.not_yet(
+                    arg,
+                    "a reference argument that is not a vector local of the parameter's type",
+                );
+            }
+        }
+        let values = self.vector_value(arg, (elem, lanes))?;
+        out.append(&mut self.hoisted);
+        let mut ls = [0u32; 4];
+        for (k, v) in values.into_iter().enumerate() {
+            ls[k] = self.new_local(elem);
+            out.push(Stmt::Let {
+                local: ls[k],
+                init: v,
+            });
+        }
+        Ok((pname, Sym::Vector(ls, elem, lanes)))
     }
 
     /// A by-value parameter: a fresh local holding the converted argument.

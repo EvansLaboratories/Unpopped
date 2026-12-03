@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.67.7` — vector parameters of inlined helpers lift; `const T&` of a local binds that local (U19)
+
+In `unpopped_convert::lift_kernel*`, a `const T&` parameter of an inlined helper binds the caller's local when the argument is a plain local of `T`; any other argument binds a temporary (a `const T&` of a memory element holds the value at the call).
+
+A vector parameter of an inlined helper (`float2 v`, `float2& v`, `const float2& v`, through typedefs such as `dfloat2`) now lifts; it declined as "the type `float2`" (`tests/kernel_body_helper_vector_args.rs`, launch oracle).
+
+`float4 v;` (also `float2`, `int4`, `uint2`, `half2` and the other vector types the walker takes) now lifts in `unpopped_convert::lift_kernel*`, every lane starting at zero, as an uninitialised scalar and struct field already do (C leaves it indeterminate; reading a lane before writing it is undefined there). It was declined unless the address of the vector was taken. Tested on the launch oracle (`tests/kernel_body_uninit_vectors.rs`: lane writes, untouched lanes, redeclaration in a loop body, integer and half vectors).
+
+---
+
 ## `0.67.6` — the oracle traps a store to a bulk copy's global source while the copy is in flight (ROADMAP U51)
 
 A global element a `CopyBulk` or `CopyUnpack` reads is in flight until a thread of the issuing block completes an `MbarWait` covering the copy; a generic `Store` to it before that is the new `KernelTrap::WriteToInFlightAsyncReadGlobal` (additive: `KernelTrap` is non-exhaustive). **Behaviour change:** such a kernel ran before. No copied byte moves. A raw source is not marked, an atomic writer is not checked, and the roadmap commit also records the US8321849B2 re-read triggers.
