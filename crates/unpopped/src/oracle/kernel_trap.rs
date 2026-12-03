@@ -135,6 +135,15 @@ pub enum KernelTrap {
         /// The allocation index.
         alloc: u32,
     },
+    /// A generic-proxy `Store` to a **global** buffer element that a [`Stmt::CopyBulk`](crate::kernel::Stmt::CopyBulk) or
+    /// `CopyUnpack` is still reading: the copy is issued and no thread of the issuing block has yet completed an
+    /// [`Stmt::MbarWait`](crate::kernel::Stmt::MbarWait) on its barrier for the phase that counts its bytes (ROADMAP U51;
+    /// PTX ISA 9.5, 9.7.10.28.2: the copy is performed in the async proxy; 8.7.1: a conflict not ordered is a data race).
+    /// Hardware may copy the old or the new value.
+    WriteToInFlightAsyncReadGlobal {
+        /// The buffer parameter index.
+        buffer: u32,
+    },
     /// A vector access (a `Load` into, or a `Store` of, a packed local: ROADMAP U15) whose first element is not a multiple of the
     /// lane count: one 128-bit access is aligned to its own width, as `uint4` and `float4` accesses are.
     UnalignedVectorAccess {

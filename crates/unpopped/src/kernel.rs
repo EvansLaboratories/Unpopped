@@ -953,7 +953,9 @@ pub enum Stmt {
     /// prior operations). The **completion** of either read (the
     /// `WgmmaWait` or the `Tcgen05Commit`) is also a read by that thread for the race detector, so a write that is not ordered after the
     /// completion is a `DataRace` even when nothing is in flight any more (the happens-before half). Not modelled: an atomic as the
-    /// generic-proxy write, and an in-flight read by a `CopyBulk` source (`docs/options-u51-deferred-bulk-read.md`).
+    /// generic-proxy write. A global element a `CopyBulk` or `CopyUnpack` reads is in flight too, until a thread of the issuing
+    /// block completes an `MbarWait` covering the copy: a `Store` before that is `KernelTrap::WriteToInFlightAsyncReadGlobal`
+    /// (`docs/options-u51-deferred-bulk-read.md`; a raw source names no element and is not marked).
     ProxyFence {
         /// The state space the fence orders: `Shared` only.
         space: MemorySpace,

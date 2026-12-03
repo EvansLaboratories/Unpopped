@@ -221,3 +221,56 @@ fn the_checker_refuses_what_a_bulk_copy_cannot_be() {
     assert_eq!(check_kernel(&kernel(vec![copy(4)])), Ok(()));
     assert_eq!(check_kernel(&kernel(vec![copy(8)])), Ok(()));
 }
+
+/// A store of 9 to `in[i]`, a global generic write.
+fn overwrite(i: i64) -> Stmt {
+    Stmt::Store {
+        place: input(i),
+        value: u(9),
+    }
+}
+fn wait() -> Stmt {
+    Stmt::MbarWait {
+        bar: bar(),
+        parity: u(0),
+    }
+}
+/// One thread announces, copies `in[0..4]`, then runs `rest`.
+fn one_thread(rest: Vec<Stmt>) -> KernelFn {
+    let mut body = vec![arrive(16), copy(4)];
+    body.extend(rest);
+    let mut k = kernel(vec![init(), on(0, body)]);
+    k.params[0] = Param::buffer("in", U32, BufferRole::ReadWrite, Some(1));
+    k
+}
+
+#[test]
+fn a_store_to_the_source_before_the_wait_traps() {
+    // the phase has already completed in the oracle (the copy lands at once), but no thread has seen it complete
+    let trap = Err(KernelTrap::WriteToInFlightAsyncReadGlobal { buffer: 0 });
+    assert_eq!(run(&one_thread(vec![overwrite(0)])), trap);
+    assert_eq!(run(&one_thread(vec![overwrite(3)])), trap);
+}
+
+#[test]
+fn a_store_after_the_wait_or_outside_the_source_runs() {
+    let mut after = vec![wait(), overwrite(0)];
+    after.extend(publish());
+    assert_eq!(run(&one_thread(after)), Ok(15));
+}
+
+#[test]
+fn a_store_after_a_wait_for_an_earlier_phase_still_traps() {
+    // parity 1 holds before any phase has completed, so it covers no copy
+    let early = Stmt::MbarWait {
+        bar: bar(),
+        parity: u(1),
+    };
+    let mut k = one_thread(vec![]);
+    // the copy comes before the arrival, so its phase is still open at the early wait and at the store
+    k.body = Block(vec![init(), on(0, vec![copy(4), early, overwrite(0), arrive(16)])]);
+    assert_eq!(
+        run(&k),
+        Err(KernelTrap::WriteToInFlightAsyncReadGlobal { buffer: 0 })
+    );
+}

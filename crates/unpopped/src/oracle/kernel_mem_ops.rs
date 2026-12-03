@@ -89,6 +89,27 @@ impl Machine<'_> {
         (0..n).try_for_each(|j| c.require_proxy_fenced_global(b as u32, off + j))
     }
 
+    /// Mark the `n` global elements of `src` as read by a bulk copy counted in phase `phase` of `bar` (a no-op outside
+    /// `run_launch`, and for a raw source, as in [`Self::require_async_source_fenced`]).
+    pub(super) fn mark_bulk_source(
+        &mut self,
+        src: &Place,
+        n: usize,
+        bar: (u32, usize),
+        phase: u32,
+    ) -> Result<(), KernelTrap> {
+        if self.ctx.is_none() || matches!(src, Place::Raw { .. }) {
+            return Ok(());
+        }
+        let (b, off) = self.offset(src)?;
+        if let Some(c) = &mut self.ctx {
+            for j in 0..n {
+                c.mark_bulk_read(bar, phase, (b as u32, off + j));
+            }
+        }
+        Ok(())
+    }
+
     /// An async-proxy read of element `i` of `alloc` (a no-op outside `run_launch`).
     pub(super) fn require_proxy_fenced(&self, alloc: u32, i: usize) -> Result<(), KernelTrap> {
         match &self.ctx {
@@ -174,6 +195,9 @@ impl Machine<'_> {
                 let key = (buffer as u32, off);
                 let me = Some((c.block_lin, c.thread_lin));
                 let was_unfenced = c.global.get(&key).is_some_and(|a| a.unfenced == me);
+                if kind == AccessKind::Write && c.global.get(&key).is_some_and(|a| a.inflight > 0) {
+                    return Err(KernelTrap::WriteToInFlightAsyncReadGlobal { buffer: key.0 });
+                }
                 touch(c.global, key, now, kind, c.sync, same_value)?;
                 if kind == AccessKind::Write && !was_unfenced {
                     // a generic write: this thread's `.async.global` fence must follow before an async-proxy read of it

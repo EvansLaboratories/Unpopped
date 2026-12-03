@@ -3,6 +3,8 @@
 
 Written 2026-11-29 by `unpopped-leaves` at pm-kernels' ruling (`u51-preflight-read`): the hazard was **not dropped**, it was **deferred with this design row**. **A note: no code.**
 
+**Status: B is built**, with one change from the text below: the mark is retired when a thread of the issuing block **completes a wait** that covers the copy, not at the phase flip. The oracle's copy is instant, so the phase of a one-thread arrive-and-copy flips at the copy itself and a retire there would never trap. The happens-before half needed nothing new: the read logged at issue is released by the barrier, so an unordered write by another thread is already a `DataRace`.
+
 ## The hazard
 
 A `CopyBulk` is `cp.async.bulk`: an **async-proxy read** of a global source, completing on an `mbarrier` through `complete_tx` (PTX ISA 9.5, 9.7.10.28.2: the operation is performed in the async proxy; its completion is followed by an implicit generic-async proxy fence). A generic write to the source range **after the copy is issued and before it completes** conflicts with that read (8.7.1), exactly as a write to a `wgmma` tile before its `WgmmaWait` does (#559) or to a `tcgen05` tile before its commit (#566).

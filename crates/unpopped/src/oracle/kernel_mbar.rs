@@ -160,6 +160,8 @@ impl Machine<'_> {
             // a bulk copy is an async-proxy write; its completion carries the implicit generic-async fence
             self.mark_async_written(*alloc, at + j);
         }
+        let phase = self.mbar_state((*ba, bi))?.phase;
+        self.mark_bulk_source(src, n, (*ba, bi), phase)?;
         self.complete_tx(bar, (bits * n / 8) as i128)
     }
 
@@ -221,6 +223,8 @@ impl Machine<'_> {
                 self.mark_async_written(*alloc, at_j);
             }
         }
+        let phase = self.mbar_state((*ba, bi))?.phase;
+        self.mark_bulk_source(src, bytes, (*ba, bi), phase)?;
         self.complete_tx(bar, bytes as i128)
     }
 
@@ -256,7 +260,10 @@ impl Machine<'_> {
                 parity,
             }));
         }
-        self.mbar_key(bar, AccessKind::Atomic, Some(MemoryOrder::Acquire))?;
+        let key = self.mbar_key(bar, AccessKind::Atomic, Some(MemoryOrder::Acquire))?;
+        if let Some(c) = &mut self.ctx {
+            c.retire_bulk_reads(key, state.phase);
+        }
         Ok(None)
     }
 
