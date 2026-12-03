@@ -14,6 +14,8 @@
 
 const MANIFEST: &str = include_str!("../Cargo.toml");
 const CONVERT: &str = include_str!("../src/lib.rs");
+/// The test module, split out of `lib.rs` into its own file (ROADMAP U39).
+const TESTS: &str = include_str!("../src/tests.rs");
 
 /// The manifest before `[dev-dependencies]`, and the dev part.
 fn manifest_parts() -> (&'static str, &'static str) {
@@ -22,12 +24,17 @@ fn manifest_parts() -> (&'static str, &'static str) {
         .expect("the manifest has a dev-dependencies table")
 }
 
-/// `lib.rs` before its test module, and the test module.
+/// `lib.rs` before its `mod tests;` declaration, and the test module's own file (`src/tests.rs`).
 fn convert_parts() -> (&'static str, &'static str) {
-    CONVERT
-        .split_once("#[cfg(test)]\nmod tests")
-        .or_else(|| CONVERT.split_once("#[cfg(test)]\r\nmod tests"))
-        .expect("lib.rs has a test module")
+    let (shipped, after) = CONVERT
+        .split_once("#[cfg(test)]\nmod tests;")
+        .or_else(|| CONVERT.split_once("#[cfg(test)]\r\nmod tests;"))
+        .expect("lib.rs declares its test module");
+    assert!(
+        after.trim().is_empty(),
+        "nothing follows the test module declaration, so everything before it is the shipped part"
+    );
+    (shipped, TESTS)
 }
 
 #[test]
