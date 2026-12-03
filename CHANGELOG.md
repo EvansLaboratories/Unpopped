@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.67.3` — `run_launch_scheduled`, a seeded resident-block scheduler for the launch oracle (U76)
+
+`oracle::kernel_launch::run_launch_scheduled` keeps every block resident and may switch blocks after each atomic or fence, so a block can wait for a later block's write. A wait with no producer ends at `KernelTrap::NoProgress`. `run_launch` is unchanged. Tests in `kernel_atomic_order`.
+
+---
+
 ## `0.67.2` — PATENT-SWEEP ODP continuity follow-up (docs only)
 
 Dated follow-up to batch 7: ODP lists no pending continuation in the 13/462,649 family. Verdicts unchanged. Docs only; AI-assisted, not legal advice.
