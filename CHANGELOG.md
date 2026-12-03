@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.67.4` — fix: the reference oracle evaluates a qualified operation at its operand type
+
+The reference oracle now evaluates a `Qualified` operation at its operand type.
+
+---
+
 ## `0.67.3` — `run_launch_scheduled`, a seeded resident-block scheduler for the launch oracle (U76)
 
 `oracle::kernel_launch::run_launch_scheduled` keeps every block resident and may switch blocks after each atomic or fence, so a block can wait for a later block's write. A wait with no producer ends at `KernelTrap::NoProgress`. `run_launch` is unchanged. Tests in `kernel_atomic_order`.

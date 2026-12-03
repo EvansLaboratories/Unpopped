@@ -5,13 +5,14 @@
 //! named `TypeError::IllegalQualifier`. The f32 kernel is the control and still checks and runs.
 
 use unpopped::exec::LaunchShape;
-use unpopped::ir::{Numerics, RoundMode, ScalarExpr};
+use unpopped::ir::{CastSpec, Numerics, RoundMode, Saturation, ScalarExpr};
 use unpopped::kernel::{
     Block, BufferRole, KernelError, KernelFn, Param, Place, Stmt, check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
-use unpopped::oracle::kernel_eval::KernelArg;
+use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
 use unpopped::oracle::kernel_launch::run_launch;
+
 use unpopped::types::TypeError;
 use unpopped_vocab::ElementKind;
 
@@ -181,4 +182,62 @@ fn f64_ftz_and_approx_and_ties_away_are_named_refusals_beside_the_directed_contr
         ..Numerics::default()
     };
     assert!(illegal(&kernel_with(ElementKind::F64, ok)).is_none());
+}
+
+/// `out[0] = Qualified((at) 1.0 + (at) 2^-30)` rounding upward, in a kernel whose compute dtype is `compute`.
+fn run_upward(compute: ElementKind, at: ElementKind) -> Result<f64, KernelTrap> {
+    let cast = |e: ScalarExpr, to: ElementKind| {
+        let spec = CastSpec {
+            to,
+            round: RoundMode::NearestEven,
+            sat: Saturation::Wrap,
+        };
+        Box::new(ScalarExpr::Cast(Box::new(e), spec))
+    };
+    let n = Numerics {
+        round: RoundMode::TowardPosInf,
+        ..Numerics::default()
+    };
+    let operand = |v: f64| cast(ScalarExpr::Const(v), at);
+    let sum = ScalarExpr::Add(operand(1.0), operand(2f64.powi(-30)));
+    let mut k = kernel_with(compute, n);
+    k.params = vec![Param::buffer(
+        "out",
+        ElementKind::F64,
+        BufferRole::ReadWrite,
+        Some(1),
+    )];
+    let Stmt::Store { value, .. } = &mut k.body.0[0] else {
+        panic!()
+    };
+    *value = *cast(ScalarExpr::Qualified(Box::new(sum), n), ElementKind::F64);
+    check_kernel(&k).unwrap_or_else(|e| panic!("{compute:?}/{at:?}: {e:?}"));
+    let mut args = vec![KernelArg::Buffer(TypedBuffer::from_f64(&[1], &[0.0]))];
+    run_launch(&k, &mut args)?;
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    Ok(o.to_f64_vec()[0])
+}
+
+/// The operation rounds at its operand type.
+#[test]
+fn a_qualified_f32_operation_rounds_at_f32_in_a_double_kernel() {
+    let got = run_upward(ElementKind::F64, ElementKind::F32).expect("runs");
+    assert_eq!(got, f64::from(1.0f32.next_up()));
+}
+
+/// These two combinations are named refusals.
+#[test]
+fn a_qualified_operation_the_oracle_does_not_run_is_a_named_trap() {
+    for (compute, at) in [
+        (ElementKind::F32, ElementKind::F64),
+        (ElementKind::F16, ElementKind::F32),
+    ] {
+        let r = run_upward(compute, at);
+        assert!(
+            matches!(r, Err(KernelTrap::Unsupported(_))),
+            "{compute:?}/{at:?}: {r:?}"
+        );
+    }
 }
