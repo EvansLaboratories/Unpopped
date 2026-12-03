@@ -44,3 +44,15 @@ The control differs from the head with the tool, flags and corpus fixed, in both
 for the control (205 / 240 / 247) came from earlier copies of the tool and a second include-resolution method and are withdrawn; 205 is now the control's guess-mode figure,
 measured with this directory. Reading a headline: it counts kernels or instantiations whose lift returned `Ok` (the checker included); it is not a count of kernels that are correct on a
 device. A run of this tool on `lane/u19-walls-2` (a later branch, which adds struct layouts) is a different tree and is not comparable with these rows.
+
+## Struct layouts (U38d, 2026-12-03)
+
+`CENSUS_LAYOUTS=1` supplies the gguf block layouts of `layouts.out` (put it beside `Cargo.toml`) through
+`LiftContext::with_struct_layout`. The file is Baracuda's own compiled-harness output, copied unchanged from Baracuda commit
+`41cb42a9f`, `docs/gguf-layouts/layout_harness.out`. Corpus: Baracuda `5611265f0` (565 files, 539 kernels). The same binary,
+flags and corpus, walker at this slice on main `ff5c8f78`:
+
+| | guess mode (`--args --includes`) | real mode (`--real --includes`) | real instantiations lifted |
+|---|---|---|---|
+| without layouts (control) | 320 of 539 | 306 | 1714 of 2043 |
+| with layouts | 395 of 539 | 380 | 1788 of 2043 |
