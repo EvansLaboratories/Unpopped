@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.67.1` — refactor: the last unpopped-convert files over 500 lines split, no behaviour change
+
+The walker crate's `lib.rs` (1717 lines), `kernel_body/pointer.rs` and `kernel_body/inline.rs` are split into smaller modules: pure moves of functions and impl blocks, with no change to what any source lifts to. The no-grammar guard test now reads the test module from `src/tests.rs`. Verified by a byte-equal dump of the lift result over the corpus before and after, a multiset comparison of every function body, the workspace suite, clippy, fmt and doc (ROADMAP U39).
+
+---
+
 ## `0.67.0` — **BREAKING**: `Stmt::LaunchGrid`, a device-side grid launch with no parent wait (U49)
 
 A function that declares `max_depth` may be on a cycle of calls; every function on the cycle must declare one, the bounds on cycles sum to at most 64, and a call past a bound traps `KernelTrap::DepthExceeded`. A cycle without the bound, or through a `LaunchGrid`, stays `KernelError::CallCycle`. `unpopped-cpu-c` declines a function with a `max_depth` by name.
