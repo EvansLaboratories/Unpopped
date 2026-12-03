@@ -75,7 +75,9 @@ impl StructLayout {
                     1,
                 ),
             };
-            let Some(width) = crate::kernel_body::pointer::byte_size(elem).map(|w| w * i64::from(lanes)) else {
+            let Some(width) =
+                crate::kernel_body::pointer::byte_size(elem).map(|w| w * i64::from(lanes))
+            else {
                 return Err(format!(
                     "the field `{}` of type `{}`, which has no whole-byte size",
                     f.name, f.elem

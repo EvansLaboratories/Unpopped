@@ -50,21 +50,24 @@ fn writes(b: &Block, out: &mut BTreeSet<u32>) -> bool {
 /// Struct stores stay parked (`docs/PATENT-SWEEP.md`, U38d): a kernel that reads a buffer through a caller-stated struct layout
 /// must not write that buffer by **any** route (a field subscripted, a pointer decayed from a field, a helper, a `memcpy`). A
 /// statement the scan does not know refuses too.
-pub(super) fn refuse_layout_writes(k: &KernelFn, layout_read: &BTreeSet<u32>) -> Result<(), String> {
+pub(super) fn refuse_layout_writes(
+    k: &KernelFn,
+    layout_read: &BTreeSet<u32>,
+) -> Result<(), String> {
     if layout_read.is_empty() {
         return Ok(());
     }
     let mut written = BTreeSet::new();
     if !writes(&k.body, &mut written) {
-        return Err("a struct layout in a kernel with a statement whose writes are not known".into());
+        return Err(
+            "a struct layout in a kernel with a statement whose writes are not known".into(),
+        );
     }
     match layout_read.intersection(&written).next() {
         None => Ok(()),
         Some(i) => Err(format!(
             "a write to the buffer `{}`, which is read through a struct layout (struct stores are not lifted)",
-            k.params
-                .get(*i as usize)
-                .map_or("?", |p| p.name.as_str())
+            k.params.get(*i as usize).map_or("?", |p| p.name.as_str())
         )),
     }
 }
