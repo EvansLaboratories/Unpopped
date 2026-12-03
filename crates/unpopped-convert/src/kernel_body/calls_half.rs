@@ -80,12 +80,12 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// The CUDA fast-math intrinsics, written as the hardware sequences they are: `__expf(x)` is `ex2.approx(x * log2 e)`,
     /// `__exp10f` the same with `log2 10`, `__log2f` is `lg2.approx(x)`, `__logf` and `__log10f` scale that by `ln 2` and
-    /// `log10 2`, `__fdividef(a, b)` an approximate divide. Each result is the oracle's `approx` node (within a few ulp of exact),
+    /// `log10 2`, `__powf(x, y)` is `ex2.approx(y * lg2.approx(x))`, `__fdividef(a, b)` an approximate divide. Each single-node result is the oracle's `approx` node (within a few ulp of exact; `__powf` composes two and no bound is stated for it),
     /// which is the contract of the intrinsic. `None` when `name` is not one.
     pub(super) fn fast_math(&mut self, call: Node<'_>, name: &str) -> Option<R<(ScalarExpr, E)>> {
         let arity = match name {
             "__expf" | "__exp10f" | "__log2f" | "__logf" | "__log10f" => 1,
-            "__fdividef" => 2,
+            "__fdividef" | "__powf" => 2,
             _ => return None,
         };
         let args = self.call_args(call);
@@ -109,10 +109,11 @@ impl<'s, 't> Walker<'s, 't> {
             v.push(self.convert(e, t, E::F32, *a)?);
         }
         // the node names the intrinsic it came from (ROADMAP U37)
-        let spelling = approx_spelling(name);
+        // `__powf` is two approximate nodes and no one of them is the intrinsic, so neither records a spelling
+        let spelling = (name != "__powf").then(|| approx_spelling(name));
         let approx = || unpopped::ir::Numerics {
             approx: true,
-            spelling: Some(spelling),
+            spelling,
             ..unpopped::ir::Numerics::default()
         };
         let c = |x: f32| Box::new(ScalarExpr::Const(f64::from(x)));
@@ -131,6 +132,11 @@ impl<'s, 't> Walker<'s, 't> {
             ("__log10f", Some(x), _) => {
                 ScalarExpr::Mul(Box::new(un(UnaryOp::Log2, x)), c(k::LOG10_2))
             }
+            // CUDA defines it as `__exp2f(y * __log2f(x))`, so a negative base is NaN as it is there
+            ("__powf", Some(x), Some(y)) => un(
+                UnaryOp::Exp2,
+                ScalarExpr::Mul(Box::new(y), Box::new(un(UnaryOp::Log2, x))),
+            ),
             ("__fdividef", Some(x), Some(y)) => ScalarExpr::Qualified(
                 Box::new(ScalarExpr::Div(Box::new(x), Box::new(y))),
                 approx(),
