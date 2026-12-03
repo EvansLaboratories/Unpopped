@@ -238,11 +238,12 @@ impl Walk<'_> {
         match e {
             ScalarExpr::Exec(_) => true,
             ScalarExpr::Cast(_, spec) => matches!(spec.to, ElementKind::U32 | ElementKind::U64),
-            ScalarExpr::Local(i) => self
-                .k
-                .locals
-                .get(*i as usize)
-                .is_some_and(|l| matches!(l.ty, ElementKind::U32 | ElementKind::U64)),
+            ScalarExpr::Local(i) => self.k.locals.get(*i as usize).is_some_and(|l| {
+                matches!(
+                    l.ty(),
+                    crate::types::Ty::Scalar(ElementKind::U32 | ElementKind::U64)
+                )
+            }),
             _ => false,
         }
     }
