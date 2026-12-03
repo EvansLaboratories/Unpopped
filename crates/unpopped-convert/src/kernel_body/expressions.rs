@@ -105,6 +105,12 @@ impl<'s, 't> Walker<'s, 't> {
         let name = text(n, self.src);
         match self.lookup(name) {
             Some(Sym::Scalar(l, t, _)) => Ok((ScalarExpr::Local(l), t)),
+            Some(Sym::Element(place, t)) => {
+                let local = self.new_local(t);
+                let place = (*place).clone();
+                self.hoisted.push(Stmt::Load { local, place });
+                Ok((ScalarExpr::Local(local), t))
+            }
             Some(Sym::Struct(i)) => self.struct_as_value(&i, n),
             Some(Sym::Buffer(..) | Sym::Alloc(..) | Sym::Pointer(..) | Sym::ParamArray(..)) => {
                 self.not_yet(n, format!("the array or pointer `{name}` used as a value"))
@@ -114,7 +120,7 @@ impl<'s, 't> Walker<'s, 't> {
                 let lanes = self.vecalloc_lanes(alloc, (elem, 1));
                 Ok((lanes[0].clone(), elem))
             }
-            Some(Sym::Vector(..) | Sym::VecAlloc(..)) => self.not_yet(
+            Some(Sym::Vector(..) | Sym::VecAlloc(..) | Sym::VecElement(..)) => self.not_yet(
                 n,
                 format!("the vector `{name}` used as a scalar (read a member, or assign it whole)"),
             ),

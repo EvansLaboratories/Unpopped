@@ -318,6 +318,11 @@ enum Sym {
     /// order (census slice 5). A read at a runtime index is a `Select` ladder over the locals (see `structs::param_array_read`);
     /// an element is never assigned.
     ParamArray(Vec<u32>, E),
+    /// A `const T&` parameter bound to a memory element: its place (indices pinned at the call) and type. Every read of the
+    /// name is a load, so a store through another name in the callee is seen, as C++ does.
+    Element(std::rc::Rc<unpopped::kernel::Place>, E),
+    /// A `const T&` vector parameter bound to a vector in memory: one pinned place per lane, the lane type and lane count.
+    VecElement(std::rc::Rc<[unpopped::kernel::Place]>, E, u8),
     /// A scalar local (a scalar parameter is one): its id, type and whether the IR forbids assigning it.
     Scalar(u32, E, Fixed),
 }

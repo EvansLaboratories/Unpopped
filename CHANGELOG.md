@@ -15,6 +15,19 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.68.0` — **BREAKING**: `QualOp::Cos`; the walker lifts `__cosf`
+
+The kernel-body walker binds a `const T&` parameter of an inlined function to the memory element (`a[i]`, `*p`, a vector
+read through a pointer) or struct member it is given: every read of the name sees the current value, and the index is the
+one evaluated at the call, as C++ does (ROADMAP U19). Verified by oracle runs in `kernel_body_const_ref_element.rs`.
+
+`QualOp` (exhaustive) gains `Cos` and `ApproxSpelling` gains `Cosf`: the kernel-body walker lifts `__cosf(x)` as an `approx`
+`Qualified` cosine (ROADMAP U37). The bound is `numerics::COS_APPROX_ABS`, absolute 2^-21.41 for an operand in `[-pi, pi]`,
+as the CUDA C++ Programming Guide states it for `__cosf` (5.6.9.2; "not guaranteed"); outside that interval nothing is
+promised. `unpopped-cpu-c` declines a `Qualified(Cos, ..)` by name. A match on `QualOp` needs the new arm.
+
+---
+
 ## `0.67.11` — `std::size_t` and friends lift; comparisons are C `int` in lifted kernels
 
 The kernel-body walker reads `std::size_t`, `std::int8_t`, `std::int32_t` and the other `std::`/`::` `<cstdint>` names, plus

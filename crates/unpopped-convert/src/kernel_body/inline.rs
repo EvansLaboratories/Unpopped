@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use tree_sitter::Node;
 use unpopped::ir::ScalarExpr;
-use unpopped::kernel::Stmt;
+use unpopped::kernel::{Place, Stmt};
 use unpopped_vocab::ElementKind as E;
 
 /// The deepest chain of inlined calls (a guard, not a limit anyone should meet).
@@ -285,8 +285,12 @@ impl<'s, 't> Walker<'s, 't> {
                     return self.not_yet(d, "a reference parameter of an unexpected shape");
                 };
                 if super::has_const(p, self.src) {
-                    // a plain local of `T` is bound as itself; any other argument binds a temporary
-                    if let Some(same) = self.local_of_type(arg, ty) {
+                    // a plain local or a memory element of `T` is bound as itself; any other argument binds a temporary
+                    let same = match self.local_of_type(arg, ty) {
+                        Some(same) => Some(same),
+                        None => self.element_of_type(arg, ty, out)?,
+                    };
+                    if let Some(same) = same {
                         return Ok((text(id, self.src).to_string(), same));
                     }
                     (Bind::Value(ty), id)
@@ -308,15 +312,116 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
-    /// The argument's own symbol when it is a plain scalar local of type `t`.
-    fn local_of_type(&self, arg: Node<'_>, t: E) -> Option<Sym> {
-        if arg.kind() != "identifier" {
-            return None;
-        }
-        match self.lookup(text(arg, self.src)) {
-            Some(s @ Sym::Scalar(_, at, _)) if at == t => Some(s),
+    /// The argument's own symbol when it names a scalar local (or struct member, or bound element) of type `t`.
+    fn local_of_type(&mut self, arg: Node<'_>, t: E) -> Option<Sym> {
+        let sym = match arg.kind() {
+            "identifier" => self.lookup(text(arg, self.src)),
+            "field_expression" => self.resolve_member(arg).ok().flatten(),
+            _ => None,
+        };
+        match sym {
+            Some(s @ (Sym::Scalar(_, at, _) | Sym::Element(_, at))) if at == t => Some(s),
             _ => None,
         }
+    }
+
+    /// The symbol for an argument that is a memory element (`a[i]`, `*p`) of type `t`: its place, the index evaluated now.
+    fn element_of_type(&mut self, arg: Node<'_>, t: E, out: &mut Vec<Stmt>) -> R<Option<Sym>> {
+        let mut inner = arg;
+        while inner.kind() == "parenthesized_expression" {
+            let Some(i) = inner.named_child(0) else {
+                return Ok(None);
+            };
+            inner = i;
+        }
+        if !self.is_memory_element(inner) {
+            return Ok(None);
+        }
+        // the probe is undone when the element is of another type: C++ binds a temporary, which evaluates the argument once
+        let (hoisted, locals) = (self.hoisted.len(), self.locals.len());
+        let (mut place, elem) = self.element_place(inner)?;
+        if elem != t {
+            self.hoisted.truncate(hoisted);
+            self.locals.truncate(locals);
+            return Ok(None);
+        }
+        out.append(&mut self.hoisted);
+        match &mut place {
+            Place::Logical { coords, .. } => {
+                for c in coords {
+                    self.pin_index(c, arg, out)?;
+                }
+            }
+            Place::Alloc { index, .. } => self.pin_index(index, arg, out)?,
+            Place::Raw { byte_offset, .. } | Place::AllocRaw { byte_offset, .. } => {
+                self.pin_index(byte_offset, arg, out)?;
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some(Sym::Element(Rc::new(place), t)))
+    }
+
+    /// The symbol for an argument that is a vector in memory of the parameter's type, its address evaluated now.
+    fn vector_element(
+        &mut self,
+        arg: Node<'_>,
+        (elem, lanes): (E, u8),
+        out: &mut Vec<Stmt>,
+    ) -> R<Option<Sym>> {
+        let Some((p, index)) = self.vector_target(arg)? else {
+            return Ok(None);
+        };
+        if (p.pointee, p.lanes) != (elem, lanes) {
+            return Ok(None);
+        }
+        let mut places = self.lane_places(&p, index, arg)?;
+        out.append(&mut self.hoisted);
+        for place in &mut places {
+            if let Place::Raw { byte_offset, .. } | Place::AllocRaw { byte_offset, .. } = place {
+                self.pin_index(byte_offset, arg, out)?;
+            }
+        }
+        Ok(Some(Sym::VecElement(places.into(), elem, lanes)))
+    }
+
+    /// `*p`, or a subscript of a buffer, an array or a pointer (not of a read-only parameter array or a vector).
+    fn is_memory_element(&mut self, n: Node<'_>) -> bool {
+        if n.kind() == "pointer_expression" {
+            return n
+                .child_by_field_name("operator")
+                .is_some_and(|o| text(o, self.src) == "*");
+        }
+        if n.kind() != "subscript_expression" {
+            return false;
+        }
+        let mut base = n;
+        while base.kind() == "subscript_expression" {
+            let Some(a) = base.child_by_field_name("argument") else {
+                return false;
+            };
+            base = a;
+        }
+        let sym = match base.kind() {
+            "identifier" => self.lookup(text(base, self.src)),
+            "field_expression" => self.resolve_member(base).ok().flatten(),
+            _ => return true,
+        };
+        matches!(
+            sym,
+            Some(Sym::Buffer(..) | Sym::Alloc(..) | Sym::Pointer(..))
+        )
+    }
+
+    /// An index in a fresh immutable local, so the bound element cannot move when a variable its expression named changes.
+    fn pin_index(&mut self, e: &mut ScalarExpr, at: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
+        if matches!(e, ScalarExpr::ConstInt(..)) {
+            return Ok(());
+        }
+        let ty = self.ty_of(e, at)?;
+        let local = self.new_local(ty);
+        let init = std::mem::replace(e, ScalarExpr::Local(local));
+        out.push(Stmt::Let { local, init });
+        Ok(())
     }
 
     /// The vector shape a parameter declaration is typed with (through the aliases in scope).
@@ -350,7 +455,8 @@ impl<'s, 't> Walker<'s, 't> {
             .then(|| self.lookup(text(arg, self.src)))
             .flatten()
             .filter(|s| {
-                matches!(s, Sym::Vector(_, e, k) | Sym::VecAlloc(_, e, k) if (*e, *k) == (elem, lanes))
+                matches!(s, Sym::Vector(_, e, k) | Sym::VecAlloc(_, e, k) | Sym::VecElement(_, e, k)
+                    if (*e, *k) == (elem, lanes))
             });
         if by_ref {
             if let Some(same) = same {
@@ -361,6 +467,9 @@ impl<'s, 't> Walker<'s, 't> {
                     arg,
                     "a reference argument that is not a vector local of the parameter's type",
                 );
+            }
+            if let Some(same) = self.vector_element(arg, (elem, lanes), out)? {
+                return Ok((pname, same));
             }
         }
         let values = self.vector_value(arg, (elem, lanes))?;
