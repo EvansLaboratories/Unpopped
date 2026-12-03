@@ -268,7 +268,10 @@ fn a_store_after_a_wait_for_an_earlier_phase_still_traps() {
     };
     let mut k = one_thread(vec![]);
     // the copy comes before the arrival, so its phase is still open at the early wait and at the store
-    k.body = Block(vec![init(), on(0, vec![copy(4), early, overwrite(0), arrive(16)])]);
+    k.body = Block(vec![
+        init(),
+        on(0, vec![copy(4), early, overwrite(0), arrive(16)]),
+    ]);
     assert_eq!(
         run(&k),
         Err(KernelTrap::WriteToInFlightAsyncReadGlobal { buffer: 0 })

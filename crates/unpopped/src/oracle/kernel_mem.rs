@@ -479,7 +479,11 @@ impl ThreadCtx<'_> {
     /// A bulk copy counted in phase `phase` of the barrier `bar` read global element `key`: in flight until a wait covers it.
     pub(super) fn mark_bulk_read(&mut self, bar: (u32, usize), phase: u32, key: (u32, usize)) {
         self.global.entry(key).or_default().inflight += 1;
-        self.block.bulk_reads.entry(bar).or_default().push((phase, key));
+        self.block
+            .bulk_reads
+            .entry(bar)
+            .or_default()
+            .push((phase, key));
     }
 
     /// A thread saw every phase of `bar` before `phase` complete: the copies those phases counted no longer read.
