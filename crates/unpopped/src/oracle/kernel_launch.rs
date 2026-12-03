@@ -283,21 +283,11 @@ fn launch_scheduled(
     k: &KernelFn,
     module: Option<(&Module, u32)>,
     args: &mut [KernelArg],
-    (subgroup, limit, lenient): (Option<u32>, u64, Leniency),
+    options: (Option<u32>, u64, Leniency),
     sched: &mut Option<Seeded>,
 ) -> Result<(), KernelTrap> {
-    let Some(launch) = k.launch else {
-        return Err(KernelTrap::ArgMismatch(
-            "run_launch needs a kernel with a launch shape",
-        ));
-    };
-    // a multi-device launch lays the devices' arguments end to end: device `d` owns `args[d * np..][..np]`
-    let np = k.params.len();
-    if args.len() != np * launch.devices as usize {
-        return Err(KernelTrap::ArgMismatch(
-            "one argument per parameter, for every device of the launch",
-        ));
-    }
+    let (subgroup, limit, lenient) = options;
+    let (launch, np) = launch_of(k, args.len())?;
     // a `dyn_layout` is bound here, from the first device's arguments, to the static layout the rest of the run uses
     let bound;
     let k = if k.allocs.iter().any(|a| a.dyn_layout.is_some()) {
@@ -313,112 +303,200 @@ fn launch_scheduled(
         .iter()
         .map(|a| alloc_len(k, &args[..np], a))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut global = Log::new();
-    let mut edges = Edges::default();
-    let mut runs = Vec::new();
-    let per_device = launch.grid[0] * launch.grid[1] * launch.grid[2];
-    let clusters_per = launch.cluster.map_or(1, |c| {
+    let yields = sched.is_some();
+    let runs: Vec<BlockRun<'_>> = block_places(&launch, np)
+        .into_iter()
+        .map(|(idx, lin, place)| BlockRun {
+            k,
+            module,
+            launch,
+            lens: &lens,
+            sg,
+            idx,
+            lin,
+            limit,
+            lenient,
+            yields,
+            place,
+        })
+        .collect();
+    let mut grid = Resident::new(&runs, &launch);
+    loop {
+        grid.round(args, sched)?;
+        let per_device = grid.per_device;
+        let Some(go) = release_devices(&grid.stops, &grid.clusters, per_device)? else {
+            let launched = std::mem::take(&mut grid.edges.launched);
+            return run_launched(module, args, launched, (limit, lenient));
+        };
+        grid.wake(&go);
+    }
+}
+
+/// The launch shape of a launched kernel given `given` arguments, and the number of its parameters. A multi-device launch
+/// lays the devices' arguments end to end: device `d` owns `args[d * np..][..np]`.
+fn launch_of(k: &KernelFn, given: usize) -> Result<(LaunchShape, usize), KernelTrap> {
+    let Some(launch) = k.launch else {
+        return Err(KernelTrap::ArgMismatch(
+            "run_launch needs a kernel with a launch shape",
+        ));
+    };
+    let np = k.params.len();
+    if given != np * launch.devices as usize {
+        return Err(KernelTrap::ArgMismatch(
+            "one argument per parameter, for every device of the launch",
+        ));
+    }
+    Ok((launch, np))
+}
+
+/// The clusters of one device (one when the launch has no clusters).
+fn clusters_per_device(launch: &LaunchShape) -> u32 {
+    launch.cluster.map_or(1, |c| {
         (0..3).map(|a| launch.grid[a] / c[a]).product::<u32>()
-    });
+    })
+}
+
+/// Every block of the launch in run order, devices end to end: its grid index, its index in the launch and its place.
+fn block_places(launch: &LaunchShape, np: usize) -> Vec<([u32; 3], u32, DevicePlace)> {
+    let [x, y, z] = launch.grid;
+    let per_device = x * y * z;
+    let clusters_per = clusters_per_device(launch);
+    let mut places = Vec::new();
     for dev in 0..launch.devices {
-        for gz in 0..launch.grid[2] {
-            for gy in 0..launch.grid[1] {
-                for gx in 0..launch.grid[0] {
-                    runs.push(BlockRun {
-                        k,
-                        module,
-                        launch,
-                        lens: &lens,
-                        sg,
-                        idx: [gx, gy, gz],
-                        lin: dev * per_device + gx + launch.grid[0] * (gy + launch.grid[1] * gz),
-                        limit,
-                        lenient,
-                        yields: sched.is_some(),
-                        place: DevicePlace {
-                            device: dev,
-                            block_base: dev * per_device,
-                            cluster: dev * clusters_per + cluster_of(&launch, [gx, gy, gz]),
-                            stride: np,
-                        },
-                    });
-                }
-            }
+        for n in 0..per_device {
+            let idx = [n % x, n / x % y, n / (x * y)];
+            let place = DevicePlace {
+                device: dev,
+                block_base: dev * per_device,
+                cluster: dev * clusters_per + cluster_of(launch, idx),
+                stride: np,
+            };
+            places.push((idx, dev * per_device + n, place));
         }
     }
-    let mut states: Vec<BlockState<'_>> = runs.iter().map(start_block).collect();
-    // every block's memory, apart from its threads, so a block can reach a peer's `Shared` arrays
-    let mut mems: Vec<BlockMem> = runs.iter().map(start_mem).collect();
-    let mut stops: Vec<Option<BlockStop>> = vec![None; runs.len()];
-    let clusters: Vec<u32> = runs.iter().map(|b| b.place.cluster).collect();
-    edges.cluster_epoch = vec![0; (clusters_per * launch.devices) as usize];
-    edges.dev_epoch = vec![0; launch.devices as usize];
-    let mut watch = Watch::default();
-    loop {
-        // Blocks run in order, each to its end or to a `Device` barrier. With no device barrier this is one block
-        // after another; with one, every block is resident and the barrier is a rendezvous of the whole grid.
-        // Under a seeded scheduler a block that yields stays unstopped and is picked again.
+    places
+}
+
+/// Every block of a launch, resident: its threads, its memory and where it stopped.
+struct Resident<'a, 'r> {
+    runs: &'r [BlockRun<'a>],
+    states: Vec<BlockState<'r>>,
+    /// Every block's memory, apart from its threads, so a block can reach a peer's `Shared` arrays.
+    mems: Vec<BlockMem>,
+    stops: Vec<Option<BlockStop>>,
+    clusters: Vec<u32>,
+    per_device: usize,
+    global: Log,
+    edges: Edges,
+    watch: Watch,
+}
+
+impl<'a, 'r> Resident<'a, 'r> {
+    fn new(runs: &'r [BlockRun<'a>], launch: &LaunchShape) -> Self {
+        let mut edges = Edges::default();
+        edges.cluster_epoch = vec![0; (clusters_per_device(launch) * launch.devices) as usize];
+        edges.dev_epoch = vec![0; launch.devices as usize];
+        Self {
+            runs,
+            states: runs.iter().map(start_block).collect(),
+            mems: runs.iter().map(start_mem).collect(),
+            stops: vec![None; runs.len()],
+            clusters: runs.iter().map(|b| b.place.cluster).collect(),
+            per_device: (launch.grid[0] * launch.grid[1] * launch.grid[2]) as usize,
+            global: Log::new(),
+            edges,
+            watch: Watch::default(),
+        }
+    }
+
+    /// Run the blocks until each has stopped. In order (`sched` is `None`), each goes to its end or to a `Device`
+    /// barrier: with no device barrier this is one block after another; with one, every block is resident and the
+    /// barrier is a rendezvous of the whole grid. Under a seeded scheduler a block that yields stays unstopped and is
+    /// picked again.
+    fn round(
+        &mut self,
+        args: &mut [KernelArg],
+        sched: &mut Option<Seeded>,
+    ) -> Result<(), KernelTrap> {
         let mut next = 0;
         loop {
             let i = match sched {
-                Some(s) => match s.pick(&stops) {
+                Some(s) => match s.pick(&self.stops) {
                     Some(i) => i,
-                    None => break,
+                    None => return Ok(()),
                 },
                 None => {
-                    while next < stops.len() && stops[next].is_some() {
+                    while next < self.stops.len() && self.stops[next].is_some() {
                         next += 1;
                     }
-                    if next == stops.len() {
-                        break;
+                    if next == self.stops.len() {
+                        return Ok(());
                     }
                     next
                 }
             };
-            let (b, st) = (&runs[i], &mut states[i]);
-            let (before, rest) = mems.split_at_mut(i);
-            let (own, after) = rest.split_first_mut().expect("block i has memory");
-            let peers = Peers { before, after };
-            stops[i] = match advance(b, (st, own, peers), args, &mut global, &mut edges) {
-                // a runaway after an acquire, with blocks still to run, is a wait on one of them
-                Err(KernelTrap::StepLimit)
-                    if sched.is_none() && edges.acquired && i + 1 < runs.len() =>
-                {
-                    return Err(KernelTrap::CrossBlockWait);
-                }
-                r => match r? {
-                    BlockStop::Yield => None,
-                    stop => Some(stop),
-                },
-            };
-            if sched.is_some() && stops[i].is_none() {
-                let running: Vec<bool> = stops.iter().map(Option::is_none).collect();
-                if watch.stuck(i, &running, || snapshot(args, &states, &mems)) {
-                    let blocks = runs.iter().zip(&running).filter(|(_, r)| **r);
-                    return Err(KernelTrap::NoProgress {
-                        blocks: blocks.map(|(b, _)| b.lin).collect(),
-                    });
-                }
-            }
+            self.step(i, args, sched.is_some())?;
         }
-        let Some(go) = release_devices(&stops, &clusters, per_device as usize)? else {
-            let launched = std::mem::take(&mut edges.launched);
-            return run_launched(module, args, launched, (limit, lenient));
+    }
+
+    /// Advance block `i` to where it next stops or yields.
+    fn step(
+        &mut self,
+        i: usize,
+        args: &mut [KernelArg],
+        interleaved: bool,
+    ) -> Result<(), KernelTrap> {
+        let (b, st) = (&self.runs[i], &mut self.states[i]);
+        let (before, rest) = self.mems.split_at_mut(i);
+        let (own, after) = rest.split_first_mut().expect("block i has memory");
+        let peers = Peers { before, after };
+        let at = (st, own, peers);
+        self.stops[i] = match advance(b, at, args, &mut self.global, &mut self.edges) {
+            // a runaway after an acquire, with blocks still to run, is a wait on one of them
+            Err(KernelTrap::StepLimit)
+                if !interleaved && self.edges.acquired && i + 1 < self.runs.len() =>
+            {
+                return Err(KernelTrap::CrossBlockWait);
+            }
+            r => match r? {
+                BlockStop::Yield => None,
+                stop => Some(stop),
+            },
         };
-        edges.sys_epoch += u32::from(go.system);
+        if interleaved && self.stops[i].is_none() {
+            return self.check_progress(i, args);
+        }
+        Ok(())
+    }
+
+    /// Block `i` yielded: trap if the launch can no longer change.
+    fn check_progress(&mut self, i: usize, args: &[KernelArg]) -> Result<(), KernelTrap> {
+        let running: Vec<bool> = self.stops.iter().map(Option::is_none).collect();
+        let (states, mems) = (&self.states, &self.mems);
+        if !self
+            .watch
+            .stuck(i, &running, || snapshot(args, states, mems))
+        {
+            return Ok(());
+        }
+        let blocks = self.runs.iter().zip(&running).filter(|(_, r)| **r);
+        Err(KernelTrap::NoProgress {
+            blocks: blocks.map(|(b, _)| b.lin).collect(),
+        })
+    }
+
+    /// Pass the barriers `go` releases and set the blocks waiting at them running again.
+    fn wake(&mut self, go: &Go) {
+        self.edges.sys_epoch += u32::from(go.system);
         for d in &go.devices {
-            edges.dev_epoch[*d as usize] += 1;
+            self.edges.dev_epoch[*d as usize] += 1;
         }
         for id in &go.clusters {
-            edges.cluster_epoch[*id as usize] += 1;
+            self.edges.cluster_epoch[*id as usize] += 1;
         }
-        for (i, ((st, stop), cluster)) in states
-            .iter_mut()
-            .zip(stops.iter_mut())
-            .zip(&clusters)
-            .enumerate()
-        {
-            let device = (i / per_device as usize) as u32;
+        let blocks = self.states.iter_mut().zip(self.stops.iter_mut());
+        for (i, ((st, stop), cluster)) in blocks.zip(&self.clusters).enumerate() {
+            let device = (i / self.per_device) as u32;
             if !(go.system || go.devices.contains(&device) || go.clusters.contains(cluster)) {
                 continue;
             }
