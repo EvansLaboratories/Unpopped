@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.67.8` — `check_kernel` accepts a warp number offset by a subgroup-uniform multiple of the subgroup size
+
+`(blockIdx.x * blockDim.x + tid) / N` and the `>> log2(N)` form, with `N` the one subgroup size the launch states, are now read as the same for every lane of a subgroup. Before, a `return` on such a value refused a later subgroup collective (`CollectiveAfterReturn`), and a collective under it was `BarrierDivergent`. The offset must be subgroup-uniform and, by its form, a multiple of `N`; the division form also needs an unsigned thread index. **More kernels are admitted; none that was admitted is now refused.** Verified: `kernel_warp_uniform` (accepted forms and three refused ones, each guard checked by removing it). Decline census over Baracuda `5611265f0`, same tool and flags before and after: guess mode 317 to 320 of 539 kernels (the three `CollectiveAfterReturn` declines of `stream_ops.cuh`); real mode unchanged.
+
+---
+
 ## `0.67.7` — vector parameters of inlined helpers lift; `const T&` of a local binds that local (U19)
 
 In `unpopped_convert::lift_kernel*`, a `const T&` parameter of an inlined helper binds the caller's local when the argument is a plain local of `T`; any other argument binds a temporary (a `const T&` of a memory element holds the value at the call).

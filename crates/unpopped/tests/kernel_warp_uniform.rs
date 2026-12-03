@@ -714,3 +714,59 @@ fn the_oracle_block_reduce_after_a_loop_where_some_lanes_continued_reaches_every
     k.launch = standard().launch;
     assert_eq!(run(&k, 8), vec![8; 8]);
 }
+
+/// `warp = (blockIdx.x * <scale> + <thread index>) / 4`, the index of a warp across the grid.
+fn offset_warp(scale: ScalarExpr, thread: ScalarExpr) -> ScalarExpr {
+    let base = ScalarExpr::Mul(
+        Box::new(ScalarExpr::Exec(ExecId::BlockIdx(0))),
+        Box::new(scale),
+    );
+    cast(div(add(base, thread), cast(ci(i64::from(N)), U32)), I32)
+}
+
+#[test]
+fn the_warp_number_may_be_offset_by_a_uniform_multiple_of_the_subgroup_size() {
+    let eight = || cast(ci(8), U32);
+    let dim = || ScalarExpr::Exec(ExecId::BlockDim(0));
+    for def in [
+        offset_warp(eight(), tid_u32()),
+        offset_warp(dim(), tid_u32()),
+    ] {
+        accepted(&kernel(
+            8,
+            (N, N),
+            def,
+            is_zero(warp()),
+            sum(),
+            Scope::Subgroup,
+        ));
+    }
+    // a base that is no multiple of N splits a subgroup between two numbers
+    refused(&kernel(
+        8,
+        (N, N),
+        offset_warp(cast(ci(6), U32), tid_u32()),
+        is_zero(warp()),
+        sum(),
+        Scope::Subgroup,
+    ));
+    // a signed sum: a truncating division of a negative one does not agree across a subgroup
+    refused(&kernel(
+        8,
+        (N, N),
+        div(add(ci(-4), tid()), ci(i64::from(N))),
+        is_zero(warp()),
+        sum(),
+        Scope::Subgroup,
+    ));
+    // a multiple of N that differs between lanes
+    let per_lane = ScalarExpr::Mul(Box::new(tid_u32()), Box::new(eight()));
+    refused(&kernel(
+        8,
+        (N, N),
+        cast(div(add(per_lane, tid_u32()), cast(ci(4), U32)), I32),
+        is_zero(warp()),
+        sum(),
+        Scope::Subgroup,
+    ));
+}
