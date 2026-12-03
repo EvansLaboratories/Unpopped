@@ -4,12 +4,26 @@
 //! is the layout's size; `x[i].d` and `x[i].qs[k]` read the byte-offset place `i * size + offset(field) + k * width`. **The walker
 //! derives no layout**: a struct with none supplied, a field the layout lacks, and a struct read whole all decline by name.
 
+use super::context::FieldLayout;
 use super::pointer::{PBase, PtrVal, byte_size};
 use super::{R, Walker, text};
 use tree_sitter::Node;
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{Place, Stmt};
 use unpopped_vocab::ElementKind as E;
+
+/// `x.f` / `x->f` as `(that, None)` and `x.f[k]` as `(x.f, Some(k))`; `None` for any other node.
+fn member_access(n: Node<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
+    match n.kind() {
+        "subscript_expression" => {
+            let a = n.child_by_field_name("argument")?;
+            let i = n.child_by_field_name("indices")?.named_child(0)?;
+            (a.kind() == "field_expression").then_some((a, Some(i)))
+        }
+        "field_expression" => Some((n, None)),
+        _ => None,
+    }
+}
 
 impl<'s, 't> Walker<'s, 't> {
     /// The name of the struct with a supplied layout that the type text `t` (qualifiers and `*` allowed) names, if any.
@@ -44,22 +58,8 @@ impl<'s, 't> Walker<'s, 't> {
         {
             return Ok(Some(r));
         }
-        let (fe, index) = match n.kind() {
-            "subscript_expression" => {
-                let (Some(a), Some(idx)) = (
-                    n.child_by_field_name("argument"),
-                    n.child_by_field_name("indices")
-                        .and_then(|i| i.named_child(0)),
-                ) else {
-                    return Ok(None);
-                };
-                if a.kind() != "field_expression" {
-                    return Ok(None);
-                }
-                (a, Some(idx))
-            }
-            "field_expression" => (n, None),
-            _ => return Ok(None),
+        let Some((fe, index)) = member_access(n) else {
+            return Ok(None);
         };
         let (Some(obj), Some(field)) = (
             fe.child_by_field_name("argument"),
@@ -95,6 +95,34 @@ impl<'s, 't> Walker<'s, 't> {
             .map(|p| (p, element)))
     }
 
+    /// The struct's size, its field `field` as the layout gives it, and that field's lane element type and lane count.
+    fn layout_field(
+        &mut self,
+        n: Node<'_>,
+        sname: &str,
+        field: &str,
+    ) -> R<(u32, FieldLayout, E, u8)> {
+        let layout = self
+            .struct_layouts
+            .get(sname)
+            .cloned()
+            .expect("a laid-out struct has its layout");
+        let Some(f) = layout.fields.iter().find(|f| f.name == field) else {
+            return self.not_yet(
+                n,
+                format!("the field `{field}`, which the layout of `{sname}` does not give"),
+            );
+        };
+        let (elem, lanes) = match super::vector_type(&f.elem) {
+            Some(shape) => shape,
+            None => match self.ctype(&f.elem) {
+                Ok(e) => (e, 1),
+                Err(why) => return self.not_yet(n, why),
+            },
+        };
+        Ok((layout.size, f.clone(), elem, lanes))
+    }
+
     /// The byte offset, lane element type and lane count of the field `field` of the struct `p` points at (the element `element`
     /// of an array of structs when given, the element `index` of an array field when given). A scalar field has one lane; a
     /// vector-typed field (`half2 dm`) has its lane count.
@@ -114,30 +142,13 @@ impl<'s, 't> Walker<'s, 't> {
             }
         };
         let sname = p.strukt.clone().unwrap_or_default();
-        let layout = self
-            .struct_layouts
-            .get(&sname)
-            .cloned()
-            .expect("a laid-out struct has its layout");
-        let Some(f) = layout.fields.iter().find(|f| f.name == field) else {
-            return self.not_yet(
-                n,
-                format!("the field `{field}`, which the layout of `{sname}` does not give"),
-            );
-        };
-        let (elem, lanes) = match super::vector_type(&f.elem) {
-            Some(shape) => shape,
-            None => match self.ctype(&f.elem) {
-                Ok(e) => (e, 1),
-                Err(why) => return self.not_yet(n, why),
-            },
-        };
+        let (size, f, elem, lanes) = self.layout_field(n, &sname, field)?;
         let width = byte_size(elem).unwrap_or(1) * i64::from(lanes);
         let mut off = p.off.clone();
         if let Some(e) = element {
             off = ScalarExpr::Add(
                 Box::new(off),
-                Box::new(self.scaled_by(e, i64::from(layout.size), n)?),
+                Box::new(self.scaled_by(e, i64::from(size), n)?),
             );
         }
         off = ScalarExpr::Add(
@@ -214,19 +225,8 @@ impl<'s, 't> Walker<'s, 't> {
         n: Node<'_>,
         shape: (E, u8),
     ) -> R<Option<Vec<ScalarExpr>>> {
-        let (fe, index) = match n.kind() {
-            "subscript_expression" => {
-                let (Some(a), Some(idx)) = (
-                    n.child_by_field_name("argument"),
-                    n.child_by_field_name("indices")
-                        .and_then(|i| i.named_child(0)),
-                ) else {
-                    return Ok(None);
-                };
-                (a, Some(idx))
-            }
-            "field_expression" => (n, None),
-            _ => return Ok(None),
+        let Some((fe, index)) = member_access(n) else {
+            return Ok(None);
         };
         let (Some(obj), Some(field)) = (
             fe.child_by_field_name("argument"),
