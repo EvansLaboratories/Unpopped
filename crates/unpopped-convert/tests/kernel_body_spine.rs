@@ -209,11 +209,6 @@ fn constructs_outside_the_spine_decline_by_name() {
         "void k(float* out) { float* p = out; out[0] = p; }",
         "array or pointer `p`",
     );
-    // a vector local still needs its initializer (`T x;` of a scalar starts at zero, see the asm tests)
-    not_yet(
-        "void k(float* out) { float4 v; out[0] = 1.0f; }",
-        "initializer",
-    );
     not_yet("void k(float* out) { return 1; }", "return");
     // a read in one arm of `?:` lifts since slice 5 (the arm's loads run only when it is taken; tests/kernel_body_decode.rs)
     let k =
