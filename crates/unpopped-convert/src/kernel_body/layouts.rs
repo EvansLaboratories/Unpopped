@@ -107,6 +107,12 @@ impl<'s, 't> Walker<'s, 't> {
         index: Option<Node<'_>>,
         decay: bool,
     ) -> R<(ScalarExpr, E, u8)> {
+        match p.base {
+            PBase::Buffer(buffer) => self.layout_read.insert(buffer),
+            PBase::Alloc(_) => {
+                return self.not_yet(n, "a struct layout over a local or shared array");
+            }
+        };
         let sname = p.strukt.clone().unwrap_or_default();
         let layout = self
             .struct_layouts

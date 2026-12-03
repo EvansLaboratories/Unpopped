@@ -286,6 +286,8 @@ fn lift_preprocessed(
     w.unary_fn = fe.unary_fn;
     w.binary_fn = fe.binary_fn;
     let k = w.function(func, name)?;
+    roles::refuse_layout_writes(&k, &w.layout_read)
+        .map_err(|construct| KernelLiftError::NotYetLifted { construct, line: 0 })?;
     check_kernel(&k).map_err(KernelLiftError::Invalid)?;
     Ok(k)
 }
@@ -372,6 +374,8 @@ struct Walker<'s, 't> {
     macros: HashMap<String, i64>,
     /// The struct layouts the caller stated, by struct name (U38d).
     struct_layouts: HashMap<String, context::StructLayout>,
+    /// The buffers read through a struct layout: none of them may be written.
+    layout_read: std::collections::BTreeSet<u32>,
     /// Names of block groups in scope (`cg::thread_block b = cg::this_thread_block();`): handles with no IR of their own.
     groups: HashSet<String>,
     /// Warp tiles in scope (`cg::thread_block_tile<32> w = cg::tiled_partition<32>(block);`) with their width.
@@ -426,6 +430,7 @@ impl<'s, 't> Walker<'s, 't> {
             unexpanded: Vec::new(),
             macros: HashMap::new(),
             struct_layouts: HashMap::new(),
+            layout_read: std::collections::BTreeSet::new(),
             entry: None,
             type_aliases: HashMap::new(),
             traits: HashMap::new(),

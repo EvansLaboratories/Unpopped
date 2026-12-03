@@ -141,6 +141,7 @@ impl<'s, 't> Walker<'s, 't> {
                     _ => None,
                 })
             }
+            "conditional_expression" => self.ptr_conditional(n),
             "cast_expression" => self.ptr_cast(n),
             "call_expression" => self.ptr_reinterpret(n),
             "binary_expression" => self.ptr_arith(n),

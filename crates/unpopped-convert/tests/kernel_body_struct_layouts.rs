@@ -358,3 +358,32 @@ fn a_scalar_field_is_not_a_pointer() {
         Err(KernelLiftError::NotYetLifted { .. })
     ));
 }
+
+// ---- struct stores stay parked (docs/PATENT-SWEEP.md, U38d) ----
+
+#[test]
+fn no_route_writes_a_buffer_that_is_read_through_a_layout() {
+    let c = ctx().with_struct_layout("block_q", vec_layout());
+    for body in [
+        "block_q* x = (block_q*)p; x[0].qs[1] = 7;",
+        "block_q* x = (block_q*)p; x->qs[1] += 7;",
+        "block_q* x = (block_q*)p; uint8_t* q = x->qs; q[0] = 1;",
+        "block_q* x = (block_q*)p; *(x->qs + 1) = 1;",
+        "const block_q* x = (const block_q*)p; x[0].qs[1] = 7;",
+        "block_q* x = (block_q*)p; int v = x->qs[0]; uint8_t* raw = (uint8_t*)p; raw[3] = v;",
+    ] {
+        let src = format!("{BLOCK2}void k(void* p) {{ {body} }}");
+        match lift_kernel_in(&C, &src, "k", &c) {
+            Err(KernelLiftError::NotYetLifted { construct, .. }) => assert!(
+                construct.contains("struct stores are not lifted"),
+                "{body}: {construct}"
+            ),
+            other => panic!("{body}: {other:?}"),
+        }
+    }
+    // control: the same kernel writing ANOTHER buffer lifts
+    let src = format!(
+        "{BLOCK2}void k(uint8_t* out, const void* p) {{ const block_q* x = (const block_q*)p; out[0] = x->qs[1]; }}"
+    );
+    lift_kernel_in(&C, &src, "k", &c).expect("a write to another buffer lifts");
+}
