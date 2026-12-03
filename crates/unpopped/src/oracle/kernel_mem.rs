@@ -184,6 +184,9 @@ pub(super) struct BlockMem {
     pub(super) sub_epoch: Vec<u32>,
     /// The `mbarrier` objects of the block, keyed by the allocation and element that name them.
     pub(super) mbar: std::collections::HashMap<(u32, usize), super::kernel_mbar::MbarState>,
+    /// The global elements each `mbarrier`'s bulk copies are still reading, with the phase that counts each copy's bytes
+    /// (ROADMAP U51): each is counted in the element's `inflight` until a wait of this block covers that phase.
+    pub(super) bulk_reads: HashMap<(u32, usize), Vec<(u32, (u32, usize))>>,
     /// The named barriers of the block, by id.
     pub(super) named: std::collections::HashMap<u32, super::kernel_named::NamedState>,
     /// A `Shared` store of the value the element already holds is not a race with another thread's unordered store
@@ -471,6 +474,33 @@ impl ThreadCtx<'_> {
             }
         }
         Ok(())
+    }
+
+    /// A bulk copy counted in phase `phase` of the barrier `bar` read global element `key`: in flight until a wait covers it.
+    pub(super) fn mark_bulk_read(&mut self, bar: (u32, usize), phase: u32, key: (u32, usize)) {
+        self.global.entry(key).or_default().inflight += 1;
+        self.block
+            .bulk_reads
+            .entry(bar)
+            .or_default()
+            .push((phase, key));
+    }
+
+    /// A thread saw every phase of `bar` before `phase` complete: the copies those phases counted no longer read.
+    pub(super) fn retire_bulk_reads(&mut self, bar: (u32, usize), phase: u32) {
+        let Some(reads) = self.block.bulk_reads.get_mut(&bar) else {
+            return;
+        };
+        let global = &mut *self.global;
+        reads.retain(|(p, key)| {
+            let done = *p < phase;
+            if done {
+                if let Some(a) = global.get_mut(key) {
+                    a.inflight = a.inflight.saturating_sub(1);
+                }
+            }
+            !done
+        });
     }
 
     /// A generic store to element `i` of `alloc`: [`KernelTrap::WriteToInFlightAsyncRead`] while a `wgmma` still reads it.
