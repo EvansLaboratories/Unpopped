@@ -267,6 +267,10 @@ impl<'s, 't> Walker<'s, 't> {
             "INFINITY" if matches!(self.compute, E::F32 | E::F64) => {
                 Some((ScalarExpr::Const(f64::INFINITY), self.compute))
             }
+            // C's `NAN` is a float: exact at either compute type
+            "NAN" if matches!(self.compute, E::F32 | E::F64) => {
+                Some((ScalarExpr::Const(f64::NAN), self.compute))
+            }
             // the double limits exist only where a double is the compute type (a double constant in a float kernel declines)
             "DBL_MAX" if self.compute == E::F64 => Some((ScalarExpr::Const(f64::MAX), E::F64)),
             "DBL_MIN" if self.compute == E::F64 => {

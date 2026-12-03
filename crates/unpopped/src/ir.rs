@@ -137,8 +137,8 @@ impl Default for Numerics {
 /// The walker lifts `__expf(x)` to `ex2.approx(x * log2 e)` (a `Qualified(Exp2, approx)` over `x * log2 e`), so the token
 /// `__expf` is gone from the IR; this names it. A re-emit for a CUDA target that finds the node's operand and any surrounding scale
 /// exactly as the walker built them may print the token; in every other case (a hand-built node, an edited operand, another
-/// target) it prints the exact function or the `ex2.approx` sequence, never the token. `__sinf`, `__cosf`, `__tanf` and `__powf`
-/// have no approximate form in the IR and are not here.
+/// target) it prints the exact function or the `ex2.approx` sequence, never the token. `__sinf`, `__cosf` and `__tanf`
+/// have no approximate form in the IR; `__powf` lifts as two approximate nodes and records no spelling.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum ApproxSpelling {

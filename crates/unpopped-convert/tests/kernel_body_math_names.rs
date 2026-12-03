@@ -3,7 +3,7 @@
 //! Baracuda kernels). The walker now also reads the `double` spellings of the table's functions and the exact `f`/plain spellings of
 //! `expm1`, `log2`, `log10`, `log1p`, the inverse and hyperbolic trigonometry, `cbrt`, `erf`, `erfc`, `lgamma`, and `rint`/`nearbyint`
 //! (round to nearest even, as `UnaryOp::Round`). The `f` spellings compute at `float`, the others at the argument's type (an integer
-//! argument of a `double` function is promoted to `double`). `round`/`roundf` lift as `RoundAway` (ties away from zero, U44); `__powf` still declines.
+//! argument of a `double` function is promoted to `double`). `round`/`roundf` lift as `RoundAway` (ties away from zero, U44); `__sinf` still declines.
 //! Oracle runs against Rust references.
 
 use unpopped::exec::LaunchShape;
@@ -90,7 +90,7 @@ fn rint_rounds_half_to_even_and_round_is_half_away_from_zero() {
     // `round` is `RoundAway` since the U44 libm set (ties away from zero: 1, 2, 3), never `rint`'s op
     assert_eq!(run_f32(&src("roundf"), &x), vec![1.0, 2.0, 3.0]);
     assert_eq!(run_f32(&src("round"), &x), vec![1.0, 2.0, 3.0]);
-    for name in ["__powf", "erfx"] {
+    for name in ["__sinf", "erfx"] {
         let r = lift(&src(name));
         assert!(
             matches!(r, Err(KernelLiftError::NotYetLifted { .. })),
@@ -117,4 +117,36 @@ fn a_double_function_takes_the_argument_type_and_an_f_function_takes_float() {
     assert!((got[0] - 0.842_700_792_949_714_9).abs() < 1e-12, "{got:?}");
     assert!((got[1] - 2f64.sqrt()).abs() < 1e-12, "{got:?}");
     assert!((got[2] - 0.25f64.exp()).abs() < 1e-12, "{got:?}");
+}
+
+#[test]
+fn powf_fast_math_is_exp2_of_y_log2_x_and_nan_is_a_nan_constant() {
+    // x != y and a non-square pair, so swapped operands give a different value: 2^3 = 8, 3^2 = 9, 4^0.5 = 2
+    let k = lift(
+        "void k(float* out, const float* a, const float* b) { for (int i = 0; i < 3; ++i) { out[i] = __powf(a[i], b[i]); } }",
+    )
+    .expect("lifts");
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::from_f32(&[3], &[0.0; 3])),
+        KernelArg::Buffer(TypedBuffer::from_f32(&[3], &[2.0, 3.0, 4.0])),
+        KernelArg::Buffer(TypedBuffer::from_f32(&[3], &[3.0, 2.0, 0.5])),
+    ];
+    run_launch(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    near(&o.to_f64_vec(), &[8.0, 9.0, 2.0]);
+
+    // a negative base is NaN even with an integer exponent, unlike `powf`
+    let neg = "void k(float* out, const float* in) { out[0] = __powf(in[0], 2.0f); out[1] = powf(in[0], 2.0f); out[2] = NAN; }";
+    let got = run_f32(neg, &[-3.0, 0.0, 0.0]);
+    assert!(got[0].is_nan(), "{got:?}");
+    assert!((got[1] - 9.0).abs() < 1e-5, "{got:?}");
+    assert!(got[2].is_nan(), "{got:?}");
+
+    let r = lift("void k(float* out) { out[0] = __powf(2.0f); }");
+    assert!(
+        matches!(r, Err(KernelLiftError::NotYetLifted { .. })),
+        "{r:?}"
+    );
 }
