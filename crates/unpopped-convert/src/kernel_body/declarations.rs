@@ -11,12 +11,14 @@ impl<'s, 't> Walker<'s, 't> {
         if declares_pointer(n) {
             return self.pointer_declaration(n, ty, 1, out);
         }
-        if head.starts_with("__shared__") {
-            return self.array_declaration(n, ty, MemorySpace::Shared, 1, out);
-        }
         let has_array = declares_array(n);
-        if has_array && head.starts_with("extern") && head.contains("__shared__") {
-            return self.dynamic_shared_declaration(n, ty);
+        if is_shared(n, self.src) {
+            return match (head.starts_with("extern"), has_array) {
+                (false, true) => self.array_declaration(n, ty, MemorySpace::Shared, 1, out),
+                (false, false) => self.shared_scalar_declaration(n, ty),
+                (true, true) => self.dynamic_shared_declaration(n, ty),
+                (true, false) => self.not_yet(n, "an `extern __shared__` that is not an array"),
+            };
         }
         if has_array && !head.starts_with("extern") {
             return self.array_declaration(n, ty, MemorySpace::Private, 1, out);
@@ -44,6 +46,10 @@ impl<'s, 't> Walker<'s, 't> {
             .child_by_field_name("type")
             .and_then(|t| self.struct_named(t));
         if let Some(sname) = struct_type {
+            // struct fields are scalarized into locals, which cannot model block-shared storage
+            if is_shared(n, self.src) && !declares_pointer(n) {
+                return self.not_yet(n, "a `__shared__` struct");
+            }
             return self.struct_declaration(n, sname, out);
         }
         let tname = n.child_by_field_name("type").map(|t| {
@@ -65,6 +71,9 @@ impl<'s, 't> Walker<'s, 't> {
         }
         // `auto x = e;`: the type of `e` (a scalar; a pointer, array or aggregate initialiser still declines)
         if tname.as_deref() == Some("auto") && !declares_pointer(n) && !declares_array(n) {
+            if is_shared(n, self.src) {
+                return self.not_yet(n, "a `__shared__ auto`");
+            }
             return self.scalar_declaration_in(n, None, out);
         }
         if declares_pointer(n)
@@ -74,6 +83,46 @@ impl<'s, 't> Walker<'s, 't> {
         }
         let ty = self.type_of(n.child_by_field_name("type"), n)?;
         self.typed_declaration(n, ty, out)
+    }
+
+    /// `__shared__ T x;`: one value per block, so a `Shared` allocation of one element that the name loads and stores. CUDA
+    /// allows no initialiser, and the value is uninitialised until a thread writes it.
+    fn shared_scalar_declaration(&mut self, n: Node<'_>, ty: E) -> R<()> {
+        if self.launch.is_none() {
+            return self.not_yet(
+                n,
+                "`__shared__` without a launch (use `lift_kernel_launched`)",
+            );
+        }
+        if super::pointer::byte_size(ty).is_none() {
+            return self.not_yet(
+                n,
+                format!("a `__shared__` scalar of {ty:?}, which has no whole-byte size"),
+            );
+        }
+        let mut c = n.walk();
+        let decls: Vec<_> = n.children_by_field_name("declarator", &mut c).collect();
+        for d in decls {
+            if d.kind() != "identifier" {
+                return self.not_yet(
+                    d,
+                    "a `__shared__` scalar declarator that is not a plain name",
+                );
+            }
+            let name = text(d, self.src).to_string();
+            self.allocs.push(AllocDecl::new(
+                name.clone(),
+                MemorySpace::Shared,
+                ty,
+                Extent::Static(1),
+            ));
+            let index = u32::try_from(self.allocs.len() - 1).unwrap_or(u32::MAX);
+            self.scopes
+                .last_mut()
+                .expect("a scope is open")
+                .insert(name, Sym::VecAlloc(index, ty, 1));
+        }
+        Ok(())
     }
 
     /// `T x = e;` and `T x;` (a scalar local, zero when not initialised).
@@ -431,6 +480,15 @@ impl<'s, 't> Walker<'s, 't> {
         }
         Ok((id, dims))
     }
+}
+
+/// Whether a declaration's specifiers (the text before its first declarator) say `__shared__`: it need not come first
+/// (`alignas(16) __shared__ float t[4];`).
+pub(super) fn is_shared(n: Node<'_>, src: &str) -> bool {
+    let end = n
+        .child_by_field_name("declarator")
+        .map_or(n.end_byte(), |d| d.start_byte());
+    src[n.start_byte()..end].contains("__shared__")
 }
 
 /// The symbol for an array allocation: an array of vectors is a pointer whose pointee is the vector (`d[i]` is then a vector read
