@@ -63,3 +63,12 @@ fn an_element_of_another_type_binds_a_temporary() {
         void k(float* out, const float* in) { f(out, out[0]); }";
     assert_eq!(run(src), vec![7.0, 9.0, 9.0, 9.0]);
 }
+
+#[test]
+fn a_vector_in_memory_is_aliased_by_member_and_whole_reads() {
+    let src = "float last(const float2& r) { return r.y; }\n\
+        void f(float* out, const float2& r) { out[2] = r.x; out[0] = 7.0f; out[1] = 3.0f; float2 c = r; \
+        out[2] = c.x + last(r); out[3] = r.x; }\n\
+        void k(float* out, const float* in) { f(out, ((float2*)out)[0]); }";
+    assert_eq!(run(src), vec![7.0, 3.0, 10.0, 7.0]);
+}

@@ -361,6 +361,29 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(Some(Sym::Element(Rc::new(place), t)))
     }
 
+    /// The symbol for an argument that is a vector in memory of the parameter's type, its address evaluated now.
+    fn vector_element(
+        &mut self,
+        arg: Node<'_>,
+        (elem, lanes): (E, u8),
+        out: &mut Vec<Stmt>,
+    ) -> R<Option<Sym>> {
+        let Some((p, index)) = self.vector_target(arg)? else {
+            return Ok(None);
+        };
+        if (p.pointee, p.lanes) != (elem, lanes) {
+            return Ok(None);
+        }
+        let mut places = self.lane_places(&p, index, arg)?;
+        out.append(&mut self.hoisted);
+        for place in &mut places {
+            if let Place::Raw { byte_offset, .. } | Place::AllocRaw { byte_offset, .. } = place {
+                self.pin_index(byte_offset, arg, out)?;
+            }
+        }
+        Ok(Some(Sym::VecElement(places.into(), elem, lanes)))
+    }
+
     /// `*p`, or a subscript of a buffer, an array or a pointer (not of a read-only parameter array or a vector).
     fn is_memory_element(&mut self, n: Node<'_>) -> bool {
         if n.kind() == "pointer_expression" {
@@ -432,7 +455,8 @@ impl<'s, 't> Walker<'s, 't> {
             .then(|| self.lookup(text(arg, self.src)))
             .flatten()
             .filter(|s| {
-                matches!(s, Sym::Vector(_, e, k) | Sym::VecAlloc(_, e, k) if (*e, *k) == (elem, lanes))
+                matches!(s, Sym::Vector(_, e, k) | Sym::VecAlloc(_, e, k) | Sym::VecElement(_, e, k)
+                    if (*e, *k) == (elem, lanes))
             });
         if by_ref {
             if let Some(same) = same {
@@ -443,6 +467,9 @@ impl<'s, 't> Walker<'s, 't> {
                     arg,
                     "a reference argument that is not a vector local of the parameter's type",
                 );
+            }
+            if let Some(same) = self.vector_element(arg, (elem, lanes), out)? {
+                return Ok((pname, same));
             }
         }
         let values = self.vector_value(arg, (elem, lanes))?;

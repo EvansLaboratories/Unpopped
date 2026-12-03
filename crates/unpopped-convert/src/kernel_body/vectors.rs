@@ -142,7 +142,7 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(v);
         }
         if n.kind() == "identifier" {
-            return match self.lookup(text(n, self.src)) {
+            return match self.vector_named(text(n, self.src)) {
                 Some(Sym::Vector(ls, e, k)) if (e, k) == (elem, lanes) => Ok(ls[..usize::from(k)]
                     .iter()
                     .map(|l| ScalarExpr::Local(*l))
@@ -177,6 +177,21 @@ impl<'s, 't> Walker<'s, 't> {
             );
         };
         self.vector_make_args(n, callee, (elem, lanes))
+    }
+
+    /// The symbol a vector read of `name` sees: a vector bound to memory is loaded now, into fresh lanes.
+    pub(super) fn vector_named(&mut self, name: &str) -> Option<Sym> {
+        let sym = self.lookup(name);
+        let Some(Sym::VecElement(places, elem, lanes)) = sym else {
+            return sym;
+        };
+        let mut ls = [0u32; 4];
+        for (l, place) in ls.iter_mut().zip(places.iter()) {
+            *l = self.new_local(elem);
+            let place = place.clone();
+            self.hoisted.push(Stmt::Load { local: *l, place });
+        }
+        Some(Sym::Vector(ls, elem, lanes))
     }
 
     /// `v = make_float4(...)` or `v = w`. Every lane value is computed into a temporary first, so `v = make_float2(v.y, v.x)`

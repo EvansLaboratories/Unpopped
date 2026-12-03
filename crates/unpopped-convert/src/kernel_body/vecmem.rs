@@ -15,7 +15,10 @@ use unpopped_vocab::ElementKind as E;
 
 impl<'s, 't> Walker<'s, 't> {
     /// `p[i]` or `*p` where `p` points at a vector type: the pointer and the index node (`None` for `*p`).
-    fn vector_target<'n>(&mut self, n: Node<'n>) -> R<Option<(PtrVal, Option<Node<'n>>)>> {
+    pub(super) fn vector_target<'n>(
+        &mut self,
+        n: Node<'n>,
+    ) -> R<Option<(PtrVal, Option<Node<'n>>)>> {
         let (base, index) = match n.kind() {
             "subscript_expression" => {
                 let idx = n
@@ -40,7 +43,12 @@ impl<'s, 't> Walker<'s, 't> {
             .map(|p| (p, index)))
     }
 
-    fn lane_places(&mut self, p: &PtrVal, index: Option<Node<'_>>, at: Node<'_>) -> R<Vec<Place>> {
+    pub(super) fn lane_places(
+        &mut self,
+        p: &PtrVal,
+        index: Option<Node<'_>>,
+        at: Node<'_>,
+    ) -> R<Vec<Place>> {
         let Some(size) = byte_size(p.pointee) else {
             return self.not_yet(
                 at,

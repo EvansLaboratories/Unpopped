@@ -210,7 +210,7 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let base = text(a, self.src);
         if let (true, Some(Sym::Vector(ls, elem, lanes))) =
-            (a.kind() == "identifier", self.lookup(base))
+            (a.kind() == "identifier", self.vector_named(base))
         {
             return self.vector_member(f, ls, (elem, lanes));
         }

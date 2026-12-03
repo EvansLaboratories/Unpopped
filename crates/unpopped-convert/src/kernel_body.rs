@@ -321,6 +321,8 @@ enum Sym {
     /// A `const T&` parameter bound to a memory element: its place (indices pinned at the call) and type. Every read of the
     /// name is a load, so a store through another name in the callee is seen, as C++ does.
     Element(std::rc::Rc<unpopped::kernel::Place>, E),
+    /// A `const T&` vector parameter bound to a vector in memory: one pinned place per lane, the lane type and lane count.
+    VecElement(std::rc::Rc<[unpopped::kernel::Place]>, E, u8),
     /// A scalar local (a scalar parameter is one): its id, type and whether the IR forbids assigning it.
     Scalar(u32, E, Fixed),
 }

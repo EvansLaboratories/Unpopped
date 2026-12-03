@@ -120,7 +120,7 @@ impl<'s, 't> Walker<'s, 't> {
                 let lanes = self.vecalloc_lanes(alloc, (elem, 1));
                 Ok((lanes[0].clone(), elem))
             }
-            Some(Sym::Vector(..) | Sym::VecAlloc(..)) => self.not_yet(
+            Some(Sym::Vector(..) | Sym::VecAlloc(..) | Sym::VecElement(..)) => self.not_yet(
                 n,
                 format!("the vector `{name}` used as a scalar (read a member, or assign it whole)"),
             ),
