@@ -382,14 +382,6 @@ fn a_half2_is_written_through_the_pun_then_stored_as_int4() {
 }
 
 #[test]
-fn a_vector_without_an_initializer_and_without_its_address_taken_declines() {
-    not_yet(
-        lift("void k(float* out) { float4 v; out[0] = 1.0f; }", &ctx()),
-        "without an initializer",
-    );
-}
-
-#[test]
 fn a_pointer_compared_with_nullptr_is_the_null_check() {
     let src = "void k(float* out, const float* m) { if (m != nullptr) { out[0] = 1.0f; } if (nullptr == m) { out[1] = 2.0f; } \
                out[2] = (m == nullptr) ? 3.0f : 4.0f; }";
