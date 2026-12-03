@@ -220,14 +220,14 @@ fn run_upward(compute: ElementKind, at: ElementKind) -> Result<f64, KernelTrap> 
     Ok(o.to_f64_vec()[0])
 }
 
-/// The operation rounds at its operand type, not at the wider compute dtype (which would round twice).
+/// The operation rounds at its operand type.
 #[test]
 fn a_qualified_f32_operation_rounds_at_f32_in_a_double_kernel() {
     let got = run_upward(ElementKind::F64, ElementKind::F32).expect("runs");
     assert_eq!(got, f64::from(1.0f32.next_up()));
 }
 
-/// An operand type other than a narrower compute dtype's own stays a named refusal, never a rounded guess.
+/// These two combinations are named refusals.
 #[test]
 fn a_qualified_operation_the_oracle_does_not_run_is_a_named_trap() {
     for (compute, at) in [
