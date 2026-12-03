@@ -137,7 +137,7 @@ impl Default for Numerics {
 /// The walker lifts `__expf(x)` to `ex2.approx(x * log2 e)` (a `Qualified(Exp2, approx)` over `x * log2 e`), so the token
 /// `__expf` is gone from the IR; this names it. A re-emit for a CUDA target that finds the node's operand and any surrounding scale
 /// exactly as the walker built them may print the token; in every other case (a hand-built node, an edited operand, another
-/// target) it prints the exact function or the `ex2.approx` sequence, never the token. `__sinf`, `__cosf` and `__tanf`
+/// target) it prints the exact function or the `ex2.approx` sequence, never the token. `__sinf` and `__tanf`
 /// have no approximate form in the IR; `__powf` lifts as two approximate nodes and records no spelling.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -154,6 +154,8 @@ pub enum ApproxSpelling {
     Log10f,
     /// `__fdividef`: `Div`.
     Fdividef,
+    /// `__cosf`: `Cos`.
+    Cosf,
 }
 
 impl ApproxSpelling {
@@ -167,6 +169,7 @@ impl ApproxSpelling {
             Self::Logf => "__logf",
             Self::Log10f => "__log10f",
             Self::Fdividef => "__fdividef",
+            Self::Cosf => "__cosf",
         }
     }
 
@@ -177,6 +180,7 @@ impl ApproxSpelling {
             Self::Expf | Self::Exp10f => QualOp::Exp2,
             Self::Log2f | Self::Logf | Self::Log10f => QualOp::Log2,
             Self::Fdividef => QualOp::Div,
+            Self::Cosf => QualOp::Cos,
         }
     }
 }
@@ -204,6 +208,9 @@ pub enum QualOp {
     Exp2,
     /// Base-2 logarithm.
     Log2,
+    /// Cosine (radians). Marked `approx`, its bound is absolute and holds on `[-pi, pi]` only
+    /// ([`crate::numerics::COS_APPROX_ABS`]).
+    Cos,
 }
 
 impl QualOp {
@@ -237,6 +244,7 @@ impl QualOp {
                 | QualOp::Recip
                 | QualOp::Exp2
                 | QualOp::Log2
+                | QualOp::Cos
         )
     }
 
@@ -254,6 +262,7 @@ impl QualOp {
             ScalarExpr::Unary(UnaryOp::Recip, x) => (QualOp::Recip, vec![x]),
             ScalarExpr::Unary(UnaryOp::Exp2, x) => (QualOp::Exp2, vec![x]),
             ScalarExpr::Unary(UnaryOp::Log2, x) => (QualOp::Log2, vec![x]),
+            ScalarExpr::Unary(UnaryOp::Cos, x) => (QualOp::Cos, vec![x]),
             _ => return None,
         })
     }
@@ -272,6 +281,7 @@ impl QualOp {
             DagNode::Unary(UnaryOp::Recip, x) => (QualOp::Recip, vec![x]),
             DagNode::Unary(UnaryOp::Exp2, x) => (QualOp::Exp2, vec![x]),
             DagNode::Unary(UnaryOp::Log2, x) => (QualOp::Log2, vec![x]),
+            DagNode::Unary(UnaryOp::Cos, x) => (QualOp::Cos, vec![x]),
             _ => return None,
         })
     }

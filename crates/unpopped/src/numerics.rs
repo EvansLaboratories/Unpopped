@@ -15,6 +15,11 @@ use crate::ir::{Numerics, QualOp, RoundMode};
 /// The `approx` bound for every operation but `Log2`, in ulps of the exact result.
 pub const APPROX_ULP: f64 = 4.0;
 
+/// The `approx` bound of `Cos`: an **absolute** error of 2^-21.41, for an operand in `[-pi, pi]` only. It is the figure the
+/// CUDA C++ Programming Guide states for `__cosf` (section 5.6.9.2, table "Single-Precision Only Floating-Point Intrinsic
+/// Functions"), which calls its bounds tested, not guaranteed. Outside the interval nothing is promised.
+pub const COS_APPROX_ABS: f64 = 3.588_787_9e-7;
+
 /// `Log2`'s absolute floor: near `log2(1) = 0` no hardware approximation meets an
 /// ulp bound, so the bound is `max(4 ulp, 2^-20)`.
 pub const LOG2_ABS_FLOOR: f64 = 1.0 / 1_048_576.0;
@@ -41,6 +46,8 @@ fn exponent(x: f32) -> i32 {
 /// result"; the caller restricts to it. Outside it (`exact` zero, subnormal,
 /// infinite or NaN) nothing is promised and this returns `true`, which is why a
 /// backend test must also run inputs that land IN the domain (its control).
+/// `Cos` is bounded absolutely ([`COS_APPROX_ABS`]) and its domain is also "operand in `[-pi, pi]`", which this function
+/// cannot see: the caller restricts to it.
 #[must_use]
 pub fn approx_within(op: QualOp, got: f32, exact: f32) -> bool {
     if !exact.is_normal() {
@@ -51,6 +58,9 @@ pub fn approx_within(op: QualOp, got: f32, exact: f32) -> bool {
     }
     let ulp = 2f64.powi(exponent(exact) - 23);
     let mut bound = APPROX_ULP * ulp;
+    if op == QualOp::Cos {
+        return (f64::from(got) - f64::from(exact)).abs() <= COS_APPROX_ABS;
+    }
     if op == QualOp::Log2 {
         bound = bound.max(LOG2_ABS_FLOOR);
     }
@@ -251,5 +261,6 @@ fn nearest(op: QualOp, a: &[f32]) -> f32 {
         QualOp::Recip => 1.0 / a[0],
         QualOp::Exp2 => f64::from(a[0]).exp2() as f32,
         QualOp::Log2 => f64::from(a[0]).log2() as f32,
+        QualOp::Cos => f64::from(a[0]).cos() as f32,
     }
 }
