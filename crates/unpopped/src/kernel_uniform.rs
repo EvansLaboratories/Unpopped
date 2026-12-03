@@ -203,15 +203,46 @@ impl Walk<'_> {
 
     /// Is `e` the number of the thread's subgroup: `tid >> k` or `tid / n` with `n == 2^k` the subgroup size the launch states
     /// (so every lane of a subgroup computes the same value)? A shift or divisor of any other size, and a launch that states
-    /// no one size, are not.
+    /// no one size, are not. The thread index may be offset by a subgroup-uniform multiple of `n`
+    /// (`(blockIdx.x * blockDim.x + tid) / n`, [`Walk::is_offset_tid`]).
     fn warp_number(&self, e: &ScalarExpr) -> bool {
         let Some(n) = self.warp else { return false };
         match e {
             ScalarExpr::Binary(BinaryOp::Shr, a, b) => {
                 matches!(const_int(b), Some(k) if (0..32).contains(&k) && 1u64 << k == u64::from(n))
-                    && self.is_tid(a)
+                    && (self.is_tid(a) || self.is_offset_tid(a, n, false))
             }
-            ScalarExpr::Div(a, b) => const_int(b) == Some(i64::from(n)) && self.is_tid(a),
+            ScalarExpr::Div(a, b) => {
+                const_int(b) == Some(i64::from(n))
+                    && (self.is_tid(a) || self.is_offset_tid(a, n, true))
+            }
+            _ => false,
+        }
+    }
+
+    /// Is `e` `m + tid` (either order) with `m` the same for every lane of a subgroup and a multiple of the subgroup size
+    /// `n`? A subgroup's `tid`s then lie in one `n`-aligned run of `m + tid`, which a wrapping add keeps for a power-of-two
+    /// `n`, so `>> log2(n)` agrees across it. `unsigned`: the thread-index term must also be unsigned, because a truncating
+    /// division of a negative sum does not agree across such a run.
+    fn is_offset_tid(&self, e: &ScalarExpr, n: u32, unsigned: bool) -> bool {
+        let ScalarExpr::Add(a, b) = e else {
+            return false;
+        };
+        let tid = |t: &ScalarExpr| self.is_tid(t) && (!unsigned || self.is_unsigned_tid(t));
+        let base = |m: &ScalarExpr| !self.expr_lane(m) && multiple_of(m, n);
+        n.is_power_of_two() && ((tid(a) && base(b)) || (tid(b) && base(a)))
+    }
+
+    /// For an `e` that [`Walk::is_tid`]: is its type unsigned?
+    fn is_unsigned_tid(&self, e: &ScalarExpr) -> bool {
+        match e {
+            ScalarExpr::Exec(_) => true,
+            ScalarExpr::Cast(_, spec) => matches!(spec.to, ElementKind::U32 | ElementKind::U64),
+            ScalarExpr::Local(i) => self
+                .k
+                .locals
+                .get(*i as usize)
+                .is_some_and(|l| matches!(l.ty, ElementKind::U32 | ElementKind::U64)),
             _ => false,
         }
     }
@@ -592,6 +623,23 @@ impl Walk<'_> {
 
 /// The value of an integer constant, possibly under integer casts (`Cast(ConstInt(32, I32), U32)`, how a front end writes
 /// `threadIdx.x / 32` with an `unsigned` thread index).
+/// Is `e`, by its form, a multiple of `n`? `n` divides the block's x extent ([`stated_warp`]), so `blockDim.x` is one.
+fn multiple_of(e: &ScalarExpr, n: u32) -> bool {
+    match e {
+        ScalarExpr::ConstInt(v, _) => v.rem_euclid(i64::from(n)) == 0,
+        ScalarExpr::Exec(ExecId::BlockDim(0)) => true,
+        ScalarExpr::Mul(a, b) => multiple_of(a, n) || multiple_of(b, n),
+        ScalarExpr::Add(a, b) => multiple_of(a, n) && multiple_of(b, n),
+        ScalarExpr::Cast(inner, spec) => {
+            matches!(
+                spec.to,
+                ElementKind::I32 | ElementKind::U32 | ElementKind::I64 | ElementKind::U64
+            ) && multiple_of(inner, n)
+        }
+        _ => false,
+    }
+}
+
 fn const_int(e: &ScalarExpr) -> Option<i64> {
     match e {
         ScalarExpr::ConstInt(v, _) => Some(*v),
