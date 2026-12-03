@@ -33,7 +33,7 @@ fn cosf_lifts_as_an_approximate_cosine_with_its_spelling() {
         "{text}"
     );
 
-    let xs = [0.0f32, 1.0, -3.0, 1.570_796_3];
+    let xs = [0.0f32, 1.0, -3.0, std::f32::consts::FRAC_PI_2];
     let mut args = vec![
         KernelArg::Buffer(TypedBuffer::from_f32(&[4], &[9.0; 4])),
         KernelArg::Buffer(TypedBuffer::from_f32(&[4], &xs)),
