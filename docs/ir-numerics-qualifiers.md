@@ -35,12 +35,13 @@ refused at the plan gate with a typed error naming the child. `Qualified` is not
 | `Rsqrt`, `Recip`, `Exp2`, `Log2` | no | yes | yes |
 
 `approx` and a directed `round` never combine (an approximation has no rounding direction to honour);
-that pair is `PlanError::InadmissibleOpAtDtype` with both named. v1 is **f32 / f32-strict compute
-only**, **`Access::Elementwise` with a single output only**, and **not combined with `Cast`/`Bitcast`
+that pair is `PlanError::InadmissibleOpAtDtype` with both named. v1 is **f32 / f32-strict compute**
+(f64, f16 and bf16 take a rounding mode only, below), **`Access::Elementwise` with a single output only**, and **not combined with `Cast`/`Bitcast`
 in one op** (the combination is unspecified, so it is a typed decline); f64 has no `ftz` form on the
 targets that have the flag (PTX denormal control for f64 does not exist). A **kernel** takes a directed
 rounding at f64 (ROADMAP U43: `Add`, `Sub`, `Mul`, `Div`, `Fma`, `Sqrt` under `rz`/`rd`/`ru`, reference
-`numerics_f64`, exact integer arithmetic in a 256-bit frame); a plan still does not (section 8).
+`numerics_f64`, exact integer arithmetic in a 256-bit frame), and so does a plan. F16 and BF16 follow the
+same rule, except that a plan has no half `Fma` at all (it cannot be spelled with one rounding).
 
 ## 3. Rounding mode
 
@@ -176,14 +177,14 @@ change, since every lane's tests are written against this reference.
    within the bound over a 200-value grid per op; a target that is out of bound is the case the
    checker exists to catch.
 6. **Plan gate**: each illegal cell of the section 2 table is a typed `PlanError` naming it;
-   f64 compute, non-elementwise and `approx`+directed are refused; the legal cells plan.
+   `ftz` or `approx` at f64/half compute, non-elementwise and `approx`+directed are refused; the legal cells plan.
 7. **Optimizer unchanged / pattern and recipe declines**, as for `Cast`.
 
 ## 8. Not in this slice (and why)
 
 - f64 `ftz` (no target form, a typed refusal); f64 `approx` (no ulp bound is defined at f64, ROADMAP U43b);
-  f64 directed rounding **in a plan** and its emitter spellings (`__dadd_rn`/`__dmul_rn`/`__ddiv_rn`/`__dsqrt_rn`/
-  `__fma_rn`: ROADMAP U43b); f16/bf16 compute. (The directed f64 reference itself, `numerics_f64`, is built: U43.)
+  the emitter spellings of an f64 directed rounding (`__dadd_rn`/`__dmul_rn`/`__ddiv_rn`/`__dsqrt_rn`/`__fma_rn`:
+  ROADMAP U43b), and of a half one. An emitter without them declines by name.
 - Qualifiers on `Unary` ops other than the table (`Exp`, `Sin`, `Tanh`...): `Exp`/`Log`/`Sin`/`Cos`
   have `approx` forms (`__expf`, `__sinf`) whose error is absolute near zeros and large arguments
   and cannot be stated in the section 5 shape; they wait for a bound each, with the domain, from the

@@ -176,7 +176,11 @@ pub(super) fn eval(e: &ScalarExpr, ev: &Eval<'_>) -> Val {
             assert!(
                 matches!(
                     t,
-                    ElementKind::F32 | ElementKind::F32Strict | ElementKind::F64
+                    ElementKind::F32
+                        | ElementKind::F32Strict
+                        | ElementKind::F64
+                        | ElementKind::F16
+                        | ElementKind::Bf16
                 ),
                 "oracle: Qualified at {t:?} (the plan gate rejects this)"
             );
@@ -187,6 +191,13 @@ pub(super) fn eval(e: &ScalarExpr, ev: &Eval<'_>) -> Val {
                 // f64: a rounding mode only, exact integer reference (ROADMAP U43, `numerics_f64`)
                 let args: Vec<f64> = kids.iter().map(|k| eval(k, ev).f64()).collect();
                 return Val::Float(crate::numerics_f64::eval_qualified_f64(op, *n, &args));
+            }
+            if matches!(t, ElementKind::F16 | ElementKind::Bf16) {
+                let args: Vec<f64> = kids
+                    .iter()
+                    .map(|k| round_to_compute(eval(k, ev).f64(), t))
+                    .collect();
+                return Val::Float(crate::numerics_f64::eval_qualified_half(t, op, *n, &args));
             }
             let args: Vec<f32> = kids
                 .iter()

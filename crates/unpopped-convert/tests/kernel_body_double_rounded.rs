@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Census wall: the double `CUDART_*` constants** (`CUDART_INF` 4 real instantiations). `CUDART_INF` and `CUDART_NAN` are exact at
 //! either float compute type, `CUDART_PI` only at F64 (a double constant in an F32 kernel declines like a double literal). The double
-//! rounding intrinsics (`__dadd_rn` ...) are NOT lifted: see the pinned declines below.
+//! rounding intrinsics (`__dadd_rn` ...) lift too (ROADMAP U43b).
 
 use unpopped::exec::LaunchShape;
 use unpopped::kernel::KernelFn;
@@ -35,22 +35,62 @@ fn run(k: &KernelFn, input: &[f64], outs: usize) -> Vec<f64> {
 }
 
 #[test]
-fn the_double_rounding_intrinsics_stay_declined_until_the_oracle_can_run_qualified_f64() {
-    // `Qualified` at F64 passes `check_kernel` but the oracle refuses to evaluate it (`expr_eval.rs`: "Qualified at F64 (the plan gate
-    // rejects this)"), so a kernel lifted with one would panic when run: they decline until that is settled (reported to pm-kernels)
-    for call in [
-        "__dadd_rn(in[0], in[1])",
-        "__dmul_rz(in[0], in[1])",
-        "__ddiv_ru(1.0, in[1])",
-        "__dsqrt_rn(in[1])",
-        "__fma_rn(in[0], in[1], 0.5)",
+fn the_double_rounding_intrinsics_lift_and_round_the_stated_way_at_f64() {
+    let up = |x: f64| x.next_up();
+    let tiny = 2f64.powi(-60);
+    // (call, expected) over in = [1.0, 2^-60]
+    for (call, want) in [
+        ("__dadd_rn(in[0], in[1])", 1.0),
+        ("__dadd_ru(in[0], in[1])", up(1.0)),
+        ("__dsub_rz(in[0], in[1])", 1.0f64.next_down()),
+        ("__dmul_rd(in[0] + 0.5, in[0] + 0.5)", 2.25),
+        ("__ddiv_ru(1.0, in[0] + 2.0)", up(1.0 / 3.0)),
+        ("__dsqrt_rn(in[0] + 3.0)", 2.0),
+        ("__fma_ru(in[0], in[0], in[1])", up(1.0)),
     ] {
+        let src = format!("void k(double* out, const double* in) {{ out[0] = {call}; }}");
+        let k = lift(&src).unwrap_or_else(|e| panic!("{call}: {e:?}"));
+        assert_eq!(run(&k, &[1.0, tiny], 1)[0], want, "{call}");
+    }
+    // `__drcp_rn` and a name with no rounding mode stay declined
+    for call in ["__drcp_rn(in[0])", "__dadd(in[0], in[1])"] {
         let src = format!("void k(double* out, const double* in) {{ out[0] = {call}; }}");
         assert!(
             matches!(lift(&src), Err(KernelLiftError::NotYetLifted { .. })),
             "{src}"
         );
     }
+}
+
+#[test]
+fn a_double_intrinsic_in_a_float_kernel_rounds_at_f64() {
+    // (1 + 2^-12)^2 = 1 + 2^-11 + 2^-24 is exact at f64 and loses the last term at f32
+    let src = "void k(float* out, const float* in) { out[0] = (float)(__dmul_rn((double)in[0], (double)in[0]) - (double)in[1]); }";
+    let k = lift(src).expect("lifts");
+    let x = 1.0 + 2f32.powi(-12);
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::from_f32(&[1], &[0.0])),
+        KernelArg::Buffer(TypedBuffer::from_f32(&[2], &[x, 1.0 + 2f32.powi(-11)])),
+    ];
+    // `in[0]` is the factor, `in[1]` what is subtracted
+    run_launch(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    assert_eq!(o.to_f64_vec()[0], 2f64.powi(-24));
+}
+
+#[test]
+fn a_float_intrinsic_in_a_double_kernel_rounds_at_f32() {
+    // upward at f32 gives the next f32 above 1
+    let k = lift(
+        "void k(double* out, const double* in) { out[0] = __fadd_ru((float)in[0], (float)in[1]); }",
+    )
+    .expect("lifts");
+    assert_eq!(
+        run(&k, &[1.0, 2f64.powi(-30)], 1)[0],
+        f64::from(1.0f32.next_up())
+    );
 }
 
 #[test]

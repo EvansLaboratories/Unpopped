@@ -360,7 +360,8 @@ pub(crate) fn check_typed_admissibility_for(
 /// An op with no `Qualified` node returns at once. For one with any, v1 admits:
 ///
 /// 1. **an [`Access::Elementwise`] op with a single output**;
-/// 2. **`f32`/`f32s` compute**;
+/// 2. **`f32`/`f32s` compute**, or `f64`/`f16`/`bf16` under a rounding mode only (no `ftz`, no
+///    `approx`; `Add`, `Sub`, `Mul`, `Div`, `Fma`, `Sqrt`), the kernel checker's rule (ROADMAP U43b);
 /// 3. **no `Cast`/`Bitcast` in the same op** (the combination is not specified yet);
 /// 4. per node: the wrapped expression is one of [`QualOp`]'s operations, a rounding
 ///    mode other than nearest-even only on an operation that takes one, `approx`
@@ -400,9 +401,14 @@ pub(crate) fn check_qualified_admissibility(
         ));
     }
     let ill = |detail: String| Err(PlanError::InadmissibleOpAtDtype { dtype, detail });
-    if !matches!(dtype, ElementKind::F32 | ElementKind::F32Strict) {
+    let single = matches!(dtype, ElementKind::F32 | ElementKind::F32Strict);
+    let rounding_only = matches!(
+        dtype,
+        ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+    );
+    if !single && !rounding_only {
         return ill(format!(
-            "op '{}': rounding/ftz/approx qualifiers need f32/f32s compute in a plan in v1 (a kernel takes a directed rounding at f64, ROADMAP U43; a plan waits on the emitters' f64 spellings, and f64 has no ftz form)",
+            "op '{}': rounding/ftz/approx qualifiers need f32, f32s, f64, f16 or bf16 compute in a plan",
             op.name
         ));
     }
@@ -424,6 +430,12 @@ pub(crate) fn check_qualified_admissibility(
                 dag.node(*child)
             ));
         };
+        if rounding_only && (n.ftz || n.approx || !qop.takes_directed_round()) {
+            return ill(format!(
+                "op '{}': at {dtype:?} a qualifier is a rounding mode only, on Add, Sub, Mul, Div, Fma or Sqrt (got {qop:?}, ftz {}, approx {}; ROADMAP U43b)",
+                op.name, n.ftz, n.approx
+            ));
+        }
         let directed = n.round != RoundMode::NearestEven;
         if directed && !qop.takes_directed_round() {
             return ill(format!(

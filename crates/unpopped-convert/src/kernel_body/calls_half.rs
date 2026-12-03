@@ -34,7 +34,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// `__fadd_rn(a, b)` and the other rounding-named arithmetic intrinsics (`__f{add,sub,mul,div,rcp,sqrt,maf}_{rn,rz,rd,ru}`,
-    /// single-precision only): the plain operation wrapped in `Qualified` with that rounding, which also keeps
+    /// and the double `__d{add,sub,mul,div,sqrt}_*` and `__fma_*`): the plain operation wrapped in `Qualified` with that rounding, which also keeps
     /// a compiler from contracting it. A direction the operation does not take (`__frcp_rz`) declines. `None` when `name` is not one.
     pub(super) fn rounded_arithmetic(
         &mut self,
@@ -377,6 +377,13 @@ pub(crate) fn rounded_intrinsic(name: &str) -> Option<(QualOp, E, RoundMode)> {
         "frcp" => (QualOp::Recip, E::F32),
         "fsqrt" => (QualOp::Sqrt, E::F32),
         "fmaf" => (QualOp::Fma, E::F32),
+        // the double names (ROADMAP U43b): the six operations the checker takes at f64
+        "dadd" => (QualOp::Add, E::F64),
+        "dsub" => (QualOp::Sub, E::F64),
+        "dmul" => (QualOp::Mul, E::F64),
+        "ddiv" => (QualOp::Div, E::F64),
+        "dsqrt" => (QualOp::Sqrt, E::F64),
+        "fma" => (QualOp::Fma, E::F64),
         _ => return None,
     };
     Some((op, ty, round))
