@@ -303,7 +303,6 @@ fn launch_scheduled(
         .iter()
         .map(|a| alloc_len(k, &args[..np], a))
         .collect::<Result<Vec<_>, _>>()?;
-    let yields = sched.is_some();
     let runs: Vec<BlockRun<'_>> = block_places(&launch, np)
         .into_iter()
         .map(|(idx, lin, place)| BlockRun {
@@ -316,15 +315,14 @@ fn launch_scheduled(
             lin,
             limit,
             lenient,
-            yields,
+            yields: sched.is_some(),
             place,
         })
         .collect();
     let mut grid = Resident::new(&runs, &launch);
     loop {
         grid.round(args, sched)?;
-        let per_device = grid.per_device;
-        let Some(go) = release_devices(&grid.stops, &grid.clusters, per_device)? else {
+        let Some(go) = release_devices(&grid.stops, &grid.clusters, grid.per_device)? else {
             let launched = std::mem::take(&mut grid.edges.launched);
             return run_launched(module, args, launched, (limit, lenient));
         };
