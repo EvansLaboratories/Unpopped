@@ -85,7 +85,7 @@ impl std::error::Error for KernelLiftError {}
 mod aliases;
 mod asm;
 mod context;
-pub use context::LiftContext;
+pub use context::{FieldLayout, LiftContext, StructLayout};
 mod calls;
 mod calls_half;
 mod calls_math;
@@ -99,6 +99,7 @@ mod globals;
 mod groups;
 mod inline;
 mod lambdas;
+mod layouts;
 mod loops;
 mod loops_support;
 mod memcpy;
@@ -173,6 +174,8 @@ fn lift_in(
     name: &str,
     ctx: &LiftContext,
 ) -> Result<KernelFn, KernelLiftError> {
+    ctx.validate_layouts()
+        .map_err(|construct| KernelLiftError::NotYetLifted { construct, line: 0 })?;
     let pre = context::preprocess(src, &ctx.defines, &ctx.includes)
         .map_err(|construct| KernelLiftError::NotYetLifted { construct, line: 0 })?;
     lift_preprocessed(fe, name, ctx, &pre).map_err(|e| context::report(e, &pre))
@@ -272,6 +275,7 @@ fn lift_preprocessed(
         apply_entry_model(&mut w, read, &tree, src, name)?;
     }
     w.dyn_shared = ctx.dynamic_shared_bytes;
+    w.struct_layouts = ctx.struct_layouts.iter().cloned().collect();
     w.null_buffers = ctx.null_buffers.iter().cloned().collect();
     w.consts = collect_consts(root, src);
     w.type_aliases = aliases::collect_aliases(root, src);
@@ -282,6 +286,8 @@ fn lift_preprocessed(
     w.unary_fn = fe.unary_fn;
     w.binary_fn = fe.binary_fn;
     let k = w.function(func, name)?;
+    roles::refuse_layout_writes(&k, &w.layout_read)
+        .map_err(|construct| KernelLiftError::NotYetLifted { construct, line: 0 })?;
     check_kernel(&k).map_err(KernelLiftError::Invalid)?;
     Ok(k)
 }
@@ -366,6 +372,10 @@ struct Walker<'s, 't> {
     unexpanded: context::Unexpanded,
     /// Object-like integer macros with one value (`#define QR4_0 2`), read where a name is used in code.
     macros: HashMap<String, i64>,
+    /// The struct layouts the caller stated, by struct name (U38d).
+    struct_layouts: HashMap<String, context::StructLayout>,
+    /// The buffers read through a struct layout: none of them may be written.
+    layout_read: std::collections::BTreeSet<u32>,
     /// Names of block groups in scope (`cg::thread_block b = cg::this_thread_block();`): handles with no IR of their own.
     groups: HashSet<String>,
     /// Warp tiles in scope (`cg::thread_block_tile<32> w = cg::tiled_partition<32>(block);`) with their width.
@@ -419,6 +429,8 @@ impl<'s, 't> Walker<'s, 't> {
             null_buffers: HashSet::new(),
             unexpanded: Vec::new(),
             macros: HashMap::new(),
+            struct_layouts: HashMap::new(),
+            layout_read: std::collections::BTreeSet::new(),
             entry: None,
             type_aliases: HashMap::new(),
             traits: HashMap::new(),

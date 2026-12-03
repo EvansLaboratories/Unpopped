@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.67.9` — caller-stated struct layouts in the CUDA kernel-body lifter (U38d, additive)
+
+`LiftContext::with_struct_layout(name, StructLayout)` states a C struct's `sizeof` and field offsets, as the caller's compiler
+reports them; the lifter derives no layout and checks the one given is self-consistent. With it, a `const void*` cast to a pointer
+to that struct reads scalar, array and vector-typed fields as byte-offset loads. A write to a buffer read this way, a layout over a
+local or shared array, and a struct read whole decline by name.
+
+---
+
 ## `0.67.8` — `check_kernel` accepts a warp number offset by a subgroup-uniform multiple of the subgroup size
 
 `(blockIdx.x * blockDim.x + tid) / N` and the `>> log2(N)` form, with `N` the one subgroup size the launch states, are now read as the same for every lane of a subgroup. Before, a `return` on such a value refused a later subgroup collective (`CollectiveAfterReturn`), and a collective under it was `BarrierDivergent`. The offset must be subgroup-uniform and, by its form, a multiple of `N`; the division form also needs an unsigned thread index. **More kernels are admitted; none that was admitted is now refused.** Verified: `kernel_warp_uniform` (accepted forms and three refused ones, each guard checked by removing it). Decline census over Baracuda `5611265f0`, same tool and flags before and after: guess mode 317 to 320 of 539 kernels (the three `CollectiveAfterReturn` declines of `stream_ops.cuh`); real mode unchanged.

@@ -338,7 +338,23 @@ fn add_includes(mut ctx: LiftContext, src: &str, index: &std::collections::HashM
 }
 
 /// baracuda's nvcc-derived gguf block layouts (baracuda branch u38d-gguf-layouts 41cb42a9f, docs/gguf-layouts/layout_harness.out).
-fn with_gguf_layouts(ctx: LiftContext) -> LiftContext {
-    // the #386 head has no `with_struct_layout` (U38d lands after it): no caller-stated layouts at this head
+fn with_gguf_layouts(mut ctx: LiftContext) -> LiftContext {
+    let text = include_str!("../layouts.out");
+    let kv = |w: &str| w.split_once('=').expect("k=v").1.to_string();
+    let mut cur: Option<(String, u32, Vec<unpopped_convert::FieldLayout>)> = None;
+    for line in text.lines().chain(["STRUCT end sizeof=0"]) {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        match w.first() {
+            Some(&"STRUCT") => {
+                if let Some((n, size, f)) = cur.take() {
+                    ctx = ctx.with_struct_layout(n, unpopped_convert::StructLayout::new(size, f));
+                }
+                cur = Some((w[1].to_string(), kv(w[2]).parse().expect("size"), Vec::new()));
+            }
+            Some(&"FIELD") => cur.as_mut().expect("struct").2.push(unpopped_convert::FieldLayout::new(
+                w[2], kv(w[3]).parse().expect("offset"), kv(w[4]), kv(w[5]).parse().expect("count"))),
+            _ => {}
+        }
+    }
     ctx
 }

@@ -82,8 +82,18 @@ impl<'s, 't> Walker<'s, 't> {
             "conditional_expression" => self.conditional(n),
             "cast_expression" => self.cast_node(n),
             "update_expression" => self.update_value(n),
-            "subscript_expression" | "pointer_expression" => self.read_element(n),
-            "field_expression" => self.builtin(n),
+            "subscript_expression" | "pointer_expression" => {
+                if let Some(r) = self.layout_member(n)? {
+                    return Ok(r);
+                }
+                self.read_element(n)
+            }
+            "field_expression" => {
+                if let Some(r) = self.layout_member(n)? {
+                    return Ok(r);
+                }
+                self.builtin(n)
+            }
             "call_expression" => self.call_expr(n),
             "sizeof_expression" => self.sizeof_expr(n),
             "qualified_identifier" => self.qualified_value(n),
