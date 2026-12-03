@@ -1050,7 +1050,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// A comparison of two integer operands: `1` or `0`.
+    /// A comparison inside an integer expression: `1` or `0`. Float operands compare as they do anywhere else.
     fn eval_cmp(&self, op: BinaryOp, a: &ScalarExpr, b: &ScalarExpr) -> Result<i128, KernelTrap> {
         if self.is_f128(a) {
             return Ok(i128::from(self.f128_cmp(op, a, b)?));
@@ -1058,6 +1058,15 @@ impl<'a> Machine<'a> {
         if self.wide_ty_of(a).is_some() {
             let ((x, t), (y, _)) = (self.wide_operand(a)?, self.wide_operand(b)?);
             return Ok(i128::from(wide_compare(op, x, y, t).expect("a comparison")));
+        }
+        if let Ok(Ty::Scalar(t)) = types::infer_ty_in(a, self.k.compute, &self.local_tys)
+            && !types::is_subbyte_int(t)
+            && types::int_range(t).is_none()
+        {
+            let e = ScalarExpr::Binary(op, Box::new(a.clone()), Box::new(b.clone()));
+            return Ok(i128::from(
+                self.eval_float(&e, self.k.compute)?.f64() != 0.0,
+            ));
         }
         let (x, y) = (self.eval_operand_int(a)?, self.eval_operand_int(b)?);
         Ok(i128::from(match op {

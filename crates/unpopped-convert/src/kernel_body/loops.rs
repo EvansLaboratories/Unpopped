@@ -140,16 +140,16 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(())
     }
 
-    /// The condition, the loads it hoists, and the body with the update appended, of a general `for`.
+    /// The condition, the loads it hoists, the body and the update of a general `for`, lifted in that order.
     pub(super) fn general_for_parts(
         &mut self,
         cond: Node<'_>,
         upd: Node<'_>,
         body: Node<'_>,
-    ) -> R<(ScalarExpr, Vec<Stmt>, Block)> {
+    ) -> R<(ScalarExpr, Vec<Stmt>, Block, Vec<Stmt>)> {
         let cond = self.condition(cond)?;
         let lead = std::mem::take(&mut self.hoisted);
-        let mut body = self.block_of(body)?;
+        let body = self.block_of(body)?;
         let mut update = Vec::new();
         if upd.kind() == "assignment_expression" {
             self.assignment(upd, &mut update)?;
@@ -157,8 +157,7 @@ impl<'s, 't> Walker<'s, 't> {
             self.update(upd, &mut update)?;
         }
         self.flush(&mut update);
-        body.0.append(&mut update);
-        Ok((cond, lead, body))
+        Ok((cond, lead, body, update))
     }
 
     /// `while (cond) body`; when the condition reads memory it is re-read every pass, `while (1) { loads; if (!c) break; body }`.
@@ -190,39 +189,100 @@ impl<'s, 't> Walker<'s, 't> {
         });
     }
 
-    /// Any other `for (T i = a; cond; update) body` (`k <<= 1`, `j >>= 1`, a condition on a product): `T i = a; while (cond) { body;
-    /// update }`. A `continue` in the body would skip the update, so a body with one (outside a nested loop) is left to decline.
-    /// `false` when the loop is not of that shape.
+    /// Any other `for (T i = a; cond; update) body` (`k <<= 1`, `j >>= 1`, a condition on a product), and
+    /// `for (; cond; update) body` over a variable declared before it: `T i = a; while (cond) { body; update }`. A body with a
+    /// `continue` of its own must still run the update, so there the update leads each pass after the first:
+    /// `first = 1; while (1) { if (!first) { update } first = 0; if (!cond) break; body }`.
+    /// `false` when the loop is not of either shape.
     pub(super) fn general_for(&mut self, n: Node<'_>, out: &mut Vec<Stmt>) -> R<bool> {
-        let (Some(init), Some(cond), Some(upd), Some(body)) = (
-            n.child_by_field_name("initializer"),
+        let (Some(cond), Some(upd), Some(body)) = (
             n.child_by_field_name("condition"),
             n.child_by_field_name("update"),
             n.child_by_field_name("body"),
         ) else {
             return Ok(false);
         };
-        if has_continue(body)
-            || !matches!(upd.kind(), "assignment_expression" | "update_expression")
-        {
+        if !matches!(upd.kind(), "assignment_expression" | "update_expression") {
             return Ok(false);
         }
-        let Some((name, ty, a)) = self.for_init(init)? else {
-            return Ok(false);
+        let declared = match n.child_by_field_name("initializer") {
+            Some(init) => match self.for_init(init)? {
+                Some(d) => Some(d),
+                None => return Ok(false),
+            },
+            None => None,
         };
         self.flush(out);
-        let local = self.new_local(ty);
-        out.push(Stmt::Let { local, init: a });
         self.scopes.push(HashMap::new());
-        self.scopes
-            .last_mut()
-            .expect("a scope is open")
-            .insert(name, Sym::Scalar(local, ty, Fixed::No));
+        if let Some((name, ty, a)) = declared {
+            let local = self.new_local(ty);
+            out.push(Stmt::Let { local, init: a });
+            self.scopes
+                .last_mut()
+                .expect("a scope is open")
+                .insert(name, Sym::Scalar(local, ty, Fixed::No));
+        }
         let built = self.general_for_parts(cond, upd, body);
         self.scopes.pop();
-        let (cond, lead, body) = built?;
-        self.emit_while(cond, lead, body, out);
+        let (cond, lead, mut body, mut update) = built?;
+        if has_continue(n.child_by_field_name("body").expect("checked above")) {
+            self.emit_while_update_first(cond, lead, body, update, out);
+        } else {
+            body.0.append(&mut update);
+            self.emit_while(cond, lead, body, out);
+        }
         Ok(true)
+    }
+
+    /// The loop of a general `for` whose body has a `continue`: a `continue` starts the next pass, and every pass after the
+    /// first begins with the update, then the condition's loads and test.
+    fn emit_while_update_first(
+        &mut self,
+        cond: ScalarExpr,
+        mut lead: Vec<Stmt>,
+        mut body: Block,
+        update: Vec<Stmt>,
+        out: &mut Vec<Stmt>,
+    ) {
+        let first = self.new_local(E::I32);
+        let (zero, one) = (
+            ScalarExpr::ConstInt(0, E::I32),
+            ScalarExpr::ConstInt(1, E::I32),
+        );
+        out.push(Stmt::Let {
+            local: first,
+            init: one.clone(),
+        });
+        let mut pass = vec![
+            Stmt::If {
+                cond: ScalarExpr::Select(
+                    Box::new(ScalarExpr::Local(first)),
+                    Box::new(zero.clone()),
+                    Box::new(one.clone()),
+                ),
+                then: Block(update),
+                els: Block::default(),
+            },
+            Stmt::Assign {
+                local: first,
+                value: zero.clone(),
+            },
+        ];
+        pass.append(&mut lead);
+        pass.push(Stmt::If {
+            cond: ScalarExpr::Select(
+                Box::new(cond),
+                Box::new(self.constant(0).0),
+                Box::new(self.constant(1).0),
+            ),
+            then: Block(vec![Stmt::Break]),
+            els: Block::default(),
+        });
+        pass.append(&mut body.0);
+        out.push(Stmt::While {
+            cond: ScalarExpr::ConstInt(1, E::I32),
+            body: Block(pass),
+        });
     }
 
     /// The bound and the operator of a counted loop's condition `counter OP bound` (`<`, `<=`, `>`, `>=`, `!=`); `None` for any

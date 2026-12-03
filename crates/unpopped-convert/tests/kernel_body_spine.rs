@@ -228,10 +228,20 @@ fn constructs_outside_the_spine_decline_by_name() {
         "void k(float* out, const float* x) { out[0] = x[0] > 0.0f && x[1] > 0.0f; }",
         "&&",
     );
-    not_yet(
+    // a `continue` in a non-counted `for` lifts and still runs the update (tests/kernel_body_general_for.rs)
+    let k = lift(
         "void k(float* out, int n) { for (int i = 0; i * 2 < n; i++) { if (i == 1) continue; out[i] = 1.0f; } }",
-        "counted loop",
-    );
+    )
+    .unwrap();
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::from_f32(&[5], &[0.0; 5])),
+        KernelArg::Int(7),
+    ];
+    run_kernel(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    assert_eq!(o.to_f64_vec(), vec![1.0, 0.0, 1.0, 1.0, 0.0]);
 }
 
 #[test]

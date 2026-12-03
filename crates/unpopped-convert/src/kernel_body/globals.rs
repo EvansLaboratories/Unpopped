@@ -5,12 +5,13 @@
 //! `size_t` (`U64`) constant (a pointer is 8 bytes). `extern __shared__ T a[];` is one `Shared` allocation of the caller's
 //! dynamic byte count divided by `sizeof(T)` (`LiftContext::with_dynamic_shared_bytes`).
 
+use super::int_range;
 use super::pointer::byte_size;
 use super::{Lit, R, Walker, parse_literal, text};
 use std::collections::HashMap;
 use tree_sitter::Node;
 use unpopped::exec::{AllocDecl, Extent, MemorySpace};
-use unpopped::ir::ScalarExpr;
+use unpopped::ir::{CastSpec, Saturation, ScalarExpr};
 use unpopped_vocab::ElementKind as E;
 
 impl<'s, 't> Walker<'s, 't> {
@@ -254,7 +255,7 @@ pub(super) fn fold_with(
     let two = |a: &ScalarExpr, b: &ScalarExpr| Some((fold(a)?, fold(b)?));
     Some(match e {
         ScalarExpr::ConstInt(v, _) => i128::from(*v),
-        ScalarExpr::Cast(x, _) => fold(x)?,
+        ScalarExpr::Cast(x, spec) => folded_cast(fold(x)?, spec),
         ScalarExpr::Add(a, b) => {
             let (x, y) = two(a, b)?;
             x + y
@@ -284,6 +285,15 @@ pub(super) fn fold_with(
         }
         _ => return leaf(e),
     })
+}
+
+/// A constant integer after a cast: wrapped (or clamped) to an integer target, as the kernel does at run time.
+fn folded_cast(v: i128, spec: &CastSpec) -> i128 {
+    match int_range(spec.to) {
+        Some((lo, hi)) if spec.sat == Saturation::Clamp => v.clamp(lo, hi),
+        Some((lo, hi)) => (v - lo).rem_euclid(hi - lo + 1) + lo,
+        None => v,
+    }
 }
 
 /// A comparison, or the `Select` of 0 and 1 that `&&`, `||` and `!` lift to.
