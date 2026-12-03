@@ -68,16 +68,25 @@ fn the_f32_kernel_checks_and_runs() {
 }
 
 #[test]
-fn half_kernels_are_a_named_check_error_not_an_oracle_panic() {
+fn half_kernels_take_a_rounding_mode_but_no_ftz_or_approx() {
     for compute in [ElementKind::F16, ElementKind::Bf16] {
-        let r = check_kernel(&kernel(compute));
-        assert!(
-            matches!(
-                r,
-                Err(KernelError::Type(TypeError::IllegalQualifier { .. }))
-            ),
-            "{compute:?}: {r:?}"
-        );
+        // ROADMAP U43b: a rounding mode checks (the values are in `numerics_half_directed.rs`)
+        check_kernel(&kernel(compute)).expect("a half-type rounding mode checks");
+        for n in [
+            Numerics {
+                ftz: true,
+                ..Numerics::default()
+            },
+            Numerics {
+                approx: true,
+                ..Numerics::default()
+            },
+        ] {
+            assert!(
+                illegal(&kernel_with(compute, n)).is_some(),
+                "{compute:?} {n:?}"
+            );
+        }
     }
 }
 

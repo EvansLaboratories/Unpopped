@@ -8,10 +8,14 @@
 //! remainder), and ONE directed rounding to 53 bits (or fewer, in the subnormal range) is applied to that exact value. It never
 //! reads the host's rounding mode, so it does not depend on an emitter. `tests/numerics_f64_directed.rs` checks it against an
 //! independent Python exact-rational reference.
+//!
+//! The same arithmetic rounds to F16 and BF16 ([`eval_qualified_half`], ROADMAP U43b;
+//! `tests/numerics_half_directed.rs`).
 
 use crate::ir::{Numerics, QualOp, RoundMode};
 use crate::wide_int::W256;
 use core::cmp::Ordering;
+use unpopped_vocab::ElementKind;
 
 /// `neg`, `m * 2^e`, plus `sticky`: a nonzero fraction strictly below one unit of `m` that the integer part dropped. A zero `m` is
 /// an exact zero (never sticky).
@@ -49,53 +53,104 @@ fn pow2(k: i32) -> f64 {
     }
 }
 
-/// IEEE 754 7.4: the result of an overflowing operation in a directed mode.
-fn overflow(neg: bool, round: RoundMode) -> f64 {
+/// A binary format a result is rounded to: `digits` significand bits, subnormals down to `2^min_lsb`, finite values below
+/// `2^top`, `max` the largest of them.
+#[derive(Clone, Copy)]
+struct Format {
+    digits: i32,
+    min_lsb: i32,
+    top: i32,
+    max: f64,
+}
+
+const BINARY64: Format = Format {
+    digits: 53,
+    min_lsb: -1074,
+    top: 1024,
+    max: f64::MAX,
+};
+const BINARY16: Format = Format {
+    digits: 11,
+    min_lsb: -24,
+    top: 16,
+    max: 65504.0,
+};
+const BFLOAT16: Format = Format {
+    digits: 8,
+    min_lsb: -133,
+    top: 128,
+    // (2 - 2^-7) * 2^127
+    max: f32::from_bits(0x7f7f_0000) as f64,
+};
+
+/// IEEE 754 7.4: the result of an overflowing operation.
+fn overflow(neg: bool, round: RoundMode, max: f64) -> f64 {
     let up = match round {
+        RoundMode::NearestEven => {
+            return if neg {
+                f64::NEG_INFINITY
+            } else {
+                f64::INFINITY
+            };
+        }
         RoundMode::TowardPosInf => true,
         RoundMode::TowardNegInf => false,
         _ => neg,
     };
     match (neg, up) {
         (false, true) => f64::INFINITY,
-        (false, false) => f64::MAX,
-        (true, true) => -f64::MAX,
+        (false, false) => max,
+        (true, true) => -max,
         (true, false) => f64::NEG_INFINITY,
     }
 }
 
-/// One directed rounding of the exact nonzero value `x` to f64 (subnormals and overflow included).
-fn round_exact(x: Exact, round: RoundMode) -> f64 {
+/// One rounding of the exact nonzero value `x` to `f` (subnormals and overflow included).
+fn round_exact(x: Exact, round: RoundMode, f: Format) -> f64 {
     let len = x.m.bit_length() as i32;
-    // the weight of the last kept bit: 53 bits for a normal result, down to 2^-1074 for a subnormal one
-    let lsb = (len + x.e - 53).max(-1074);
+    // the weight of the last kept bit: `digits` bits for a normal result, down to `min_lsb` for a subnormal one
+    let lsb = (len + x.e - f.digits).max(f.min_lsb);
     let drop = lsb - x.e;
-    let (mut kept, inexact) = if drop <= 0 {
-        debug_assert!(!x.sticky, "a sticky value always carries more than 53 bits");
-        (x.m.shift_left((-drop) as u32).low_u128() as u64, false)
-    } else if drop >= 256 {
-        (0, true)
+    // `half`: the first dropped bit; `below`: anything nonzero under it
+    let (mut kept, half, below) = if drop <= 0 {
+        debug_assert!(
+            !x.sticky,
+            "a sticky value always carries more than `digits` bits"
+        );
+        (
+            x.m.shift_left((-drop) as u32).low_u128() as u64,
+            false,
+            false,
+        )
+    } else if drop > 256 {
+        (0, false, true)
     } else {
         let d = drop as u32;
-        let kept = x.m.shr_logical(d).low_u128() as u64;
-        let back = if kept == 0 {
-            W256::ZERO
+        let half = x.m.shr_logical(d - 1).low_u128() & 1 == 1;
+        let low = if d == 1 {
+            false
         } else {
-            W256::from_u128(u128::from(kept)).shift_left(d)
+            x.m.shift_left(257 - d) != W256::ZERO
         };
-        (kept, x.sticky || x.m != back)
+        let kept = if d == 256 {
+            0
+        } else {
+            x.m.shr_logical(d).low_u128() as u64
+        };
+        (kept, half, x.sticky || low)
     };
     let up = match round {
-        RoundMode::TowardPosInf => !x.neg,
-        RoundMode::TowardNegInf => x.neg,
+        RoundMode::NearestEven => half && (below || kept & 1 == 1),
+        RoundMode::TowardPosInf => !x.neg && (half || below),
+        RoundMode::TowardNegInf => x.neg && (half || below),
         _ => false,
     };
-    if up && inexact {
+    if up {
         kept += 1;
     }
     let kept_bits = 64 - kept.leading_zeros() as i32;
-    if kept_bits + lsb > 1024 {
-        return overflow(x.neg, round);
+    if kept_bits + lsb > f.top {
+        return overflow(x.neg, round, f.max);
     }
     let mag = (kept as f64) * pow2(lsb);
     if x.neg { -mag } else { mag }
@@ -163,13 +218,13 @@ fn zero_result(xneg: bool, yneg: bool, both_zero: bool, round: RoundMode) -> f64
 }
 
 /// `x + y` for two terms (either may be an exact zero) in `round`.
-fn add_terms(x: Exact, y: Exact, round: RoundMode) -> f64 {
+fn add_terms(x: Exact, y: Exact, round: RoundMode, f: Format) -> f64 {
     match (x.m.is_zero(), y.m.is_zero()) {
         (true, true) => zero_result(x.neg, y.neg, true, round),
-        (true, false) => round_exact(y, round),
-        (false, true) => round_exact(x, round),
+        (true, false) => round_exact(y, round, f),
+        (false, true) => round_exact(x, round, f),
         (false, false) => match exact_sum(x, y) {
-            Some(s) => round_exact(s, round),
+            Some(s) => round_exact(s, round, f),
             None => zero_result(x.neg, y.neg, false, round),
         },
     }
@@ -246,31 +301,36 @@ pub fn directed_f64(op: QualOp, round: RoundMode, args: &[f64]) -> f64 {
         ),
         "numerics: directed_f64 takes a directed mode, got {round:?}"
     );
+    exact_op(op, round, args, BINARY64)
+}
+
+/// `op` over operands that are values of `f` (or wider, for binary64), rounded once to `f`.
+fn exact_op(op: QualOp, round: RoundMode, args: &[f64], f: Format) -> f64 {
     assert_eq!(args.len(), op.arity(), "qualified operand count");
     if args.iter().any(|v| !v.is_finite()) {
         return native(op, args);
     }
     match op {
-        QualOp::Add => add_terms(term(args[0]), term(args[1]), round),
-        QualOp::Sub => add_terms(term(args[0]), term(-args[1]), round),
+        QualOp::Add => add_terms(term(args[0]), term(args[1]), round, f),
+        QualOp::Sub => add_terms(term(args[0]), term(-args[1]), round, f),
         QualOp::Mul => {
             if args[0] == 0.0 || args[1] == 0.0 {
                 return args[0] * args[1];
             }
-            round_exact(product(args[0], args[1]), round)
+            round_exact(product(args[0], args[1]), round, f)
         }
         QualOp::Div => {
             if args[0] == 0.0 || args[1] == 0.0 {
                 return args[0] / args[1];
             }
-            round_exact(quotient(args[0], args[1]), round)
+            round_exact(quotient(args[0], args[1]), round, f)
         }
-        QualOp::Fma => add_terms(product(args[0], args[1]), term(args[2]), round),
+        QualOp::Fma => add_terms(product(args[0], args[1]), term(args[2]), round, f),
         QualOp::Sqrt => {
             if args[0] <= 0.0 {
                 return args[0].sqrt();
             }
-            round_exact(square_root(args[0]), round)
+            round_exact(square_root(args[0]), round, f)
         }
         other => {
             panic!("numerics: {other:?} takes no directed rounding (the plan gate rejects this)")
@@ -317,4 +377,25 @@ pub fn eval_qualified_f64(op: QualOp, n: Numerics, args: &[f64]) -> f64 {
         }
         round => directed_f64(op, round, args),
     }
+}
+
+/// A `Qualified` operation at `F16` or `Bf16` (ROADMAP U43b): the exact result of operands that are values of `ty`, rounded
+/// once to `ty` in any of the four IEEE directions, returned as the `f64` of that value.
+///
+/// # Panics
+///
+/// On another type, on `ftz`, `approx` or ties-away, and on an operation outside `Add`, `Sub`, `Mul`, `Div`, `Fma`, `Sqrt`:
+/// `check_kernel` rejects each by name.
+#[must_use]
+pub fn eval_qualified_half(ty: ElementKind, op: QualOp, n: Numerics, args: &[f64]) -> f64 {
+    let f = match ty {
+        ElementKind::F16 => BINARY16,
+        ElementKind::Bf16 => BFLOAT16,
+        other => panic!("numerics: {other:?} is not a half type"),
+    };
+    assert!(
+        !n.ftz && !n.approx && n.round != RoundMode::NearestAway,
+        "numerics: a half-type qualifier is an IEEE rounding mode only (the type check rejects the rest)"
+    );
+    exact_op(op, n.round, args, f)
 }

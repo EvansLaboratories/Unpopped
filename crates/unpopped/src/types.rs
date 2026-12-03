@@ -116,7 +116,7 @@ pub enum TypeError {
         /// The operation's name, e.g. `"Erfinv"`.
         op: &'static str,
     },
-    /// A [`ScalarExpr::Qualified`] whose rounding mode its operation does not take, or whose operands are not f32/f32s.
+    /// A [`ScalarExpr::Qualified`] whose rounding mode its operation does not take, or whose operands are not a float type that takes it.
     IllegalQualifier {
         /// Why it is rejected.
         why: &'static str,
@@ -1080,12 +1080,18 @@ fn node_ty(
             // The plan gate (`plan/admissibility.rs`) and cpu_c say f32/f32s only; a kernel never went through the gate, so this is
             // the kernel's own rule. f64 takes a ROUNDING MODE only (ROADMAP U43: an exact integer reference,
             // `numerics_f64`): not `ftz` (no f64 form on the targets with the flag) and not `approx` (no ulp bound is defined at
-            // f64, ROADMAP U43b), and only the operations a directed mode is defined for. The half types compute through f32
-            // and stay refused (U43b).
+            // f64, ROADMAP U43b), and only the operations a directed mode is defined for. F16 and BF16 follow the f64 rule
+            // (ROADMAP U43b, the same exact reference).
             let is_f64 = k[0] == ElementKind::F64;
-            if !is_f64 && !matches!(k[0], ElementKind::F32 | ElementKind::F32Strict) {
+            let is_half = matches!(k[0], ElementKind::F16 | ElementKind::Bf16);
+            if !is_f64 && !is_half && !matches!(k[0], ElementKind::F32 | ElementKind::F32Strict) {
                 return Err(TypeError::IllegalQualifier {
-                    why: "a rounding/ftz/approx qualifier needs f32, f32s or f64 operands (the half types compute through f32 and are not modelled as qualified operations yet, ROADMAP U43b)",
+                    why: "a rounding/ftz/approx qualifier needs f32, f32s, f64, f16 or bf16 operands",
+                });
+            }
+            if is_half && (n.ftz || n.approx) {
+                return Err(TypeError::IllegalQualifier {
+                    why: "a half-type qualifier is a rounding mode only: ftz and approx are not modelled at f16 or bf16 (ROADMAP U43b)",
                 });
             }
             if is_f64 {
@@ -1099,6 +1105,8 @@ fn node_ty(
                         why: "approx at f64: no ulp bound is defined at f64 yet (ROADMAP U43b)",
                     });
                 }
+            }
+            if is_f64 || is_half {
                 let inner_op = match e {
                     ScalarExpr::Qualified(inner, _) => {
                         crate::ir::QualOp::of(inner).map(|(op, _)| op)
@@ -1117,7 +1125,7 @@ fn node_ty(
                     )
                 ) {
                     return Err(TypeError::IllegalQualifier {
-                        why: "a rounding qualifier at f64 wraps Add, Sub, Mul, Div, Fma or Sqrt only (the others are approx operations)",
+                        why: "a rounding qualifier at f64, f16 or bf16 wraps Add, Sub, Mul, Div, Fma or Sqrt only (the others are approx operations)",
                     });
                 }
             }
