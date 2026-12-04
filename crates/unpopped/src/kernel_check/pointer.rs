@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The checker for pointer locals, `Stmt::SetPtr` and `Place::Ptr` (ROADMAP U9c; `docs/design-u9c-place-ptr.md`).
+//! A pointer is opaque: no expression reads one, and nothing here says how it is represented.
+
+use unpopped_vocab::ElementKind;
+
+use super::{Scope, check_expr, scalar_cond};
+use crate::exec::MemorySpace;
+use crate::ir::ScalarExpr;
+use crate::kernel::{Block, BufferRole, KernelError, KernelFn, ParamKind, PtrBase, PtrExpr, Stmt};
+use crate::types::{self, Ty};
+
+fn refuse<T>(local: u32, why: &'static str) -> Result<T, KernelError> {
+    Err(KernelError::Pointer { local, why })
+}
+
+/// Whether `local` is declared as a pointer.
+pub(super) fn is_pointer(k: &KernelFn, local: u32) -> bool {
+    k.locals
+        .get(local as usize)
+        .is_some_and(|d| d.pointer.is_some())
+}
+
+/// The pointee element and space of the pointer local `local`.
+fn pointee(k: &KernelFn, local: u32) -> Result<(ElementKind, MemorySpace), KernelError> {
+    let Some(d) = k.locals.get(local as usize) else {
+        return Err(KernelError::UnknownLocal { local });
+    };
+    match d.pointer {
+        Some(space) => Ok((d.elem, space)),
+        None => refuse(local, "a local that is not declared as a pointer"),
+    }
+}
+
+/// Every pointer declaration is a scalar of a whole number of bytes, and no function result is a pointer.
+pub(super) fn check_decls(k: &KernelFn) -> Result<(), KernelError> {
+    for (i, d) in k.locals.iter().enumerate() {
+        if d.pointer.is_some() && (d.lanes != 1 || types::raw_access_bytes(d.elem).is_none()) {
+            return refuse(
+                i as u32,
+                "a pointer to something other than a scalar of a whole number of bytes",
+            );
+        }
+    }
+    if let Some(&l) = k
+        .result
+        .iter()
+        .chain(&k.results)
+        .find(|&&l| is_pointer(k, l))
+    {
+        return refuse(l, "a pointer as a function result");
+    }
+    Ok(())
+}
+
+/// Every base each local may point at, over all `SetPtr` statements, whatever the control flow.
+pub(super) fn bases(k: &KernelFn) -> Vec<Vec<PtrBase>> {
+    let mut sets = Vec::new();
+    collect(&k.body, &mut sets);
+    let mut out = vec![Vec::new(); k.locals.len()];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &(local, value) in &sets {
+            let new: Vec<PtrBase> = match value {
+                PtrExpr::Base { base, .. } => vec![*base],
+                PtrExpr::Offset { from, .. } => of(&out, *from),
+                PtrExpr::Select { then, els, .. } => {
+                    let mut v = of(&out, *then);
+                    v.extend(of(&out, *els));
+                    v
+                }
+            };
+            let Some(have) = out.get_mut(local as usize) else {
+                continue;
+            };
+            for b in new {
+                if !have.contains(&b) {
+                    have.push(b);
+                    changed = true;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn of(out: &[Vec<PtrBase>], local: u32) -> Vec<PtrBase> {
+    out.get(local as usize).cloned().unwrap_or_default()
+}
+
+fn collect<'k>(b: &'k Block, sets: &mut Vec<(u32, &'k PtrExpr)>) {
+    for st in &b.0 {
+        match st {
+            Stmt::SetPtr { local, value } => sets.push((*local, value)),
+            Stmt::If { then, els, .. } => {
+                collect(then, sets);
+                collect(els, sets);
+            }
+            Stmt::For { body, .. } | Stmt::While { body, .. } => collect(body, sets),
+            _ => {}
+        }
+    }
+}
+
+/// A `SetPtr`: the value is checked first (so a pointer cannot be built from itself before it is set), then the
+/// local is declared here unless it is already in scope.
+pub(super) fn check_set_ptr(
+    k: &KernelFn,
+    local: u32,
+    value: &PtrExpr,
+    sc: &mut Scope,
+    declared_here: &mut Vec<usize>,
+) -> Result<(), KernelError> {
+    let want = pointee(k, local)?;
+    match value {
+        PtrExpr::Base { base, index } => {
+            check_base(k, local, *base, want, sc)?;
+            integer(k, local, index, sc)?;
+        }
+        PtrExpr::Offset { from, by } => {
+            source(k, local, *from, want, sc)?;
+            integer(k, local, by, sc)?;
+        }
+        PtrExpr::Select { cond, then, els } => {
+            scalar_cond(k, cond, sc)?;
+            source(k, local, *then, want, sc)?;
+            source(k, local, *els, want, sc)?;
+        }
+    }
+    let i = local as usize;
+    if !sc.in_scope[i] {
+        sc.in_scope[i] = true;
+        sc.ever_declared[i] = true;
+        declared_here.push(i);
+    }
+    Ok(())
+}
+
+fn integer(k: &KernelFn, local: u32, e: &ScalarExpr, sc: &Scope) -> Result<(), KernelError> {
+    match check_expr(k, e, sc)? {
+        Ty::Scalar(t) if types::int_range(t).is_some() => Ok(()),
+        _ => refuse(local, "a pointer index or offset that is not an integer"),
+    }
+}
+
+fn in_scope(k: &KernelFn, local: u32, sc: &Scope) -> Result<(), KernelError> {
+    let i = local as usize;
+    if i >= k.locals.len() {
+        Err(KernelError::UnknownLocal { local })
+    } else if sc.in_scope[i] {
+        Ok(())
+    } else if sc.ever_declared[i] {
+        Err(KernelError::OutOfScope { local })
+    } else {
+        Err(KernelError::UseBeforeLet { local })
+    }
+}
+
+/// A source pointer of `local`'s `SetPtr`: set, in scope, and of the same pointee and space.
+fn source(
+    k: &KernelFn,
+    local: u32,
+    from: u32,
+    want: (ElementKind, MemorySpace),
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let have = pointee(k, from)?;
+    in_scope(k, from, sc)?;
+    if have == want {
+        Ok(())
+    } else {
+        refuse(
+            local,
+            "a source pointer of another pointee element or memory space",
+        )
+    }
+}
+
+fn check_base(
+    k: &KernelFn,
+    local: u32,
+    base: PtrBase,
+    (elem, space): (ElementKind, MemorySpace),
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let (have_elem, have_space) = match base {
+        PtrBase::Buffer(buffer) => match k.params.get(buffer as usize).map(|p| &p.kind) {
+            Some(ParamKind::Buffer { elem, .. }) => (*elem, MemorySpace::Global),
+            _ => return Err(KernelError::BadPlace { buffer }),
+        },
+        PtrBase::Alloc(alloc) => {
+            let Some(a) = k.allocs.get(alloc as usize) else {
+                return Err(KernelError::BadPlace { buffer: alloc });
+            };
+            if !matches!(
+                a.space,
+                MemorySpace::Shared | MemorySpace::Private | MemorySpace::Constant
+            ) {
+                return refuse(local, "a pointer into Tensor or Tile memory");
+            }
+            if a.layout.is_some() || a.dyn_layout.is_some() {
+                return refuse(local, "a pointer into an allocation that has a layout");
+            }
+            if a.space == MemorySpace::Shared && k.launch.is_none() {
+                return Err(KernelError::SharedWithoutLaunch { alloc });
+            }
+            (a.elem, a.space)
+        }
+    };
+    debug_assert!(sc.tys.len() == k.locals.len());
+    if have_elem != elem {
+        refuse(local, "a base whose element type is not the pointee")
+    } else if have_space != space {
+        refuse(local, "a base in another memory space than the pointer's")
+    } else {
+        Ok(())
+    }
+}
+
+/// What may be done through a pointer: loads only if every base it can name is readable, stores only if every one
+/// is writable.
+fn role(k: &KernelFn, local: u32, bases: &[PtrBase]) -> Result<BufferRole, KernelError> {
+    let of = |b: &PtrBase| match *b {
+        PtrBase::Buffer(p) => match k.params.get(p as usize).map(|p| &p.kind) {
+            Some(ParamKind::Buffer { role, .. }) => (role.reads(), role.writes()),
+            _ => (false, false),
+        },
+        PtrBase::Alloc(a) => {
+            let constant = k
+                .allocs
+                .get(a as usize)
+                .is_some_and(|a| a.space == MemorySpace::Constant);
+            (true, !constant)
+        }
+    };
+    let (reads, writes) = bases
+        .iter()
+        .map(of)
+        .fold((true, true), |(r, w), (br, bw)| (r && br, w && bw));
+    match (reads, writes) {
+        (true, true) => Ok(BufferRole::ReadWrite),
+        (true, false) => Ok(BufferRole::Read),
+        (false, true) => Ok(BufferRole::Write),
+        (false, false) => refuse(
+            local,
+            "a pointer that may name both a read-only and a write-only base",
+        ),
+    }
+}
+
+/// A `Place::Ptr`: a set pointer local and an integer element offset.
+pub(super) fn check_ptr_place(
+    k: &KernelFn,
+    local: u32,
+    offset: &ScalarExpr,
+    sc: &Scope,
+) -> Result<(ElementKind, BufferRole), KernelError> {
+    let (elem, _) = pointee(k, local)?;
+    in_scope(k, local, sc)?;
+    integer(k, local, offset, sc)?;
+    let role = role(k, local, &sc.ptr_bases[local as usize])?;
+    Ok((elem, role))
+}

@@ -296,6 +296,8 @@ impl Walk<'_> {
             Place::ClusterPeer { .. }
             | Place::Peer { .. }
             | Place::AllocRaw { .. }
+            // which base a pointer names may differ between threads: conservative
+            | Place::Ptr { .. }
             | Place::Multicast { .. } => true,
             // A buffer the kernel never writes holds one value per element for the whole launch, so every thread reading the
             // same element (an index no thread-dependent value reaches) reads the same value.
@@ -417,6 +419,7 @@ impl Walk<'_> {
                 self.control(st, div, poisoned)?;
             }
             Stmt::Store { .. }
+            | Stmt::SetPtr { .. }
             | Stmt::LaunchGrid { .. }
             | Stmt::MaskedStore { .. }
             | Stmt::Assume { .. }

@@ -351,6 +351,7 @@ impl<'a> Machine<'a> {
             | Stmt::Assign { .. }
             | Stmt::Store { .. }
             | Stmt::MaskedStore { .. }
+            | Stmt::SetPtr { .. }
             | Stmt::AtomicRmw { .. }
             | Stmt::AtomicCas { .. }
             | Stmt::MulticastLoadReduce { .. }
@@ -451,6 +452,7 @@ impl<'a> Machine<'a> {
     /// A statement with no control flow: shared by the recursive evaluator and the resumable one.
     pub(super) fn exec_simple(&mut self, st: &Stmt) -> Result<(), KernelTrap> {
         match st {
+            Stmt::SetPtr { local, value } => self.set_ptr(*local, value)?,
             Stmt::Let { local, init } => {
                 let v = self.eval_value(*local, init)?;
                 self.locals[*local as usize] = Some(self.settle(*local, v));
@@ -679,6 +681,10 @@ impl<'a> Machine<'a> {
     }
 
     pub(super) fn load(&mut self, place: &Place) -> Result<Val, KernelTrap> {
+        if let Place::Ptr { local, offset } = place {
+            let at = self.ptr_place(*local, offset)?;
+            return self.load(&at);
+        }
         if matches!(place, Place::Raw { .. }) {
             return self.raw_load(place);
         }
@@ -818,6 +824,10 @@ impl<'a> Machine<'a> {
     }
 
     pub(super) fn store(&mut self, place: &Place, v: Val) -> Result<(), KernelTrap> {
+        if let Place::Ptr { local, offset } = place {
+            let at = self.ptr_place(*local, offset)?;
+            return self.store(&at, v);
+        }
         if matches!(place, Place::Raw { .. }) {
             return self.raw_store(place, v);
         }

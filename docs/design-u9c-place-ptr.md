@@ -1,6 +1,7 @@
 # Design: `Place::Ptr` and pointer values (ROADMAP U9c)
 
-*2026-12-04, unpopped-conformance lane. **Design only: no code until unpopped-patents-1 has read this note.***
+*2026-12-04, unpopped-conformance lane. Read by unpopped-patents-1 on 2026-12-04 at `4f215c54` (section 9); slices 1,
+2 and 4 may be built, slice 5 is held.*
 Builds on `docs/options-u9c-pointer-values.md` (level (b), `Place::Raw`/`AllocRaw`, built) and supersedes the
 deferral D-R4-3 (`docs/u3-row4-scopes-and-memory-spaces.md` 3.1).
 
@@ -31,6 +32,9 @@ Claim 21 also recites inlining the lower level instructions into a single functi
 | HLSL / Slang / WGSL | (buffer id, offset) | **Yes**: the accepted risk |
 | Interpreter (`oracle`) | (base, offset), needed for bounds and race checks | **Treat as yes** (patents-1 named "a likely oracle `Value`") |
 | IR itself and `unpopped-convert` | opaque pointer local; no base id is a field or an operand | No tag value is stated in the IR; **patents-1 to confirm** |
+
+**The interpreter (PM ruling, 2026-12-04), verbatim:** "the interpreter's (base, offset) is the same shape as 554 B's
+HLSL/Slang/WGSL form; the PM read B as covering it, 2026-12-04; CireSnave has not been asked separately".
 
 ## 2. Scope
 
@@ -80,7 +84,10 @@ From patents-1's record: a change to this note's shapes; a pointer value in the 
 a base id at run time (slices 2 and 4 below); a generic space or space inference; a launch argument that is a host
 pointer. Added here: any operation that lets a program observe a pointer's representation.
 
-## 7. Slices, after patents-1's read
+Added after the read (PM): **claims 1, 13 and 18** of US8997066B2 (arrays of local or shared variables) are a re-read
+trigger if the interpreter grows such arrays (slice 3 and anything like it).
+
+## 7. Slices
 
 1. IR, serialization and `check_kernel` rules.
 2. Interpreter, with asymmetric multi-base data and mutants that fail by value (wrong base, wrong offset, role, bounds).
@@ -92,5 +99,21 @@ pointer. Added here: any operation that lets a program observe a pointer's repre
 
 1. Is the IR row of the table right: is an opaque pointer local free of a "tag variable" before lowering?
 2. Does the interpreter's (base, offset) fall under 554: B, which names HLSL, Slang and WGSL lowerings?
+
+## 9. patents-1's read (2026-12-04, claim limbs as quoted, nothing re-fetched; findings, not a clearance)
+
+* Slices 1 and 4 (opaque IR pointer, `SetPtr`, checker, native `unpopped-cpu-c`): outside as read (no tag variable; the
+  limb is broad and a person should construe it).
+* Slice 2: its only "needs more" was US8997066B2 claim 21, covered by the PM ruling above.
+* Slice 5 (choosing the space of a CUDA `T*` by following its sources) is US9058192B2 and the held inference shape:
+  **held, no code.**
+* Slice 3: unread until designed. The HLSL-form acceptance of 554 B is claim 21 only, not claims 1, 13 or 18.
+
+## 10. As built in slice 1
+
+* `LocalDecl::pointer(elem, space)`. The first `SetPtr` in a scope declares the local there; later ones reassign it.
+* Refused by name: a pointer used as a value, in a group or as a result; Tensor, Tile or laid-out allocations; a
+  sub-byte pointee; a pointer that may name both a read-only and a write-only base.
+* A load through a pointer is treated as divergent by the barrier-uniformity check.
 
 — lane: unpopped-conformance

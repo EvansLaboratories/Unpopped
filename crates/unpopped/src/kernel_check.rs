@@ -9,6 +9,7 @@ mod launch_grid;
 mod matrix;
 mod mbar;
 mod mma;
+mod pointer;
 mod tcgen05;
 mod tile;
 mod wgmma;
@@ -31,6 +32,8 @@ struct Scope {
     param_local: Vec<bool>,
     counter_local: Vec<bool>,
     tys: Vec<Ty>,
+    /// For each local, every base a `SetPtr` can give it.
+    ptr_bases: Vec<Vec<crate::kernel::PtrBase>>,
     loop_depth: u32,
     /// The signatures of the module's functions; empty outside a module (a `Call` is then refused).
     callees: Vec<CalleeSig>,
@@ -75,6 +78,7 @@ pub(crate) fn check_kernel_with(
         crate::schedule::check_schedule(s).map_err(KernelError::Schedule)?;
     }
     check_declared_dtypes(k)?;
+    pointer::check_decls(k)?;
     let n = k.locals.len();
     let mut sc = Scope {
         in_scope: vec![false; n],
@@ -82,6 +86,7 @@ pub(crate) fn check_kernel_with(
         param_local: vec![false; n],
         counter_local: vec![false; n],
         tys: k.locals.iter().map(|d| d.ty()).collect(),
+        ptr_bases: pointer::bases(k),
         loop_depth: 0,
         callees,
         externs,
@@ -190,7 +195,7 @@ fn declare_param_local(
     if sc.in_scope[i] {
         return Err(KernelError::Redeclared { local });
     }
-    if decl.ty() != Ty::Scalar(ty) {
+    if decl.ty() != Ty::Scalar(ty) || decl.pointer.is_some() {
         return Err(KernelError::TypeMismatch {
             what: "scalar parameter and its local",
         });
@@ -454,6 +459,9 @@ fn group_shape_error(k: &KernelFn, grp: &LocalGroup) -> Option<&'static str> {
         Ty::Scalar(e) => Some(e),
         Ty::Packed(..) => None,
     };
+    if grp.locals.iter().any(|&l| pointer::is_pointer(k, l)) {
+        return Some("a pointer local in a group");
+    }
     if grp.locals.iter().any(|&l| elem(l).is_none()) {
         return Some("a packed local in a group (the members are scalars)");
     }
@@ -952,6 +960,9 @@ fn check_stmt(
         | Stmt::ExternCall { .. }
         | Stmt::LaunchGrid { .. }
         | Stmt::Barrier { .. } => check_sync_stmt(k, st, sc, declared_here)?,
+        Stmt::SetPtr { local, value } => {
+            pointer::check_set_ptr(k, *local, value, sc, declared_here)?;
+        }
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
         // a hint has no operands and no meaning; only a group of no instructions is malformed
         Stmt::ScheduleHint { hint } => {
@@ -1047,6 +1058,10 @@ fn check_load_elem(k: &KernelFn, place: &Place, sc: &Scope) -> Result<ElementKin
             Place::Alloc { alloc, .. }
             | Place::AllocRaw { alloc, .. }
             | Place::ClusterPeer { alloc, .. } => KernelError::BadPlace { buffer: *alloc },
+            Place::Ptr { local, .. } => KernelError::Pointer {
+                local: *local,
+                why: "a Load through a pointer that may name a write-only base",
+            },
         });
     }
     Ok(elem)
@@ -1078,6 +1093,10 @@ fn check_store(
             Place::Alloc { alloc, .. }
             | Place::AllocRaw { alloc, .. }
             | Place::ClusterPeer { alloc, .. } => KernelError::WriteToConstant { alloc: *alloc },
+            Place::Ptr { local, .. } => KernelError::Pointer {
+                local: *local,
+                why: "a Store through a pointer that may name a read-only base",
+            },
         });
     }
     if matches!(place, Place::Multicast { .. }) && !multicast_store_elem(elem) {
@@ -1442,6 +1461,12 @@ fn declare(
     if sc.in_scope[i] {
         return Err(KernelError::Redeclared { local });
     }
+    if pointer::is_pointer(k, local) {
+        return Err(KernelError::Pointer {
+            local,
+            why: "a pointer local declared by something other than a SetPtr",
+        });
+    }
     if sc.tys[i] != ty {
         return Err(KernelError::TypeMismatch {
             what: "declaration and its local",
@@ -1457,6 +1482,12 @@ fn use_local(k: &KernelFn, local: u32, sc: &Scope) -> Result<(), KernelError> {
     let i = local as usize;
     if i >= k.locals.len() {
         return Err(KernelError::UnknownLocal { local });
+    }
+    if pointer::is_pointer(k, local) {
+        return Err(KernelError::Pointer {
+            local,
+            why: "a pointer local used as a value",
+        });
     }
     if sc.in_scope[i] {
         Ok(())
@@ -1483,6 +1514,12 @@ fn check_place(
     p: &Place,
     sc: &Scope,
 ) -> Result<(ElementKind, BufferRole), KernelError> {
+    if let Place::Ptr { local, .. } = p {
+        return Err(KernelError::Pointer {
+            local: *local,
+            why: "a Ptr place here (only Load, Store, MaskedLoad and MaskedStore take one)",
+        });
+    }
     if matches!(p, Place::Raw { .. } | Place::AllocRaw { .. }) {
         return Err(KernelError::TypeMismatch {
             what: "a Raw place here (only Load, Store, MaskedLoad and MaskedStore take one)",
@@ -1512,6 +1549,7 @@ fn check_place_raw_ok(
             (buffer, coords, None)
         }
         Place::Alloc { alloc, index } => return check_alloc_place(k, *alloc, index, sc),
+        Place::Ptr { local, offset } => return pointer::check_ptr_place(k, *local, offset, sc),
         Place::Raw {
             buffer,
             byte_offset,

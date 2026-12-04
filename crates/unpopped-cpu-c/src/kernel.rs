@@ -229,6 +229,7 @@ impl Emitter<'_> {
                 self.nested_loop(body)?;
                 self.line("}");
             }
+            Stmt::SetPtr { .. } => return Err(refuse("a SetPtr (ROADMAP U9c)")),
             Stmt::Break | Stmt::Continue => self.escape(matches!(s, Stmt::Break))?,
             Stmt::Return => self.ret()?,
             Stmt::Barrier { .. } => return Err(refuse("a Barrier needs a launch (U3 row 4)")),
