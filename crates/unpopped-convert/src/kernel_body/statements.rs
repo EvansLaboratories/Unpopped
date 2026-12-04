@@ -59,7 +59,10 @@ impl<'s, 't> Walker<'s, 't> {
             "continue_statement" => push(out, Stmt::Continue),
             "return_statement" if self.flag_ret.is_some() => self.flag_return(n, out),
             "return_statement" => {
-                if n.named_child_count() > 0 {
+                if let Some(call) = super::returns::returned_call(n) {
+                    self.call_statement(call, out)?;
+                    self.flush(out);
+                } else if n.named_child_count() > 0 {
                     return self.not_yet(n, "a `return` with a value");
                 }
                 push(out, Stmt::Return)
@@ -112,6 +115,19 @@ impl<'s, 't> Walker<'s, 't> {
             return self.not_yet(n, "an assignment of an unexpected shape");
         };
         let op = text(op, self.src).trim_end_matches('=').to_string();
+        // `a = b = e`: the inner assignment first, then the outer one reads its target (the converted value, as in C). Only a
+        // named inner target: reading it back repeats no index expression
+        let inner = (rhs.kind() == "assignment_expression")
+            .then(|| rhs.child_by_field_name("left"))
+            .flatten()
+            .filter(|l| l.kind() == "identifier");
+        let rhs = match inner {
+            Some(target) => {
+                self.assignment(rhs, out)?;
+                target
+            }
+            None => rhs,
+        };
         match lhs.kind() {
             "identifier" => self.assign_local(lhs, &op, rhs, out),
             "subscript_expression" | "pointer_expression" => {

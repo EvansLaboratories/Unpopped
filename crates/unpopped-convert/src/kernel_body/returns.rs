@@ -51,6 +51,11 @@ fn else_stmts(n: Node<'_>) -> Vec<Node<'_>> {
         .unwrap_or_default()
 }
 
+/// The call of `return f(...);`, which a `void` function may write when `f` is `void` too.
+pub(super) fn returned_call(n: Node<'_>) -> Option<Node<'_>> {
+    n.named_child(0).filter(|v| v.kind() == "call_expression")
+}
+
 fn contains_return(n: Node<'_>) -> bool {
     if n.kind() == "return_statement" {
         return true;
@@ -75,7 +80,9 @@ impl<'s, 't> Walker<'s, 't> {
                             "a `return` followed by more statements in an inlined function",
                         );
                     }
-                    if has_value != (n.named_child_count() > 0) {
+                    if has_value != (n.named_child_count() > 0)
+                        && (has_value || returned_call(*n).is_none())
+                    {
                         return self.not_yet(
                             *n,
                             "a `return` whose value does not match the function's type",
@@ -200,6 +207,10 @@ impl<'s, 't> Walker<'s, 't> {
                 out.push(Stmt::Assign { local, value });
             }
             (None, None) => {}
+            (None, Some(v)) if v.kind() == "call_expression" => {
+                self.call_statement(v, out)?;
+                self.flush(out);
+            }
             _ => {
                 return self.not_yet(
                     r,
@@ -323,6 +334,13 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// `return e;` as an assignment to the result local (a bare `return;` has no effect: control reaches the end).
     fn callee_return(&mut self, r: Node<'_>, res: Option<(u32, E)>, out: &mut Vec<Stmt>) -> R<()> {
+        if res.is_none()
+            && let Some(call) = returned_call(r)
+        {
+            self.call_statement(call, out)?;
+            self.flush(out);
+            return Ok(());
+        }
         let (Some((local, ty)), Some(v)) = (res, r.named_child(0)) else {
             return Ok(());
         };

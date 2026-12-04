@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.68.2` — **feat**: the walker lifts chained assignment and `return f(...);` in a `void` function
+
+- **Added (convert, U19):** `a = b = e;` with a named inner target lifts: the inner assignment first, then the outer one reads its
+  converted value. Oracle runs in `kernel_body_chained_assignment`.
+- **Added (convert, U19):** `return f(...);` in a `void` function runs the call, then returns. Oracle runs in
+  `kernel_body_return_void_call`.
+
+---
+
 ## `0.68.1` — **fix**: the accuracy bound of `approx` `Cos` is corrected
 
 `numerics::COS_APPROX_ABS` is 2^-21.19 (it was 2^-21.41). For `__cosf` the CUDA Programming Guide lists 2^-21.41 (v13.5) and
