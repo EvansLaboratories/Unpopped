@@ -10,6 +10,7 @@ mod kernel_run;
 #[path = "support/launch_run.rs"]
 mod launch_run;
 
+use unpopped::backend::Backend;
 use unpopped::exec::{AllocDecl, Extent, LaunchShape, MemorySpace};
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{
@@ -18,6 +19,7 @@ use unpopped::kernel::{
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
 use unpopped::oracle::kernel_launch::run_launch;
+use unpopped_cpu_c::CpuC;
 use unpopped_vocab::ElementKind;
 
 const U32: ElementKind = ElementKind::U32;
@@ -122,6 +124,12 @@ fn mixed() -> KernelFn {
         },
     ];
     kernel(MemorySpace::Global, body)
+}
+
+#[test]
+fn a_pointer_local_is_a_native_c_pointer() {
+    let c = CpuC.lower_kernel(&mixed()).expect("lowers").source;
+    assert!(c.contains("unsigned int * l0 = 0;"), "{c}");
 }
 
 #[test]
