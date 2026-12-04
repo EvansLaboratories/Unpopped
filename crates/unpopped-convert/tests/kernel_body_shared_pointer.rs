@@ -24,3 +24,17 @@ fn a_shared_pointer_declaration_declines() {
         assert!(why.contains("pointer declaration"), "{decl}: {why}");
     }
 }
+
+/// In CUDA, with two blocks of four threads, `out` is `[2, 2, 2, 2, 20, 20, 20, 20]`; the declaration is refused by name.
+#[test]
+fn a_shared_pointer_assigned_by_one_thread_declines() {
+    let src = "void k(int* out) { __shared__ int s[2]; int base = blockIdx.x == 0 ? 1 : 10;
+        if (threadIdx.x == 0) { s[0] = base; s[1] = 2 * base; } __syncthreads();
+        __shared__ int* p; if (threadIdx.x == 0) p = s; __syncthreads();
+        if (threadIdx.x == 0) p += 1; __syncthreads();
+        out[blockIdx.x * 4 + threadIdx.x] = p[0]; }";
+    let launch = LaunchShape::new([4, 1, 1], [2, 1, 1]);
+    let got = lift_kernel_launched(&C, src, "k", launch);
+    let why = format!("{:?}", got.err());
+    assert!(why.contains("`__shared__` pointer declaration"), "{why}");
+}
