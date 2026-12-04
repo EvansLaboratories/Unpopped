@@ -7,10 +7,11 @@
 
 use unpopped::backend::Backend;
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
-use unpopped::ir::ScalarExpr;
+use unpopped::ir::{CastSpec, RoundMode, Saturation, ScalarExpr};
 use unpopped::kernel::{
     BarrierKind, Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel,
 };
+use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
 use unpopped_cpu_c::CpuC;
 use unpopped_vocab::ElementKind;
@@ -277,4 +278,77 @@ fn a_valid_count_zero_fills_the_rest_and_an_unroll_hint_changes_nothing() {
             KernelArg::Buffer(zeroed(I32, &[4])),
         ],
     );
+}
+
+/// Four threads; thread `t` copies 16 packed 4-bit elements starting at `16 * t + skew` into `Shared`, then stores
+/// each one widened to 8 bits. With `valid`, only that many are read from the source and the rest are zero.
+fn packed_copy(t: ElementKind, wide: ElementKind, skew: i64, valid: Option<i64>) -> KernelFn {
+    let at = |i: i64| {
+        let base = ScalarExpr::Mul(Box::new(tid()), Box::new(cu(16)));
+        ScalarExpr::Add(Box::new(base), Box::new(cu(i)))
+    };
+    let mut stage = copy(shared(at(0)), global(0, at(skew)), 16);
+    if let (Stmt::CopyAsync { valid: v, .. }, Some(n)) = (&mut stage, valid) {
+        *v = Some(cu(n));
+    }
+    let mut body = vec![stage, Stmt::AsyncCommit, wait(0), barrier()];
+    // elements from `valid` on are never read
+    for i in 0..valid.unwrap_or(16) {
+        body.push(Stmt::Load {
+            local: i as u32,
+            place: shared(at(i)),
+        });
+        body.push(Stmt::Store {
+            place: global(1, at(i)),
+            value: ScalarExpr::Cast(
+                Box::new(ScalarExpr::Local(i as u32)),
+                CastSpec {
+                    to: wide,
+                    round: RoundMode::NearestEven,
+                    sat: Saturation::Wrap,
+                },
+            ),
+        });
+    }
+    KernelFn::new(
+        "cp4",
+        I32,
+        vec![
+            Param::buffer("src", t, BufferRole::Read, Some(1)),
+            Param::buffer("out", wide, BufferRole::ReadWrite, Some(1)),
+        ],
+        vec![LocalDecl::scalar(t); valid.unwrap_or(16) as usize],
+        Block(body),
+    )
+    .with_allocs(vec![AllocDecl::new(
+        "s",
+        MemorySpace::Shared,
+        t,
+        Extent::Static(64),
+    )])
+    .with_launch(LaunchShape::new([THREADS, 1, 1], [1, 1, 1]))
+}
+
+#[test]
+fn packed_4_bit_elements_are_copied_one_per_destination_element() {
+    for (t, wide, low) in [
+        (ElementKind::I4, ElementKind::I8, -8),
+        (ElementKind::U4, ElementKind::U8, 0),
+    ] {
+        // even and odd first element, with and without a valid count
+        for (skew, valid) in [(0, None), (1, None), (0, Some(11)), (1, Some(11))] {
+            let k = packed_copy(t, wide, skew, valid);
+            assert_eq!(check_kernel(&k), Ok(()), "{t:?}: well formed");
+            let data: Vec<i8> = (0..66).map(|i| ((i * 7) % 16 + low) as i8).collect();
+            let args = vec![
+                KernelArg::Buffer(TypedBuffer::from_sub_byte(t, &[66], &data)),
+                KernelArg::Buffer(zeroed(wide, &[64])),
+            ];
+            agree_launch(
+                &format!("packed copy {t:?} skew {skew} valid {valid:?}"),
+                &k,
+                args,
+            );
+        }
+    }
 }
