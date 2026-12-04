@@ -67,6 +67,16 @@ found, so the two holds are cleared together. *Oracle and cpu-c:* gather and sca
 stated (so it is no longer by symmetry for the store), and four consecutive threads handle one row. The order of the columns within
 that group is in Figures 107 and 110, images not read here.
 
+**2026-12-04, 8-bit forms built.** Element width picks the shape; `trans` is required. A supplying lane names 16 contiguous
+elements, which are a **column** of the matrix. Load (`m16n16`): lanes `16t + i` supply column `i` of tile `t`. Store
+(`m16n8`): lanes `8t + c` supply column `c`. **Sources:** the per-thread layouts are PTX ISA 9.5 Figures 108 (p. 604) and
+111 (p. 609), read as page images. The figures do not say which thread's address is which column; that is read from CUTLASS
+`include/cute/atom/copy_traits_sm100.hpp` and `include/cute/arch/copy_sm100.hpp` at `5c179ede` (facts only, no code copied):
+decoding its store traits reproduces Figure 111, and its load traits (undoing the wrapper's register shuffle) reproduce
+Figure 108. **Discrepancy:** the PTX address table says eight addresses per matrix; for `m16n16` the CUTLASS layout uses 16
+(threads 0-15 for the first tile, 16-31 for the second), and that is what is modelled. Not run on hardware. Not built:
+`m8n16` and the `.src_fmt`/`.dst_fmt` and `.s8.s4` expansions.
+
 **Built 2026-11-15 (U8b, slice 2: `MatrixStore`).** `Stmt::MatrixStore { count, trans, dst, src }`, the inverse of the load: lane `l` holds the fragment a load of the same `count` and `trans` would have given it (`src`, a `Private` allocation of `2*count` 16-bit elements) and lane `8t + r` supplies in `dst` the address of row `r` of tile `t` and **writes** that row's 8 elements (tile cell `(r, c)` is, without `trans`, element `2t + c%2` of lane `4r + c/2`; transposed, element `2t + r%2` of lane `r/2 + 4c`). The oracle assembles the tiles when the warp has arrived and leaves each supplying lane its 8 writes, which that lane performs (as ordinary logged `Shared` writes) when it next runs, so a reader that skips the barrier is the usual `DataRace` (or `UninitializedShared`). **Sources, stated honestly:** the data distribution (lane `4r + c/2`, element `c%2`) is the same fragment the TVM `ldstmatrix` page and the mlc.ai layout chapter give for the 8x8 b16 fragment, and `stmatrix` is the documented reverse of `ldmatrix` (libcudacxx PTX page: forms `.x1/.x2/.x4`, `.trans`, PTX ISA 78, `sm_90`). **Not independently confirmed:** that for `stmatrix` too lanes `8t..8t+7` supply the row addresses of tile `t`; it is taken by symmetry with `ldmatrix` (the same open point as slice 1, flagged there). The ISA text itself was not read.
 
 ### S3, `mbarrier`, TMA and descriptors (wait for a consumer)
