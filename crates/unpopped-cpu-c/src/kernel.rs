@@ -274,8 +274,10 @@ impl Emitter<'_> {
             Stmt::CopyAsync { dst, src, elems } => {
                 // the sequential reference performs the copy at issue; commit and wait order nothing here
                 let (d, s) = (self.address(dst)?, self.address(src)?);
+                // a sub-byte source is packed two to a byte, so its element is indexed by `cp_` before it is unpacked
+                let element = self.nth_element(src, &s)?;
                 self.line(&format!(
-                    "for (int cp_ = 0; cp_ < {elems}; cp_++) (&({d}))[cp_] = (&({s}))[cp_];"
+                    "for (int cp_ = 0; cp_ < {elems}; cp_++) (&({d}))[cp_] = {element};"
                 ));
             }
             Stmt::Collective { .. } | Stmt::CollectiveTuple { .. } => {
@@ -511,6 +513,27 @@ impl Emitter<'_> {
         self.depth -= 1;
         self.line("}");
         Ok(())
+    }
+
+    /// The element `cp_` places after the one `place` (spelled `at`) names, unpacked if its buffer is sub-byte.
+    fn nth_element(&self, place: &Place, at: &str) -> Result<String, LowerError> {
+        let plain = || Ok(format!("(&({at}))[cp_]"));
+        let Place::Logical { buffer, .. } = place else {
+            return plain();
+        };
+        let ParamKind::Buffer { elem, .. } = &self.k.params[*buffer as usize].kind else {
+            return plain();
+        };
+        if !unpopped::types::is_subbyte_int(*elem) {
+            return plain();
+        }
+        let off = at
+            .strip_prefix(&format!("b{buffer}["))
+            .and_then(|s| s.strip_suffix(']'))
+            .ok_or_else(|| {
+                refuse("a sub-byte copy through an address this emitter does not unpack")
+            })?;
+        self.unpack_nibble(place, format!("b{buffer}[({off}) + cp_]"))
     }
 
     /// The element a load reads: `at` itself, or for a sub-byte buffer the nibble of the byte `at` indexes

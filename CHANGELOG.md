@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.45.18` — `unpopped-cpu-c`: `CopyAsync` from a packed 4-bit buffer (old-line backport)
+
+`CopyAsync` from a packed 4-bit buffer: the emitted C copied one packed byte per element, giving wrong values and reading
+past the source; fixed.
+
+This is an old-line backport release, an exception to releasing from `main`. Verified by
+`tests/kernel_async_copy_emit_agrees.rs` (compiled C against `run_launch`).
+
+---
+
 ## `0.45.17` — the plan gate admits integer elementwise `Max`/`Min` for a backend that declares `total_integer_ops` (ROADMAP U33)
 
 An Elementwise `Max` or `Min` at `I32`, `I64`, `U32` or `U64` is admitted by the plan gate (`check_int_op_admissibility_for`) when the backend declares `Backend::total_integer_ops`, as integer `Div`, `Rem`, `Select` and the comparisons already are. It is exact and total (the larger or smaller operand, no NaN, no overflow), the plan oracle evaluates it exactly since 0.40.10, and an emitter spells it as a compare-select (`unpopped-cpu-c` already spells it at the kernel layer). A backend that does not opt in is refused exactly as before, and a narrower integer dtype (`I8` and the like) stays refused even with the flag. Rockfish asked for this (PM notice, 2026-11-13).
