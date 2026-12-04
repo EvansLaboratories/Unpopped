@@ -13,6 +13,7 @@
 //! `2 * (l % 4) + v % 2` within the block.
 
 use super::Val;
+use super::accum_policy::tf32;
 use super::kernel_eval::{KernelTrap, Machine};
 use crate::exec::ExecId;
 use crate::ir::ScalarExpr;
@@ -38,17 +39,20 @@ const M: usize = 64;
 const K: usize = 16;
 /// Elements along `k` for the 8-bit float types (`m64nNk32`).
 const K_FP8: usize = 32;
+/// Elements along `k` for `tf32` (`m64nNk8`).
+const K_TF32: usize = 8;
 
 /// One thread's hand-over.
 #[derive(Clone, Debug)]
 pub(super) struct WgmmaContribution {
     pub(super) n: usize,
     pub(super) acc: ElementKind,
-    /// Elements along `k`: 16, or 32 for the 8-bit float inputs.
+    /// Elements along `k`: 16, 32 for the 8-bit float inputs, or 8 for `tf32` (whose elements are rounded to tf32
+    /// before their products).
     pub(super) k: usize,
     /// Row `t` of `A`, for `t < 64` (from `Shared`).
     pub(super) a_row: Option<Vec<Val>>,
-    /// This thread's `A` fragment (8 values, 16 for 8-bit floats) when `A` comes from registers.
+    /// This thread's `A` fragment (8 values, 16 for 8-bit floats, 4 for `tf32`) when `A` comes from registers.
     pub(super) a_frag: Option<Vec<Val>>,
     /// Rows of `B` this thread read: `(row, elements)`.
     pub(super) b_rows: Vec<(usize, Vec<Val>)>,
@@ -91,6 +95,14 @@ fn a_position_k32(t: usize, i: usize) -> (usize, usize) {
     )
 }
 
+/// [`a_position`] for the four `tf32` values of `m64nNk8` (CUTLASS `GMMA::ALayout_64x8` at 5c179ede; PTX ISA 9.5
+/// 9.7.16.5.7's `mma.m16n8k8` `tf32` `A` formulas give the same within a warp): rows `l / 4` and `l / 4 + 8`, columns
+/// `l % 4` and `l % 4 + 4`.
+fn a_position_tf32(t: usize, i: usize) -> (usize, usize) {
+    let (w, l) = (t / 32, t % 32);
+    (16 * w + l / 4 + 8 * (i % 2), l % 4 + 4 * (i / 2))
+}
+
 /// The rows of `A` (64) and of `B` (`n`) the threads read, in row order.
 #[allow(
     clippy::type_complexity,
@@ -108,6 +120,8 @@ fn tile_rows(lanes: &[WgmmaContribution]) -> Result<(Vec<Vec<Val>>, Vec<&Vec<Val
             for (i, v) in frag.iter().enumerate() {
                 let (row, col) = if k == K_FP8 {
                     a_position_k32(t, i)
+                } else if k == K_TF32 {
+                    a_position_tf32(t, i)
                 } else {
                     a_position(t, i)
                 };
@@ -169,10 +183,18 @@ pub(super) fn compute(lanes: &[WgmmaContribution]) -> Result<Vec<Vec<Val>>, Kern
     let (a, b) = tile_rows(lanes)?;
     let c = accumulator(lanes);
     let dot = |row: usize, col: usize| -> Val {
+        // `tf32` elements are rounded before the product (`cvt.rna`)
+        let operand = |v: Val| {
+            if lanes[0].k == K_TF32 {
+                tf32(v.f64())
+            } else {
+                v.f64()
+            }
+        };
         let sum = a[row]
             .iter()
             .zip(b[col])
-            .fold(c[row * n + col], |s, (x, y)| s + x.f64() * y.f64());
+            .fold(c[row * n + col], |s, (x, y)| s + operand(*x) * operand(*y));
         Val::Float(if acc == ElementKind::F32 {
             f64::from(sum as f32)
         } else {
@@ -215,10 +237,10 @@ impl Machine<'_> {
         };
         let t = self.exec_val(ExecId::ThreadIdx(0))? as usize % WARPGROUP;
         let n = *n as usize;
-        let k = if matches!(ab, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2) {
-            K_FP8
-        } else {
-            K
+        let k = match ab {
+            ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2 => K_FP8,
+            ElementKind::F32 => K_TF32,
+            _ => K,
         };
         let a_frag = match a_regs {
             Some(f) => Some(self.private_all(*f)?),
@@ -280,7 +302,7 @@ impl Machine<'_> {
         let first = self.wgmma_int(index)?;
         (0..k)
             .map(|j| {
-                // a row-major tile's row is `k` elements long (16 for the 16-bit kinds, 32 for 8-bit)
+                // a row-major tile's row is `k` elements long (16 for the 16-bit kinds, 32 for 8-bit, 8 for tf32)
                 let off = (if *layout == OperandLayout::RowMajor {
                     Some(row * k + j)
                 } else {

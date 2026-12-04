@@ -1059,11 +1059,14 @@ pub enum Stmt {
     Wgmma {
         /// Columns of `B` and `D`: a multiple of 8, 8 to 256.
         n: u32,
-        /// The input element type: `F16`, `Bf16`, or an 8-bit float (`Fp8E4M3FN`, `Fp8E5M2`) for `A` and `B` alike
-        /// (**`m64nNk32`**: `K` is 32, so a row-major tile has 32 elements per row and a `Canonical` layout's core-matrix
-        /// row is 16; no MN-major layout, the PTX syntax has no `imm-trans`; an `a_regs` fragment is 16 values, element `i`
-        /// of lane `l` of warp `w` at row `16 w + l / 4 + 8 * ((i / 4) % 2)`, column `4 * (l % 4) + i % 4 + 16 * (i / 8)`).
-        /// Mixed `e4m3`/`e5m2` operands are not expressible (this statement carries one input type).
+        /// The input element type: `F16`, `Bf16`, an 8-bit float (`Fp8E4M3FN`, `Fp8E5M2`) for `A` and `B` alike, or `F32`
+        /// meaning **`.tf32`**. 8-bit (**`m64nNk32`**): `K` is 32, so a row-major tile has 32 elements per row and a
+        /// `Canonical` layout's core-matrix row is 16; an `a_regs` fragment is 16 values, element `i` of lane `l` of warp
+        /// `w` at row `16 w + l / 4 + 8 * ((i / 4) % 2)`, column `4 * (l % 4) + i % 4 + 16 * (i / 8)`. Mixed `e4m3`/`e5m2`
+        /// operands are not expressible (this statement carries one input type). `tf32` (**`m64nNk8`**): `K` is 8, a
+        /// `Canonical` core-matrix row is 4, each element is rounded to tf32 before its product (`cvt.rna.tf32.f32`), and
+        /// an `a_regs` fragment is 4 values, element `i` of lane `l` of warp `w` at row `16 w + l / 4 + 8 * (i % 2)`,
+        /// column `l % 4 + 4 * (i / 2)`. Neither has an MN-major layout (the PTX syntax has no `imm-trans`).
         #[serde(with = "crate::text::ek")]
         ab: ElementKind,
         /// The accumulator element type: `F32`.
@@ -1124,7 +1127,9 @@ pub enum Stmt {
     Tcgen05Mma {
         /// Columns of `B` and `D`: a multiple of 8, 8 to 256.
         n: u32,
-        /// The input element type: `F16` or `Bf16`.
+        /// The input element type: `F16`, `Bf16`, an 8-bit float or FP4 (see `b_ty`), or `F32` meaning **`.kind::tf32`**
+        /// (`K` is 8, each element rounded to tf32 before its product, `A` and `B` alike, `acc` `F32`, no MN-major layout:
+        /// PTX allows transposed tf32 only under a swizzle that is not modelled).
         #[serde(with = "crate::text::ek")]
         ab: ElementKind,
         /// The accumulator element type (`dtype`, instruction-descriptor bits 4-5; `F16 = 0` and `F32 = 1` for `.kind::f16` and

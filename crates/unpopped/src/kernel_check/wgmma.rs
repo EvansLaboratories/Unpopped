@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The checker for `Stmt::Wgmma` (ROADMAP U7 S4, option A): the launch is whole warpgroups of 32-lane subgroups (a block
-//! `[x, 1, 1]` with `x` a multiple of 128), `n` is a multiple of 8 up to 256, the inputs are 16-bit floats, or one 8-bit float type for
-//! `A` and `B` alike, and the accumulator `F32`, both tiles are places of `Shared` allocations of the input type, the fragment is a `Private`
+//! `[x, 1, 1]` with `x` a multiple of 128), `n` is a multiple of 8 up to 256, the inputs are 16-bit floats, one 8-bit float type for
+//! `A` and `B` alike, or `tf32` (`ab: F32`), and the accumulator `F32`, both tiles are places of `Shared` allocations of the input type, the fragment is a `Private`
 //! allocation of exactly `n / 2` accumulator elements, and `scale_d` is an integer.
 
 use super::{Scope, check_expr, check_place};
@@ -138,7 +138,7 @@ pub(super) fn check_layout(
 }
 
 /// Whether `layout` is a transposed (MN-major) one.
-fn is_mn_major(layout: &OperandLayout) -> bool {
+pub(super) fn is_mn_major(layout: &OperandLayout) -> bool {
     matches!(
         layout,
         OperandLayout::Canonical {
@@ -169,17 +169,25 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
     if *n == 0 || *n > 256 || *n % 8 != 0 {
         return Err(refuse("an n that is not a multiple of 8 from 8 to 256"));
     }
-    // the 8-bit floats are `m64nNk32`: one-byte elements, and no `imm-trans-a/b` in their syntax
+    // the 8-bit floats are `m64nNk32` (one-byte elements) and `F32` is `.tf32`, `m64nNk8` (four-byte elements); neither
+    // has `imm-trans-a/b` in its syntax
     let fp8 = matches!(ab, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
-    if !(fp8 || matches!(ab, ElementKind::F16 | ElementKind::Bf16)) {
+    let tf32 = *ab == ElementKind::F32;
+    if !(fp8 || tf32 || matches!(ab, ElementKind::F16 | ElementKind::Bf16)) {
         return Err(refuse(
-            "an input type other than f16, bf16 or an 8-bit float (e4m3, e5m2)",
+            "an input type other than f16, bf16, an 8-bit float (e4m3, e5m2) or tf32 (F32)",
         ));
     }
-    if fp8 && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
-        return Err(refuse("a transposed (MN-major) 8-bit operand"));
+    if (fp8 || tf32) && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
+        return Err(refuse("a transposed (MN-major) 8-bit or tf32 operand"));
     }
-    let (elem_bytes, frag_len) = if fp8 { (1, 16) } else { (2, 8) };
+    let (elem_bytes, frag_len) = if fp8 {
+        (1, 16)
+    } else if tf32 {
+        (4, 4)
+    } else {
+        (2, 8)
+    };
     if *acc != ElementKind::F32 {
         return Err(refuse("an accumulator type other than f32"));
     }
@@ -193,7 +201,7 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
             });
             if !ok {
                 return Err(refuse(
-                    "an A fragment that is not a Private allocation of exactly 8 input elements (16 for 8-bit floats)",
+                    "an A fragment that is not a Private allocation of exactly 8 input elements (16 for 8-bit floats, 4 for tf32)",
                 ));
             }
             if *a_layout != OperandLayout::RowMajor {

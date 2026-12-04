@@ -77,7 +77,7 @@ struct Opt {
     b_layout: OperandLayout,
     /// `A` comes from each thread's register fragment (alloc 3), filled by the formulas of PTX Figure 151.
     a_regs: bool,
-    /// The input type: bf16 (`K` = 16) or an 8-bit float (`K` = 32).
+    /// The input type: bf16 (`K` = 16), an 8-bit float (`K` = 32) or `F32` meaning `.tf32` (`K` = 8).
     ty: ElementKind,
 }
 
@@ -86,10 +86,24 @@ const E5: ElementKind = ElementKind::Fp8E5M2;
 
 impl Opt {
     fn k(self) -> usize {
-        if self.ty == BF16 { 16 } else { 32 }
+        match self.ty {
+            BF16 => 16,
+            F32 => 8,
+            _ => 32,
+        }
     }
     fn eb(self) -> usize {
-        if self.ty == BF16 { 2 } else { 1 }
+        match self.ty {
+            BF16 => 2,
+            F32 => 4,
+            _ => 1,
+        }
+    }
+    fn tf(n: u32) -> Self {
+        Opt {
+            ty: F32,
+            ..Opt::plain(n)
+        }
     }
     fn f8(n: u32, ty: ElementKind) -> Self {
         Opt {
@@ -221,12 +235,48 @@ fn fill_a_fragment_k32() -> Stmt {
     counted(0, 1, body)
 }
 
+/// [`fill_a_fragment`] for `tf32`: four values, rows `16 w + l / 4 (+ 8)`, columns `l % 4 (+ 4)` (CUTLASS
+/// `GMMA::ALayout_64x8` at 5c179ede: `Layout<Shape<Shape<_4,_8,_4>,Shape<_2,_2>>,Stride<Stride<_64,_1,_16>,Stride<_8,_256>>>`
+/// over the column-major 64 x 8 `A`; PTX ISA 9.5 9.7.16.5.7 `mma.m16n8k8` `tf32` `A` agrees within a warp).
+fn fill_a_fragment_tf32() -> Stmt {
+    let shr =
+        |a: ScalarExpr, n: i64| ScalarExpr::Binary(BinaryOp::Shr, Box::new(a), Box::new(u(n)));
+    let and =
+        |a: ScalarExpr, m: i64| ScalarExpr::Binary(BinaryOp::BitAnd, Box::new(a), Box::new(u(m)));
+    let body = (0..4i64)
+        .map(|i| {
+            let row = add(
+                add(mul(shr(tid(), 5), u(16)), shr(and(tid(), 31), 2)),
+                u(8 * (i % 2)),
+            );
+            let col = add(and(tid(), 3), u(4 * (i / 2)));
+            counted(
+                1,
+                1,
+                vec![
+                    Stmt::Load {
+                        local: 2,
+                        place: buf(0, add(mul(row, u(8)), col)),
+                    },
+                    Stmt::Store {
+                        place: alloc(3, u(i)),
+                        value: local(2),
+                    },
+                ],
+            )
+        })
+        .collect();
+    counted(0, 1, body)
+}
+
 /// The statements of a scenario: fill the tiles, (barrier), initialise `d`, wgmma, (commit), wait, copy `d` out.
 fn body(o: Opt) -> Vec<Stmt> {
     let n = o.n as i64;
     let copy = |src, dst, per, layout| copy_tile(src, dst, per, o.fence, layout, o.eb());
     let k = o.k() as i64;
-    let first = if o.a_regs && o.ty != BF16 {
+    let first = if o.a_regs && o.ty == F32 {
+        fill_a_fragment_tf32()
+    } else if o.a_regs && o.ty != BF16 {
         fill_a_fragment_k32()
     } else if o.a_regs {
         fill_a_fragment()
@@ -322,12 +372,16 @@ fn kernel(o: Opt) -> KernelFn {
         ),
     ];
     if o.a_regs {
-        // alloc 3: this thread's register fragment of A (8 bf16 or 16 8-bit elements)
+        // alloc 3: this thread's register fragment of A (8 bf16, 16 8-bit or 4 tf32 elements)
         k.allocs.push(AllocDecl::new(
             "a_frag",
             MemorySpace::Private,
             o.ty,
-            Extent::Static(if o.ty == BF16 { 8 } else { 16 }),
+            Extent::Static(match o.ty {
+                BF16 => 8,
+                F32 => 4,
+                _ => 16,
+            }),
         ));
     }
     k
@@ -496,6 +550,123 @@ fn the_checker_applies_the_fp8_rules() {
     });
     short.allocs[3] = AllocDecl::new("a_frag", MemorySpace::Private, E4, Extent::Static(8));
     assert!(refused(&short));
+}
+
+/// `tf32` operands: more significant bits than tf32 keeps, so the rounding of each element shows in the sum.
+fn a_tf(m: usize, k: usize) -> f32 {
+    (a_val(m, k) + 1.0) * (1.0 + 3.0 / 4096.0)
+}
+fn b_tf(n: usize, k: usize) -> f32 {
+    (b_val(n, k) + 1.0) * (1.0 + 5.0 / 4096.0)
+}
+/// A positive normal value rounded to 11 significant bits, ties away from zero, written arithmetically.
+fn round_tf32(x: f32) -> f64 {
+    let x = f64::from(x);
+    let ulp = (2.0f64).powi(x.log2().floor() as i32 - 10);
+    (x / ulp).round() * ulp
+}
+fn f32_buf(rows: usize, f: impl Fn(usize, usize) -> f32) -> KernelArg {
+    let bytes: Vec<u8> = (0..rows * 8)
+        .flat_map(|i| f(i / 8, i % 8).to_le_bytes())
+        .collect();
+    KernelArg::Buffer(TypedBuffer::new(
+        F32,
+        vec![(rows * 8) as i64],
+        vec![1],
+        bytes,
+    ))
+}
+/// The `tf32` reference: the same `D` fragment layout, `K` = 8, every operand rounded first.
+fn expected_tf32(n: u32, round: bool) -> Vec<f32> {
+    let mut out = Vec::new();
+    for t in 0..128usize {
+        for v in 0..(n as usize / 2) {
+            let row = 16 * (t / 32) + (t % 32) / 4 + 8 * ((v % 4) / 2);
+            let col = 8 * (v / 4) + 2 * (t % 4) + v % 2;
+            let r = |x: f32| if round { round_tf32(x) } else { f64::from(x) };
+            let dot: f64 = (0..8).map(|k| r(a_tf(row, k)) * r(b_tf(col, k))).sum();
+            out.push(dot as f32);
+        }
+    }
+    out
+}
+fn run_tf32(o: Opt) -> Result<Vec<f32>, KernelTrap> {
+    let k = kernel(o);
+    assert_eq!(check_kernel(&k), Ok(()));
+    let mut args = [
+        f32_buf(64, a_tf),
+        f32_buf(o.n as usize, b_tf),
+        KernelArg::Buffer(TypedBuffer::new(
+            F32,
+            vec![i64::from(128 * o.n / 2)],
+            vec![1],
+            vec![0; 128 * o.n as usize * 2],
+        )),
+    ];
+    run_launch(&k, &mut args)?;
+    let KernelArg::Buffer(b) = &args[2] else {
+        unreachable!("a buffer")
+    };
+    Ok(b.bytes
+        .chunks(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect())
+}
+
+#[test]
+fn tf32_k8_matches_the_reference_from_shared_and_from_register_a() {
+    for n in [16u32, 64] {
+        for a_regs in [false, true] {
+            let o = Opt {
+                a_regs,
+                ..Opt::tf(n)
+            };
+            assert_eq!(
+                run_tf32(o),
+                Ok(expected_tf32(n, true)),
+                "n = {n}, a_regs = {a_regs}"
+            );
+        }
+    }
+    // the data discriminates: unrounded operands give another matrix
+    assert_ne!(expected_tf32(16, true), expected_tf32(16, false));
+}
+
+#[test]
+fn tf32_reads_through_the_canonical_layouts() {
+    // K-major with no swizzle (4 elements per 16-byte row, K halves 128 B apart) and 32 B swizzled
+    for layout in [k_major(128, 256), k_major_sw(Swizzle::B32, 256)] {
+        let o = Opt {
+            a_layout: layout,
+            b_layout: layout,
+            ..Opt::tf(16)
+        };
+        assert_eq!(run_tf32(o), Ok(expected_tf32(16, true)), "{layout:?}");
+    }
+}
+
+#[test]
+fn the_checker_applies_the_tf32_rules() {
+    let refused =
+        |k: &KernelFn| matches!(check_kernel(k), Err(KernelError::WgmmaUnsupported { .. }));
+    assert_eq!(check_kernel(&kernel(Opt::tf(16))), Ok(()));
+    // no transposed form
+    let mn = mn_major(256, 128);
+    assert!(refused(&kernel(Opt {
+        b_layout: mn,
+        ..Opt::tf(16)
+    })));
+    assert!(refused(&kernel(Opt {
+        a_layout: mn,
+        ..Opt::tf(16)
+    })));
+    // a register fragment of 8 values is the 16-bit one
+    let mut long = kernel(Opt {
+        a_regs: true,
+        ..Opt::tf(16)
+    });
+    long.allocs[3] = AllocDecl::new("a_frag", MemorySpace::Private, F32, Extent::Static(8));
+    assert!(refused(&long));
 }
 
 /// What thread `t` should hold in value `v` after `D = A.B + scale * INIT`: the PTX fragment layout (warp `w` holds rows
