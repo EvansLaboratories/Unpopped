@@ -1800,3 +1800,125 @@ Finding only (unpopped-patents-1, wrapper of application 16/513,393 read): **nee
 ## Popcount and count-leading-zeros: standing guard (PM ruling 2026-12-02)
 
 Needs a patent read through the PM before a lane takes it: any SIMT or vector spelling of count-leading-zeros; vector or SIMD popcount; a popcount followed by a compare. A scalar popcount alone reads outside as read. `baracuda-cuda-emit`'s `extern_asm` lets a user's own template write such assembly; that is not a spelling of ours. Findings, not a clearance.
+
+## Records of 2026-12-02 reads, entered 2026-12-04 (`unpopped-patents-1`; AI-assisted, NOT legal advice, no attorney; findings, not advice; the merge of this section clears nothing; no earlier verdict is edited)
+
+Each subsection below is the lane's note as written on 2026-12-02, with headings demoted. Claim text, JSON and wrapper PDFs they mention as "saved beside this file" or under `.lane-state/` are the lane's local working files and are **not in this repository**; the sources to re-fetch are named in each note. Code refs are the ones each note states, not today's main. The U75 `B1` `TileMma` chart is already recorded above and is not repeated. Where an earlier text says US10545761B2 or other family members are unread, the third subsection records the later independent-claim read. The `popc.b32` string named in its last addendum is a statement about that string only (a test fixture in another repository); the popcount standing guard above is unchanged.
+
+### US11061741B2 wrapper and continuation read, 2026-12-02 (unpopped-patents-1)
+
+Task: pm-kernels (PM ruled A). Findings only, AI-assisted, not an attorney, NOT a clearance. Code ref: origin/main 8e417666.
+Source: USPTO ODP, application 16/513,393 (with-secret). Files: .lane-state/patents-1/us11061741-wrapper/. Issued claims: Google Patents machine text.
+Read: CLM 2019-07-16 (start of the paper; independent claims 1 and 10), CTNF 2021-01-27, REM and CLM 2021-04-27 (XML with ins/del mark-up; REM also as page images), NOA and Notice of Allowability 2021-05-05 (page images).
+Not read: SRNT/SRFW search notes, 2021-04-27 amendment cover sheet, receipts and fee papers, foreign counterparts (CN112241290B, DE102020112826A1: claims unread).
+
+#### Continuations
+ODP continuity for 16513393 returns no parentContinuityBag and no childContinuityBag. Positive control, same query today: 14627786 returns 1 parent and 2 children. So no US continuation claims to read (as of 2026-12-02 ODP; a granted case with no child listed).
+
+#### History of "receiving a single reduction operation instruction"
+- Filed claim 1: "in response to a single instruction associated with a plurality of threads executing in a multithreaded processor, accessing ..."; "executing one or more operations".
+- CTNF: only 101 (abstract idea; unit claims also software per se) and 112(b) (what operations / what aggregate value). NO prior-art rejection.
+- Amendment 2021-04-27 (claim 1): "receiving a single reduction operation instruction ..., in response to receiving the single reduction operation instruction, accessing ... source registers in memory ...; executing a reduction operation specified in the single reduction operation instruction ...; ... destination register in the memory". Cancelled claim 5 ("a reduction operation specified in the single instruction") was folded in.
+- REM: says only that claims were amended "solely to further prosecution" (112) and are eligible under the 2019 PEG (101). Unit claim: added "included in a multithreaded processor". No argument about "single", "instruction", "receiving", software or shuffles.
+- Allowance: no statement of reasons (box unchecked), no examiner's amendment; claims allowed as amended.
+- So: the history gives NO express disclaimer or definition of the limb. For counsel only: the limbs were added by amendment against 101/112 rejections (possible estoppel on equivalents; not decided here).
+
+#### Specification (Google text, term-searched, passages read)
+- Contrasts the invention with prior-art sequences of shuffle instructions; "performing a data reduction in hardware ... based on a single instruction" ("As a general matter ...").
+- "in some embodiments, a compiler replaces a portion of software application code that performs a data reduction ... with a WARPSYNC instruction followed by a REDUX instruction."
+- Alternate embodiments: source and destination may be memory locations of any type.
+
+#### Verdicts, shipped CollectiveKind::Reduce / ReduceWith
+- Overall: stays NEEDS MORE on claim 1. The wrapper does not move it.
+- IR statement / oracle / CPU-C emitter: NEEDS MORE, unchanged (whether these are "receiving a single reduction operation instruction ... in a multithreaded processor" is construction; history silent).
+- A device lowering as several shuffle + ALU instructions, kept as several: OUTSIDE AS READ on claim 1 ("a single reduction operation instruction"); claims 9, 14 recite a hardware warp reduction unit. If a downstream compiler turns that sequence into one reduction instruction: NEEDS MORE.
+- A lowering to one reduction instruction or an intrinsic that may become one (PTX redux class, __reduce_*_sync; wave/subgroup reduce on such hardware): NEEDS MORE.
+- In tree: grep of origin/main crates/ for redux|WaveActive|subgroupAdd finds 2 comment/doc lines in tests, no emitter (crates: conformance, convert, cpu-c, vocab, core; no GPU emitter). unpopped-convert only reads cg::reduce INTO Reduce. Downstream emitters (other repos): not read.
+- Scan, Broadcast, Shuffle: not charted.
+— lane: unpopped-patents-1
+
+### U50b (Triton max_contiguous) match-like claim read, 2026-12-02 (unpopped-patents-1)
+
+Task: pm-kernels. Findings only, AI-assisted, not an attorney, NOT a clearance. Ref: origin/main 52001dc5. U50b is a ROADMAP row with no design or code yet.
+Source: Google Patents machine text (/patent/<no>/en, 200, claims section parsed). All claims of both were displayed; descriptions term-searched only; wrappers, families unread. Priority/expiry are Google's, unverified.
+Construct: x(lane+1) == x(lane)+1 within each aligned n-lane group. Three possible forms: (H) a described-only hint/field; (C) a fact STATEMENT with no result, checked by the oracle at a subgroup rendezvous, trap if false; (R) a collective that returns the check's Boolean to lanes.
+
+#### US12405801B2 (NVIDIA; priority 2022-10-06; Google Active, exp 2043-08-15). Independents 1, 11, 19
+- 1: "select a set of one or more threads ...; copy a source operand value ... from a first private register to a first shared register ...; execute the instruction for the set ... using the serial execution unit"
+- 11: "replace an instruction ... with one or more instructions to: select ... a set of one or more threads having a common source operand value; copy ... from a private register to a shared register ...; execute ... using a serial execution unit"
+- 19: "copying a same operand value associated with a set of one or more threads from a private register to a shared register ...; and executing, using a serial execution unit, an instruction ..."
+H, C, R: OUTSIDE AS READ (no copy to a shared register and no serial-unit execution; the construct tests consecutiveness, not a common value).
+CAVEAT, NEEDS MORE: an EMITTER that uses the fact to scalarize (the group base x - lane%n is the same value in all n lanes: copy it to a uniform register, compute it once on the uniform datapath, then one wide access) is on its face the shape of claim 19. Not an IR matter; condition any such lowering on a read. Nothing here read a downstream compiler doing this.
+
+#### US11061741B2 (NVIDIA; priority 2019-07-16; Google Active, exp 2039-11-26). Independents 1, 9, 14
+- 1: "receiving a single reduction operation instruction associated with a plurality of threads ...; accessing a plurality of register values ... in a plurality of source registers ... each ... associated with a different thread; executing a reduction operation ... to generate an aggregate value ...; and storing the aggregate value in a first destination register ... accessible to at least one thread"
+- 9: "A warp reduction unit" (input logic, reduction sub-unit, output logic). 14: apparatus with scheduler, memory, "a warp reduction unit".
+H: OUTSIDE AS READ (no instruction, nothing executed). C: OUTSIDE AS READ on "storing the aggregate value in a first destination register" (a trap-only check stores no result any thread can read); 9, 14 also recite hardware. Whether a trap is a stored aggregate is a construction point nobody here decides. R: NEEDS MORE (an AND over per-lane predicates returned to lanes has claim 1's shape).
+
+#### Vote claims, from the recorded readings in docs/PATENT-SWEEP.md (warp match/vote s1, addenda 2026-11-27)
+Recorded limbs: US8200947B1/US8214625B1 cl 1 "broadcasting the one vote result to each participating thread"; cl 15 "transmitting each separate vote result to a corresponding participating thread"; US10152328B2 cl 1 "returning the vote result to the group of threads".
+The record charts no no-result statement; applying its limbs (my reading): H, C: outside as read (nothing is broadcast, transmitted or returned). R, or any emitter that lowers the check to a vote instruction (e.g. vote.all on a neighbour compare): the recorded NEEDS MORE of the shipped Vote(All/Uniform) applies. Recorded hold: new vote or ballot text beyond MatchAny stays held until read. US8214625B1 cl 18, 19 (device, "a vote unit") recorded as the circuitry-class independents; not re-read.
+
+#### Bottom line for the U50b design note
+Choose H or C, return no value, and have emitters not emit a vote instruction or a scalarized uniform-register lowering for it. Not "clear".
+
+#### Found on the way, not asked: US11061741B2 vs SHIPPED CollectiveKind::Reduce
+kernel.rs CollectiveKind::Reduce: "Every lane receives the fold of the scope's values under `op`". `git grep US11061741` at 52001dc5: 1 line (PATENT-SWEEP.md:1210, "claims not read"), so it was never charted. First look: NEEDS MORE on claim 1 (open: whether an IR statement or emitted line is "receiving a single reduction operation instruction" in "a multithreaded processor", the 519 B axis; "source registers in memory"). Same for ReduceWith to the extent a user combine is a "reduction operation". Scan, Broadcast, Shuffle: not charted. Whether to hold or ask for a wrapper read is pm-kernels'.
+— lane: unpopped-patents-1
+
+### US10452398B2 family: members, claims, continuity (ROADMAP U75), 2026-12-02
+
+unpopped-patents-1. AI-assisted, NOT legal advice, no attorney. Findings only; nothing here is a clearance. No earlier verdict is edited. TASK: pm-kernels `read-US10452398B2-family`. Unpopped `origin/main` e9b8fe26.
+
+#### Which listed numbers are family
+All four are: **US9804850, US10162637, US10162639, US10545761**. The ODP continuity data also gives three that were NOT listed: **US9372692** (root), **US9946544**, **US10162638**. Family of US applications = 8:
+
+| Patent | Appl. no. | Filed | Granted | Subject of claims |
+|---|---|---|---|---|
+| US9372692B2 | 13/731,008 | 2012-12-29 | 2016-06-21 | vector leading-zero count (LZCNT) |
+| US9804850B2 | 15/188,817 | 2016-06-21 | 2017-10-31 | LZCNT used to make permute controls + completion mask |
+| US9946544B2 | 15/790,987 | 2017-10-23 | 2018-04-17 | **count ones**, then compare to threshold, store mask |
+| US10162637B2 | 15/912,468 | 2018-03-05 | 2018-12-25 | LZCNT, SMT multi-core processor |
+| US10162638B2 | 15/912,486 | 2018-03-05 | 2018-12-25 | LZCNT, SMT system |
+| US10162639B2 | 15/912,498 | 2018-03-05 | 2018-12-25 | LZCNT, SMT system/processor |
+| US10452398B2 | 16/228,529 | 2018-12-20 | 2019-10-22 | **vector population count** (system) |
+| US10545761B2 | 16/228,462 | 2018-12-20 | 2020-01-28 | **vector population count** (processor) |
+
+**Continuity** (api.uspto.gov `/continuity`, walked transitively from 16/228,529; JSON beside this file): all links CON; all 8 "Patented Case"; 16/228,529 and 16/228,462 show **0 children**. Positive control for that absence: the same query shows 5 children for 15/790,987, 6 for 15/188,817, 7 for 13/731,008. No other US application appears in any bag, so no later US member or pending continuation is shown. Foreign members, maintenance-fee status, PTA/terminal disclaimers: not read. Google shows "Active", expiry 2035-01-02 (its estimate, not verified).
+
+#### Claims
+Source: Google Patents `<section itemprop="claims">` machine text (not the USPTO record), saved as `us10452398-family/*.claims.txt`.
+
+- **'761** independent: 1 only. Limbs: "a source packed data register comprising a first plurality of data fields ..."; "a destination packed data register ... to store a value indicating a number of bits having a first bit value in a corresponding data field"; "a decoder to decode an instruction specifying a vector population count operation"; "execution circuitry to ... read ... generate ... store each value in a corresponding data field". Same as '398 claim 1 **without the system memory and the "system" wrapper: broader.** 9 claims.
+- **'398** independent: 1 only (charted 2026-12-02).
+- **'544** independent 1, **8 (a METHOD)**, 15. Claim 8: "decoding a first instruction; executing ... for each data field a first source register, count a number of bits set to one, and store the count as a value in a corresponding data field in a first destination register; decoding a second instruction; executing the second instruction to compare the count with a corresponding value in a second source register, to determine if the count exceeds a threshold; and storing results of the comparison as mask values in a mask destination register." The independent claims do not say "vector" popcount (dependents 3, 10, 17 do).
+- **'692** independent 1, **10 (method)**, 17 (medium), 22. Claim 10: "storing in each of a first portion of a plurality of m data fields of a first vector register, a second plurality of bits; executing ... a single instruction multiple data (SIMD) instruction for a vector leading zero count; and ... counting ... and storing the count ... in a first vector destination register." Claim 17 recites count, subtract AND compare-to-mask.
+- **'804** independent 1, 9: LZCNT "used at least in part, to generate a set of permute controls ... and a completion mask".
+- **'637** 1, 6; **'638** 1, 11; **'639** 1, 9: SMT cores, L1 I/D caches, shared L2/L3 (some a memory controller or system memory), and a vector leading zero count instruction over 64-bit or 32-bit packed elements.
+
+#### Findings against Unpopped
+In-tree lowering: none found. `Popc`/`Clz`/`Brev` exist in the IR and oracle; `cfamily.rs` returns `SpellError::IntegerBitOp` and `unpopped-cpu-c` declines (test `kernel_bit_op_declines.rs`); a grep of `crates/*` for target popc/clz spellings hit only IR doc comments and a test header. Out-of-tree emitters (Baracuda etc.): not read.
+
+| Design | '398 / '761 | '544 |
+|---|---|---|
+| U75 SIMD/vector popcount lowering (per-field counts, then summed) | **needs more**, both ('761 is the broader one). Open: whether emitted text run on a third party's processor makes anyone answerable for an apparatus claim | outside as read if the counts are only summed: no compare of the count to a threshold, no mask stored |
+| Same, plus a compare of each count against a value into a mask | needs more | **needs more** (method claim 8) |
+| Scalar-word popcount, summed | outside as read (no plurality of fields) | outside as read if no compare-to-threshold; with one (e.g. popc then setp/predicate in a user kernel) **needs more** |
+| Bit-serial CPU oracle | outside as read | outside as read (no instruction counting a field) |
+| b1 `TileMma` / PTX `wmma ... popc` | outside as read (as 2026-12-02 U75 chart) | outside as read as a statement: no compare, no mask |
+
+**Beside U75, for the PM: leading zero count.** A vector/SIMD lowering of `UnaryOp::Clz` (e.g. AVX-512 `vplzcntd/q`) is **needs more** against '692 (method claim 10, very broad) and '637/'638/'639 (apparatus). Scalar `clz` per thread on a SIMT GPU: SIMT hardware not charted, **needs more** against '692 claim 10. Scalar CPU/oracle count: outside as read (no vector register). '804: plain clz outside as read (no permute controls or completion mask). No such lowering exists in-tree today.
+
+#### Not read: NOT CLEARED, unread
+Specifications, prosecution histories and construction of every member; foreign family; any non-family popcount, bit-matrix or lzcnt patent (no search run).
+
+— lane: unpopped-patents-1
+
+#### Addendum 2026-12-02 ~19:20Z: shipped counting ops against '692 claim 1 and '761 claim 1 (pm-kernels TASK `chart-shipped-count-ops`)
+
+AI-assisted, NOT legal advice; findings, not advice; nothing here is a clearance. Nothing above is edited. Unpopped `origin/main` e9b8fe26; claim text as saved beside this file (Google machine text). Constructs: kernel-layer `UnaryOp::Clz` / `UnaryOp::Popc` (`ir.rs`: "the operand's `w`-bit two's-complement pattern", one integer in, one out), with the oracle's evaluation; a count over lanes built as `Collective` `Reduce(Sum)` / `Scan(Sum)` of a 0/1 predicate, or a `Vote(Ballot)` mask then `Popc` (`tests/kernel_wave_count_bits.rs`); the vocab discriminants `UnaryKind::Popcount` / `Clz` (names for elementwise tensor ops; no lowering found). `UnaryOp::Clz` and `UnaryOp::Popc` are **outside as read** on '692 claim 1 and on '761 claim 1: '692 claim 1 requires "a first register comprising a first plurality of data fields", a destination register whose fields each "store a count of a number of most significant contiguous bits set to zero for a corresponding data field", and "a decode stage to decode a first instruction specifying a vector leading zero count operation"; '761 claim 1 requires "a source packed data register comprising a first plurality of data fields", "a destination packed data register comprising a second plurality of data fields corresponding to the first plurality", and "a decoder to decode an instruction specifying a vector population count operation". A scalar op on one integer has no plurality of fields (and `Popc` counts no leading zeros; `Clz` counts no set bits as '761 recites). The lane-wide count is **outside as read** on both: it yields one sum (or running sum) over lanes, not a count of bits per source data field stored in a corresponding destination field, and counts no leading zeros; a ballot then `Popc` is one scalar count of one `U32`. This says nothing about its other holds (board 540; US11061741B2 needs more for the shipped Collective Reduce). The vocab discriminants are **outside as read** (a name; no processor, register or decoder). Named as NOT outside: none of the shipped items, on these two claims. Not covered by this paragraph: '692 method claim 10 (the 12:11 table above stands: scalar `clz` per thread on SIMT hardware **needs more**) and '544; any vector/SIMD lowering of `Popc`/`Clz` (**needs more**, above; none found in-tree); specifications, histories, construction: NOT CLEARED, unread. Absence control: `git grep -E 'Popcount|BitCount|CountNonZero|CountOnes' origin/main -- crates` finds the vocab discriminant `Popcount` and no other counting op by those names.
+
+— lane: unpopped-patents-1
+
+
+Addendum (PM [FIX] 2026-12-02): the baracuda-cuda-emit `popc.b32` extern_asm row is a test fixture, not a published spelling (`extern_asm.rs` `fn popc()` is inside `#[cfg(test)] mod tests`; checked at baracuda origin/main 7a05ba38e); the opt-in claim was baracuda's table, not the code. The verdict on that string stands as a statement about the string only. — lane: unpopped-patents-1
