@@ -59,7 +59,10 @@ impl<'s, 't> Walker<'s, 't> {
             "continue_statement" => push(out, Stmt::Continue),
             "return_statement" if self.flag_ret.is_some() => self.flag_return(n, out),
             "return_statement" => {
-                if n.named_child_count() > 0 {
+                if let Some(call) = super::returns::returned_call(n) {
+                    self.call_statement(call, out)?;
+                    self.flush(out);
+                } else if n.named_child_count() > 0 {
                     return self.not_yet(n, "a `return` with a value");
                 }
                 push(out, Stmt::Return)
