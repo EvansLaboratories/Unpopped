@@ -40,8 +40,23 @@ fn buf(v: &[f32]) -> KernelArg {
     KernelArg::Buffer(TypedBuffer::from_f32(&[v.len() as i64], v))
 }
 
-/// One block per `cfg.n`; `tmp[i] = cfg.s * i + bias` goes through a `Shared` array of `cfg.n` elements, then out.
-fn kernel() -> KernelFn {
+/// The output, the struct, then the scalar that must not be shifted by the struct.
+fn params() -> Vec<Param> {
+    vec![
+        Param::buffer("out", F32, BufferRole::Write, Some(1)),
+        Param::structure(
+            "cfg",
+            vec![
+                StructField::new("s", F32, SCALE),
+                StructField::new("n", I32, COUNT),
+            ],
+        ),
+        Param::scalar("bias", F32, BIAS),
+    ]
+}
+
+/// `tmp[i] = cfg.s * i + bias`, loaded back and stored out.
+fn body() -> Block {
     let block = ScalarExpr::Exec(ExecId::BlockIdx(0));
     let value = ScalarExpr::Add(
         Box::new(ScalarExpr::Mul(
@@ -57,49 +72,44 @@ fn kernel() -> KernelFn {
         )),
         Box::new(ScalarExpr::Local(BIAS)),
     );
+    Block(vec![
+        Stmt::Store {
+            place: Place::Alloc {
+                alloc: 0,
+                index: block.clone(),
+            },
+            value,
+        },
+        Stmt::Load {
+            local: LOADED,
+            place: Place::Alloc {
+                alloc: 0,
+                index: block.clone(),
+            },
+        },
+        Stmt::Store {
+            place: Place::Logical {
+                buffer: 0,
+                coords: vec![block],
+            },
+            value: ScalarExpr::Local(LOADED),
+        },
+    ])
+}
+
+/// One block per `cfg.n`; `tmp[i] = cfg.s * i + bias` goes through a `Shared` array of `cfg.n` elements, then out.
+fn kernel() -> KernelFn {
     KernelFn::new(
         "cfgd",
         F32,
-        vec![
-            Param::buffer("out", F32, BufferRole::Write, Some(1)),
-            Param::structure(
-                "cfg",
-                vec![
-                    StructField::new("s", F32, SCALE),
-                    StructField::new("n", I32, COUNT),
-                ],
-            ),
-            Param::scalar("bias", F32, BIAS),
-        ],
+        params(),
         vec![
             LocalDecl::scalar(F32),
             LocalDecl::scalar(I32),
             LocalDecl::scalar(F32),
             LocalDecl::scalar(F32),
         ],
-        Block(vec![
-            Stmt::Store {
-                place: Place::Alloc {
-                    alloc: 0,
-                    index: block.clone(),
-                },
-                value,
-            },
-            Stmt::Load {
-                local: LOADED,
-                place: Place::Alloc {
-                    alloc: 0,
-                    index: block.clone(),
-                },
-            },
-            Stmt::Store {
-                place: Place::Logical {
-                    buffer: 0,
-                    coords: vec![block],
-                },
-                value: ScalarExpr::Local(LOADED),
-            },
-        ]),
+        body(),
     )
     .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]).with_grid_dims([
         GridDim::Param(COUNT),
