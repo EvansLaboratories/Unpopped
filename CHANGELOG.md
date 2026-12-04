@@ -17,8 +17,8 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ## `0.45.18` — `unpopped-cpu-c`: `CopyAsync` from a packed 4-bit buffer (old-line backport)
 
-`CopyAsync` from a packed 4-bit buffer: the emitted C copied one packed byte per element, giving wrong values and reading
-past the source; fixed.
+`CopyAsync` from a packed 4-bit buffer: the emitted C copied one packed byte per element, giving wrong values (measured at
+0.45.12, 0.60.20 and 0.69.3); by reading the code it also read past the end of the source buffer (not run). Fixed.
 
 This is an old-line backport release, an exception to releasing from `main`. Verified by
 `tests/kernel_async_copy_emit_agrees.rs` (compiled C against `run_launch`).
