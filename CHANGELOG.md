@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.69.4` — `unpopped-cpu-c`: `CopyAsync` from a packed 4-bit buffer (old-line backport)
+
+`CopyAsync` from a packed 4-bit buffer: the emitted C copied one packed byte per element, giving wrong values and reading
+past the source; fixed.
+
+This is an old-line backport release, an exception to releasing from `main`. Verified by
+`tests/kernel_async_copy_emit_agrees.rs` (compiled C against `run_launch`).
+
+---
+
 ## `0.69.3` — two-lane `F16`/`Bf16` atomic `Add` (U12b); a vector access of a laid-out allocation traps
 
 A `Stmt::AtomicRmw` `Add` takes a two-lane packed value of `F16` or `Bf16` (PTX `atom.add.f16x2`, `.bf16x2`) on a buffer
