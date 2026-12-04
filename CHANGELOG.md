@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.68.4` — tests: pointer-array GEMM over `Place::Raw` and a tree-epilogue GEMM conformance kernel (U9, U9c)
+
+- Test: a pointer-array (batched) GEMM over `Place::Raw` byte offsets (shuffled, gapped, shared operand), and a GEMM with a
+  tree-shaped epilogue (two broadcasts, a shared node with two roots, two reductions), each against a host reference with
+  value-failing mutants (ROADMAP U9, U9c).
+
+---
+
 ## `0.68.3` — docs: PATENT-SWEEP records of the 2026-12-02 reads (US11061741B2 wrapper, U50b match-like claims, US10452398B2 family)
 
 Docs only; no earlier verdict edited. Findings, not a clearance.
