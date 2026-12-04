@@ -36,15 +36,19 @@ pub(super) const WARPGROUP: usize = 128;
 const M: usize = 64;
 /// Elements along `k` for the 16-bit input types (one instruction).
 const K: usize = 16;
+/// Elements along `k` for the 8-bit float types (`m64nNk32`).
+const K_FP8: usize = 32;
 
 /// One thread's hand-over.
 #[derive(Clone, Debug)]
 pub(super) struct WgmmaContribution {
     pub(super) n: usize,
     pub(super) acc: ElementKind,
+    /// Elements along `k`: 16, or 32 for the 8-bit float inputs.
+    pub(super) k: usize,
     /// Row `t` of `A`, for `t < 64` (from `Shared`).
     pub(super) a_row: Option<Vec<Val>>,
-    /// This thread's `A` fragment (8 values) when `A` comes from registers.
+    /// This thread's `A` fragment (8 values, 16 for 8-bit floats) when `A` comes from registers.
     pub(super) a_frag: Option<Vec<Val>>,
     /// Rows of `B` this thread read: `(row, elements)`.
     pub(super) b_rows: Vec<(usize, Vec<Val>)>,
@@ -77,21 +81,36 @@ fn a_position(t: usize, i: usize) -> (usize, usize) {
     )
 }
 
+/// [`a_position`] for the sixteen 8-bit values of `m64nNk32` (PTX ISA 9.5 9.7.16.5.10's `mma.m16n8k32` `A` formulas for
+/// one warp; CUTLASS `GMMA::ALayout_64x32` at 5c179ede agrees, with warp `w` at rows `16 w ..`).
+fn a_position_k32(t: usize, i: usize) -> (usize, usize) {
+    let (w, l) = (t / 32, t % 32);
+    (
+        16 * w + l / 4 + 8 * ((i / 4) % 2),
+        4 * (l % 4) + i % 4 + 16 * (i / 8),
+    )
+}
+
 /// The rows of `A` (64) and of `B` (`n`) the threads read, in row order.
 #[allow(
     clippy::type_complexity,
     reason = "the pair of row-reference vectors is local to this one helper; a named type would add nothing"
 )]
 fn tile_rows(lanes: &[WgmmaContribution]) -> Result<(Vec<Vec<Val>>, Vec<&Vec<Val>>), KernelTrap> {
+    let k = lanes[0].k;
     let a: Vec<Vec<Val>> = if lanes[0].a_frag.is_some() {
         // `A` in registers: scatter every thread's fragment to its (row, column)
-        let mut rows: Vec<Vec<Option<Val>>> = vec![vec![None; K]; M];
+        let mut rows: Vec<Vec<Option<Val>>> = vec![vec![None; k]; M];
         for (t, l) in lanes.iter().enumerate() {
             let frag = l.a_frag.as_ref().ok_or(KernelTrap::Unsupported(
                 "a wgmma whose threads disagree on where A is",
             ))?;
             for (i, v) in frag.iter().enumerate() {
-                let (row, col) = a_position(t, i);
+                let (row, col) = if k == K_FP8 {
+                    a_position_k32(t, i)
+                } else {
+                    a_position(t, i)
+                };
                 rows[row][col] = Some(*v);
             }
         }
@@ -150,9 +169,10 @@ pub(super) fn compute(lanes: &[WgmmaContribution]) -> Result<Vec<Vec<Val>>, Kern
     let (a, b) = tile_rows(lanes)?;
     let c = accumulator(lanes);
     let dot = |row: usize, col: usize| -> Val {
-        let sum = (0..K).fold(c[row * n + col], |s, k| {
-            s + a[row][k].f64() * b[col][k].f64()
-        });
+        let sum = a[row]
+            .iter()
+            .zip(b[col])
+            .fold(c[row * n + col], |s, (x, y)| s + x.f64() * y.f64());
         Val::Float(if acc == ElementKind::F32 {
             f64::from(sum as f32)
         } else {
@@ -179,6 +199,7 @@ impl Machine<'_> {
     ) -> Result<WgmmaContribution, KernelTrap> {
         let Stmt::Wgmma {
             n,
+            ab,
             acc,
             a,
             b,
@@ -194,19 +215,24 @@ impl Machine<'_> {
         };
         let t = self.exec_val(ExecId::ThreadIdx(0))? as usize % WARPGROUP;
         let n = *n as usize;
+        let k = if matches!(ab, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2) {
+            K_FP8
+        } else {
+            K
+        };
         let a_frag = match a_regs {
             Some(f) => Some(self.private_all(*f)?),
             None => None,
         };
         let a_row = if a_frag.is_none() && t < M {
-            Some(self.wgmma_row(a, t, a_layout, (K, ReadMark::Wgmma))?)
+            Some(self.wgmma_row(a, t, a_layout, (k, ReadMark::Wgmma))?)
         } else {
             None
         };
         let mut b_rows = Vec::new();
         for row in [t, t + WARPGROUP] {
             if row < n {
-                b_rows.push((row, self.wgmma_row(b, row, b_layout, (K, ReadMark::Wgmma))?));
+                b_rows.push((row, self.wgmma_row(b, row, b_layout, (k, ReadMark::Wgmma))?));
             }
         }
         let scale_d = self.wgmma_int(scale_d)? != 0;
@@ -218,6 +244,7 @@ impl Machine<'_> {
         Ok(WgmmaContribution {
             n,
             acc: *acc,
+            k,
             a_row,
             a_frag,
             b_rows,
@@ -236,7 +263,7 @@ impl Machine<'_> {
         self.eval_int(e, t)
     }
 
-    /// Row `row` (16 elements) of the tile whose first element is `place`, as logged `Shared` loads, read through
+    /// Row `row` (`k` elements) of the tile whose first element is `place`, as logged `Shared` loads, read through
     /// `layout` (element `k` of the row is at `layout.element_offset(row, k)` from the tile's first element).
     pub(super) fn wgmma_row(
         &mut self,

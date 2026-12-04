@@ -1059,7 +1059,11 @@ pub enum Stmt {
     Wgmma {
         /// Columns of `B` and `D`: a multiple of 8, 8 to 256.
         n: u32,
-        /// The input element type: `F16` or `Bf16`.
+        /// The input element type: `F16`, `Bf16`, or an 8-bit float (`Fp8E4M3FN`, `Fp8E5M2`) for `A` and `B` alike
+        /// (**`m64nNk32`**: `K` is 32, so a row-major tile has 32 elements per row and a `Canonical` layout's core-matrix
+        /// row is 16; no MN-major layout, the PTX syntax has no `imm-trans`; an `a_regs` fragment is 16 values, element `i`
+        /// of lane `l` of warp `w` at row `16 w + l / 4 + 8 * ((i / 4) % 2)`, column `4 * (l % 4) + i % 4 + 16 * (i / 8)`).
+        /// Mixed `e4m3`/`e5m2` operands are not expressible (this statement carries one input type).
         #[serde(with = "crate::text::ek")]
         ab: ElementKind,
         /// The accumulator element type: `F32`.

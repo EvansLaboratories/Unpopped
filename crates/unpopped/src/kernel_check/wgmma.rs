@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The checker for `Stmt::Wgmma` (ROADMAP U7 S4, option A): the launch is whole warpgroups of 32-lane subgroups (a block
-//! `[x, 1, 1]` with `x` a multiple of 128), `n` is a multiple of 8 up to 256, the inputs are 16-bit floats and the
-//! accumulator `F32`, both tiles are places of `Shared` allocations of the input type, the fragment is a `Private`
+//! `[x, 1, 1]` with `x` a multiple of 128), `n` is a multiple of 8 up to 256, the inputs are 16-bit floats, or one 8-bit float type for
+//! `A` and `B` alike, and the accumulator `F32`, both tiles are places of `Shared` allocations of the input type, the fragment is a `Private`
 //! allocation of exactly `n / 2` accumulator elements, and `scale_d` is an integer.
 
 use super::{Scope, check_expr, check_place};
@@ -137,6 +137,17 @@ pub(super) fn check_layout(
     Ok(())
 }
 
+/// Whether `layout` is a transposed (MN-major) one.
+fn is_mn_major(layout: &OperandLayout) -> bool {
+    matches!(
+        layout,
+        OperandLayout::Canonical {
+            major: Major::MN,
+            ..
+        }
+    )
+}
+
 /// Check a `Stmt::Wgmma`.
 pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     let Stmt::Wgmma {
@@ -158,9 +169,17 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
     if *n == 0 || *n > 256 || *n % 8 != 0 {
         return Err(refuse("an n that is not a multiple of 8 from 8 to 256"));
     }
-    if !matches!(ab, ElementKind::F16 | ElementKind::Bf16) {
-        return Err(refuse("an input type other than f16 or bf16"));
+    // the 8-bit floats are `m64nNk32`: one-byte elements, and no `imm-trans-a/b` in their syntax
+    let fp8 = matches!(ab, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
+    if !(fp8 || matches!(ab, ElementKind::F16 | ElementKind::Bf16)) {
+        return Err(refuse(
+            "an input type other than f16, bf16 or an 8-bit float (e4m3, e5m2)",
+        ));
     }
+    if fp8 && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
+        return Err(refuse("a transposed (MN-major) 8-bit operand"));
+    }
+    let (elem_bytes, frag_len) = if fp8 { (1, 16) } else { (2, 8) };
     if *acc != ElementKind::F32 {
         return Err(refuse("an accumulator type other than f32"));
     }
@@ -168,11 +187,13 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
         Some(f) => {
             // A in registers: a Private fragment of 8 input elements, no layout (it is not in memory)
             let ok = k.allocs.get(*f as usize).is_some_and(|x| {
-                x.space == MemorySpace::Private && x.elem == *ab && x.extent == Extent::Static(8)
+                x.space == MemorySpace::Private
+                    && x.elem == *ab
+                    && x.extent == Extent::Static(frag_len)
             });
             if !ok {
                 return Err(refuse(
-                    "an A fragment that is not a Private allocation of exactly 8 input elements",
+                    "an A fragment that is not a Private allocation of exactly 8 input elements (16 for 8-bit floats)",
                 ));
             }
             if *a_layout != OperandLayout::RowMajor {
@@ -181,11 +202,19 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
         }
         None => {
             check_tile(k, a, *ab, sc)?;
-            check_layout(k, a, a_layout, 64, MAX_DESCRIPTOR_OFFSET, 2).map_err(refuse)?;
+            check_layout(k, a, a_layout, 64, MAX_DESCRIPTOR_OFFSET, elem_bytes).map_err(refuse)?;
         }
     }
     check_tile(k, b, *ab, sc)?;
-    check_layout(k, b, b_layout, *n as usize, MAX_DESCRIPTOR_OFFSET, 2).map_err(refuse)?;
+    check_layout(
+        k,
+        b,
+        b_layout,
+        *n as usize,
+        MAX_DESCRIPTOR_OFFSET,
+        elem_bytes,
+    )
+    .map_err(refuse)?;
     let Some(frag) = k.allocs.get(*d as usize) else {
         return Err(refuse("a fragment that is not a declared allocation"));
     };

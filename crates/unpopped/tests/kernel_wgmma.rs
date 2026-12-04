@@ -15,11 +15,11 @@ use unpopped::kernel::{
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
 use unpopped::oracle::kernel_launch::run_launch;
-use unpopped_vocab::ElementKind;
+use unpopped_vocab::{ElementKind, Fp8E4M3FN, Fp8E5M2};
 
 #[path = "support/operand_layout.rs"]
 mod operand_layout;
-use operand_layout::{k_major, k_major_sw, mn_major, mn_major_sw, span, store_index};
+use operand_layout::{k_major, k_major_sw, mn_major, mn_major_sw, span_eb, store_index_eb};
 
 const U32: ElementKind = ElementKind::U32;
 const BF16: ElementKind = ElementKind::Bf16;
@@ -77,6 +77,26 @@ struct Opt {
     b_layout: OperandLayout,
     /// `A` comes from each thread's register fragment (alloc 3), filled by the formulas of PTX Figure 151.
     a_regs: bool,
+    /// The input type: bf16 (`K` = 16) or an 8-bit float (`K` = 32).
+    ty: ElementKind,
+}
+
+const E4: ElementKind = ElementKind::Fp8E4M3FN;
+const E5: ElementKind = ElementKind::Fp8E5M2;
+
+impl Opt {
+    fn k(self) -> usize {
+        if self.ty == BF16 { 16 } else { 32 }
+    }
+    fn eb(self) -> usize {
+        if self.ty == BF16 { 2 } else { 1 }
+    }
+    fn f8(n: u32, ty: ElementKind) -> Self {
+        Opt {
+            ty,
+            ..Opt::plain(n)
+        }
+    }
 }
 impl Opt {
     fn plain(n: u32) -> Self {
@@ -90,12 +110,13 @@ impl Opt {
             a_layout: OperandLayout::RowMajor,
             b_layout: OperandLayout::RowMajor,
             a_regs: false,
+            ty: BF16,
         }
     }
 }
 
 /// Each thread copies `per` elements of input buffer `src` into `Shared` allocation `dst`.
-fn copy_tile(src: u32, dst: u32, per: i64, fence: bool, layout: OperandLayout) -> Stmt {
+fn copy_tile(src: u32, dst: u32, per: i64, fence: bool, layout: OperandLayout, eb: usize) -> Stmt {
     counted(
         0,
         per,
@@ -109,7 +130,7 @@ fn copy_tile(src: u32, dst: u32, per: i64, fence: bool, layout: OperandLayout) -
                 place: buf(src, local(1)),
             },
             Stmt::Store {
-                place: alloc(dst, store_index(layout, local(1))),
+                place: alloc(dst, store_index_eb(layout, local(1), eb)),
                 value: local(2),
             },
         ]
@@ -166,20 +187,55 @@ fn fill_a_fragment() -> Stmt {
     counted(0, 1, body)
 }
 
+/// [`fill_a_fragment`] for the 8-bit floats: sixteen values. The formulas are PTX ISA 9.5 9.7.16.5.10's for
+/// `mma.m16n8k32` `A` (`row = groupID` for `i` in 0..4 and 8..12, `+ 8` otherwise; `col = tid * 4 + (i & 3)`, `+ 16`
+/// for `i >= 8`), with warp `w` at rows `16 w ..`; CUTLASS `GMMA::ALayout_64x32` (5c179ede) is the same map.
+fn fill_a_fragment_k32() -> Stmt {
+    let shr =
+        |a: ScalarExpr, n: i64| ScalarExpr::Binary(BinaryOp::Shr, Box::new(a), Box::new(u(n)));
+    let and =
+        |a: ScalarExpr, m: i64| ScalarExpr::Binary(BinaryOp::BitAnd, Box::new(a), Box::new(u(m)));
+    let body = (0..16i64)
+        .map(|i| {
+            let row = add(
+                add(mul(shr(tid(), 5), u(16)), shr(and(tid(), 31), 2)),
+                u(8 * ((i / 4) % 2)),
+            );
+            let col = add(mul(and(tid(), 3), u(4)), u(i % 4 + 16 * (i / 8)));
+            counted(
+                1,
+                1,
+                vec![
+                    Stmt::Load {
+                        local: 2,
+                        place: buf(0, add(mul(row, u(32)), col)),
+                    },
+                    Stmt::Store {
+                        place: alloc(3, u(i)),
+                        value: local(2),
+                    },
+                ],
+            )
+        })
+        .collect();
+    counted(0, 1, body)
+}
+
 /// The statements of a scenario: fill the tiles, (barrier), initialise `d`, wgmma, (commit), wait, copy `d` out.
 fn body(o: Opt) -> Vec<Stmt> {
     let n = o.n as i64;
-    let copy = |src, dst, per, layout| copy_tile(src, dst, per, o.fence, layout);
-    let first = if o.a_regs {
+    let copy = |src, dst, per, layout| copy_tile(src, dst, per, o.fence, layout, o.eb());
+    let k = o.k() as i64;
+    let first = if o.a_regs && o.ty != BF16 {
+        fill_a_fragment_k32()
+    } else if o.a_regs {
         fill_a_fragment()
     } else {
-        copy(0, 0, 8, o.a_layout)
+        copy(0, 0, 64 * k / 128, o.a_layout)
     };
     let mut body = vec![first];
-    // `b` has n * 16 elements: n / 8 per thread
-    if n >= 8 {
-        body.push(copy(1, 1, n / 8, o.b_layout));
-    }
+    // `b` has n * K elements (n a multiple of 8, K of 16): n * K / 128 per thread
+    body.push(copy(1, 1, n * k / 128, o.b_layout));
     if o.barrier {
         body.push(Stmt::barrier(Scope::Block));
     }
@@ -193,7 +249,7 @@ fn body(o: Opt) -> Vec<Stmt> {
     ));
     body.push(Stmt::Wgmma {
         n: o.n,
-        ab: BF16,
+        ab: o.ty,
         acc: F32,
         a: alloc(0, u(0)),
         b: alloc(1, u(0)),
@@ -232,14 +288,14 @@ fn kernel(o: Opt) -> KernelFn {
         "wgmma",
         F32,
         vec![
-            Param::buffer("a_in", BF16, BufferRole::Read, Some(1)),
-            Param::buffer("b_in", BF16, BufferRole::Read, Some(1)),
+            Param::buffer("a_in", o.ty, BufferRole::Read, Some(1)),
+            Param::buffer("b_in", o.ty, BufferRole::Read, Some(1)),
             Param::buffer("out", F32, BufferRole::ReadWrite, Some(1)),
         ],
         vec![
             LocalDecl::scalar(U32),
             LocalDecl::scalar(U32),
-            LocalDecl::scalar(BF16),
+            LocalDecl::scalar(o.ty),
             LocalDecl::scalar(F32),
         ],
         Block(body(o)),
@@ -249,14 +305,14 @@ fn kernel(o: Opt) -> KernelFn {
         AllocDecl::new(
             "a",
             MemorySpace::Shared,
-            BF16,
-            Extent::Static(span(o.a_layout, 64)),
+            o.ty,
+            Extent::Static(span_eb(o.a_layout, 64, o.eb())),
         ),
         AllocDecl::new(
             "b",
             MemorySpace::Shared,
-            BF16,
-            Extent::Static(span(o.b_layout, o.n as usize)),
+            o.ty,
+            Extent::Static(span_eb(o.b_layout, o.n as usize, o.eb())),
         ),
         AllocDecl::new(
             "d",
@@ -266,12 +322,12 @@ fn kernel(o: Opt) -> KernelFn {
         ),
     ];
     if o.a_regs {
-        // alloc 3: this thread's register fragment of A (8 bf16 elements)
+        // alloc 3: this thread's register fragment of A (8 bf16 or 16 8-bit elements)
         k.allocs.push(AllocDecl::new(
             "a_frag",
             MemorySpace::Private,
-            BF16,
-            Extent::Static(8),
+            o.ty,
+            Extent::Static(if o.ty == BF16 { 8 } else { 16 }),
         ));
     }
     k
@@ -318,6 +374,128 @@ fn run(k: &KernelFn, n: u32) -> Result<Vec<f32>, KernelTrap> {
         .chunks(4)
         .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
         .collect())
+}
+
+/// Small integers (0..=4) are exact in e4m3 and e5m2, so the integer reference needs no rounding.
+fn a8_val(m: usize, k: usize) -> f32 {
+    ((m * 3 + k * 2) % 5) as f32
+}
+fn b8_val(n: usize, k: usize) -> f32 {
+    ((n * 2 + k * 3 + 1) % 5) as f32
+}
+fn f8_buf(ty: ElementKind, rows: usize, f: impl Fn(usize, usize) -> f32) -> KernelArg {
+    let bytes: Vec<u8> = (0..rows * 32)
+        .map(|i| {
+            let v = f(i / 32, i % 32);
+            if ty == E4 {
+                Fp8E4M3FN::from_f32(v).0
+            } else {
+                Fp8E5M2::from_f32(v).0
+            }
+        })
+        .collect();
+    KernelArg::Buffer(TypedBuffer::new(
+        ty,
+        vec![(rows * 32) as i64],
+        vec![1],
+        bytes,
+    ))
+}
+/// The 8-bit reference: the same `D` fragment layout, `terms` of the 32 summed.
+fn expected_f8(n: u32, terms: usize) -> Vec<f32> {
+    let mut out = Vec::new();
+    for t in 0..128usize {
+        for v in 0..(n as usize / 2) {
+            let row = 16 * (t / 32) + (t % 32) / 4 + 8 * ((v % 4) / 2);
+            let col = 8 * (v / 4) + 2 * (t % 4) + v % 2;
+            out.push((0..terms).map(|k| a8_val(row, k) * b8_val(col, k)).sum());
+        }
+    }
+    out
+}
+fn run_f8(o: Opt) -> Result<Vec<f32>, KernelTrap> {
+    let k = kernel(o);
+    assert_eq!(check_kernel(&k), Ok(()));
+    let mut args = [
+        f8_buf(o.ty, 64, a8_val),
+        f8_buf(o.ty, o.n as usize, b8_val),
+        KernelArg::Buffer(TypedBuffer::new(
+            F32,
+            vec![i64::from(128 * o.n / 2)],
+            vec![1],
+            vec![0; 128 * o.n as usize * 2],
+        )),
+    ];
+    run_launch(&k, &mut args)?;
+    let KernelArg::Buffer(b) = &args[2] else {
+        unreachable!("a buffer")
+    };
+    Ok(b.bytes
+        .chunks(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect())
+}
+
+#[test]
+fn fp8_k32_matches_the_reference_from_shared_and_from_register_a() {
+    for ty in [E4, E5] {
+        for n in [8u32, 64] {
+            for a_regs in [false, true] {
+                let o = Opt {
+                    a_regs,
+                    ..Opt::f8(n, ty)
+                };
+                assert_eq!(
+                    run_f8(o),
+                    Ok(expected_f8(n, 32)),
+                    "{ty:?}, n = {n}, a_regs = {a_regs}"
+                );
+            }
+        }
+    }
+    // all 32 terms are needed
+    assert_ne!(expected_f8(8, 32), expected_f8(8, 16));
+}
+
+#[test]
+fn fp8_reads_through_the_canonical_layouts() {
+    // K-major, no swizzle (16 elements per 16-byte row, K halves 128 B apart) and 128 B swizzled
+    for layout in [k_major(128, 256), k_major_sw(Swizzle::B128, 1024)] {
+        let o = Opt {
+            a_layout: layout,
+            b_layout: layout,
+            ..Opt::f8(8, E4)
+        };
+        assert_eq!(run_f8(o), Ok(expected_f8(8, 32)), "{layout:?}");
+    }
+}
+
+#[test]
+fn the_checker_applies_the_fp8_rules() {
+    let refused =
+        |k: &KernelFn| matches!(check_kernel(k), Err(KernelError::WgmmaUnsupported { .. }));
+    assert_eq!(check_kernel(&kernel(Opt::f8(8, E4))), Ok(()));
+    // no transposed form
+    let mn = mn_major(256, 128);
+    assert!(refused(&kernel(Opt {
+        a_layout: mn,
+        ..Opt::f8(8, E4)
+    })));
+    assert!(refused(&kernel(Opt {
+        b_layout: mn,
+        ..Opt::f8(8, E4)
+    })));
+    // one input type: a B tile of the other 8-bit type is not it
+    let mut mixed = kernel(Opt::f8(8, E4));
+    mixed.allocs[1] = AllocDecl::new("b", MemorySpace::Shared, E5, Extent::Static(256));
+    assert!(check_kernel(&mixed).is_err());
+    // a register fragment of 8 values is the 16-bit one
+    let mut short = kernel(Opt {
+        a_regs: true,
+        ..Opt::f8(8, E4)
+    });
+    short.allocs[3] = AllocDecl::new("a_frag", MemorySpace::Private, E4, Extent::Static(8));
+    assert!(refused(&short));
 }
 
 /// What thread `t` should hold in value `v` after `D = A.B + scale * INIT`: the PTX fragment layout (warp `w` holds rows
