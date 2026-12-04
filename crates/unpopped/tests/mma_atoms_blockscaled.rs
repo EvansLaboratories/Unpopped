@@ -4,9 +4,8 @@
 //! `NVIDIA/cutlass` commit 5c179ede (`SM120_16x8x32_TN_VS`, `SM120_16x8x64_TN_VS`); the PTX figures for the scale fragments
 //! (PTX ISA 9.5 section 9.7.16.3, Figures 46-48) are images and were not read. The scale formulas below are written from
 //! the CUTLASS layouts `((2,2,8),K):((8,0,1),16)` (SFA) and `((4,8),K):((0,1),8)` (SFB): the row of `SF_A` is `gid + 8 *
-//! (lane % 2)`, the column of `SF_B` is `gid`. Placement only: not run in the oracle (F8UE4M3 is declined as a fragment
-//! element by name, and the FP6 types too). Patent column: US12314717B2, applies 519 B; wrapper read 2026-11-27; not a
-//! clearance; no attorney; findings not advice.
+//! (lane % 2)`, the column of `SF_B` is `gid`. Placement only; `mma_atoms_blockscaled_run.rs` runs the atoms on the oracle.
+//! Patent column: US12314717B2, applies 519 B; wrapper read 2026-11-27; not a clearance; no attorney; findings not advice.
 
 use unpopped::mma::{ExtraRole, MmaAtom};
 use unpopped_vocab::ElementKind::{
