@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! A constant loop's condition and update work in C's types. Oracle runs.
+
+use unpopped::exec::LaunchShape;
+use unpopped::oracle::TypedBuffer;
+use unpopped::oracle::kernel_eval::KernelArg;
+use unpopped::oracle::kernel_launch::run_launch;
+use unpopped_convert::{Frontend, LiftContext, lift_kernel_in};
+
+fn parse(src: &str) -> Option<tree_sitter::Tree> {
+    let mut p = tree_sitter::Parser::new();
+    p.set_language(&tree_sitter_cpp::LANGUAGE.into()).ok()?;
+    p.parse(src, None)
+}
+
+const C: Frontend = Frontend::new("c", "void", &[], "out", "in", parse);
+
+fn run(body: &str, outn: usize) -> Vec<f64> {
+    let src = format!("void k(int* out, int n) {{ {body} }}");
+    let ctx = LiftContext::new(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    let k = lift_kernel_in(&C, &src, "k", &ctx).expect("lifts");
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::from_i32(&[outn as i64], &vec![0; outn])),
+        KernelArg::Int(5),
+    ];
+    run_launch(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    o.to_f64_vec()
+}
+
+#[test]
+fn a_loop_condition_applies_the_usual_conversions() {
+    let got = run(
+        "int a = 0; for (int i = -1; i < 1u; ++i) { a += 1; } out[0] = a;",
+        1,
+    );
+    assert_eq!(got, vec![0.0]);
+}
+
+#[test]
+fn a_loop_update_applies_the_usual_conversions() {
+    let got = run(
+        "int a = 0; for (int i = -8; i < 0; i /= 2u) { a += 1; } out[0] = a;",
+        1,
+    );
+    assert_eq!(got, vec![1.0]);
+}
+
+#[test]
+fn a_constant_round_trip_through_float_rounds() {
+    let got = run(
+        "int a = 0; for (int i = (int)(float)16777217; i < 16777218; ++i) { a += 1; } out[0] = a;",
+        1,
+    );
+    assert_eq!(got, vec![2.0]);
+}
