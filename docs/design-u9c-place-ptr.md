@@ -1,0 +1,119 @@
+# Design: `Place::Ptr` and pointer values (ROADMAP U9c)
+
+*2026-12-04, unpopped-conformance lane. Read by unpopped-patents-1 on 2026-12-04 at `4f215c54` (section 9); slices 1,
+2 and 4 may be built, slice 5 is held.*
+Builds on `docs/options-u9c-pointer-values.md` (level (b), `Place::Raw`/`AllocRaw`, built) and supersedes the
+deferral D-R4-3 (`docs/u3-row4-scopes-and-memory-spaces.md` 3.1).
+
+## 1. Authority and patent position
+
+Board item 554, answered by CireSnave 2026-12-04, verbatim: **"554: B"**. As recorded there: pointer arrays and
+`Place::Ptr` are unblocked in both forms (native address for CUDA, C and PTX; the (buffer id, offset) form for HLSL,
+Slang and WGSL), accepting the patent risk on US8997066B2 claim 21. Conditions: this note cites the answer, quotes the
+limb, says which lowerings define a tag variable, lists the re-read triggers and tells the emitter owners; patents-1
+reads it before the first code push.
+
+**Not covered, still held:** a generic memory space with an inference pass (US12578941B2), and host or other-device
+pointers passed into a kernel and translated (US8862831B2).
+
+The limb, as quoted by unpopped-patents-1 in `docs/PATENT-SWEEP.md` (branch `lane/patents-1-ptr-reread`, `63e332b6`;
+the ellipses are that record's; not legal advice, and no patent text was re-read for this note):
+
+> "generating lower level pointer emulation instructions ... representing each of the one or more pointers by at least
+> defining a tag variable for storing a tag value to identify an array or a global memory resource and an offset
+> variable for storing an offset value to identify a position within the array or global memory resource which are
+> useable to either emulate assigning ... or to emulate dereferencing"
+
+Claim 21 also recites inlining the lower level instructions into a single function.
+
+| Lowering | Pointer representation | Defines a tag variable? |
+|---|---|---|
+| CUDA / C (incl. `unpopped-cpu-c`) / PTX | the machine address | **No**, as long as it never adds a base id |
+| HLSL / Slang / WGSL | (buffer id, offset) | **Yes**: the accepted risk |
+| Interpreter (`oracle`) | (base, offset), needed for bounds and race checks | **Treat as yes** (patents-1 named "a likely oracle `Value`") |
+| IR itself and `unpopped-convert` | opaque pointer local; no base id is a field or an operand | No tag value is stated in the IR; **patents-1 to confirm** |
+
+**The interpreter (PM ruling, 2026-12-04), verbatim:** "the interpreter's (base, offset) is the same shape as 554 B's
+HLSL/Slang/WGSL form; the PM read B as covering it, 2026-12-04; CireSnave has not been asked separately".
+
+## 2. Scope
+
+A pointer value that is chosen at run time. It is made **inside the kernel** from a buffer parameter or an allocation,
+kept in a local, offset, selected, and (slice 3) stored in a kernel array. It never crosses the launch boundary.
+
+So a grouped GEMM whose host builds the array of `A`/`B`/`C` addresses is **not** delivered by this: that is the held
+translated-host-pointer shape. The host keeps passing offsets into bound buffers (`kernel_gemm_ptr_array.rs`, #605),
+and the kernel may turn an offset into a pointer.
+
+## 3. IR shape
+
+* **Declaration.** A pointer local: `LocalDecl` gains a pointer kind with a pointee `ElementKind` and a
+  `MemorySpace`. The space is **written, never inferred**, and there is no generic space.
+* **One new statement**, `Stmt::SetPtr { local, value: PtrExpr }` (`Stmt` is exhaustive: **BREAKING**, once). `PtrExpr`
+  is `#[non_exhaustive]`:
+  * `Base { base: PtrBase, index }`: element `index` of `PtrBase::Buffer(param)` or `PtrBase::Alloc(alloc)`;
+  * `Offset { from: local, by }`: pointer plus an element count;
+  * `Select { cond, then: local, els: local }`.
+* **Access.** `Place::Ptr { local, offset }` (additive: `Place` is `#[non_exhaustive]`), taken by `Load`, `Store`,
+  `MaskedLoad`, `MaskedStore` first; atomics and `CopyAsync` declined by name until a later slice.
+* **`ScalarExpr` gains nothing.** A pointer cannot be compared, cast to an integer, printed or stored in a buffer, so
+  no program can observe a representation. There is no null in this design.
+* No `Param`, `ParamKind::Struct` or `ParamsBlock` change, and no thread-set, memory-kind or copy-count annotation on
+  them (U23 guard). Pointers as parameters, call arguments, results or struct fields are out of scope.
+
+## 4. Rules (checker and interpreter; a typed refusal or trap, never UB)
+
+* Every `PtrExpr` source of one local agrees with its declared space and pointee element (no puns: `Raw` does those).
+* Role: a `Store` through a local that **any** `SetPtr` can point at a `Read` buffer or `Constant` allocation is refused
+  statically.
+* Use before set traps. A dereference out of its base's bounds traps (an out-of-range intermediate offset does not).
+* Races and initialization are checked on the base actually reached, as for `Logical` and `Alloc`.
+* Effects and optimizer passes treat `Place::Ptr` as may-alias every base any `SetPtr` of that local can name.
+* A pointer into an allocation dies with it; a `Private` pointer is never visible to another thread.
+
+## 5. Emitters
+
+Every emitter declines `SetPtr` and `Place::Ptr` by name until taught. `unpopped-cpu-c` lowers to a native `T*`; it
+cannot bounds-check (the C ABI carries no storage length, as for `Raw`), so out-of-range stays the interpreter's to
+find. An HLSL/Slang/WGSL emitter that emulates with (buffer id, offset) takes on the risk of section 1: **its owner
+must read this note first** (fishstringer and Baracuda; this lane asks pm-kernels to carry the notice).
+
+## 6. Re-read triggers
+
+From patents-1's record: a change to this note's shapes; a pointer value in the interpreter or an emitter that carries
+a base id at run time (slices 2 and 4 below); a generic space or space inference; a launch argument that is a host
+pointer. Added here: any operation that lets a program observe a pointer's representation.
+
+Added after the read (PM): **claims 1, 13 and 18** of US8997066B2 (arrays of local or shared variables) are a re-read
+trigger if the interpreter grows such arrays (slice 3 and anything like it).
+
+## 7. Slices
+
+1. IR, serialization and `check_kernel` rules.
+2. Interpreter, with asymmetric multi-base data and mutants that fail by value (wrong base, wrong offset, role, bounds).
+3. Kernel arrays of pointers (`Private`/`Shared` only). Needs its own statement shapes: designed in an amendment here.
+4. `unpopped-cpu-c` native lowering with `emit_agrees` differentials; typed declines elsewhere.
+5. `unpopped-convert`: lift a run-time-chosen `T*`; the static-base walker path stays as it is.
+
+## 8. Questions for the reader
+
+1. Is the IR row of the table right: is an opaque pointer local free of a "tag variable" before lowering?
+2. Does the interpreter's (base, offset) fall under 554: B, which names HLSL, Slang and WGSL lowerings?
+
+## 9. patents-1's read (2026-12-04, claim limbs as quoted, nothing re-fetched; findings, not a clearance)
+
+* Slices 1 and 4 (opaque IR pointer, `SetPtr`, checker, native `unpopped-cpu-c`): outside as read (no tag variable; the
+  limb is broad and a person should construe it).
+* Slice 2: its only "needs more" was US8997066B2 claim 21, covered by the PM ruling above.
+* Slice 5 (choosing the space of a CUDA `T*` by following its sources) is US9058192B2 and the held inference shape:
+  **held, no code.**
+* Slice 3: unread until designed. The HLSL-form acceptance of 554 B is claim 21 only, not claims 1, 13 or 18.
+
+## 10. As built in slice 1
+
+* `LocalDecl::pointer(elem, space)`. The first `SetPtr` in a scope declares the local there; later ones reassign it.
+* Refused by name: a pointer used as a value, in a group or as a result; Tensor, Tile or laid-out allocations; a
+  sub-byte pointee; a pointer that may name both a read-only and a write-only base.
+* A load through a pointer is treated as divergent by the barrier-uniformity check.
+
+— lane: unpopped-conformance

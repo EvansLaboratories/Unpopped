@@ -511,6 +511,7 @@ pub(super) fn store_val(v: Val, out: ElementKind, buf: &mut [u8], off: usize) {
         return;
     }
     let bits = match v {
+        Val::Ptr(..) => panic!("oracle: a pointer stored to memory (check_kernel refuses it)"),
         Val::Raw(b, dt) if dt == out => b,
         Val::Raw(b, dt) => {
             if is_int(dt) {

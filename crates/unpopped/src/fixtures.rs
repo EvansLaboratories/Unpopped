@@ -26,7 +26,7 @@ use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg, CollectiveKind, Effects, ExternDecl,
     KernelError, KernelFn, LaunchStream, LocalDecl, MemoryOrder, Module, OperandLayout, Param,
-    ParamKind, Place, Stmt, TargetBody, Unroll, check_kernel,
+    ParamKind, Place, PtrBase, PtrExpr, Stmt, TargetBody, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -105,6 +105,7 @@ variants! {
     Store { .. },
     MaskedLoad { .. },
     MaskedStore { .. },
+    SetPtr { .. },
     If { .. },
     For { .. },
     While { .. },
@@ -349,6 +350,32 @@ fn masked_store() -> KernelFn {
             mask: u(1),
         }],
     )
+}
+
+/// `SetPtr`: a pointer to element 0 of the buffer, stored through.
+fn set_ptr() -> KernelFn {
+    let mut k = f32_kernel(
+        "set_ptr",
+        &[],
+        vec![
+            Stmt::SetPtr {
+                local: 0,
+                value: PtrExpr::Base {
+                    base: PtrBase::Buffer(0),
+                    index: u(0),
+                },
+            },
+            Stmt::Store {
+                place: Place::Ptr {
+                    local: 0,
+                    offset: u(0),
+                },
+                value: c(1.0),
+            },
+        ],
+    );
+    k.locals = vec![LocalDecl::pointer(F32, MemorySpace::Global)];
+    k
 }
 
 /// `If`: a branch.
@@ -1167,6 +1194,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Store", k(store())),
         ("MaskedLoad", k(masked_load())),
         ("MaskedStore", k(masked_store())),
+        ("SetPtr", k(set_ptr())),
         ("If", k(if_())),
         ("For", k(for_())),
         ("While", k(while_())),
@@ -1523,8 +1551,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 53 variants on this base
-        assert_eq!(ALL.len(), 53, "the Stmt variants this list was written for");
+        // the positive control: the enum has 54 variants on this base
+        assert_eq!(ALL.len(), 54, "the Stmt variants this list was written for");
     }
 
     #[test]
