@@ -2077,3 +2077,47 @@ U52 and U76: only these documents were read; one query each is not a search of t
 | U59 `ExactnessLedger` | READ 4: one query; none surfaced | further queries; CPC-class search (needs a person) |
 
 A search that surfaces nothing is not evidence that no patent exists. None of the three is a verdict on any document. — lane: unpopped-patents-2
+## Pointer values re-read before `Place::Ptr` (U9c), 2026-12-04 (`unpopped-patents-1`)
+
+AI-assisted, **NOT legal advice**, not a freedom-to-operate opinion; findings only, nothing here is a clearance. No earlier verdict is edited. pm-kernels TASK (re-read before any pointer value). Source: `tools/patent-claims.py` on Google Patents, 2026-12-04 (machine text; status and expiry are Google's own); independent claims only, except that the description of US8997066B2 was searched for "tag"; no prosecution history; no construction. Unpopped `origin/main` 5255dff5. No `Place::Ptr` exists. What exists: `Place::Raw`/`AllocRaw` and the walker's **symbolic pointers** (`kernel_body/pointer.rs`): `PtrVal { base: PBase::Buffer|Alloc, off: I64 expression }`, base fixed in the compiler's own table, callees inlined, a pointer that must survive as a value declines.
+
+### New to this file: two granted US documents the earlier reads did not cover
+
+**US8997066B2, "Emulating pointers" (Microsoft; priority 2010-12-27; Google: Active, est. expiry 2034-01-17).** The US grant of the family; earlier verdicts were against EP2659362A2 (Ceased). Independent claims 1, 13, 18, 21.
+- 1, 13, 18 recite "defining one or more arrays, the one or more arrays for storing the set of local variables and the set of shared variables" and assigning each variable a position in them.
+- **21 has no array limb.** It recites lower-level code with pointers, locals, shared variables and global resources; "inlining the plurality of lower level instructions into a single function"; "generating lower level pointer emulation instructions ... representing each of the one or more pointers by at least defining a tag variable for storing a tag value to identify an array or a global memory resource and an offset variable for storing an offset value to identify a position within the array or global memory resource which are useable to either emulate assigning ... or to emulate dereferencing"; and replacing the inlined instructions with them.
+- Walker today: inlines (present in effect), reads pointers/locals/shared/global (present), keeps the offset in a fresh immutable local (an offset variable, present in effect); **no tag variable and no tag value is defined in the lifted code**: the base is a compile-time field of the walker (0 hits for `p_tag`, `Value::Ptr` under `kernel_body/` and `unpopped/src`; control: `PBase` hits 10 times in `pointer.rs`). Claims 1/13/18 also lack the arrays. **Verdict: outside as read.** A person should construe "tag variable": the description also shows a compile-time-known tag (`int p1_tag = 1`) and data-flow trimming of constant tags; the claims still recite "defining a tag variable".
+
+**US12578941B2 (NVIDIA; priority 2011-11-07; Google: Active, est. expiry 2033-05-03).** A grant from application 16/195,776 in the family of WO2013070636A1 (earlier recorded as unread). Independent claims 1, 14, 18, 24; claim 24: "identifying, from source code, a memory access operation to access a first type of memory; generating an indicator ... representing the first type of memory; generating a dependency list related to the indicator ..., the dependency list to include one or more constant addresses and one or more declarations in the source code that reference the indicator; modifying the memory access operation to access a second type of memory based, at least in part, on the indicator representing a second type of memory different from the first type of memory and the dependency list; and ... compile source code with the modified access operation". 1/14/18 are the same limbs on "one or more circuits". The walker reads source and picks `Raw` or `AllocRaw` from the declaration; it builds no dependency list of constant addresses and declarations and rewrites no access from one memory type to another. **Verdict: outside as read** (limb: the dependency list and the modification to a second type of memory).
+US20190087164A1 is the publication of the same filing, with far broader text (claim 1: "determining, during compilation of a program, whether data ... stored in a generic memory space is to be stored in a ... local ..., shared ..., or constant memory space"). Read as the pre-grant text, not charted as an enforceable claim; whether a further continuation is pending: **NOT CLEARED, unread**.
+
+### Re-read of the named documents
+
+| Document (Google status) | Independent claims | Deciding limb | Verdict (walker + `Raw`/`AllocRaw`) |
+|---|---|---|---|
+| WO2013070636A1 (Ceased) | 1, 10 | "targets a generic memory space; ascending a use-definition chain ...; adding the first pointer to a vector" | outside as read (unchanged) |
+| US20130113809A1 (Abandoned) | 1, 10, 19 | the same | outside as read (unchanged) |
+| EP2659362A2 (Ceased) | 1, 7, 8 | arrays, tag and offset variables | outside as read (unchanged) |
+| US20100122264A1 (application; granted as US8397241B2) | 1 | "shared memory semantics between a CPU and a GPU" | outside as read (unchanged) |
+| US8397241B2 (Active, 2032-01-10) | 1, 12 | 1: remote call between CPU and GPU, partial virtual address space; 12: runtime API registering function addresses, jump table | outside as read |
+| US8531471B2 (Active, 2032-07-12) | 1 | PCI aperture, task and message queues, differing page tables | outside as read |
+| US8683487B2 (Active, 2032-01-10) | 1, 11, 17 | "issuance of a remote call" between CPU and GPU | outside as read |
+| US8997114B2 (Active, 2032-01-10) | 1, 12 | 1: remote calls; 12: jump table of function addresses | outside as read |
+| US9400702B2 (Active) / US9588826B2 (Active), 2032-01-10 | 1 / 1 | CPU and GPU caches with coherence, shared physical memory, copy then pointer pass | outside as read |
+| EP2386087B1 (Active) | 1 | shared/private partition, differing page tables, copy buffers, queues | outside as read |
+| US20120254497A1 / US8566537B2 (Expired) | 1, 8, 16 | pointer shared/passed between two processing cores | outside as read |
+| US8862831B2 (**Active**, no expiry shown) | 1, 8, 15 | "receive, from a first processing device ..., a first pointer ... not in a format usable by the second processing device ...; generate a second pointer ...; and provide the second pointer to the second processing device" | outside as read: no pointer is received from a second device; `Raw` indexes a buffer bound by position. **Broad** |
+| US9606919B2 (Expired) | 1, 8, 14 | the same, by the second device | outside as read |
+
+### `Place::Ptr` (not designed): conditions, charted against shapes, not code
+
+1. **Static base, runtime offset** (base fixed by the checker, no pointer stored, passed or selected): same absences as today. Outside as read.
+2. **Runtime-selected base** (a pointer value that may point into different buffers/allocations: stored, loaded, phi-ed, pointer arrays) represented as (which-base id, offset) by a lowering that also inlines (a likely Slang/HLSL lowering, and a likely oracle `Value`): **needs more** against US8997066B2 claim 21 (and EP2659362A2's tag/offset limbs). **HOLD on this shape** until a person construes it. A native-address representation (CUDA `T*`, C pointer, PTX address) defines no tag variable: outside as read for that lowering only.
+3. **A generic memory space plus a pass that infers or rewrites spaces**: **needs more** against US12578941B2, the NVIDIA use-def claims, and US9058192B2 (not re-read today).
+4. **Host or other-device pointers passed into a kernel and translated** (grouped GEMM with a host-built pointer array): **needs more** against US8862831B2 claims 1/8/15. Passing them untranslated over shared memory: US8397241B2's other limbs are still absent; re-chart with the launcher design.
+
+**Not read: NOT CLEARED, unread:** CN103339621A, DE112012000214T5 and the TW member (NVIDIA); CN/KR/TW and EP2691852A4 (Intel shared pointers), CN104298621B; CN102609243B (Microsoft); US20150186165A1 and US20140049550A1 (Google: Abandoned, claims not read); US9058192B2, US20080109795A1, US12299766B2 (earlier verdicts stand, not re-read); US10747519B2. No new search was run. Adopters (Baracuda, Fuel) were not charted.
+
+**Re-read triggers:** any `Place::Ptr` design note (chart it before code); a pointer value in the interpreter or an emitter that carries a base id at run time; a generic space or space inference; a launch argument that is a host pointer.
+
+— lane: unpopped-patents-1
