@@ -957,8 +957,8 @@ impl<'a> Machine<'a> {
         Ok(match e {
             ScalarExpr::ConstInt(v, _) => wrap(t, i128::from(*v)),
             ScalarExpr::Local(i) => self.int_local(*i)?,
-            // an integer lane of a packed local (ROADMAP U15): sliced from the local's bits
-            ScalarExpr::Extract(x, _) if matches!(&**x, ScalarExpr::Local(p) if matches!(self.local_tys[*p as usize], Ty::Packed(..))) => {
+            // an integer lane of a packed local, or of a lane-wise operator over packed locals (ROADMAP U15)
+            ScalarExpr::Extract(x, _) if self.expand_packed_locals(x)? != **x => {
                 match self.eval_mixed(e)? {
                     Val::Raw(b, dt) => raw_to_i128(b, dt),
                     _ => Err(KernelTrap::Unsupported(
@@ -1265,6 +1265,14 @@ impl<'a> Machine<'a> {
                     return self.packed_local_lane(*p, (elem, lanes), *lane);
                 }
             }
+            // a lane of a lane-wise operator over packed locals
+            let whole = self.expand_packed_locals(x)?;
+            if whole != **x {
+                let one = types::lane_of(&whole, *lane).map_err(|_| {
+                    KernelTrap::Unsupported("a packed expression with no lane form")
+                })?;
+                return self.eval_expr(&one);
+            }
         }
         match e {
             ScalarExpr::Local(i) => return Ok(self.local_val(*i)),
@@ -1522,11 +1530,30 @@ impl<'a> Machine<'a> {
                 ))
             }
             _ => {
-                let lane = types::lane_of(value, i).map_err(|_| {
+                let whole = self.expand_packed_locals(value)?;
+                let lane = types::lane_of(&whole, i).map_err(|_| {
                     KernelTrap::Unsupported("a packed expression with no lane form")
                 })?;
                 self.eval_expr(&lane)
             }
+        }
+    }
+
+    /// `e` with each packed local written as the `Pack` of its own lanes, so [`types::lane_of`] can take a lane of a
+    /// lane-wise operator over packed locals.
+    fn expand_packed_locals(&self, e: &ScalarExpr) -> Result<ScalarExpr, KernelTrap> {
+        match e {
+            ScalarExpr::Local(p) => Ok(match self.local_tys[*p as usize] {
+                Ty::Packed(_, lanes) => ScalarExpr::Pack(
+                    (0..lanes)
+                        .map(|j| ScalarExpr::Extract(Box::new(e.clone()), j))
+                        .collect(),
+                ),
+                Ty::Scalar(_) => e.clone(),
+            }),
+            // already a lane: its operand stays a packed local
+            ScalarExpr::Extract(..) | ScalarExpr::BitcastPacked(..) => Ok(e.clone()),
+            _ => map_children(e, &mut |c| self.expand_packed_locals(c)),
         }
     }
 
