@@ -435,7 +435,10 @@ fn ci(v: i64, t: ElementKind) -> ScalarExpr {
         round: RoundMode::NearestEven,
         sat: Saturation::Wrap,
     };
-    ScalarExpr::Cast(bx(ScalarExpr::ConstInt(i128::from(v), ElementKind::I32)), spec)
+    ScalarExpr::Cast(
+        bx(ScalarExpr::ConstInt(i128::from(v), ElementKind::I32)),
+        spec,
+    )
 }
 
 fn bitcast(x: ScalarExpr, to: ElementKind) -> ScalarExpr {

@@ -71,7 +71,10 @@ fn tile(i: ScalarExpr) -> Place {
 /// mirror index is in range.
 fn mirrored(space: MemorySpace) -> KernelFn {
     let mirror = ScalarExpr::Sub(
-        Box::new(ScalarExpr::ConstInt(i128::from(i64::from(THREADS) - 1), U32)),
+        Box::new(ScalarExpr::ConstInt(
+            i128::from(i64::from(THREADS) - 1),
+            U32,
+        )),
         Box::new(tid()),
     );
     // a `Private` array is each thread's own, so it holds the thread's value at its own index

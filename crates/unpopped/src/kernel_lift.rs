@@ -739,7 +739,10 @@ fn scan_identity(rop: ReduceOp, dtype: ElementKind) -> ScalarExpr {
             };
             (i64::from(v.to_bits() as i32), ElementKind::I32)
         };
-        ScalarExpr::Bitcast(Box::new(ScalarExpr::ConstInt(i128::from(bits), int_ty)), dtype)
+        ScalarExpr::Bitcast(
+            Box::new(ScalarExpr::ConstInt(i128::from(bits), int_ty)),
+            dtype,
+        )
     };
     match rop {
         ReduceOp::Prod => ScalarExpr::Const(1.0),

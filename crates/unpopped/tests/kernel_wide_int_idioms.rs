@@ -202,7 +202,10 @@ fn dot128_body(idx: ScalarExpr, upd: ScalarExpr) -> Block {
 }
 
 fn dot128(narrow: bool) -> KernelFn {
-    let idx = add(mul(tid(), ScalarExpr::ConstInt(i128::from(DOT_K), U32)), l(3));
+    let idx = add(
+        mul(tid(), ScalarExpr::ConstInt(i128::from(DOT_K), U32)),
+        l(3),
+    );
     let term = mul(cast(l(1), I128), cast(l(2), I128));
     let upd = if narrow {
         cast(add(cast(l(0), I64), cast(term, I64)), I128)

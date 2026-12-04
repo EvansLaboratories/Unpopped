@@ -2396,7 +2396,11 @@ fn integer_index_arithmetic_wraps_like_the_oracle_in_a_real_compiler() {
             // Back to float: the integer result converts like any integer.
             push(
                 &format!("tof{i}"),
-                (c() * konst_int(i128::from(*k), t)).cast(F32, RoundMode::NearestEven, Saturation::Wrap),
+                (c() * konst_int(i128::from(*k), t)).cast(
+                    F32,
+                    RoundMode::NearestEven,
+                    Saturation::Wrap,
+                ),
                 F32,
             );
         }
@@ -2424,12 +2428,36 @@ fn u64_arithmetic_wraps_like_the_oracle_in_a_real_compiler() {
         cases.push((format!("u64_{name}"), body, F64, out, xs.clone()));
     };
     for (i, k) in ks.iter().enumerate() {
-        push(&format!("add{i}"), c() + konst_int(i128::from(*k), U64), U64);
-        push(&format!("sub{i}"), c() - konst_int(i128::from(*k), U64), U64);
-        push(&format!("rsub{i}"), konst_int(i128::from(*k), U64) - c(), U64);
-        push(&format!("mul{i}"), c() * konst_int(i128::from(*k), U64), U64);
-        push(&format!("min{i}"), c().min(konst_int(i128::from(*k), U64)), U64);
-        push(&format!("max{i}"), c().max(konst_int(i128::from(*k), U64)), U64);
+        push(
+            &format!("add{i}"),
+            c() + konst_int(i128::from(*k), U64),
+            U64,
+        );
+        push(
+            &format!("sub{i}"),
+            c() - konst_int(i128::from(*k), U64),
+            U64,
+        );
+        push(
+            &format!("rsub{i}"),
+            konst_int(i128::from(*k), U64) - c(),
+            U64,
+        );
+        push(
+            &format!("mul{i}"),
+            c() * konst_int(i128::from(*k), U64),
+            U64,
+        );
+        push(
+            &format!("min{i}"),
+            c().min(konst_int(i128::from(*k), U64)),
+            U64,
+        );
+        push(
+            &format!("max{i}"),
+            c().max(konst_int(i128::from(*k), U64)),
+            U64,
+        );
         push(
             &format!("lt{i}"),
             c().binary(BinaryOp::CmpLt, konst_int(i128::from(*k), U64)),
