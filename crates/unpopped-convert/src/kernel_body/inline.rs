@@ -308,7 +308,7 @@ impl<'s, 't> Walker<'s, 't> {
         let pname = text(id, self.src).to_string();
         match kind {
             Bind::Value(t) => self.bind_value(pname, t, arg, out),
-            Bind::Reference(t) => self.bind_reference(pname, t, arg),
+            Bind::Reference(t) => self.bind_reference(pname, t, arg, out),
         }
     }
 
@@ -501,8 +501,14 @@ impl<'s, 't> Walker<'s, 't> {
         Ok((pname, Sym::Scalar(local, t, Fixed::No)))
     }
 
-    /// A `T&` parameter: the caller's own local, which must be a plain local of the same type.
-    fn bind_reference(&mut self, pname: String, t: E, arg: Node<'_>) -> R<(String, Sym)> {
+    /// A `T&` parameter: the caller's own local or memory element, which must be of the same type.
+    fn bind_reference(
+        &mut self,
+        pname: String,
+        t: E,
+        arg: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<(String, Sym)> {
         let target = (arg.kind() == "identifier")
             .then(|| self.lookup(text(arg, self.src)))
             .flatten();
@@ -510,12 +516,16 @@ impl<'s, 't> Walker<'s, 't> {
             Some(Sym::Scalar(l, at, Fixed::No)) if at == t => {
                 Ok((pname, Sym::Scalar(l, t, Fixed::No)))
             }
-            _ => self.not_yet(
-                arg,
-                format!(
-                    "a reference argument that is not a plain local of the parameter's type `{t:?}`"
+            Some(Sym::Element(place, at)) if at == t => Ok((pname, Sym::Element(place, t))),
+            _ => match self.element_of_type(arg, t, out)? {
+                Some(element) => Ok((pname, element)),
+                None => self.not_yet(
+                    arg,
+                    format!(
+                        "a reference argument that is not a plain local or memory element of the parameter's type `{t:?}`"
+                    ),
                 ),
-            ),
+            },
         }
     }
 
