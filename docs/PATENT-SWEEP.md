@@ -346,6 +346,8 @@ what covers them, with the same limits. Not a clearance; no attorney.
 
 No new search beyond the `MatrixLoad` read above; one standard web search for the `stmatrix` layout surfaced documentation (libcudacxx PTX pages, TVM, mlc.ai, LLVM NVPTX lowering PRs), no patent. **Claims of the adjacent hits recorded for `MatrixLoad` remain unread**, and no patent specific to `stmatrix` was searched for by number or assignee. `MatrixStore` describes the published instruction behaviour and the oracle writes the rows in Rust. Not a clearance; same re-read triggers as `MatrixLoad`.
 
+**2026-12-04:** the `.s8.s4` (4-bit signed to 8-bit) load was added to `MatrixLoad`. **No new patent search was run for it** (nor for the 8-bit forms); it rests on the read above. Not a clearance.
+
 ## Publish-prep searches (2026-11-16, unpopped lane, AI-assisted, NOT legal advice): U8c `mbarrier`, U18/U13, U7 S4 `Wgmma`, U4 S6b-2 named barriers
 
 Replaces the four "no patent search was run" lines above (`mbarrier` and `Wgmma`) and records the two slices that had none (U18/U13, named barriers). Method as the `tcgen05` pass: standard web searches restricted to Google Patents and Justia, then the independent claims of the closest hits read in full with `tools/patent-claims.py` (Google text, machine-converted, **not** the USPTO record). Control for every search: the same query form and domain filter returns on-topic NVIDIA patents for the barrier query, so the tool finds patents of this kind; a null below means that query returned none, not that none exists. **None of this is a clearance, and the two findings marked NEEDS REVIEW are not "outside".**
