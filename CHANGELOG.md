@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.69.2` — docs: PATENT-SWEEP batch 9 record (patents-2)
+
+Adds the batch 9 dated record to `docs/PATENT-SWEEP.md`. Documentation only; no code change.
+
+---
+
+## `0.69.1` — docs: PATENT-SWEEP batch 8 record (patents-2)
+
+Adds the batch 8 dated record to `docs/PATENT-SWEEP.md`. Documentation only; no code change.
+
+---
+
 ## `0.69.0` — **BREAKING**: `unpopped-cpu-c` lowers a struct parameter, flattened to one C argument per field (U23)
 
 - `unpopped-cpu-c` lowers `ParamKind::Struct` and `CallArg::Struct` instead of refusing them. The C signature takes one scalar
