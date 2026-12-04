@@ -319,10 +319,7 @@ impl<'s, 't> Walker<'s, 't> {
             "field_expression" => self.resolve_member(arg).ok().flatten(),
             _ => None,
         };
-        match sym {
-            Some(s @ (Sym::Scalar(_, at, _) | Sym::Element(_, at))) if at == t => Some(s),
-            _ => None,
-        }
+        sym.filter(|s| matches!(s, Sym::Scalar(_, at, _) | Sym::Element(_, at) if *at == t))
     }
 
     /// The symbol for an argument that is a memory element (`a[i]`, `*p`) of type `t`: its place, the index evaluated now.
