@@ -199,6 +199,7 @@ impl<'a> Machine<'a> {
             | Stmt::Assign { .. }
             | Stmt::Store { .. }
             | Stmt::MaskedStore { .. }
+            | Stmt::SetPtr { .. }
             | Stmt::MulticastLoadReduce { .. }
             | Stmt::CopyAsync { .. }
             | Stmt::CopyBulk { .. }

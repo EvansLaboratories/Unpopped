@@ -15,7 +15,8 @@
 //! knows them, and `oracle::kernel_launch::run_launch` runs them (`run_kernel` runs unlaunched
 //! kernels only).
 //!
-//! Deliberately **not** here yet (each is named in the spec): pointer values (`Place::Ptr`) and the effect
+//! Deliberately **not** here yet (each is named in the spec): running pointer values (`Place::Ptr` is
+//! checked, ROADMAP U9c slice 1; the interpreter and every emitter decline it) and the effect
 //! set (computed when a consumer asks). `Stmt::Call` and the module type landed later (`check_module`, `run_module`).
 
 use serde::{Deserialize, Serialize};
@@ -165,19 +166,41 @@ pub struct LocalDecl {
     pub elem: ElementKind,
     /// Lane count: `1` (scalar), `2` or `4`.
     pub lanes: u8,
+    /// `Some(space)`: a pointer to `elem` values in `space` (ROADMAP U9c). Only [`Stmt::SetPtr`] sets such a local and only
+    /// [`Place::Ptr`] reads through it; it is never a value in an expression.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<MemorySpace>,
 }
 
 impl LocalDecl {
     /// A scalar local.
     #[must_use]
     pub const fn scalar(elem: ElementKind) -> Self {
-        Self { elem, lanes: 1 }
+        Self {
+            elem,
+            lanes: 1,
+            pointer: None,
+        }
     }
 
     /// A packed local of `lanes` lanes.
     #[must_use]
     pub const fn packed(elem: ElementKind, lanes: u8) -> Self {
-        Self { elem, lanes }
+        Self {
+            elem,
+            lanes,
+            pointer: None,
+        }
+    }
+
+    /// A pointer local: points at `elem` values in `space`.
+    #[must_use]
+    pub const fn pointer(elem: ElementKind, space: MemorySpace) -> Self {
+        Self {
+            elem,
+            lanes: 1,
+            pointer: Some(space),
+        }
     }
 
     /// The [`Ty`] this declaration denotes.
@@ -189,6 +212,46 @@ impl LocalDecl {
             Ty::Packed(self.elem, self.lanes)
         }
     }
+}
+
+/// What a pointer is made from (ROADMAP U9c).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum PtrBase {
+    /// Buffer parameter by index (space `Global`).
+    Buffer(u32),
+    /// Allocation by index.
+    Alloc(u32),
+}
+
+/// The right-hand side of a [`Stmt::SetPtr`]. Offsets count elements. There is no null, and no operation that lets a
+/// program observe how a pointer is represented.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum PtrExpr {
+    /// The address of element `index` of `base`.
+    Base {
+        /// The buffer or allocation.
+        base: PtrBase,
+        /// An integer expression.
+        index: ScalarExpr,
+    },
+    /// `from` plus `by` elements.
+    Offset {
+        /// A set pointer local.
+        from: u32,
+        /// An integer expression.
+        by: ScalarExpr,
+    },
+    /// `then` where `cond != 0`, else `els`.
+    Select {
+        /// Any scalar type, tested `!= 0`.
+        cond: ScalarExpr,
+        /// A set pointer local.
+        then: u32,
+        /// A set pointer local.
+        els: u32,
+    },
 }
 
 /// A storage location. `Logical` is named by **logical** coordinates: the element the operand's
@@ -246,6 +309,15 @@ pub enum Place {
         /// The type of the value accessed.
         #[serde(with = "crate::text::ek")]
         elem: ElementKind,
+    },
+    /// The element `offset` elements past the pointer in local `local` (ROADMAP U9c; `docs/design-u9c-place-ptr.md`). Taken
+    /// by `Load`, `Store`, `MaskedLoad` and `MaskedStore`. A load needs every base the local can be set to to be readable, a
+    /// store every one writable.
+    Ptr {
+        /// A pointer local.
+        local: u32,
+        /// An integer expression: elements past the pointer.
+        offset: ScalarExpr,
     },
     /// The element at flat `index` of the `Shared` allocation `alloc` **of another block of this block's cluster**
     /// (distributed shared memory: PTX `mapa`, ROADMAP U12 slice 1). `block` is an integer expression: the rank of
@@ -496,6 +568,14 @@ pub enum Stmt {
         local: u32,
         /// Initial value.
         init: ScalarExpr,
+    },
+    /// Set the pointer local `local` (ROADMAP U9c). The first `SetPtr` in a scope declares it there; a later one in the
+    /// same or a nested scope reassigns it.
+    SetPtr {
+        /// A local declared with [`LocalDecl::pointer`].
+        local: u32,
+        /// The new pointer.
+        value: PtrExpr,
     },
     /// Declare `local` as the element at `place`.
     Load {
@@ -2116,6 +2196,13 @@ pub enum KernelError {
     AsyncUnsupported {
         /// What is wrong.
         what: &'static str,
+    },
+    /// A pointer local, a `SetPtr` or a `Place::Ptr` the checker refuses (ROADMAP U9c).
+    Pointer {
+        /// The local.
+        local: u32,
+        /// What is wrong.
+        why: &'static str,
     },
     /// A `Load` from a buffer that is not `Read` or `ReadWrite`.
     ReadFromWriteOnly {

@@ -15,6 +15,8 @@ use super::*;
 /// survive untouched through an identity body or a `Select` arm pick).
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Val {
+    /// A pointer local's content (ROADMAP U9c): its base and element offset. Never a value of an expression.
+    Ptr(crate::kernel::PtrBase, i64),
     Float(f64),
     Int(i128),
     /// A complex value, carried as an exact `(re, im)` pair of `f64`.
@@ -167,6 +169,7 @@ impl Val {
     /// Project into the float compute domain.
     pub(super) fn f64(self) -> f64 {
         match self {
+            Val::Ptr(..) => panic!("oracle: a pointer used as a value (check_kernel refuses it)"),
             Val::Float(f) => f,
             Val::Int(i) => i as f64,
             Val::Raw(b, dt) => raw_to_f64(b, dt),
@@ -192,6 +195,7 @@ impl Val {
     /// which is why [`Val::f64`] refuses instead.
     pub(super) fn complex(self) -> (f64, f64) {
         match self {
+            Val::Ptr(..) => panic!("oracle: a pointer used as a value (check_kernel refuses it)"),
             Val::Complex(re, im) => (re, im),
             Val::Float(f) => (f, 0.0),
             Val::Int(i) => (i as f64, 0.0),
@@ -207,6 +211,7 @@ impl Val {
     /// Project into the wide-integer compute domain.
     pub(super) fn i128(self) -> i128 {
         match self {
+            Val::Ptr(..) => panic!("oracle: a pointer used as a value (check_kernel refuses it)"),
             Val::Int(i) => i,
             Val::Raw(b, dt) => raw_to_i128(b, dt),
             Val::Float(f) => f as i128,
