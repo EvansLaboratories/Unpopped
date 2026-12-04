@@ -2008,3 +2008,61 @@ U15: slices 1-2 and the batch 4 and 5 reads stand; slice 1's vector `Load`/`Stor
 One query each for U22, U58, `F16Accum` and a groupshared-array parameter. **U52 as built (`LocalGroup`, an aggregate of scalar locals passed by value) was not the subject of that last query: NOT CLEARED, unread.** U20 is a test corpus and was not searched. This replaces, for U22, U58 and `F16Accum` only, the "not searched" and "no query of its own" lines of batch 8 above.
 
 **tf32 operands on `Stmt::Wgmma` and `Stmt::Tcgen05Mma`** (asked by `unpopped-mma`; held commit b55e37e2, IR and oracle only; each element rounded to tf32, `D = A.B(+D)` summed in `f64`, rounded once to `f32`): against US11126428B2 claim 15 the chart is READ 1's, "parallel fused multiply-add" the one limb found lacking: **needs more**. US10853067B2 claims 11 and 19: "each value being converted into a plurality of lower precision values" is lacking (one conversion, no split): outside as read. No emitter lowering was charted. — lane: unpopped-patents-2
+
+## Batch 9: the rows batch 8 left unread (`Fp8FastAccum`, dequantizing GEMM, U52, U59, U76), and a Google mixed-precision multiply-accumulate family found on the way (2026-12-04, unpopped-patents-2; AI-assisted, NOT legal advice, no attorney; findings, not advice; verdict words only: outside as read / needs more / NOT CLEARED, unread; the merge of this section clears nothing)
+
+Constructs read at `origin/main` 5255dff5. Claims are Google Patents' machine-converted text (`tools/patent-claims.py`, 2026-12-04); independent claims only, no specification, no dependent claim, no file wrapper. Assignee, status and priority date are Google's own assumptions. Nothing above this heading is edited.
+
+### READ 1: Google LLC, "Performing matrix multiplication in hardware", priority 2017-05-17. NEEDS MORE (read this first)
+
+Constructs: float contraction and `Stmt::Mma` in the oracle (`oracle/kernel_mma.rs`: exact `f64` product, sum of C and K products in `f64`, rounded once to the accumulator type), the C of `unpopped-cpu-c/src/mma.rs` (`F32`/`F64` fragments, summed in `double`), and the reduced-precision policies (`oracle/accum_policy.rs`). This is ordinary matrix multiply with a wider accumulator, not one capability family. It was not charted before (0 hits for these five numbers in this file; the same grep finds US11126428).
+
+| Document (status) | Independent claims | Limb that decides, quoted | Verdict |
+|---|---|---|---|
+| US10831862B2 (Active, est. 2038-07-13) | 13, 14 (computers; storage medium); 1, 8, 15, 16 recite a hardware circuit | no hardware limb in 13/14; see chart | **needs more** |
+| US10621269B2 (Active) | 12, 13; 1, 7, 14, 15 | 12/13 add "configured to perform computations for a neural network having a plurality of layers" and values "associated with a layer" | **needs more** |
+| US11989258B2 (Active, est. 2039-10-17) | 16, 18, 20, 21; 1, 9 | "the first floating point format is a 16-bit format ... eight available bits for an exponent, and seven ... for a significand" (bf16), the neural-network limb, and a third format "different from" the first and second | **needs more** (bf16 operands only) |
+| US20240370526A1 (Pending) | 2, 12 | "a first floating point format ... fewer bits than a significand of the second floating point format of the output partial sum" | **needs more**; re-read at grant |
+| US20260044575A1 (Pending) | 1 | "by a matrix computation unit of the hardware circuit" | outside as read for the oracle and C; re-read before any tensor-core lowering and at grant |
+
+Chart, US10831862B2 claim 13 ("A system comprising one or more computers and one or more storage devices storing instructions ... to perform the operations of:"):
+
+| Limb, quoted | Unpopped |
+|---|---|
+| "obtaining an input activation value and a weight input value, the input activation value and the weight input value each having a first floating point format" | operands are two matrices of one float type; "activation" and "weight" are not in the IR (a caller's use). The one limb I can question |
+| "multiplying ... to generate a product value ... in a second floating point format that has a higher precision than the first ... and has a dynamic range that is at least as large" | has: `f64` product of `f32`, `f16`, `bf16` or FP8 values |
+| "obtaining a partial sum value in a third floating point format that has a higher precision than the first floating point format and ... dynamic range ... at least as large" | has: `f64` partial sum in the oracle, `double` in the C; `Fp8FastAccum`'s imprecise and `f32` accumulators for FP8 operands |
+| "combining at least the partial sum value and the product value to generate an updated partial sum value that has the third floating point format" | has |
+
+Not read: the specification (what "computers", "activation" and "format" are limited to), the prosecution of the three grants, any invalidity or prior-art question (an attorney's), US11989258B2's family siblings beyond these. A hold on a statement is the PM's decision; none is made here.
+
+### READ 2: `AccumSpec::Fp8FastAccum` (periodic promotion), and the two documents batch 8 surfaced and did not read
+
+| Document | Independent claims | Deciding limb, quoted | Verdict |
+|---|---|---|---|
+| US11086623B2 (Intel; 2017-03-20; Active) | 1, 8, 15, 20 | "decode circuitry to decode an instruction" / "decoding an instruction having fields for an opcode, an identifier for a first source matrix operand ... source/destination matrix operand" | outside as read for the oracle policy (no instruction is decoded; no AMX tile intrinsic in `crates/`: 0 hits for `amx|_tile_dp|tdp[bu]`, control `wgmma|mma.sync` hits). The claims name no precision: **re-read before any emitter lowers an MMA to a matrix instruction** |
+| US20230359694A1 (Xcelerium; 2022-05-05; Pending) | 1, 2, 3, 4 | "a permute unit"; "dedicated hardware blocks"; "a systolic array"; "decomposing Air into a set of K m-bit digit matrices" | outside as read |
+| US11816446B2 (Amazon; 2019-11-27; Active) | 1 | "A systolic multiply accumulate processor" | outside as read (claim 1 only read) |
+
+For `Fp8FastAccum`'s promotion itself, two more queries surfaced no claim set on a promotion interval: still **NOT CLEARED, unread** for that mechanism. READ 1 applies to its FP8-operand products.
+
+### READ 3: dequantizing GEMM (U9b: sub-byte load, cast, scale in the loop)
+
+| Document | Independent claims | Deciding limb, quoted | Verdict |
+|---|---|---|---|
+| US20230085442A1 (Samsung; 2019-06-03; Active per Google) | 1, 13 | "performing log quantization"; "comparing a threshold value with an error" | outside as read |
+| US10504022B2 (Google; Active) | 1, 8, 14 | "a first memory bank comprising a first register"; "tensor traversal unit" / MAC operator hardware | outside as read |
+| US10776699B2 (Intel; Active) | 1, 11, 14 | "a single instruction having multiple input operands ... unequal bit-length ... an output value having a bit length of the smaller bit length" | outside as read: no single instruction is decoded, and the accumulator is wider than the narrower input |
+
+One patent-restricted query and one general query surfaced no claim set on scale-in-the-loop dequantization: the mechanism stays **NOT CLEARED, unread**.
+
+### READ 4: U52 (`LocalGroup`), U59 (exactness ledger), U76 (seeded block scheduler)
+
+| Construct | Document | Independent claims | Deciding limb, quoted | Verdict |
+|---|---|---|---|---|
+| U52 A2 (a named set of scalar locals; `unpopped-cpu-c` declines it) | US5710927A (Kuck/Intel; 1995; Expired) | 1 | "performing data-flow analysis"; "calculating least-general-unifiers" | outside as read |
+| U76 `run_launch_scheduled` (`oracle/kernel_sched.rs`: SplitMix64 picks uniformly among unstopped blocks; `Watch` compares state) | US8930907B2 (Microsoft; Active) | 1, 10, 14 | "priority lowering points"; "assigning thread priorities" | outside as read: no priorities |
+| U76 | EP2956860A1 (Sabanci; Withdrawn per Google) | 1 | "analyzing bytecodes of a program and instrumenting" | outside as read |
+| U59 `ExactnessLedger` | none surfaced | | | **NOT CLEARED, unread** (one query; control: the same tool returned patents for the U76 query) |
+
+U52 and U76: only these documents were read; one query each is not a search of the field. CPC classes need a person. — lane: unpopped-patents-2
