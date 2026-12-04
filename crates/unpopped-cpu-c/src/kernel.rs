@@ -587,19 +587,23 @@ impl Emitter<'_> {
 
     /// The element `cp_` places after the one `place` (spelled `at`) names, unpacked if its buffer is sub-byte.
     fn nth_element(&self, place: &Place, at: &str) -> Result<String, LowerError> {
-        if let Place::Logical { buffer, .. } = place
-            && matches!(&self.k.params[*buffer as usize].kind,
-                ParamKind::Buffer { elem, .. } if unpopped::types::is_subbyte_int(*elem))
-        {
-            let off = at
-                .strip_prefix(&format!("b{buffer}["))
-                .and_then(|s| s.strip_suffix(']'))
-                .ok_or_else(|| {
-                    refuse("a sub-byte copy through an address this emitter does not unpack")
-                })?;
-            return self.unpack_nibble(place, format!("b{buffer}[({off}) + cp_]"));
+        let plain = || Ok(format!("(&({at}))[cp_]"));
+        let Place::Logical { buffer, .. } = place else {
+            return plain();
+        };
+        let ParamKind::Buffer { elem, .. } = &self.k.params[*buffer as usize].kind else {
+            return plain();
+        };
+        if !unpopped::types::is_subbyte_int(*elem) {
+            return plain();
         }
-        Ok(format!("(&({at}))[cp_]"))
+        let off = at
+            .strip_prefix(&format!("b{buffer}["))
+            .and_then(|s| s.strip_suffix(']'))
+            .ok_or_else(|| {
+                refuse("a sub-byte copy through an address this emitter does not unpack")
+            })?;
+        self.unpack_nibble(place, format!("b{buffer}[({off}) + cp_]"))
     }
 
     /// The element a load reads: `at` itself, or for a sub-byte buffer the nibble of the byte `at` indexes
