@@ -50,7 +50,7 @@ use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{AtomicOp, BarrierKind, KernelFn, ParamKind, Place, Stmt};
 use unpopped_vocab::ElementKind;
 
-use crate::base::{Emitter, LaunchInfo, ctype, refuse};
+use crate::base::{Emitter, LaunchInfo, ctype, refuse, scalar_arg_of_local, scalar_args};
 use crate::dynamic::{extent_expr, len_expr};
 
 /// A block with more threads than this is refused: its per-thread local arrays live on the C stack.
@@ -105,7 +105,7 @@ pub(crate) fn admit_launch(k: &KernelFn) -> Result<(), LowerError> {
     if info.devices > 1
         && k.params
             .iter()
-            .any(|p| matches!(p.kind, ParamKind::Scalar { .. }))
+            .any(|p| !matches!(p.kind, ParamKind::Buffer { .. }))
     {
         return Err(refuse("a scalar parameter in a launch of several devices"));
     }
@@ -323,10 +323,10 @@ impl Emitter<'_> {
             self.line(&format!("{t} l{i}[{nt}];"));
         }
         for (i, p) in self.k.params.iter().enumerate() {
-            if let ParamKind::Scalar { ty, local } = &p.kind {
-                let t = ctype(*ty, "a scalar")?;
+            for (n, ty, local) in scalar_args(i, p) {
+                let t = ctype(ty, "a scalar")?;
                 self.line(&format!(
-                    "for (int t = 0; t < {nt}; ++t) l{local}[t] = ({t})p{i};"
+                    "for (int t = 0; t < {nt}; ++t) l{local}[t] = ({t}){n};"
                 ));
             }
         }
@@ -377,19 +377,16 @@ impl Emitter<'_> {
     /// caller, so a `CeilDiv` of a non-positive argument is left below 1 rather than rounded up to a block.
     fn grid_dim_expr(&self, d: unpopped::exec::GridDim) -> Result<String, LowerError> {
         use unpopped::exec::GridDim;
-        let param = |local: u32| -> Result<usize, LowerError> {
-            self.k
-                .params
-                .iter()
-                .position(|p| matches!(p.kind, ParamKind::Scalar { local: l, .. } if l == local))
+        let param = |local: u32| -> Result<String, LowerError> {
+            scalar_arg_of_local(self.k, local)
                 .ok_or_else(|| refuse("a grid extent names no scalar parameter"))
         };
         Ok(match d {
             GridDim::Static(n) => format!("{n}LL"),
-            GridDim::Param(p) => format!("(long long)p{}", param(p)?),
+            GridDim::Param(p) => format!("(long long){}", param(p)?),
             GridDim::CeilDiv { param: p, by } => {
-                let i = param(p)?;
-                format!("((long long)p{i} >= 1 ? ((long long)p{i} + {by}LL - 1) / {by}LL : 0LL)")
+                let n = param(p)?;
+                format!("((long long){n} >= 1 ? ((long long){n} + {by}LL - 1) / {by}LL : 0LL)")
             }
             _ => return Err(refuse("a grid extent form this emitter does not spell")),
         })
@@ -526,10 +523,10 @@ impl Emitter<'_> {
         self.view_shared_of_block()?;
         if first {
             for (i, p) in self.k.params.iter().enumerate() {
-                if let ParamKind::Scalar { ty, local } = &p.kind {
-                    let t = ctype(*ty, "a scalar")?;
+                for (n, ty, local) in scalar_args(i, p) {
+                    let t = ctype(ty, "a scalar")?;
                     self.line(&format!(
-                        "for (int t = 0; t < {nt}; ++t) l{local}[t] = ({t})p{i};"
+                        "for (int t = 0; t < {nt}; ++t) l{local}[t] = ({t}){n};"
                     ));
                 }
             }

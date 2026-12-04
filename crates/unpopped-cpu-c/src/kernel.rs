@@ -34,7 +34,9 @@ use unpopped::kernel::{Block, CallArg, KernelFn, ParamKind, Place, Stmt, check_k
 use unpopped::types::Ty;
 use unpopped_vocab::ElementKind;
 
-use crate::base::{Emitter, LaunchInfo, ModuleCtx, ctype, ident, refuse, res_name, signature};
+use crate::base::{
+    Emitter, LaunchInfo, ModuleCtx, ctype, ident, refuse, res_name, scalar_args, signature,
+};
 use crate::{cpu_binary, cpu_fma, cpu_select, cpu_unary, qualified, typed};
 
 /// Everything about `k` the emitter cannot do, refused before any text is written.
@@ -76,13 +78,16 @@ fn admit(k: &KernelFn, in_module: bool) -> Result<(), LowerError> {
     }
     for p in &k.params {
         match &p.kind {
-            ParamKind::Buffer { elem, .. } => ctype(*elem, &format!("buffer `{}`", p.name))?,
-            ParamKind::Scalar { ty, .. } => ctype(*ty, &format!("scalar `{}`", p.name))?,
-            ParamKind::Struct { .. } => {
-                return Err(refuse(format!(
-                    "a struct parameter (`{}`; ROADMAP U23): this emitter flattens nothing and spells no by-value struct",
-                    p.name
-                )));
+            ParamKind::Buffer { elem, .. } => {
+                ctype(*elem, &format!("buffer `{}`", p.name))?;
+            }
+            ParamKind::Scalar { ty, .. } => {
+                ctype(*ty, &format!("scalar `{}`", p.name))?;
+            }
+            ParamKind::Struct { fields } => {
+                for f in fields {
+                    ctype(f.ty, &format!("field `{}.{}`", p.name, f.name))?;
+                }
             }
             _ => return Err(refuse("a parameter kind this emitter has not been taught")),
         };
@@ -468,6 +473,12 @@ impl Emitter<'_> {
                 (CallArg::Scalar(e), ParamKind::Scalar { ty, .. }) => {
                     out.push(format!("({})({})", ctype(*ty, "a scalar")?, self.expr(e)?));
                 }
+                (CallArg::Struct(vals), ParamKind::Struct { fields }) => {
+                    for (e, field) in vals.iter().zip(fields) {
+                        let t = ctype(field.ty, "a struct field")?;
+                        out.push(format!("({t})({})", self.expr(e)?));
+                    }
+                }
                 (CallArg::Buffer(b), ParamKind::Buffer { .. }) => {
                     out.push(format!("b{b}, b{b}_shape, b{b}_stride, b{b}_base"));
                 }
@@ -791,9 +802,9 @@ impl Emitter<'_> {
     /// The scalar-parameter bindings, then the program.
     fn body(&mut self) -> Result<(), LowerError> {
         for (i, p) in self.k.params.iter().enumerate() {
-            if let ParamKind::Scalar { ty, local } = &p.kind {
-                let t = ctype(*ty, "a scalar")?;
-                self.line(&format!("{t} l{local} = p{i};"));
+            for (n, ty, local) in scalar_args(i, p) {
+                let t = ctype(ty, "a scalar")?;
+                self.line(&format!("{t} l{local} = {n};"));
             }
         }
         let body = &self.k.body;

@@ -12,21 +12,14 @@ use unpopped::backend::LowerError;
 use unpopped::exec::{AllocDecl, Extent, MemorySpace};
 use unpopped::kernel::{KernelFn, ParamKind};
 
-use crate::base::{ctype, refuse};
-
-/// The index of the scalar parameter bound to local `local`, if there is one.
-pub(crate) fn param_of_local(k: &KernelFn, local: u32) -> Option<usize> {
-    k.params
-        .iter()
-        .position(|p| matches!(p.kind, ParamKind::Scalar { local: l, .. } if l == local))
-}
+use crate::base::{ctype, refuse, scalar_arg_of_local, scalar_args};
 
 /// The element count of `a` as a C expression (`long long`): a literal, or the scalar parameter.
 pub(crate) fn extent_expr(k: &KernelFn, a: &AllocDecl) -> Result<String, LowerError> {
     match a.extent {
         Extent::Static(n) => Ok(n.to_string()),
-        Extent::Param(local) => param_of_local(k, local)
-            .map(|i| format!("((long long)p{i})"))
+        Extent::Param(local) => scalar_arg_of_local(k, local)
+            .map(|n| format!("((long long){n})"))
             .ok_or_else(|| {
                 refuse(format!(
                     "allocation `{}` is sized by a local that is no scalar parameter",
@@ -76,7 +69,7 @@ fn forwarded(k: &KernelFn) -> Vec<String> {
                     format!("b{i}{sfx}_stride"),
                     format!("b{i}{sfx}_base"),
                 ]),
-                _ => out.push(format!("p{i}")),
+                _ => out.extend(scalar_args(i, p).into_iter().map(|a| a.0)),
             }
         }
     }

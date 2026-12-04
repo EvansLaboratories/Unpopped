@@ -14,8 +14,8 @@ use unpopped::kernel::{KernelFn, Stmt};
 use unpopped_vocab::ElementKind;
 use unpopped_vocab::layout_algebra::{Dim, DynLayout, DynTuple, IntTuple};
 
-use crate::base::refuse;
-use crate::dynamic::{extent_expr, param_of_local};
+use crate::base::{refuse, scalar_arg_of_local};
+use crate::dynamic::extent_expr;
 
 /// The status a launch returns when a `dyn_layout` does not bind to a layout the checker accepts.
 pub(crate) const STATUS: i32 = 4;
@@ -53,8 +53,8 @@ fn flat(k: &KernelFn, d: &DynLayout) -> Result<Vec<(String, String)>, LowerError
     let c = |dim: Dim| -> Result<String, LowerError> {
         match dim {
             Dim::Static(v) => Ok(format!("{v}LL")),
-            Dim::Param(l) => param_of_local(k, l)
-                .map(|i| format!("((long long)p{i})"))
+            Dim::Param(l) => scalar_arg_of_local(k, l)
+                .map(|n| format!("((long long){n})"))
                 .ok_or_else(|| refuse("a dyn_layout parameter that is no plain scalar parameter")),
         }
     };
