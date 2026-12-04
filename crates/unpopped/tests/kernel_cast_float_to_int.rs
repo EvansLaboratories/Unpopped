@@ -41,7 +41,7 @@ fn kernel(to: ElementKind, round: RoundMode) -> KernelFn {
         round,
         sat: Saturation::Clamp,
     };
-    let ci = |v: i64| ScalarExpr::ConstInt(v, I32);
+    let ci = |v: i64| ScalarExpr::ConstInt(i128::from(v), I32);
     KernelFn::new(
         "float_to_int",
         F32,

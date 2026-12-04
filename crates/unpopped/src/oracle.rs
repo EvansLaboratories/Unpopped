@@ -340,7 +340,7 @@ mod tests {
             reduced: &none,
             coord: &none,
         };
-        let word = ScalarExpr::ConstInt(0x8887_8685_8483_8281_u64 as i64, ElementKind::I64);
+        let word = ScalarExpr::ConstInt(i128::from(0x8887_8685_8483_8281_u64 as i64), ElementKind::I64);
         let packed = ScalarExpr::BitcastPacked(Box::new(word), ElementKind::I8, 8);
         for i in 0u8..8 {
             let lane = ScalarExpr::Extract(Box::new(packed.clone()), i);
@@ -354,7 +354,7 @@ mod tests {
             Val::Raw(b, ElementKind::U64) => assert_eq!(b, 0x8887_8685_8483_8281),
             _ => panic!("not a raw U64"),
         }
-        let lane16 = |v: i64| {
+        let lane16 = |v: i128| {
             ScalarExpr::Cast(
                 Box::new(ScalarExpr::ConstInt(v, ElementKind::I32)),
                 crate::ir::CastSpec {
@@ -389,7 +389,7 @@ mod tests {
         let a = pack(vec![c(10.0), c(20.0), c(30.0), c(40.0)]);
         let b = pack(vec![c(-1.0), c(-2.0), c(-3.0), c(-4.0)]);
         let ints = pack(
-            [0i64, 5, 0, -7]
+            [0i128, 5, 0, -7]
                 .map(|v| ScalarExpr::ConstInt(v, ElementKind::I32))
                 .to_vec(),
         );

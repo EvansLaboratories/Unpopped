@@ -128,7 +128,7 @@ fn raw_kernel(
     raw_at: i64,
 ) -> KernelFn {
     let stored = ScalarExpr::Cast(
-        Box::new(ScalarExpr::ConstInt(value, U32)),
+        Box::new(ScalarExpr::ConstInt(i128::from(value), U32)),
         CastSpec {
             to: elem,
             round: RoundMode::NearestEven,
@@ -143,14 +143,14 @@ fn raw_kernel(
         vec![LocalDecl::scalar(elem)],
         Block(vec![
             Stmt::Store {
-                place: place(ScalarExpr::ConstInt(store_at, U32)),
+                place: place(ScalarExpr::ConstInt(i128::from(store_at), U32)),
                 value: stored,
             },
             Stmt::Load {
                 local: 0,
                 place: Place::AllocRaw {
                     alloc: 0,
-                    byte_offset: ScalarExpr::ConstInt(raw_at, U32),
+                    byte_offset: ScalarExpr::ConstInt(i128::from(raw_at), U32),
                     elem,
                 },
             },

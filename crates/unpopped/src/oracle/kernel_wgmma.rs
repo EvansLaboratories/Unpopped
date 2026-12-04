@@ -263,7 +263,7 @@ impl Machine<'_> {
                     "a wgmma operand layout the oracle does not read (a swizzle, or no leading offset)",
                 ))?;
                 let at_i = first + off as i128;
-                let at = ScalarExpr::ConstInt(at_i as i64, ElementKind::I64);
+                let at = ScalarExpr::ConstInt(at_i, ElementKind::I64);
                 let v = self.alloc_load(*alloc, &at)?;
                 // the async proxy reads this tile: a generic write to it needs this writer's `ProxyFence` first
                 self.require_proxy_fenced(*alloc, at_i as usize)?;

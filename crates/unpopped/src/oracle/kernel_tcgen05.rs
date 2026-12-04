@@ -22,7 +22,7 @@ use unpopped_vocab::ElementKind;
 const M: usize = 128;
 
 fn cell(i: usize) -> ScalarExpr {
-    ScalarExpr::ConstInt(i as i64, ElementKind::I64)
+    ScalarExpr::ConstInt(i as i128, ElementKind::I64)
 }
 
 impl Machine<'_> {
@@ -131,7 +131,7 @@ impl Machine<'_> {
             for k in 0..32usize {
                 let off = r * 32 + (k / 16) * 16 + (k % 16) / 2;
                 let at_i = first + off as i128;
-                let at = ScalarExpr::ConstInt(at_i as i64, ElementKind::I64);
+                let at = ScalarExpr::ConstInt(at_i, ElementKind::I64);
                 let byte = self.alloc_load(*alloc, &at)?.f64() as u64;
                 self.require_proxy_fenced(*alloc, at_i as usize)?;
                 self.mark_tcgen05_read(*alloc, at_i as usize);

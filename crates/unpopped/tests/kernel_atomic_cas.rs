@@ -26,7 +26,7 @@ fn tid() -> ScalarExpr {
 }
 
 fn c(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn tid_i32() -> ScalarExpr {

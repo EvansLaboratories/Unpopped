@@ -54,7 +54,7 @@ fn shr(x: ScalarExpr, bits: i64, t: ElementKind) -> ScalarExpr {
     ScalarExpr::Binary(
         unpopped::ir::BinaryOp::Shr,
         Box::new(x),
-        Box::new(cast(ScalarExpr::ConstInt(bits, U64), t)),
+        Box::new(cast(ScalarExpr::ConstInt(i128::from(bits), U64), t)),
     )
 }
 
@@ -202,7 +202,7 @@ fn dot128_body(idx: ScalarExpr, upd: ScalarExpr) -> Block {
 }
 
 fn dot128(narrow: bool) -> KernelFn {
-    let idx = add(mul(tid(), ScalarExpr::ConstInt(DOT_K, U32)), l(3));
+    let idx = add(mul(tid(), ScalarExpr::ConstInt(i128::from(DOT_K), U32)), l(3));
     let term = mul(cast(l(1), I128), cast(l(2), I128));
     let upd = if narrow {
         cast(add(cast(l(0), I64), cast(term, I64)), I128)
@@ -232,7 +232,7 @@ fn dot128(narrow: bool) -> KernelFn {
                 unroll: Unroll::None,
                 local: 3,
                 start: ScalarExpr::ConstInt(0, U32),
-                end: ScalarExpr::ConstInt(DOT_K, U32),
+                end: ScalarExpr::ConstInt(i128::from(DOT_K), U32),
                 step: ScalarExpr::ConstInt(1, U32),
                 body: dot128_body(idx, upd),
             },

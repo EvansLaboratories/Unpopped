@@ -23,11 +23,11 @@ pub(crate) const ALPHA: i64 = 2;
 pub(crate) const BETA: i64 = 3;
 
 fn ci(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn cu(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
 fn local(i: u32) -> ScalarExpr {

@@ -74,7 +74,7 @@ struct Geometry {
 }
 
 pub(super) fn int(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, ElementKind::I32)
+    ScalarExpr::ConstInt(i128::from(v), ElementKind::I32)
 }
 
 pub(super) fn local(l: u32) -> ScalarExpr {

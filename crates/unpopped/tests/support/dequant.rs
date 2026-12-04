@@ -20,7 +20,7 @@ pub(crate) const GROUP: usize = 4;
 pub(crate) const G: usize = K / GROUP;
 
 fn cu(v: usize) -> ScalarExpr {
-    ScalarExpr::ConstInt(v as i64, U32)
+    ScalarExpr::ConstInt(i128::from(v as i64), U32)
 }
 
 fn local(i: u32) -> ScalarExpr {

@@ -159,7 +159,7 @@ impl Machine<'_> {
             let group = c.asyncq.groups.pop_front().expect("longer than pending");
             for copy in group {
                 for (j, v) in copy.vals.into_iter().enumerate() {
-                    let index = ScalarExpr::ConstInt((copy.at + j) as i64, ElementKind::I64);
+                    let index = ScalarExpr::ConstInt((copy.at + j) as i128, ElementKind::I64);
                     self.alloc_store(copy.alloc, &index, v)?;
                 }
             }

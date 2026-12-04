@@ -118,7 +118,7 @@ fn vote_args() -> Vec<KernelArg> {
 }
 
 fn lane(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn check(tag: &str, k: &KernelFn, args: Vec<KernelArg>) {

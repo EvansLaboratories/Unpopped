@@ -27,7 +27,7 @@ fn source() -> TypedBuffer {
 /// `v` as a constant of the narrow integer type `to` (an integer leaf is I32, I64, U32 or U64, so a narrower one is a cast).
 fn narrow(v: i64, to: ElementKind) -> ScalarExpr {
     ScalarExpr::Cast(
-        Box::new(ScalarExpr::ConstInt(v, U32)),
+        Box::new(ScalarExpr::ConstInt(i128::from(v), U32)),
         CastSpec {
             to,
             round: RoundMode::NearestEven,
@@ -39,7 +39,7 @@ fn narrow(v: i64, to: ElementKind) -> ScalarExpr {
 fn raw(off: i64, elem: ElementKind) -> Place {
     Place::Raw {
         buffer: 0,
-        byte_offset: ScalarExpr::ConstInt(off, ElementKind::I32),
+        byte_offset: ScalarExpr::ConstInt(i128::from(off), ElementKind::I32),
         elem,
     }
 }
@@ -202,7 +202,7 @@ fn logical_store(v: i64) -> Stmt {
             buffer: 0,
             coords: vec![ScalarExpr::ConstInt(1, U32)],
         },
-        value: ScalarExpr::ConstInt(v, U32),
+        value: ScalarExpr::ConstInt(i128::from(v), U32),
     }
 }
 

@@ -22,7 +22,7 @@ const U32: ElementKind = ElementKind::U32;
 const N: usize = 8;
 
 fn ci(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn lane() -> ScalarExpr {

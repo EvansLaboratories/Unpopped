@@ -35,7 +35,7 @@ const U32: ElementKind = ElementKind::U32;
 const THREADS: u32 = 4;
 
 fn cu(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
 fn tid() -> ScalarExpr {

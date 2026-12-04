@@ -119,7 +119,7 @@ fn pair_kernel(t: ElementKind, op: AtomicOp, at: i64, keep: bool) -> KernelFn {
         },
         Stmt::AtomicRmw {
             op,
-            place: place(1, at),
+            place: place(1, i128::from(at)),
             value: ScalarExpr::Local(0),
             old: keep.then_some(1),
             order: MemoryOrder::Relaxed,

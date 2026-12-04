@@ -310,14 +310,20 @@ pub(crate) fn cpu_bitcast(
 
 /// Spell `ConstInt(v, t)`: the exact value, converted from a `long long` literal so
 /// no literal is ever outside its C type's range or ambiguous about signedness.
-pub(crate) fn cpu_const_int(v: i64, t: ElementKind) -> Result<Spelling, LowerError> {
+pub(crate) fn cpu_const_int(v: i128, t: ElementKind) -> Result<Spelling, LowerError> {
     let Some(c) = c_type(t).filter(|_| unpopped::types::is_cast_int(t)) else {
         return decline(
             DeclinedOp::Integer,
             format!("cpu_c has no C type for the integer constant of type {t:?}"),
         );
     };
-    Ok(Spelling::Spelled(format!("(({c})({}))", ll(i128::from(v)))))
+    // a `long long` literal ends at `i64::MAX`; a larger `U64` value takes the unsigned suffix
+    let literal = if v > i128::from(i64::MAX) {
+        format!("{v}ULL")
+    } else {
+        ll(v)
+    };
+    Ok(Spelling::Spelled(format!("(({c})({literal}))")))
 }
 
 /// Spell an integer-typed operation (`Add`/`Sub`/`Mul`/`Min`/`Max`/`Select`/comparison)

@@ -22,7 +22,7 @@ const IN_LEN: usize = 5;
 const OUT_LEN: usize = 8;
 
 fn ci(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn at(buffer: u32, i: ScalarExpr) -> Place {

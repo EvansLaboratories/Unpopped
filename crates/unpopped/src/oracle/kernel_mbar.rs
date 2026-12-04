@@ -155,7 +155,7 @@ impl Machine<'_> {
             _ => 0,
         });
         for (j, v) in vals.into_iter().enumerate() {
-            let index = ScalarExpr::ConstInt((at + j) as i64, ElementKind::I64);
+            let index = ScalarExpr::ConstInt((at + j) as i128, ElementKind::I64);
             self.alloc_store(*alloc, &index, v)?;
             // a bulk copy is an async-proxy write; its completion carries the implicit generic-async fence
             self.mark_async_written(*alloc, at + j);
@@ -218,7 +218,7 @@ impl Machine<'_> {
                     0
                 };
                 let at_j = at + g * 16 + j;
-                let index = ScalarExpr::ConstInt(at_j as i64, ElementKind::I64);
+                let index = ScalarExpr::ConstInt(at_j as i128, ElementKind::I64);
                 self.alloc_store(*alloc, &index, Val::Int(byte))?;
                 self.mark_async_written(*alloc, at_j);
             }

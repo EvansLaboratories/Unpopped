@@ -19,13 +19,13 @@ const U32: ElementKind = ElementKind::U32;
 const F32: ElementKind = ElementKind::F32;
 
 fn cu(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
 fn raw(off: i64, elem: ElementKind) -> Place {
     Place::Raw {
         buffer: 0,
-        byte_offset: ScalarExpr::ConstInt(off, ElementKind::I32),
+        byte_offset: ScalarExpr::ConstInt(i128::from(off), ElementKind::I32),
         elem,
     }
 }

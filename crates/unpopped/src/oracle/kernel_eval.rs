@@ -799,7 +799,7 @@ impl<'a> Machine<'a> {
     ) -> Result<Val, KernelTrap> {
         match target {
             Err(alloc) => {
-                let i = ScalarExpr::ConstInt(at as i64, ElementKind::I64);
+                let i = ScalarExpr::ConstInt(at as i128, ElementKind::I64);
                 self.alloc_atomic(alloc, &i, step)
             }
             Ok(b) => {
@@ -1067,7 +1067,7 @@ impl<'a> Machine<'a> {
             Ok((self.eval_int(a, t)?, self.eval_int(b, t)?))
         };
         Ok(match e {
-            ScalarExpr::ConstInt(v, _) => wrap(t, i128::from(*v)),
+            ScalarExpr::ConstInt(v, _) => wrap(t, *v),
             ScalarExpr::Local(i) => self.int_local(*i)?,
             // an integer lane of a packed local, or of a lane-wise operator over packed locals (ROADMAP U15)
             ScalarExpr::Extract(x, _) if self.expand_packed_locals(x)? != **x => {
@@ -1246,7 +1246,7 @@ impl<'a> Machine<'a> {
         };
         let w = match e {
             ScalarExpr::Local(i) => return Ok(self.local_val(*i)),
-            ScalarExpr::ConstInt(v, _) => W256::from_i128(i128::from(*v)).wrap_to(t),
+            ScalarExpr::ConstInt(v, _) => W256::from_i128(*v).wrap_to(t),
             ScalarExpr::Cast(x, spec) => return self.wide_cast_node(x, spec),
             ScalarExpr::Add(a, b) => {
                 let (x, y) = two(a, b)?;
@@ -1290,7 +1290,7 @@ impl<'a> Machine<'a> {
                     "a non-raw value in a sub-byte local",
                 )),
             },
-            ScalarExpr::ConstInt(v, _) => Ok(wrap(i128::from(*v))),
+            ScalarExpr::ConstInt(v, _) => Ok(wrap(*v)),
             ScalarExpr::Cast(x, spec) if spec.to == t && spec.sat == Saturation::Wrap => {
                 Ok(wrap(self.eval_operand_int(x)?))
             }
@@ -1501,7 +1501,7 @@ impl<'a> Machine<'a> {
                 return Err(KernelTrap::UnalignedVectorAccess { lanes });
             }
             for j in 0..n {
-                let i = ScalarExpr::ConstInt((at + j) as i64, ElementKind::I64);
+                let i = ScalarExpr::ConstInt((at + j) as i128, ElementKind::I64);
                 let raw = Self::element_bits(self.alloc_load(*alloc, &i)?, elem)?;
                 bits |= (raw & ((1u128 << width) - 1)) << (j as u32 * width);
             }
@@ -1601,7 +1601,7 @@ impl<'a> Machine<'a> {
         }
         for j in 0..n {
             self.require_not_in_flight(alloc, at + j)?;
-            let i = ScalarExpr::ConstInt((at + j) as i64, ElementKind::I64);
+            let i = ScalarExpr::ConstInt((at + j) as i128, ElementKind::I64);
             let lane = (bits >> (j as u32 * width)) & ((1u128 << width) - 1);
             self.alloc_store(alloc, &i, Val::Raw(lane, elem))?;
         }

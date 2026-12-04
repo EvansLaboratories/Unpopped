@@ -37,7 +37,7 @@ fn l(i: u32) -> ScalarExpr {
 }
 
 fn ci(v: i64, e: E) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, e)
+    ScalarExpr::ConstInt(i128::from(v), e)
 }
 
 fn bin(op: BinaryOp, a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {

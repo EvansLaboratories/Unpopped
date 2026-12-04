@@ -26,7 +26,7 @@ fn atomic(op: AtomicOp, v: i64) -> Stmt {
     Stmt::AtomicRmw {
         op,
         place: cell(),
-        value: ScalarExpr::ConstInt(v, I32),
+        value: ScalarExpr::ConstInt(i128::from(v), I32),
         old: None,
         order: unpopped::kernel::MemoryOrder::Relaxed,
         scope: unpopped::exec::Scope::Device,

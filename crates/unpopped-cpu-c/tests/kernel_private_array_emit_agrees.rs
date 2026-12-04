@@ -32,7 +32,7 @@ use launch_run::agree_launch;
 const U32: ElementKind = ElementKind::U32;
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
 fn add(a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {

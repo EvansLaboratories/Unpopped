@@ -22,7 +22,7 @@ fn local(i: u32) -> ScalarExpr {
 }
 
 fn ci(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn add(a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {

@@ -97,7 +97,7 @@ fn kernel(t: E, ops: &[Op], n: usize) -> KernelFn {
         Block(vec![Stmt::For {
             local: 0,
             start: ScalarExpr::ConstInt(0, E::I32),
-            end: ScalarExpr::ConstInt(n as i64, E::I32),
+            end: ScalarExpr::ConstInt(i128::from(n as i64), E::I32),
             step: ScalarExpr::ConstInt(1, E::I32),
             unroll: Unroll::None,
             body: Block(body),

@@ -26,7 +26,7 @@ pub(crate) const P: i64 = H + 2 * PAD_H - R + 1;
 pub(crate) const Q: i64 = W + 2 * PAD_W - S + 1;
 
 fn ci(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn local(i: u32) -> ScalarExpr {

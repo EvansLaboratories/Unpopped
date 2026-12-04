@@ -2364,44 +2364,44 @@ fn integer_index_arithmetic_wraps_like_the_oracle_in_a_real_compiler() {
             cases.push((format!("idx_{t:?}_{name}"), body, F32, out, xs.clone()));
         };
         for (i, k) in ks.iter().enumerate() {
-            push(&format!("add{i}"), c() + konst_int(*k, t), t);
-            push(&format!("sub{i}"), c() - konst_int(*k, t), t);
-            push(&format!("rsub{i}"), konst_int(*k, t) - c(), t);
-            push(&format!("mul{i}"), c() * konst_int(*k, t), t);
-            push(&format!("min{i}"), c().min(konst_int(*k, t)), t);
-            push(&format!("max{i}"), c().max(konst_int(*k, t)), t);
+            push(&format!("add{i}"), c() + konst_int(i128::from(*k), t), t);
+            push(&format!("sub{i}"), c() - konst_int(i128::from(*k), t), t);
+            push(&format!("rsub{i}"), konst_int(i128::from(*k), t) - c(), t);
+            push(&format!("mul{i}"), c() * konst_int(i128::from(*k), t), t);
+            push(&format!("min{i}"), c().min(konst_int(i128::from(*k), t)), t);
+            push(&format!("max{i}"), c().max(konst_int(i128::from(*k), t)), t);
             // A comparison of integers is the compute type's 1/0.
             push(
                 &format!("ge{i}"),
-                c().binary(BinaryOp::CmpGe, konst_int(*k, t)),
+                c().binary(BinaryOp::CmpGe, konst_int(i128::from(*k), t)),
                 F32,
             );
             push(
                 &format!("ne{i}"),
-                c().binary(BinaryOp::CmpNe, konst_int(*k, t)),
+                c().binary(BinaryOp::CmpNe, konst_int(i128::from(*k), t)),
                 F32,
             );
             // Select with an integer condition, and with a comparison condition.
             push(
                 &format!("selint{i}"),
-                (c() - konst_int(*k, t)).select(konst_int(*k, t), c()),
+                (c() - konst_int(i128::from(*k), t)).select(konst_int(i128::from(*k), t), c()),
                 t,
             );
             push(
                 &format!("selcmp{i}"),
-                c().binary(BinaryOp::CmpLt, konst_int(*k, t))
-                    .select(c(), konst_int(*k, t)),
+                c().binary(BinaryOp::CmpLt, konst_int(i128::from(*k), t))
+                    .select(c(), konst_int(i128::from(*k), t)),
                 t,
             );
             // Back to float: the integer result converts like any integer.
             push(
                 &format!("tof{i}"),
-                (c() * konst_int(*k, t)).cast(F32, RoundMode::NearestEven, Saturation::Wrap),
+                (c() * konst_int(i128::from(*k), t)).cast(F32, RoundMode::NearestEven, Saturation::Wrap),
                 F32,
             );
         }
         // A shared integer subexpression is hoisted to a temporary of its OWN type.
-        let shared = || c() * c() + konst_int(ks[2], t);
+        let shared = || c() * c() + konst_int(i128::from(ks[2]), t);
         push("shared", shared() * shared(), t);
         push("square", c() * c(), t);
     }
@@ -2424,20 +2424,20 @@ fn u64_arithmetic_wraps_like_the_oracle_in_a_real_compiler() {
         cases.push((format!("u64_{name}"), body, F64, out, xs.clone()));
     };
     for (i, k) in ks.iter().enumerate() {
-        push(&format!("add{i}"), c() + konst_int(*k, U64), U64);
-        push(&format!("sub{i}"), c() - konst_int(*k, U64), U64);
-        push(&format!("rsub{i}"), konst_int(*k, U64) - c(), U64);
-        push(&format!("mul{i}"), c() * konst_int(*k, U64), U64);
-        push(&format!("min{i}"), c().min(konst_int(*k, U64)), U64);
-        push(&format!("max{i}"), c().max(konst_int(*k, U64)), U64);
+        push(&format!("add{i}"), c() + konst_int(i128::from(*k), U64), U64);
+        push(&format!("sub{i}"), c() - konst_int(i128::from(*k), U64), U64);
+        push(&format!("rsub{i}"), konst_int(i128::from(*k), U64) - c(), U64);
+        push(&format!("mul{i}"), c() * konst_int(i128::from(*k), U64), U64);
+        push(&format!("min{i}"), c().min(konst_int(i128::from(*k), U64)), U64);
+        push(&format!("max{i}"), c().max(konst_int(i128::from(*k), U64)), U64);
         push(
             &format!("lt{i}"),
-            c().binary(BinaryOp::CmpLt, konst_int(*k, U64)),
+            c().binary(BinaryOp::CmpLt, konst_int(i128::from(*k), U64)),
             F64,
         );
         push(
             &format!("selint{i}"),
-            (c() - konst_int(*k, U64)).select(konst_int(*k, U64), c()),
+            (c() - konst_int(i128::from(*k), U64)).select(konst_int(i128::from(*k), U64), c()),
             U64,
         );
     }

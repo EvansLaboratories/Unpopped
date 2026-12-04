@@ -47,7 +47,7 @@ pub(super) fn eval(e: &ScalarExpr, ev: &Eval<'_>) -> Val {
     }
     match e {
         ScalarExpr::CoordInt(d, t) => int_val((ev.coord)(*d).i128(), *t),
-        ScalarExpr::ConstInt(v, t) => int_val(i128::from(*v), *t),
+        ScalarExpr::ConstInt(v, t) => int_val(*v, *t),
         ScalarExpr::Local(_) => panic!(
             "oracle: a kernel-layer Local outside a kernel (the plan gate rejects an OpDef body containing one)"
         ),

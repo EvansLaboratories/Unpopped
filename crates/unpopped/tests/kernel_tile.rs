@@ -15,7 +15,7 @@ use unpopped::oracle::kernel_launch::run_launch;
 use unpopped_vocab::ElementKind::{F32, U32};
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
 fn tid() -> ScalarExpr {

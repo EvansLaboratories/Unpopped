@@ -90,7 +90,7 @@ impl Machine<'_> {
             let first = self.eval_int(index, t)?;
             let mut vals = Vec::with_capacity(8);
             for j in 0..8i128 {
-                let at = ScalarExpr::ConstInt((first + j) as i64, t);
+                let at = ScalarExpr::ConstInt(first + j, t);
                 vals.push(self.alloc_load(*alloc, &at)?);
             }
             Some(vals.try_into().expect("eight elements"))
@@ -168,7 +168,7 @@ impl Machine<'_> {
         };
         let mut frag = Vec::with_capacity(2 * *count as usize);
         for i in 0..2 * i64::from(*count) {
-            frag.push(self.alloc_load(*src, &ScalarExpr::ConstInt(i, ElementKind::U32))?);
+            frag.push(self.alloc_load(*src, &ScalarExpr::ConstInt(i128::from(i), ElementKind::U32))?);
         }
         let lane = self.exec_val(ExecId::LaneId)?;
         let row = if lane < 8 * i128::from(*count) {

@@ -1386,7 +1386,7 @@ fn deliver_matrix_store(members: &mut [ThreadRun<'_>]) -> Result<(), KernelTrap>
         for (j, value) in vals.into_iter().enumerate() {
             t.pending.push(PendingStore {
                 alloc,
-                index: ScalarExpr::ConstInt((first + j as i128) as i64, ty),
+                index: ScalarExpr::ConstInt(first + j as i128, ty),
                 value,
             });
         }

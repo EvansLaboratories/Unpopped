@@ -35,7 +35,7 @@ fn cast(e: ScalarExpr, to: ElementKind) -> ScalarExpr {
 }
 
 fn c(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 /// A collective over `value`, each lane's result stored to `out[tid]`, in `lanes` threads that are one subgroup.

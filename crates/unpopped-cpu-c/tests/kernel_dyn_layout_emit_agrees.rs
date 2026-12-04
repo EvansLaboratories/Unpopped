@@ -79,7 +79,7 @@ fn signature() -> (Vec<Param>, Vec<LocalDecl>) {
 /// [`kernel`] over `n` elements, optionally under the byte swizzle (which needs `align_bytes` of the period).
 fn kernel_x(layout: &str, n: u32, swizzled: bool) -> KernelFn {
     let rev = ScalarExpr::Sub(
-        Box::new(ScalarExpr::ConstInt(i64::from(n) - 1, U32)),
+        Box::new(ScalarExpr::ConstInt(i128::from(i64::from(n) - 1), U32)),
         Box::new(tid()),
     );
     let body = Block(vec![
