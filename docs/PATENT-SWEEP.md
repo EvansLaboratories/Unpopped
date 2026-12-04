@@ -1922,3 +1922,75 @@ AI-assisted, NOT legal advice; findings, not advice; nothing here is a clearance
 
 
 Addendum (PM [FIX] 2026-12-02): the baracuda-cuda-emit `popc.b32` extern_asm row is a test fixture, not a published spelling (`extern_asm.rs` `fn popc()` is inside `#[cfg(test)] mod tests`; checked at baracuda origin/main 7a05ba38e); the opt-in claim was baracuda's table, not the code. The verdict on that string stands as a statement about the string only. — lane: unpopped-patents-1
+
+## Batch 8: re-sweep of the capability families built since 2026-11-13: MMA accumulation policies, 2:4 sparse and block-scaled atoms, GEMM variants, oracle checkers (2026-12-04, unpopped-patents-2, task `sweep-new-capability-families` from pm-kernels; AI-assisted, NOT legal advice, no attorney; findings, not advice; verdict words only: outside as read / needs more / NOT CLEARED, unread; the merge of this section clears nothing)
+
+Constructs read at `origin/main` 5255dff5. Claims are Google Patents' machine-converted text (`tools/patent-claims.py`, 2026-12-04); independent claims only, no specification, no dependent claim, no file wrapper. Assignee, status and priority date are as Google shows them and are its own assumptions.
+
+**Queries** (web search restricted to patents.google.com and patents.justia.com, one each, 2026-12-04): (1) split single precision operands into lower precision matrices, TF32 emulation; (2) 2:4 structured sparsity MMA with index metadata; (3) microscaling block-scaled matrix multiplication; (4) FP8 fast accumulation, reduced-precision accumulator; (5) dequantize low-bit weights inside GEMM; (6) grouped GEMM, matrix pointer array; (7) low-precision accumulator periodically promoted; (8) data race on a buffer still read by an asynchronous copy or matrix instruction; (9) ledger of measured exactness against a reference interpreter; (10) seeded thread-block scheduler for forward-progress testing.
+
+### READ 1: split and reduced-precision accumulation (`AccumSpec::{Tf32, Tf32x3, Bf16x3}`, `crates/unpopped/src/oracle/accum_policy.rs`; the tf32 `MmaAtom`s, `mma.rs`, `unpopped-cpu-c/src/mma.rs`). NEEDS MORE
+
+Intel, "mixed-precision decomposition of operations", priority 2018-09-27, all granted members Active per Google (est. expiry 2038-12-03; US11544057B2 2039-03-08).
+
+**US11126428B2 claim 15** (machine-readable medium; claims 1 and 8 recite cores and "multiply-accumulate circuits", outside as read):
+
+| Limb, quoted | Unpopped |
+|---|---|
+| "program code stored thereon which, when executed by a machine" | has: the oracle and the C that `unpopped-cpu-c` emits |
+| "loading a first plurality of data elements of a first source matrix and a second plurality ... from a memory" | has |
+| "converting ... from a single-precision floating point data format to a reduced precision floating point format having fewer mantissa bits ... and a same number of exponent bits" | has: `tf32()`; `to_bf16` also keeps f32's exponent width |
+| "performing a plurality of parallel fused multiply-add operations" | the oracle lacks it as read: a serial loop, `f64` products summed in order, one rounding per `k_step` (0 hits for `par_iter|thread::spawn` under `oracle/`; the same grep finds `accum_policy::`). The C of the tf32 atoms may be vectorized and fused by a C compiler: not determined here |
+| "adding the plurality of products to accumulated values to generate single-precision floating point data elements of a result matrix" | has: `f32` accumulator |
+
+**needs more**: read the specification for "parallel" and "fused", the dependent claims, and what the compiled C of the tf32 atoms does. An emitter that lowers `Tf32` to tensor cores is not charted.
+
+**US10853067B2 claims 11 (method) and 19 (medium)** (claim 1 is a processor): "decoding an instruction, wherein the instruction specifies locations of a plurality of operands"; "convert the values for each operand, each value being converted into a plurality of lower precision values, and an exponent being stored for each operand"; "perform arithmetic operations among the lower precision values"; "generate a floating-point value by converting a resulting value ... into the floating-point format and store". `Tf32x3`/`Bf16x3` split each value into a head and a remainder and operate among them. The limb I find lacking is "decoding an instruction": `AccumSpec` is a policy value that an interpreter reads, not a decoded instruction (board 519 B reasoned so about an IR statement; applying it here is the PM's call, not made here). **needs more**: specification ("instruction", "exponent being stored"), file wrapper.
+
+| Document | Independent claims | Deciding limb, quoted | Verdict |
+|---|---|---|---|
+| US11544057B2 | 1, 10 | "conversion hardware logic" / "conversion means"; "a memory controller" | outside as read |
+| US11868770B2 | 1, 8 | "A processor comprising: a cache ... a plurality of cores" | outside as read |
+| US12346692B2 | 1, 8, 15 | "power control circuitry"; "a Level-3 cache"; claim 15 "regulating, by power control circuitry, power consumption" | outside as read |
+| US20210089303A1 (application of the family) | 1, 10 | "conversion hardware logic" | outside as read (the grants above are what matter) |
+| US11669586B2 and application US20210406339A1 (Intel, priority 2020-06-26) | 1, 10, 17 | "decode ... a single instruction ... an opcode" | outside as read |
+
+### READ 2: 2:4 sparse atoms (`MmaAtom::with_sparse_24`, `mma.rs`)
+
+| Document (assignee; priority; status) | Independent claims | Deciding limb, quoted | Verdict |
+|---|---|---|---|
+| US11977885B2, US12405787B2 (Intel; 2020-11-30; Active) and application US20210081201A1 | 1, 12, 17 | "a systolic array" | outside as read |
+| US20260093488A1 (same family; Pending) | 21, 32, 37 | "a systolic array of a processing device" | outside as read; **re-read at grant** (these claims no longer recite the metadata) |
+| US11941111B2 (IBM; 2021-07-31; Active) | 1, 8, 15, 22, 23 | "an index register file included within each of a plurality of processor elements" (22 and 23 recite no systolic array) | outside as read for the shipped statement, oracle and C; **re-read before any lowering of a sparse atom to a GPU's sparse tensor core** |
+| US12608612B2 (NVIDIA; 2021-08-24; Active) and application US20230062503A1 | 1, 10, 14 | "pruning ... according to a second level"; "selectively disabling circuitry" | outside as read: no pruning, no second (multi-element) level; trigger: a block pattern on top of 2:4 |
+
+### READ 3: block-scaled atoms (`MmaAtom::with_block_scale`, `mma_blockscaled.rs`)
+
+| Document | Independent claims | Deciding limb, quoted | Verdict |
+|---|---|---|---|
+| US20250285207A1 (Intel; 2024-03-10; Pending) | 1, 8, 15 | "a variant selector included as an integral part of the block data type" | outside as read; re-read at grant |
+| US20260278351A1 (NVIDIA; 2025-03-17; Pending) | 1, 3, 4, 12, 16, 24, 27, 28 | 1, 3, 4, 12, 16: a hardware decoder or circuit; 24: six commanded softmax instructions "accelerated by hardware circuits"; 27, 28: six named fused conversion instructions | outside as read; claims 3 and 16 are broad over hardware, so **re-read before any emitter lowers a fused scale-and-convert** and at grant |
+| US12632219B2 (MatX; 2024-08-20; Active) | 1, 16, 18 | "at least 90% of multipliers in the systolic array are limited to 4-bit or lower input precision" | outside as read |
+
+### READ 4: FP8 fast accumulate, F16 accumulate, dequantizing and grouped GEMM
+
+| Document | Independent claims | Deciding limb, quoted | Verdict |
+|---|---|---|---|
+| US20210182024A1 (IBM; 2019-12-12; Expired) | 1, 9, 17, 18, 25 | "training ... a deep neural network" | outside as read |
+| US20230359697A1 (Douyin; 2023-07-18; Pending) | 1, 10, 19 | "a first tensor to be applied attention"; "variable sequence lengths" | outside as read |
+| WO2018160738A2 (TI; Ceased) | 1 (claim 16 printed in the same block) | "a reconfigurable matrix multiplier system"; fore and back registered storage memories | outside as read |
+
+`Fp8FastAccum`'s periodic promotion: queries (4) and (7) surfaced no claim set on it that was read beyond the rows above. **NOT CLEARED, unread**; US11086623B2 (Intel, saturating tile accumulate) and US20230359694A1 were surfaced and not read. Dequantizing GEMM (query 5): papers only; **NOT CLEARED, unread** (control: the same tool returned patents for queries 1 to 4). `F16Accum`: no query of its own; **NOT CLEARED, unread**.
+
+### READ 5: oracle checkers (U51 hazard traps, U59 exactness ledger, U76 seeded scheduler)
+
+| Document | Independent claims | Deciding limb, quoted | Verdict |
+|---|---|---|---|
+| US8595701B2 (Fujitsu; 2011-02-04; Expired) | 1, 10, 19, 28 | "symbolically executing the bytecode"; "generating one or more test cases" | outside as read: the oracle runs concrete values |
+| US8539450B2 (NEC; 2009-03-11; Expired) | 1, 5, 9 | "constructing a control flow graph ... context-sensitive pointer analysis"; "locksets" | outside as read: a dynamic trap, no static analysis |
+
+U59 and U76 (queries 9 and 10): no on-point claim set surfaced; **NOT CLEARED, unread**.
+
+### Not re-read here, and where the earlier record stands
+
+U15: slices 1-2 and the batch 4 and 5 reads stand; slice 1's vector `Load`/`Store` runs in the oracle only; the trigger before a vector lowering is unchanged, with batch 5's constraint. U9 epilogue trees and split-K: sections G-S3 and G-S2. 1-bit atoms: the popcount guard and U75's hold. U52 local groups, U58 gather/scatter dtypes, U20 to U24: **not searched in this pass**. Not read anywhere here: specifications, dependent claims, prosecution, CPC classes (needs a person). Nothing above this heading is edited. — lane: unpopped-patents-2
