@@ -856,6 +856,10 @@ pub enum Stmt {
     /// `Shared` loads. The lane distribution is the one PTX `ldmatrix.sync.aligned.m8n8` fixes; see the source note in
     /// `docs/options-u8-copy-atoms.md`.
     ///
+    /// **8-bit elements** (`ldmatrix.m16n16.trans.b8`, `count` 1 or 2, `trans` required): lanes `16t + i` (`i < 16`) name
+    /// **16 contiguous elements** each, column `i` of tile `t`; lane `l` receives 8 elements per tile (`dst` holds
+    /// `8 * count`): row `l / 4`, columns `4 * (l % 4) ..+ 4`, then row `8 + l / 4`, the same columns.
+    ///
     /// **Patent:** see `docs/PATENT-SWEEP.md` (U8b section; no claim found, claims of adjacent hits unread): a lane-to-element distribution of a warp load
     /// is the hardware's published behaviour; this statement describes it and does not claim an implementation.
     MatrixLoad {
@@ -935,6 +939,10 @@ pub enum Stmt {
     /// `dst` is not evaluated). The writes are ordinary logged `Shared` writes by the supplying lane, ordered by the
     /// next barrier like any other store; this statement orders no memory itself. A rendezvous like
     /// [`Stmt::MatrixLoad`], reached in uniform control by the whole warp. `stmatrix` exists from `sm_90`.
+    ///
+    /// **8-bit elements** (`stmatrix.m16n8.trans.b8`, `trans` required): lanes `8t + c` (`c < 8`) name **16 contiguous
+    /// elements** each, column `c` of the `16 x 8` tile `t`; `src` holds `4 * count` elements per lane: for tile `t`, rows
+    /// `l / 4` columns `2 * (l % 4)` and `+ 1`, then row `8 + l / 4`, the same columns.
     ///
     /// **Patent:** see `docs/PATENT-SWEEP.md` (U8b section, the same read as `MatrixLoad`; claims of adjacent hits
     /// unread): this describes the published instruction behaviour and does not claim an implementation.

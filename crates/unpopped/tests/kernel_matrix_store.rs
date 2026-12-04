@@ -5,14 +5,17 @@
 //! barrier makes and the checker's refusals each have a program that raises them and a control that does not.
 
 use unpopped::exec::{AllocDecl, Extent, LaunchShape, MemorySpace};
-use unpopped::kernel::{KernelError, check_kernel};
+use unpopped::kernel::{KernelError, Stmt, check_kernel};
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
 use unpopped::oracle::kernel_launch::run_launch;
 
 #[path = "support/matrix_store.rs"]
 mod matrix_store;
-use matrix_store::{H16, fragment_input, matrix_store_kernel, tiles_expected};
+use matrix_store::{
+    H8, H16, fragment_b8_input, fragment_input, matrix_store_b8_kernel, matrix_store_kernel,
+    tiles_b8_expected, tiles_expected,
+};
 
 fn buf(v: &[u16]) -> KernelArg {
     KernelArg::Buffer(TypedBuffer::new(
@@ -95,4 +98,43 @@ fn the_checker_refuses_what_a_warp_store_cannot_be() {
     }
     // the control
     assert_eq!(check_kernel(&matrix_store_kernel(4, true, true)), Ok(()));
+}
+
+fn buf8(v: &[u8]) -> KernelArg {
+    KernelArg::Buffer(TypedBuffer::new(
+        H8,
+        vec![v.len() as i64],
+        vec![1],
+        v.to_vec(),
+    ))
+}
+
+#[test]
+fn every_8_bit_cell_is_where_the_ptx_figure_puts_it() {
+    for count in [1, 2, 4] {
+        let k = matrix_store_b8_kernel(count);
+        assert_eq!(check_kernel(&k), Ok(()));
+        let mut args = [
+            buf8(&fragment_b8_input()),
+            buf8(&vec![0; 128 * count as usize]),
+        ];
+        run_launch(&k, &mut args).expect("the oracle runs it");
+        let KernelArg::Buffer(b) = &args[1] else {
+            unreachable!("a buffer")
+        };
+        assert_eq!(b.bytes, tiles_b8_expected(count), "count {count}");
+    }
+}
+
+#[test]
+fn an_8_bit_matrix_without_trans_is_refused() {
+    let mut k = matrix_store_b8_kernel(1);
+    let Stmt::MatrixStore { trans, .. } = &mut k.body.0[1] else {
+        panic!("the matrix statement")
+    };
+    *trans = false;
+    assert!(matches!(
+        check_kernel(&k),
+        Err(KernelError::MatrixStoreUnsupported { what }) if what.contains("without trans")
+    ));
 }

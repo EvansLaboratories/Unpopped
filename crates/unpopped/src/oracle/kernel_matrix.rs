@@ -2,8 +2,9 @@
 //! **What a `Stmt::MatrixLoad` computes** (ROADMAP U8b, `docs/options-u8-copy-atoms.md` S2). Each lane that supplies a row
 //! (lane `8 * t + r` supplies row `r` of tile `t`) reads its 8 contiguous `Shared` elements at the statement, as ordinary
 //! logged loads (so a race with another lane's store is the usual `DataRace`), and hands them over. When all 32 lanes have
-//! arrived, [`distribute`] gives lane `l` its `2 * count` elements: for tile `t`, without `trans`, row `l / 4`, columns
-//! `2 * (l % 4)` and `+ 1`; with `trans`, rows `2 * (l % 4)` and `+ 1`, column `l / 4`.
+//! arrived, [`distribute`] gives lane `l` its elements as [`Shape::at`] places them. For 16-bit elements (8 x 8 tiles),
+//! tile `t`, without `trans`, row `l / 4`, columns `2 * (l % 4)` and `+ 1`; with `trans`, rows `2 * (l % 4)` and `+ 1`,
+//! column `l / 4`. The 8-bit forms (`trans` only) are in [`Shape`].
 
 use super::Val;
 use super::kernel_eval::{KernelTrap, Machine};
@@ -16,17 +17,60 @@ use unpopped_vocab::ElementKind;
 /// Lanes in the warp a matrix load is a rendezvous of.
 pub(super) const WARP: usize = 32;
 
-/// One lane's hand-over: its row (when it supplies one) and where its fragment goes.
+/// The geometry of one tile, fixed by the element width and the direction. A "line" is what one supplying lane names: a run
+/// of `line` contiguous `Shared` elements. Lane `lines * t + i` supplies line `i` of tile `t`.
+///
+/// * 16 bits (`m8n8`): 8 lines of 8; each lane holds 2 elements per tile.
+/// * 8 bits, load (`m16n16.trans`): 16 lines of 16; each lane holds 8 (two registers of four).
+/// * 8 bits, store (`m16n8.trans`): 8 lines of 16; each lane holds 4 (one register).
+///
+/// With `trans` a line is a column of the matrix. The 8-bit load and store are therefore not inverses of each other.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Shape {
+    pub(super) lines: usize,
+    pub(super) line: usize,
+    pub(super) per_lane: usize,
+}
+
+impl Shape {
+    fn of(elem: ElementKind, store: bool) -> Shape {
+        let (lines, line, per_lane) = match (types::elem_bits(elem), store) {
+            (8, false) => (16, 16, 8),
+            (8, true) => (8, 16, 4),
+            _ => (8, 8, 2),
+        };
+        Shape {
+            lines,
+            line,
+            per_lane,
+        }
+    }
+
+    /// Where lane `l`'s element `e` of a tile lives: `(line, position in the line)`.
+    fn at(self, trans: bool, l: usize, e: usize) -> (usize, usize) {
+        match self.per_lane {
+            // load: register `e / 4` is 8 positions further along, its four bytes are four consecutive lines
+            8 => (4 * (l % 4) + e % 4, 8 * (e / 4) + l / 4),
+            // store: bytes 0, 1 are two consecutive lines; bytes 2, 3 the same lines 8 positions further along
+            4 => (2 * (l % 4) + e % 2, 8 * (e / 2) + l / 4),
+            _ if trans => (2 * (l % 4) + e, l / 4),
+            _ => (l / 4, 2 * (l % 4) + e),
+        }
+    }
+}
+
+/// One lane's hand-over: its line (when it supplies one) and where its fragment goes.
 #[derive(Clone, Debug)]
 pub(super) struct MatrixContribution {
     pub(super) count: u32,
     pub(super) trans: bool,
-    /// The 8 elements of this lane's row, `None` for a lane that supplies none.
-    pub(super) row: Option<[Val; 8]>,
+    pub(super) shape: Shape,
+    /// The elements of this lane's line, `None` for a lane that supplies none.
+    pub(super) row: Option<Vec<Val>>,
     pub(super) dst: u32,
 }
 
-/// Every lane's fragment (`2 * count` elements), in lane order.
+/// Every lane's fragment (`shape.per_lane * count` elements), in lane order.
 pub(super) fn distribute(lanes: &[MatrixContribution]) -> Result<Vec<Vec<Val>>, KernelTrap> {
     if lanes.len() != WARP {
         return Err(KernelTrap::Unsupported(
@@ -34,25 +78,21 @@ pub(super) fn distribute(lanes: &[MatrixContribution]) -> Result<Vec<Vec<Val>>, 
         ));
     }
     let count = lanes[0].count as usize;
-    let trans = lanes[0].trans;
-    let element = |t: usize, row: usize, col: usize| -> Result<Val, KernelTrap> {
-        lanes[8 * t + row]
+    let (trans, shape) = (lanes[0].trans, lanes[0].shape);
+    let element = |t: usize, line: usize, pos: usize| -> Result<Val, KernelTrap> {
+        lanes[shape.lines * t + line]
             .row
             .as_ref()
-            .map(|r| r[col])
+            .map(|r| r[pos])
             .ok_or(KernelTrap::Unsupported("a matrix row no lane supplied"))
     };
     (0..WARP)
         .map(|l| {
-            let mut frag = Vec::with_capacity(2 * count);
+            let mut frag = Vec::with_capacity(shape.per_lane * count);
             for t in 0..count {
-                for e in 0..2 {
-                    let (row, col) = if trans {
-                        (2 * (l % 4) + e, l / 4)
-                    } else {
-                        (l / 4, 2 * (l % 4) + e)
-                    };
-                    frag.push(element(t, row, col)?);
+                for e in 0..shape.per_lane {
+                    let (line, pos) = shape.at(trans, l, e);
+                    frag.push(element(t, line, pos)?);
                 }
             }
             Ok(frag)
@@ -75,8 +115,9 @@ impl Machine<'_> {
         else {
             unreachable!("matrix_contribution is called for a MatrixLoad");
         };
+        let shape = Shape::of(self.k.allocs[*dst as usize].elem, false);
         let lane = self.exec_val(ExecId::LaneId)?;
-        let row = if lane < 8 * i128::from(*count) {
+        let row = if lane < shape.lines as i128 * i128::from(*count) {
             let Place::Alloc { alloc, index } = src else {
                 return Err(KernelTrap::Unsupported(
                     "a matrix load source that is not an allocation place",
@@ -88,18 +129,19 @@ impl Machine<'_> {
                 return Err(KernelTrap::Unsupported("a packed matrix load index"));
             };
             let first = self.eval_int(index, t)?;
-            let mut vals = Vec::with_capacity(8);
-            for j in 0..8i128 {
+            let mut vals = Vec::with_capacity(shape.line);
+            for j in 0..shape.line as i128 {
                 let at = ScalarExpr::ConstInt((first + j) as i64, t);
                 vals.push(self.alloc_load(*alloc, &at)?);
             }
-            Some(vals.try_into().expect("eight elements"))
+            Some(vals)
         } else {
             None
         };
         Ok(MatrixContribution {
             count: *count,
             trans: *trans,
+            shape,
             row,
             dst: *dst,
         })
@@ -111,9 +153,10 @@ impl Machine<'_> {
 pub(super) struct StoreContribution {
     pub(super) count: u32,
     pub(super) trans: bool,
-    /// The lane's `2 * count` fragment elements.
+    pub(super) shape: Shape,
+    /// The lane's `shape.per_lane * count` fragment elements.
     pub(super) frag: Vec<Val>,
-    /// The `Shared` allocation and first element index of this lane's row, `None` for a lane that supplies none.
+    /// The `Shared` allocation and first element index of this lane's line, `None` for a lane that supplies none.
     pub(super) row: Option<(u32, i128, ElementKind)>,
 }
 
@@ -125,30 +168,35 @@ pub(super) struct PendingStore {
     pub(super) value: Val,
 }
 
-/// The 8 elements of every row a lane supplies (`None` for the others), in lane order: row `r` column `c` of tile `t` is,
-/// without `trans`, element `2 t + c % 2` of lane `4 r + c / 2`; with `trans`, element `2 t + r % 2` of lane `r / 2 + 4 c`.
-pub(super) fn assemble(lanes: &[StoreContribution]) -> Result<Vec<Option<[Val; 8]>>, KernelTrap> {
+/// The elements of every line a lane supplies (`None` for the others), in lane order: the inverse of the distribution, so
+/// lane `l`'s element `e` of tile `t` lands where [`Shape::at`] says.
+pub(super) fn assemble(lanes: &[StoreContribution]) -> Result<Vec<Option<Vec<Val>>>, KernelTrap> {
     if lanes.len() != WARP {
         return Err(KernelTrap::Unsupported(
             "a matrix store over a subgroup that is not 32 lanes",
         ));
     }
-    let (count, trans) = (lanes[0].count as usize, lanes[0].trans);
-    Ok((0..WARP)
-        .map(|l| {
-            let (t, r) = (l / 8, l % 8);
-            (t < count).then(|| {
-                std::array::from_fn(|c| {
-                    let (src, e) = if trans {
-                        (r / 2 + 4 * c, r % 2)
-                    } else {
-                        (4 * r + c / 2, c % 2)
-                    };
-                    lanes[src].frag[2 * t + e]
-                })
-            })
+    let (count, trans, shape) = (lanes[0].count as usize, lanes[0].trans, lanes[0].shape);
+    let mut lines = vec![vec![None; shape.line]; shape.lines * count];
+    for (l, c) in lanes.iter().enumerate() {
+        for t in 0..count {
+            for e in 0..shape.per_lane {
+                let (line, pos) = shape.at(trans, l, e);
+                lines[shape.lines * t + line][pos] = Some(c.frag[shape.per_lane * t + e]);
+            }
+        }
+    }
+    let mut lines = lines.into_iter();
+    (0..WARP)
+        .map(|_| match lines.next() {
+            None => Ok(None),
+            Some(line) => line
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .map(Some)
+                .ok_or(KernelTrap::Unsupported("a matrix cell no lane supplied")),
         })
-        .collect())
+        .collect()
 }
 
 impl Machine<'_> {
@@ -166,12 +214,14 @@ impl Machine<'_> {
         else {
             unreachable!("matrix_store_contribution is called for a MatrixStore");
         };
-        let mut frag = Vec::with_capacity(2 * *count as usize);
-        for i in 0..2 * i64::from(*count) {
+        let shape = Shape::of(self.k.allocs[*src as usize].elem, true);
+        let n = shape.per_lane * *count as usize;
+        let mut frag = Vec::with_capacity(n);
+        for i in 0..n as i64 {
             frag.push(self.alloc_load(*src, &ScalarExpr::ConstInt(i, ElementKind::U32))?);
         }
         let lane = self.exec_val(ExecId::LaneId)?;
-        let row = if lane < 8 * i128::from(*count) {
+        let row = if lane < shape.lines as i128 * i128::from(*count) {
             let Place::Alloc { alloc, index } = dst else {
                 return Err(KernelTrap::Unsupported(
                     "a matrix store destination that is not an allocation place",
@@ -189,6 +239,7 @@ impl Machine<'_> {
         Ok(StoreContribution {
             count: *count,
             trans: *trans,
+            shape,
             frag,
             row,
         })
