@@ -56,3 +56,13 @@ fn a_constant_round_trip_through_float_rounds() {
     );
     assert_eq!(got, vec![2.0]);
 }
+
+#[test]
+fn a_constant_sum_wraps_at_its_types_width() {
+    // `0xFFFFFFFFu + 1u` is 0 in C, so `i` (8, then halved) runs 8, 4, 2, 1: four trips.
+    let got = run(
+        "int a = 0; for (unsigned long long i = 8; i > 0xFFFFFFFFu + 1u; i /= 2) { a += 1; } out[0] = a;",
+        1,
+    );
+    assert_eq!(got, vec![4.0]);
+}
