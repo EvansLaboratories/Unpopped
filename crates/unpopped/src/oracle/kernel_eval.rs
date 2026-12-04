@@ -566,9 +566,16 @@ impl<'a> Machine<'a> {
                 order,
                 scope,
             } => {
-                let v = self.eval_expr(value)?;
-                self.set_site(*order, *scope);
-                (self.atomic_rmw(*op, place, v)?, old)
+                let packed = types::infer_ty_in(value, self.k.compute, &self.local_tys);
+                if let Ok(Ty::Packed(elem, lanes)) = packed {
+                    let word = self.packed_word(value, (elem, lanes))?;
+                    self.set_site(*order, *scope);
+                    (self.packed_atomic(*op, place, (elem, lanes), word)?, old)
+                } else {
+                    let v = self.eval_expr(value)?;
+                    self.set_site(*order, *scope);
+                    (self.atomic_rmw(*op, place, v)?, old)
+                }
             }
             Stmt::AtomicCas {
                 place,
@@ -715,6 +722,81 @@ impl<'a> Machine<'a> {
             return Err(KernelTrap::Unsupported("a non-integer atomic operand"));
         };
         self.atomic_step(place, &|before, dt| atomic_apply(op, dt, before, bits, vdt))
+    }
+
+    /// A two-lane atomic (ROADMAP U12b): one indivisible step on `lanes` consecutive elements aligned to the pair, each
+    /// lane combined and rounded on its own. Returns the lanes held before, as a packed word (lane 0 least significant).
+    fn packed_atomic(
+        &mut self,
+        op: AtomicOp,
+        place: &Place,
+        (elem, lanes): (ElementKind, u8),
+        word: u128,
+    ) -> Result<Val, KernelTrap> {
+        let width = types::typed_bits(elem).ok_or(KernelTrap::Unsupported(
+            "a packed atomic of an untyped lane",
+        ))?;
+        let n = usize::from(lanes);
+        let mask = (1u128 << width) - 1;
+        let mut old = 0u128;
+        let bound = match place {
+            Place::Alloc { alloc, index } => Some((*alloc, index)),
+            _ => self.alloc_bound(place),
+        };
+        let (target, at) = match bound {
+            Some((alloc, index)) => {
+                self.require_flat(alloc)?;
+                (Err(alloc), self.alloc_index(alloc, index)?)
+            }
+            None => {
+                let (b, off) = self.offset(place)?;
+                (Ok(b), off)
+            }
+        };
+        if at % n != 0 {
+            return Err(KernelTrap::UnalignedVectorAccess { lanes });
+        }
+        if let Ok(b) = target {
+            let KernelArg::Buffer(tb) = &self.args[b] else {
+                unreachable!("offset() returned a buffer");
+            };
+            if at + n > tb.bytes.len() * 8 / types::elem_bits(tb.dtype) {
+                return Err(KernelTrap::OutOfBounds { buffer: b as u32 });
+            }
+        }
+        for j in 0..n {
+            let shift = j as u32 * width;
+            let new = (word >> shift) & mask;
+            let step = |before, dt| atomic_apply(op, dt, before, new, elem);
+            let before = match target {
+                Err(alloc) => {
+                    let i = ScalarExpr::ConstInt((at + j) as i64, ElementKind::I64);
+                    self.alloc_atomic(alloc, &i, &step)?
+                }
+                Ok(b) => {
+                    self.note_global(b, at + j, AccessKind::Atomic)?;
+                    let KernelArg::Buffer(tb) = &mut self.args[b] else {
+                        unreachable!("offset() returned a buffer");
+                    };
+                    let before = read_elem(&tb.bytes, at + j, tb.dtype);
+                    store_val(step(before, tb.dtype)?, tb.dtype, &mut tb.bytes, at + j);
+                    Val::Raw(before, tb.dtype)
+                }
+            };
+            old |= (Self::element_bits(before, elem)? & mask) << shift;
+        }
+        Ok(Val::Raw(old, elem))
+    }
+
+    /// A multi-element access of an allocation takes consecutive elements, which a layout does not keep together.
+    fn require_flat(&self, alloc: u32) -> Result<(), KernelTrap> {
+        let decl = &self.alloc_k.allocs[alloc as usize];
+        if decl.layout.is_some() || decl.dyn_layout.is_some() {
+            return Err(KernelTrap::Unsupported(
+                "a vector access of a laid-out allocation",
+            ));
+        }
+        Ok(())
     }
 
     /// Compare-and-exchange: the element becomes `desired` if it equals `expected` (both read at the
@@ -1383,6 +1465,7 @@ impl<'a> Machine<'a> {
         let n = usize::from(lanes);
         let mut bits = 0u128;
         if let Place::Alloc { alloc, index } = place {
+            self.require_flat(*alloc)?;
             let at = self.alloc_index(*alloc, index)?;
             if at % n != 0 {
                 return Err(KernelTrap::UnalignedVectorAccess { lanes });
@@ -1472,6 +1555,7 @@ impl<'a> Machine<'a> {
         let width = types::typed_bits(elem)
             .ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
         let n = usize::from(lanes);
+        self.require_flat(alloc)?;
         let at = self.alloc_index(alloc, index)?;
         if at % n != 0 {
             return Err(KernelTrap::UnalignedVectorAccess { lanes });

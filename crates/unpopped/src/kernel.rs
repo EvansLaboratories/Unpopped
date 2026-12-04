@@ -611,7 +611,8 @@ pub enum Stmt {
         op: AtomicOp,
         /// The element updated.
         place: Place,
-        /// The operand (the buffer's element type).
+        /// The operand: the buffer's element type, or for an `F16`/`Bf16` `Add` a two-lane pair of it added to the two
+        /// elements from `place` in one step (ROADMAP U12b).
         value: ScalarExpr,
         /// The local that receives the old value, if the kernel wants it.
         old: Option<u32>,

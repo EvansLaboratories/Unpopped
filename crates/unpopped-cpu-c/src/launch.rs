@@ -984,6 +984,9 @@ impl Emitter<'_> {
         if matches!(place, Place::Multicast { .. }) {
             return self.multicast_red(*op, place, value);
         }
+        if self.is_packed_value(value) {
+            return Err(refuse("a packed (two-lane) atomic"));
+        }
         let elem = self.place_elem(place)?;
         let t = ctype(elem, "an atomic element")?;
         let (at, v) = (self.address(place)?, self.value_expr(value)?);
