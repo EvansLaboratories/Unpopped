@@ -2134,3 +2134,21 @@ AI-assisted, **NOT legal advice**; findings only, not a clearance. Charted: Unpo
 No new search. Other commits of that slice were not charted.
 
 — lane: unpopped-patents-1
+
+## Read of the `Place::Ptr` design note (U9c), 2026-12-04 (`unpopped-patents-1`)
+
+AI-assisted, **NOT legal advice**; findings only, nothing here is a clearance. Charted: `docs/design-u9c-place-ptr.md` at 4f215c54 (a shape, not code). Claim limbs are those quoted in the two sections above; a re-fetch of US8997066B2 on 2026-12-04 returned HTTP 503, so no claim text was re-read. Board 554: B (CireSnave) accepts the risk on US8997066B2 claim 21 for the (buffer id, offset) lowering; that is a risk decision, not a reading.
+
+| Part of the note | Verdict | Deciding limb / note |
+|---|---|---|
+| Section 3-4, IR and checker (question 1) | **outside as read** | US8997066B2 cl21 "defining at least a tag variable for storing a tag value": the IR holds an opaque pointer; `SetPtr` names its base statically and no variable stores a tag. Broad: a person should construe whether an opaque local whose run-time value fixes the base is that tag. US12578941B2 / US9058192B2 "unspecified address space": the space is written, none is generic. |
+| Native lowering (CUDA, `cpu-c`, PTX; slice 4) | **outside as read** | no tag variable, as long as no base id is added |
+| HLSL / Slang / WGSL (buffer id, offset) | **needs more** (unchanged) | cl21; risk accepted by 554: B. Claims 1/13/18 are NOT covered by 554: they recite "defining one or more arrays ... for storing the set of local variables and the set of shared variables"; a lowering that defines such arrays needs a re-read. |
+| Interpreter (base, offset) (slice 2, question 2) | **needs more** (as the 2026-12-04 pointer record) | a tag and an offset in a value. The interpreter generates no lowered instructions, which a person could read as missing the "generating ... instructions" limbs; not construed here. 554 names HLSL, Slang and WGSL, not the interpreter: whether it covers this is the PM's question. |
+| Pointer arrays in kernel memory (slice 3) | **NOT CLEARED, unread** | not designed; chart the amendment |
+| Walker lift of a run-time `T*` (slice 5) | **needs more** | CUDA source pointers carry no space; choosing the written space by following what a pointer can point to is the shape of US9058192B2 cl1/9 ("identifying a pointer ... unspecified address space; analyzing ... to determine one or more address spaces") and the held inference shape (US12578941B2). Not covered by 554. |
+| Launch boundary (section 2) | **outside as read** | US8862831B2 "receive, from a first processing device ..., a first pointer": none crosses. Broad: a person should construe whether a host-passed offset turned into a pointer (#605 pattern) is such a pointer. |
+
+No new search; dependent claims not read.
+
+— lane: unpopped-patents-1
