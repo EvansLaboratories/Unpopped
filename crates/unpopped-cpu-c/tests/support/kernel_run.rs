@@ -90,6 +90,12 @@ pub(crate) fn driver(k: &KernelFn, name: &str, args: &[KernelArg]) -> String {
             }
             KernelArg::Int(v) => call.push(format!("{v}")),
             KernelArg::Float(v) => call.push(format!("{v:?}")),
+            // a struct is passed flattened, one C argument per field (ROADMAP U23)
+            KernelArg::Struct(vals) => call.extend(vals.iter().map(|v| match v {
+                KernelArg::Int(v) => format!("{v}"),
+                KernelArg::Float(v) => format!("{v:?}"),
+                other => panic!("a struct field the driver cannot bind: {other:?}"),
+            })),
             other => panic!("an argument kind the driver cannot bind: {other:?}"),
         }
     }
