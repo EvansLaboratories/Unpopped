@@ -329,6 +329,7 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return Ok(None);
         };
+        let (hoisted, locals) = (self.hoisted.len(), self.locals.len());
         let Some((name, ty, a)) = self.for_init(init)? else {
             return Ok(None);
         };
@@ -345,6 +346,7 @@ impl<'s, 't> Walker<'s, 't> {
         }
         let assigned = self.loop_assigned(n);
         let mut down = down;
+        let after_start = self.hoisted.len();
         let mut step = self.for_step(upd, &name, ty, down, &assigned)?;
         if ne && step.is_none() && int_range(ty).is_none_or(|(lo, _)| lo != 0) {
             down = true;
@@ -355,6 +357,12 @@ impl<'s, 't> Walker<'s, 't> {
         };
         self.require_invariant(b, &assigned)?;
         let (be, bt) = self.expr(b)?;
+        // a bound or step that reads memory is read again on every iteration, which a `For` does not do: the general path does
+        if self.hoisted.len() > after_start {
+            self.hoisted.truncate(hoisted);
+            self.locals.truncate(locals);
+            return Ok(None);
+        }
         // C compares a signed counter with an unsigned bound as unsigned: a count down, or a known negative start, is left to
         // the paths that evaluate the condition that way
         let signed = |t: E| int_range(t).is_some_and(|(lo, _)| lo < 0);
