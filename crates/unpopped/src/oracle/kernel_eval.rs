@@ -736,9 +736,26 @@ impl<'a> Machine<'a> {
         let width = types::typed_bits(elem).ok_or(KernelTrap::Unsupported(
             "a packed atomic of an untyped lane",
         ))?;
-        let n = usize::from(lanes);
+        let (target, at) = self.packed_target(place, lanes)?;
         let mask = (1u128 << width) - 1;
         let mut old = 0u128;
+        for j in 0..usize::from(lanes) {
+            let shift = j as u32 * width;
+            let new = (word >> shift) & mask;
+            let step = |before, dt| atomic_apply(op, dt, before, new, elem);
+            let before = self.packed_lane(target, at + j, &step)?;
+            old |= (Self::element_bits(before, elem)? & mask) << shift;
+        }
+        Ok(Val::Raw(old, elem))
+    }
+
+    /// The first element of a two-lane atomic, aligned to `lanes` and in bounds: `Err(alloc)` of an allocation,
+    /// `Ok(buffer)` of a global buffer.
+    fn packed_target(
+        &mut self,
+        place: &Place,
+        lanes: u8,
+    ) -> Result<(Result<usize, u32>, usize), KernelTrap> {
         let bound = match place {
             Place::Alloc { alloc, index } => Some((*alloc, index)),
             _ => self.alloc_bound(place),
@@ -753,39 +770,42 @@ impl<'a> Machine<'a> {
                 (Ok(b), off)
             }
         };
-        if at % n != 0 {
+        if at % usize::from(lanes) != 0 {
             return Err(KernelTrap::UnalignedVectorAccess { lanes });
         }
         if let Ok(b) = target {
             let KernelArg::Buffer(tb) = &self.args[b] else {
                 unreachable!("offset() returned a buffer");
             };
-            if at + n > tb.bytes.len() * 8 / types::elem_bits(tb.dtype) {
+            if at + usize::from(lanes) > tb.bytes.len() * 8 / types::elem_bits(tb.dtype) {
                 return Err(KernelTrap::OutOfBounds { buffer: b as u32 });
             }
         }
-        for j in 0..n {
-            let shift = j as u32 * width;
-            let new = (word >> shift) & mask;
-            let step = |before, dt| atomic_apply(op, dt, before, new, elem);
-            let before = match target {
-                Err(alloc) => {
-                    let i = ScalarExpr::ConstInt((at + j) as i64, ElementKind::I64);
-                    self.alloc_atomic(alloc, &i, &step)?
-                }
-                Ok(b) => {
-                    self.note_global(b, at + j, AccessKind::Atomic)?;
-                    let KernelArg::Buffer(tb) = &mut self.args[b] else {
-                        unreachable!("offset() returned a buffer");
-                    };
-                    let before = read_elem(&tb.bytes, at + j, tb.dtype);
-                    store_val(step(before, tb.dtype)?, tb.dtype, &mut tb.bytes, at + j);
-                    Val::Raw(before, tb.dtype)
-                }
-            };
-            old |= (Self::element_bits(before, elem)? & mask) << shift;
+        Ok((target, at))
+    }
+
+    /// The atomic step of one lane at element `at`, returning the element held before.
+    fn packed_lane(
+        &mut self,
+        target: Result<usize, u32>,
+        at: usize,
+        step: &dyn Fn(u128, ElementKind) -> Result<Val, KernelTrap>,
+    ) -> Result<Val, KernelTrap> {
+        match target {
+            Err(alloc) => {
+                let i = ScalarExpr::ConstInt(at as i64, ElementKind::I64);
+                self.alloc_atomic(alloc, &i, step)
+            }
+            Ok(b) => {
+                self.note_global(b, at, AccessKind::Atomic)?;
+                let KernelArg::Buffer(tb) = &mut self.args[b] else {
+                    unreachable!("offset() returned a buffer");
+                };
+                let before = read_elem(&tb.bytes, at, tb.dtype);
+                store_val(step(before, tb.dtype)?, tb.dtype, &mut tb.bytes, at);
+                Ok(Val::Raw(before, tb.dtype))
+            }
         }
-        Ok(Val::Raw(old, elem))
     }
 
     /// A multi-element access of an allocation takes consecutive elements, which a layout does not keep together.
