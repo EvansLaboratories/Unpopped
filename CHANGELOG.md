@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.68.3` — docs: PATENT-SWEEP records of the 2026-12-02 reads (US11061741B2 wrapper, U50b match-like claims, US10452398B2 family)
+
+Docs only; no earlier verdict edited. Findings, not a clearance.
+
+---
+
 ## `0.68.2` — **feat**: the walker lifts chained assignment and `return f(...);` in a `void` function
 
 - **Added (convert, U19):** `a = b = e;` with a named inner target lifts: the inner assignment first, then the outer one reads its
