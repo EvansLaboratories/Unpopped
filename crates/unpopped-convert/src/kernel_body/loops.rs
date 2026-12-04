@@ -361,7 +361,7 @@ impl<'s, 't> Walker<'s, 't> {
         if signed(ty)
             && int_range(bt).is_some()
             && !signed(self.common_type(ty, bt, b)?)
-            && (down || self.launch_fold(&a).is_some_and(|v| v < 0))
+            && (down || !self.launch_fold(&a).is_some_and(|v| v >= 0))
         {
             return Ok(None);
         }

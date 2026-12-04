@@ -66,3 +66,13 @@ fn a_constant_sum_wraps_at_its_types_width() {
     );
     assert_eq!(got, vec![4.0]);
 }
+
+#[test]
+fn a_run_time_negative_start_compares_as_unsigned() {
+    // `n - 10` is -5 at run time; against `3u` C compares it as a large unsigned value: no trips.
+    let got = run(
+        "int a = 0; for (int i = n - 10; i < 3u; ++i) { a += 1; } out[0] = a;",
+        1,
+    );
+    assert_eq!(got, vec![0.0]);
+}
