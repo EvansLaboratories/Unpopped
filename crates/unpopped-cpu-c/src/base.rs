@@ -4,7 +4,7 @@
 //! so `kernel`, `launch`, `dynamic`, `collective` and `mma` depend on it and never on each other for these.
 
 use unpopped::backend::{LowerError, Lowering};
-use unpopped::kernel::{BufferRole, KernelFn, ParamKind};
+use unpopped::kernel::{BufferRole, KernelFn, Param, ParamKind};
 use unpopped_vocab::ElementKind;
 
 use crate::typed;
@@ -61,6 +61,30 @@ pub(crate) fn res_name(i: usize) -> String {
     }
 }
 
+/// The by-value C arguments parameter `i` becomes, each `(name, type, local it binds)`: a scalar is `p<i>`; a struct
+/// (ROADMAP U23) is flattened, one argument `p<i>_<field>` per field in declaration order. A buffer has none.
+pub(crate) fn scalar_args(i: usize, p: &Param) -> Vec<(String, ElementKind, u32)> {
+    match &p.kind {
+        ParamKind::Scalar { ty, local } => vec![(format!("p{i}"), *ty, *local)],
+        ParamKind::Struct { fields } => fields
+            .iter()
+            .enumerate()
+            .map(|(j, f)| (format!("p{i}_{j}"), f.ty, f.local))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The C argument that carries the value bound to local `local`, if a scalar parameter or struct field binds it.
+pub(crate) fn scalar_arg_of_local(k: &KernelFn, local: u32) -> Option<String> {
+    k.params
+        .iter()
+        .enumerate()
+        .flat_map(|(i, p)| scalar_args(i, p))
+        .find(|a| a.2 == local)
+        .map(|a| a.0)
+}
+
 /// The signature, with one line per C argument.
 pub(crate) fn signature(
     k: &KernelFn,
@@ -84,8 +108,10 @@ pub(crate) fn signature(
                     args.push(format!("const long long* b{i}{sfx}_stride"));
                     args.push(format!("long long b{i}{sfx}_base"));
                 }
-                ParamKind::Scalar { ty, .. } => {
-                    args.push(format!("{} p{i}", ctype(*ty, "a scalar")?));
+                ParamKind::Scalar { .. } | ParamKind::Struct { .. } => {
+                    for (n, ty, _) in scalar_args(i, p) {
+                        args.push(format!("{} {n}", ctype(ty, "a scalar")?));
+                    }
                 }
                 _ => return Err(refuse("a parameter kind this emitter has not been taught")),
             }
