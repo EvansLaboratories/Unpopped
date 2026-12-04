@@ -17,7 +17,9 @@
 //!   fields of the oracle's `TypedBuffer`;
 //! - a scalar `i` is `T pI`, bound to its local.
 //!
-//! A kernel the emitter has not been taught (a packed local, an unsupported dtype, a form of launch
+//! A packed local and its vector accesses are `packed.rs`.
+//!
+//! A kernel the emitter has not been taught (a packed narrow-float local, an unsupported dtype, a form of launch
 //! `launch.rs` does not spell) is [`LowerError::UnsupportedKernel`]; nothing is spelled by default.
 //!
 //! A kernel with a [`unpopped::exec::LaunchShape`] is spelled by `launch.rs` as a **serialized thread
@@ -93,9 +95,7 @@ fn admit(k: &KernelFn, in_module: bool) -> Result<(), LowerError> {
         };
     }
     for (i, d) in k.locals.iter().enumerate() {
-        if d.lanes != 1 {
-            return Err(refuse(format!("local {i} is packed ({} lanes)", d.lanes)));
-        }
+        crate::packed::admit_local(i, d, in_module)?;
         ctype(d.elem, &format!("local {i}"))?;
     }
     Ok(())
@@ -112,12 +112,14 @@ impl Emitter<'_> {
 
     pub(crate) fn expr(&self, e: &ScalarExpr) -> Result<String, LowerError> {
         let e = crate::narrow::operand(self.k, e);
+        let e = crate::packed::scalarize(self.k, &e)?;
         lower_expr(&e, self.lo)?.spelled().map_err(LowerError::from)
     }
 
     /// A value that is bound, assigned or stored: a narrow float's bit pattern may be this whole expression.
     pub(crate) fn value_expr(&self, e: &ScalarExpr) -> Result<String, LowerError> {
         let e = crate::narrow::moved(self.k, e);
+        let e = crate::packed::scalarize(self.k, &e)?;
         lower_expr(&e, self.lo)?.spelled().map_err(LowerError::from)
     }
 
@@ -144,6 +146,11 @@ impl Emitter<'_> {
     /// `local = (T)(value);`, declaring it when the kernel is serial and assigning its array element
     /// when it is launched (the array is declared once, up front).
     fn bind_local(&mut self, local: u32, value: &str) -> Result<(), LowerError> {
+        if self.packed_local(local).is_some() {
+            return Err(refuse(
+                "a statement that writes a packed local lane by lane",
+            ));
+        }
         let t = self.local_ctype(local)?;
         if self.launch.is_some() || self.results.contains(&local) {
             let r = self.local_ref(local);
@@ -156,6 +163,19 @@ impl Emitter<'_> {
 
     pub(crate) fn stmt(&mut self, s: &Stmt) -> Result<(), LowerError> {
         match s {
+            Stmt::Let { local, init: value } | Stmt::Assign { local, value }
+                if self.packed_local(*local).is_some() =>
+            {
+                let shape = self.packed_local(*local).unwrap_or((self.k.compute, 1));
+                self.bind_packed(*local, value, shape)?;
+            }
+            Stmt::Load { local, place } if self.packed_local(*local).is_some() => {
+                let shape = self.packed_local(*local).unwrap_or((self.k.compute, 1));
+                self.vector_load(*local, place, shape)?;
+            }
+            Stmt::Store { place, value } if self.is_packed_value(value) => {
+                self.vector_store(place, value)?;
+            }
             Stmt::Let { local, init } => {
                 let v = self.value_expr(init)?;
                 self.bind_local(*local, &v)?;
@@ -704,7 +724,7 @@ pub(crate) fn function_text(
     } else {
         k.compute
     };
-    let tys: Vec<Ty> = k.locals.iter().map(|d| d.ty()).collect();
+    let tys: Vec<Ty> = crate::packed::local_types(k);
     let un = |op, x: String| cpu_unary(op, x, dtype);
     let bin = |op, a: String, b: String| {
         if typed::is_int_compute(dtype) {
@@ -724,7 +744,13 @@ pub(crate) fn function_text(
     let ci = |v, t| typed::cpu_const_int(v, t);
     let io = |op, t, operands: Vec<String>| typed::cpu_int_op(op, t, &operands, dtype);
     let launch = LaunchInfo::of(k);
-    let local = |i: u32| crate::launch::local_c(launch, i);
+    let local = |i: u32| match crate::packed::lane_of_id(k, i) {
+        Some((p, j)) => crate::launch::local_c(launch, p).map(|s| match s {
+            Spelling::Spelled(s) => Spelling::Spelled(format!("{s}[{j}]")),
+            declined => declined,
+        }),
+        None => crate::launch::local_c(launch, i),
+    };
     let ids = module.and_then(|m| m.launch).filter(|_| callee);
     let exec = |id| crate::launch::exec_spelling((launch, ids), id);
     let lowering = Lowering::builder(&no_input_leaf, &un, &bin)
@@ -807,6 +833,7 @@ impl Emitter<'_> {
                 self.line(&format!("{t} l{local} = {n};"));
             }
         }
+        self.declare_serial_packed()?;
         let body = &self.k.body;
         self.block(body)
     }

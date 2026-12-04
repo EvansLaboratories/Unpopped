@@ -315,12 +315,21 @@ impl Emitter<'_> {
         let body = &self.k.body;
         let segments = device_segments(&body.0);
         if segments.len() > 1 || reaches_peer(&body.0) || info.devices > 1 {
+            if self.k.locals.iter().any(|d| d.lanes != 1) {
+                return Err(refuse(
+                    "a packed local in a launch with a Device barrier, a peer place or several devices",
+                ));
+            }
             return self.device_body(info, &segments);
         }
         let nt = info.threads();
         for (i, d) in self.k.locals.iter().enumerate() {
             let t = ctype(d.elem, &format!("local {i}"))?;
-            self.line(&format!("{t} l{i}[{nt}];"));
+            if d.lanes == 1 {
+                self.line(&format!("{t} l{i}[{nt}];"));
+            } else {
+                self.line(&format!("{t} l{i}[{nt}][{}] = {{{{0}}}};", d.lanes));
+            }
         }
         for (i, p) in self.k.params.iter().enumerate() {
             for (n, ty, local) in scalar_args(i, p) {
@@ -971,6 +980,9 @@ impl Emitter<'_> {
         }
         if matches!(place, Place::Multicast { .. }) {
             return self.multicast_red(*op, place, value);
+        }
+        if self.is_packed_value(value) {
+            return Err(refuse("a packed (two-lane) atomic"));
         }
         let elem = self.place_elem(place)?;
         let t = ctype(elem, "an atomic element")?;

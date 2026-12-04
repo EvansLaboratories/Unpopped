@@ -233,7 +233,7 @@ fn run_upward(compute: ElementKind, at: ElementKind) -> Result<f64, KernelTrap> 
 #[test]
 fn a_qualified_f32_operation_rounds_at_f32_in_a_double_kernel() {
     let got = run_upward(ElementKind::F64, ElementKind::F32).expect("runs");
-    assert_eq!(got, f64::from(1.0f32.next_up()));
+    assert_eq!(got, f64::from(f32::from_bits(1.0f32.to_bits() + 1)));
 }
 
 /// These two combinations are named refusals.

@@ -1295,13 +1295,27 @@ fn check_atomic(
             what: "an Inc or Dec atomic outside a U32 element (CUDA atomicInc/atomicDec, PTX atom.inc.u32/atom.dec.u32)",
         });
     }
-    if check_expr(k, value, sc)? != Ty::Scalar(elem) {
+    let ty = check_expr(k, value, sc)?;
+    if ty == Ty::Packed(elem, 2) {
+        check_packed_add(place, op, elem)?;
+    } else if ty != Ty::Scalar(elem) {
         return Err(KernelError::TypeMismatch { what: "AtomicRmw" });
     }
     if let Some(local) = site.old {
-        declare(k, local, Ty::Scalar(elem), sc, declared_here)?;
+        declare(k, local, ty, sc, declared_here)?;
     }
     Ok(())
+}
+
+/// The two-lane form of an `AtomicRmw` (ROADMAP U12b; PTX `atom.add.f16x2`, `.bf16x2`): an `Add` on a pair of `F16` or
+/// `Bf16` elements, through a buffer or allocation element that names the first of them.
+fn check_packed_add(place: &Place, op: AtomicOp, elem: ElementKind) -> Result<(), KernelError> {
+    if op != AtomicOp::Add || !matches!(elem, ElementKind::F16 | ElementKind::Bf16) {
+        return Err(KernelError::AtomicUnsupported {
+            what: "a two-lane atomic other than an F16 or Bf16 Add",
+        });
+    }
+    vector_access_place(place)
 }
 
 /// An `AtomicCas`: an integer element at an atomic site, `expected` and `desired` of that type, and an

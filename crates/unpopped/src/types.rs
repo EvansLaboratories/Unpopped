@@ -1315,7 +1315,11 @@ pub fn rounding_matters(from: ElementKind, to: ElementKind) -> bool {
 }
 
 /// Rebuild `e` with `f` applied to each child.
-pub(crate) fn map_children<E>(
+///
+/// # Errors
+///
+/// Whatever `f` returns for a child.
+pub fn map_children<E>(
     e: &ScalarExpr,
     f: &mut dyn FnMut(&ScalarExpr) -> Result<ScalarExpr, E>,
 ) -> Result<ScalarExpr, E> {

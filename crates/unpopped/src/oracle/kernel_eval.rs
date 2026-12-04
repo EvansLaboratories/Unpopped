@@ -566,9 +566,16 @@ impl<'a> Machine<'a> {
                 order,
                 scope,
             } => {
-                let v = self.eval_expr(value)?;
-                self.set_site(*order, *scope);
-                (self.atomic_rmw(*op, place, v)?, old)
+                let packed = types::infer_ty_in(value, self.k.compute, &self.local_tys);
+                if let Ok(Ty::Packed(elem, lanes)) = packed {
+                    let word = self.packed_word(value, (elem, lanes))?;
+                    self.set_site(*order, *scope);
+                    (self.packed_atomic(*op, place, (elem, lanes), word)?, old)
+                } else {
+                    let v = self.eval_expr(value)?;
+                    self.set_site(*order, *scope);
+                    (self.atomic_rmw(*op, place, v)?, old)
+                }
             }
             Stmt::AtomicCas {
                 place,
@@ -715,6 +722,101 @@ impl<'a> Machine<'a> {
             return Err(KernelTrap::Unsupported("a non-integer atomic operand"));
         };
         self.atomic_step(place, &|before, dt| atomic_apply(op, dt, before, bits, vdt))
+    }
+
+    /// A two-lane atomic (ROADMAP U12b): one indivisible step on `lanes` consecutive elements aligned to the pair, each
+    /// lane combined and rounded on its own. Returns the lanes held before, as a packed word (lane 0 least significant).
+    fn packed_atomic(
+        &mut self,
+        op: AtomicOp,
+        place: &Place,
+        (elem, lanes): (ElementKind, u8),
+        word: u128,
+    ) -> Result<Val, KernelTrap> {
+        let width = types::typed_bits(elem).ok_or(KernelTrap::Unsupported(
+            "a packed atomic of an untyped lane",
+        ))?;
+        let (target, at) = self.packed_target(place, lanes)?;
+        let mask = (1u128 << width) - 1;
+        let mut old = 0u128;
+        for j in 0..usize::from(lanes) {
+            let shift = j as u32 * width;
+            let new = (word >> shift) & mask;
+            let step = |before, dt| atomic_apply(op, dt, before, new, elem);
+            let before = self.packed_lane(target, at + j, &step)?;
+            old |= (Self::element_bits(before, elem)? & mask) << shift;
+        }
+        Ok(Val::Raw(old, elem))
+    }
+
+    /// The first element of a two-lane atomic, aligned to `lanes` and in bounds: `Err(alloc)` of an allocation,
+    /// `Ok(buffer)` of a global buffer.
+    fn packed_target(
+        &mut self,
+        place: &Place,
+        lanes: u8,
+    ) -> Result<(Result<usize, u32>, usize), KernelTrap> {
+        let bound = match place {
+            Place::Alloc { alloc, index } => Some((*alloc, index)),
+            _ => self.alloc_bound(place),
+        };
+        let (target, at) = match bound {
+            Some((alloc, index)) => {
+                self.require_flat(alloc)?;
+                (Err(alloc), self.alloc_index(alloc, index)?)
+            }
+            None => {
+                let (b, off) = self.offset(place)?;
+                (Ok(b), off)
+            }
+        };
+        if at % usize::from(lanes) != 0 {
+            return Err(KernelTrap::UnalignedVectorAccess { lanes });
+        }
+        if let Ok(b) = target {
+            let KernelArg::Buffer(tb) = &self.args[b] else {
+                unreachable!("offset() returned a buffer");
+            };
+            if at + usize::from(lanes) > tb.bytes.len() * 8 / types::elem_bits(tb.dtype) {
+                return Err(KernelTrap::OutOfBounds { buffer: b as u32 });
+            }
+        }
+        Ok((target, at))
+    }
+
+    /// The atomic step of one lane at element `at`, returning the element held before.
+    fn packed_lane(
+        &mut self,
+        target: Result<usize, u32>,
+        at: usize,
+        step: &dyn Fn(u128, ElementKind) -> Result<Val, KernelTrap>,
+    ) -> Result<Val, KernelTrap> {
+        match target {
+            Err(alloc) => {
+                let i = ScalarExpr::ConstInt(at as i64, ElementKind::I64);
+                self.alloc_atomic(alloc, &i, step)
+            }
+            Ok(b) => {
+                self.note_global(b, at, AccessKind::Atomic)?;
+                let KernelArg::Buffer(tb) = &mut self.args[b] else {
+                    unreachable!("offset() returned a buffer");
+                };
+                let before = read_elem(&tb.bytes, at, tb.dtype);
+                store_val(step(before, tb.dtype)?, tb.dtype, &mut tb.bytes, at);
+                Ok(Val::Raw(before, tb.dtype))
+            }
+        }
+    }
+
+    /// A multi-element access of an allocation takes consecutive elements, which a layout does not keep together.
+    fn require_flat(&self, alloc: u32) -> Result<(), KernelTrap> {
+        let decl = &self.alloc_k.allocs[alloc as usize];
+        if decl.layout.is_some() || decl.dyn_layout.is_some() {
+            return Err(KernelTrap::Unsupported(
+                "a vector access of a laid-out allocation",
+            ));
+        }
+        Ok(())
     }
 
     /// Compare-and-exchange: the element becomes `desired` if it equals `expected` (both read at the
@@ -957,8 +1059,8 @@ impl<'a> Machine<'a> {
         Ok(match e {
             ScalarExpr::ConstInt(v, _) => wrap(t, i128::from(*v)),
             ScalarExpr::Local(i) => self.int_local(*i)?,
-            // an integer lane of a packed local (ROADMAP U15): sliced from the local's bits
-            ScalarExpr::Extract(x, _) if matches!(&**x, ScalarExpr::Local(p) if matches!(self.local_tys[*p as usize], Ty::Packed(..))) => {
+            // an integer lane of a packed local, or of a lane-wise operator over packed locals (ROADMAP U15)
+            ScalarExpr::Extract(x, _) if self.expand_packed_locals(x)? != **x => {
                 match self.eval_mixed(e)? {
                     Val::Raw(b, dt) => raw_to_i128(b, dt),
                     _ => Err(KernelTrap::Unsupported(
@@ -1265,6 +1367,14 @@ impl<'a> Machine<'a> {
                     return self.packed_local_lane(*p, (elem, lanes), *lane);
                 }
             }
+            // a lane of a lane-wise operator over packed locals
+            let whole = self.expand_packed_locals(x)?;
+            if whole != **x {
+                let one = types::lane_of(&whole, *lane).map_err(|_| {
+                    KernelTrap::Unsupported("a packed expression with no lane form")
+                })?;
+                return self.eval_expr(&one);
+            }
         }
         match e {
             ScalarExpr::Local(i) => return Ok(self.local_val(*i)),
@@ -1375,6 +1485,7 @@ impl<'a> Machine<'a> {
         let n = usize::from(lanes);
         let mut bits = 0u128;
         if let Place::Alloc { alloc, index } = place {
+            self.require_flat(*alloc)?;
             let at = self.alloc_index(*alloc, index)?;
             if at % n != 0 {
                 return Err(KernelTrap::UnalignedVectorAccess { lanes });
@@ -1464,6 +1575,7 @@ impl<'a> Machine<'a> {
         let width = types::typed_bits(elem)
             .ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
         let n = usize::from(lanes);
+        self.require_flat(alloc)?;
         let at = self.alloc_index(alloc, index)?;
         if at % n != 0 {
             return Err(KernelTrap::UnalignedVectorAccess { lanes });
@@ -1522,11 +1634,30 @@ impl<'a> Machine<'a> {
                 ))
             }
             _ => {
-                let lane = types::lane_of(value, i).map_err(|_| {
+                let whole = self.expand_packed_locals(value)?;
+                let lane = types::lane_of(&whole, i).map_err(|_| {
                     KernelTrap::Unsupported("a packed expression with no lane form")
                 })?;
                 self.eval_expr(&lane)
             }
+        }
+    }
+
+    /// `e` with each packed local written as the `Pack` of its own lanes, so [`types::lane_of`] can take a lane of a
+    /// lane-wise operator over packed locals.
+    fn expand_packed_locals(&self, e: &ScalarExpr) -> Result<ScalarExpr, KernelTrap> {
+        match e {
+            ScalarExpr::Local(p) => Ok(match self.local_tys[*p as usize] {
+                Ty::Packed(_, lanes) => ScalarExpr::Pack(
+                    (0..lanes)
+                        .map(|j| ScalarExpr::Extract(Box::new(e.clone()), j))
+                        .collect(),
+                ),
+                Ty::Scalar(_) => e.clone(),
+            }),
+            // already a lane: its operand stays a packed local
+            ScalarExpr::Extract(..) | ScalarExpr::BitcastPacked(..) => Ok(e.clone()),
+            _ => map_children(e, &mut |c| self.expand_packed_locals(c)),
         }
     }
 

@@ -15,6 +15,26 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.69.3` — two-lane `F16`/`Bf16` atomic `Add` (U12b); a vector access of a laid-out allocation traps
+
+A `Stmt::AtomicRmw` `Add` takes a two-lane packed value of `F16` or `Bf16` (PTX `atom.add.f16x2`, `.bf16x2`) on a buffer
+element or a `Shared` allocation element: the place names the first of the pair, which must be at an even index
+(`UnalignedVectorAccess` otherwise), each lane is added and rounded on its own, and `old` is the pair held before. Other
+ops, the multicast place and `unpopped-cpu-c` do not take the pair (the checker or the emitter refuses).
+In the launch interpreter a vector access of a laid-out allocation traps `Unsupported`. No patent search or read was done
+for the two-lane atomic.
+
+`unpopped-cpu-c` spells a packed local as a small C array and a vector `Load` or `Store` as one `memcpy` of `lanes`
+consecutive elements, in serial and launched kernels (ROADMAP U15). An unaligned vector access returns status `4`; one
+past the allocation, or past the reach of a buffer's view (the C ABI carries no storage length), returns `1`. It declines
+by name narrow-float and sub-byte lanes, `BitcastPacked`, packed locals in a module or in a launch with `Device`
+barriers, peer places or several devices, and vector accesses of laid-out allocations. The launch interpreter now
+evaluates a lane-wise operator over packed **locals**.
+`unpopped::types::map_children` is public. Verified against the interpreter by compiling and running the C
+(`tests/kernel_packed_emit_agrees.rs`).
+
+---
+
 ## `0.69.2` — docs: PATENT-SWEEP batch 9 record (patents-2)
 
 Adds the batch 9 dated record to `docs/PATENT-SWEEP.md`. Documentation only; no code change.

@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Packed locals and vector accesses (ROADMAP U15, slice 2): a packed local is a small C array (`l0[4]`, or `l0[t][4]`
+//! in a launch), a lane of it an array element, and a `Load` into or a `Store` of a packed value is one `memcpy` of
+//! `lanes` consecutive elements. The program names what is packed; nothing here chooses what to pack.
+//!
+//! # What the C returns
+//!
+//! A vector access whose first element is not a multiple of the lane count returns `4` (the oracle's
+//! `UnalignedVectorAccess`). One that runs past the allocation, or past the reach of a buffer's view, returns `1`.
+//! The C ABI carries no storage length, so the buffer bound is the highest element the view's shape and strides can
+//! name: a vector access the oracle allows only because the storage is longer than its view returns `1` here.
+//!
+//! # Declined by name
+//!
+//! Narrow-float and sub-byte lanes, a `BitcastPacked`, a packed local in a module or in a launch that spans
+//! `Device` barriers or devices, and a vector access of a laid-out allocation.
+
+use unpopped::backend::LowerError;
+use unpopped::exec::MemorySpace;
+use unpopped::ir::ScalarExpr;
+use unpopped::kernel::{KernelFn, LocalDecl, Place};
+use unpopped::types::{self, Ty, lane_of, map_children};
+use unpopped_vocab::ElementKind;
+
+use crate::base::{Emitter, ctype, refuse};
+
+/// The refusal for a packed local this emitter does not spell.
+pub(crate) fn admit_local(i: usize, d: &LocalDecl, in_module: bool) -> Result<(), LowerError> {
+    if d.lanes == 1 {
+        return Ok(());
+    }
+    if in_module {
+        return Err(refuse(format!("local {i} is packed in a module")));
+    }
+    if crate::narrow::is_narrow(d.elem) || types::is_subbyte_int(d.elem) {
+        return Err(refuse(format!(
+            "local {i} is packed with {:?} lanes, which have no byte-wide C element to compute on",
+            d.elem
+        )));
+    }
+    ctype(d.elem, &format!("local {i}")).map(|_| ())
+}
+
+/// The id of the pseudo-local that names lane `j` of the first packed local; lane ids follow the real locals.
+fn lane_ids(k: &KernelFn) -> impl Iterator<Item = (u32, u8)> {
+    k.locals
+        .iter()
+        .zip(0u32..)
+        .filter(|(d, _)| d.lanes != 1)
+        .flat_map(|(d, p)| (0..d.lanes).map(move |j| (p, j)))
+}
+
+/// The local types the lowering sees: the real locals, then one scalar per lane of each packed local.
+pub(crate) fn local_types(k: &KernelFn) -> Vec<Ty> {
+    let lanes = lane_ids(k).map(|(p, _)| Ty::Scalar(k.locals[p as usize].elem));
+    k.locals.iter().map(|d| d.ty()).chain(lanes).collect()
+}
+
+/// `(packed local, lane)` when `id` is a pseudo-local.
+pub(crate) fn lane_of_id(k: &KernelFn, id: u32) -> Option<(u32, u8)> {
+    let n = (id as usize).checked_sub(k.locals.len())?;
+    lane_ids(k).nth(n)
+}
+
+/// A packed local read whole, as the `Pack` of its lanes' pseudo-locals.
+fn as_pack(k: &KernelFn, p: u32) -> ScalarExpr {
+    let lanes = (k.locals.len()..)
+        .zip(lane_ids(k))
+        .filter(|(_, (q, _))| *q == p)
+        .map(|(id, _)| ScalarExpr::Local(id as u32))
+        .collect();
+    ScalarExpr::Pack(lanes)
+}
+
+/// `e` with every lane of a packed value spelled as scalar code over the pseudo-locals.
+pub(crate) fn scalarize(k: &KernelFn, e: &ScalarExpr) -> Result<ScalarExpr, LowerError> {
+    if k.locals.iter().all(|d| d.lanes == 1) {
+        return Ok(e.clone());
+    }
+    match e {
+        ScalarExpr::Local(p) if k.locals.get(*p as usize).is_some_and(|d| d.lanes != 1) => {
+            Ok(as_pack(k, *p))
+        }
+        ScalarExpr::Extract(x, j) => {
+            let x = scalarize(k, x)?;
+            lane_of(&x, *j).map_err(|err| refuse(format!("a lane of a packed value: {err:?}")))
+        }
+        _ => map_children(e, &mut |c| scalarize(k, c)),
+    }
+}
+
+impl Emitter<'_> {
+    /// `(element, lanes)` when `local` is packed.
+    pub(crate) fn packed_local(&self, local: u32) -> Option<(ElementKind, u8)> {
+        let d = &self.k.locals[local as usize];
+        (d.lanes != 1).then_some((d.elem, d.lanes))
+    }
+
+    /// Whether `value` is a packed value (a whole one, as a vector `Store` takes).
+    pub(crate) fn is_packed_value(&self, value: &ScalarExpr) -> bool {
+        let tys: Vec<Ty> = self.k.locals.iter().map(|d| d.ty()).collect();
+        matches!(
+            types::infer_ty_in(value, self.k.compute, &tys),
+            Ok(Ty::Packed(..))
+        )
+    }
+
+    /// The C of each lane of the packed expression `value`, converted to `elem`.
+    fn lanes_c(
+        &self,
+        value: &ScalarExpr,
+        (elem, lanes): (ElementKind, u8),
+    ) -> Result<Vec<String>, LowerError> {
+        let whole = scalarize(self.k, value)?;
+        let t = ctype(elem, "a packed lane")?;
+        (0..lanes)
+            .map(|j| {
+                let lane = lane_of(&whole, j)
+                    .map_err(|err| refuse(format!("a packed expression: {err:?}")))?;
+                Ok(format!("({t})({})", self.value_expr(&lane)?))
+            })
+            .collect()
+    }
+
+    /// Declare the packed local `l<i>` of a serial kernel, zeroed.
+    pub(crate) fn declare_serial_packed(&mut self) -> Result<(), LowerError> {
+        for (i, d) in self.k.locals.iter().enumerate() {
+            if d.lanes != 1 {
+                let t = ctype(d.elem, &format!("local {i}"))?;
+                self.line(&format!("{t} l{i}[{}] = {{0}};", d.lanes));
+            }
+        }
+        Ok(())
+    }
+
+    /// `local = value` for a packed local: every lane is computed from the old values before any is written.
+    pub(crate) fn bind_packed(
+        &mut self,
+        local: u32,
+        value: &ScalarExpr,
+        shape: (ElementKind, u8),
+    ) -> Result<(), LowerError> {
+        let lanes = self.lanes_c(value, shape)?;
+        let t = ctype(shape.0, "a packed lane")?;
+        let r = self.local_ref(local);
+        let n = self.fresh;
+        self.fresh += 1;
+        self.line(&format!(
+            "{{ {t} pk{n}[{}] = {{{}}}; memcpy({r}, pk{n}, sizeof pk{n}); }}",
+            shape.1,
+            lanes.join(", ")
+        ));
+        Ok(())
+    }
+
+    /// The first element of a vector access of `lanes` at `place`, after its bounds and alignment checks.
+    fn vector_address(&mut self, place: &Place, lanes: u8) -> Result<String, LowerError> {
+        if let Place::Alloc { alloc, .. } = place {
+            let a = &self.k.allocs[*alloc as usize];
+            if a.layout.is_some() || a.dyn_layout.is_some() {
+                return Err(refuse("a vector access of a laid-out allocation"));
+            }
+        }
+        let n = self.fresh;
+        let at = self.address(place)?;
+        self.line(&format!("if (o{n} % {lanes} != 0) return 4;"));
+        match place {
+            Place::Logical { buffer, coords } => {
+                let mut reach = format!("b{buffer}_base");
+                for d in 0..coords.len() {
+                    reach.push_str(&format!(
+                        " + (b{buffer}_stride[{d}] > 0 ? (b{buffer}_shape[{d}] - 1) * b{buffer}_stride[{d}] : 0)"
+                    ));
+                }
+                self.line(&format!("if (o{n} + {} > {reach}) return 1;", lanes - 1));
+            }
+            Place::Alloc { alloc, .. } => {
+                let a = &self.k.allocs[*alloc as usize];
+                debug_assert!(matches!(
+                    a.space,
+                    MemorySpace::Shared | MemorySpace::Private
+                ));
+                let extent = crate::dynamic::extent_expr(self.k, a)?;
+                self.line(&format!("if (o{n} + {lanes} > {extent}) return 1;"));
+            }
+            _ => return Err(refuse("a vector access of this place")),
+        }
+        Ok(at)
+    }
+
+    /// A vector `Load` into the packed local `local`.
+    pub(crate) fn vector_load(
+        &mut self,
+        local: u32,
+        place: &Place,
+        (_, lanes): (ElementKind, u8),
+    ) -> Result<(), LowerError> {
+        let at = self.vector_address(place, lanes)?;
+        let r = self.local_ref(local);
+        self.line(&format!("memcpy({r}, &{at}, sizeof {r});"));
+        Ok(())
+    }
+
+    /// A vector `Store` of the packed value `value`.
+    pub(crate) fn vector_store(
+        &mut self,
+        place: &Place,
+        value: &ScalarExpr,
+    ) -> Result<(), LowerError> {
+        let tys: Vec<Ty> = self.k.locals.iter().map(|d| d.ty()).collect();
+        let Ok(Ty::Packed(elem, lanes)) = types::infer_ty_in(value, self.k.compute, &tys) else {
+            return Err(refuse("a vector store of a value that is not packed"));
+        };
+        let parts = self.lanes_c(value, (elem, lanes))?;
+        let t = ctype(elem, "a packed lane")?;
+        let at = self.vector_address(place, lanes)?;
+        let n = self.fresh;
+        self.fresh += 1;
+        self.line(&format!(
+            "{{ {t} pk{n}[{lanes}] = {{{}}}; memcpy(&{at}, pk{n}, sizeof pk{n}); }}",
+            parts.join(", ")
+        ));
+        Ok(())
+    }
+}
