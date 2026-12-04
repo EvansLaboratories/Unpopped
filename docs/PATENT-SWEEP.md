@@ -2121,3 +2121,16 @@ US20190087164A1 is the publication of the same filing, with far broader text (cl
 **Re-read triggers:** any `Place::Ptr` design note (chart it before code); a pointer value in the interpreter or an emitter that carries a base id at run time; a generic space or space inference; a launch argument that is a host pointer.
 
 — lane: unpopped-patents-1
+
+## `T&` bound to a memory element (U19), 2026-12-04 (`unpopped-patents-1`)
+
+AI-assisted, **NOT legal advice**; findings only, not a clearance. Charted: Unpopped 747f942d (diff), against the pointer shapes above. The base is fixed at lift time (`Place::Logical`/`Alloc`/`Raw`/`AllocRaw`), only the index is a run-time value, and no pointer value enters the IR.
+
+- US8997066B2 claim 21, limb "defining at least a tag variable for storing a tag value": no tag variable. **outside as read.**
+- US12578941B2, limb "generating a dependency list related to the indicator": none. **outside as read.**
+- US9058192B2 claims 1/9, limbs "identifying a pointer in the program code that points to an unspecified address space ... updating metadata for the pointer" (excerpt from the 2026-11-25 row; a re-fetch on 2026-12-04 returned HTTP 503): the name takes the argument's own place. **outside as read**; broad, a person should construe whether a C++ `T&` is that "pointer".
+- US8862831B2 claims 1/8/15, limb "receive, from a first processing device ..., a first pointer": no pointer from another device. **outside as read.**
+
+No new search. Other commits of that slice were not charted.
+
+— lane: unpopped-patents-1
