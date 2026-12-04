@@ -76,3 +76,44 @@ fn a_run_time_negative_start_compares_as_unsigned() {
     );
     assert_eq!(got, vec![0.0]);
 }
+
+#[test]
+fn a_loop_update_wraps_in_the_counters_type() {
+    let got = run(
+        "int a = 0; for (unsigned int i = 4294967290u; i != 4u; i += 5) { a += 1; } out[0] = a;",
+        1,
+    );
+    assert_eq!(got, vec![2.0]);
+}
+
+#[test]
+fn a_file_scope_constant_wraps_at_its_width() {
+    let src =
+        "constexpr unsigned int g = 0xFFFFFFFFu + 3u; void k(int* out, int n) { out[0] = g; }";
+    let ctx = LiftContext::new(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    let k = lift_kernel_in(&C, src, "k", &ctx).expect("lifts");
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::from_i32(&[1], &[0])),
+        KernelArg::Int(5),
+    ];
+    run_launch(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    assert_eq!(o.to_f64_vec(), vec![2.0]);
+}
+
+#[test]
+fn a_constant_local_wraps_at_its_width() {
+    let got = run(
+        "const unsigned int m = 0xFFFFFFFFu + 3u; int a = 0; for (int i = 0; i < m; ++i) { a += 1; } out[0] = a;",
+        1,
+    );
+    assert_eq!(got, vec![2.0]);
+}
+
+#[test]
+fn an_array_size_wraps_at_its_width() {
+    let got = run("int x[0xFFFFFFFFu + 3u]; x[1] = 7; out[0] = x[1];", 1);
+    assert_eq!(got, vec![7.0]);
+}
