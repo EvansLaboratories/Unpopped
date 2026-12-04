@@ -1,3 +1,3 @@
-kind: **fix**: `unpopped-convert` declares the Rust version it builds with (1.90) and CI builds it there
+kind: **BREAKING**: `unpopped-convert` raises `rust-version` to 1.90; it declares the Rust version it builds with and CI builds it there
 ---
-- **Fixed (convert):** `unpopped-convert` declared `rust-version` 1.85 but did not build below 1.91. It now declares 1.90, which its `tree-sitter` dependency needs, and builds on it; the other crates stay at 1.85. CI's MSRV job did not build this crate; it does now.
+- **Breaking (convert):** `unpopped-convert` raises `rust-version` from 1.85 to 1.90. It never built on 1.85, and did not build below 1.91. It now builds on 1.90, which its `tree-sitter` dependency needs; the other crates stay at 1.85. CI's MSRV job did not build this crate; it does now.
