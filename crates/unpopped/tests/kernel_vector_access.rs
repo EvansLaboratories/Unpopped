@@ -4,7 +4,7 @@
 //! (as a `uint4` or `float4` access is aligned to its own width), and the lanes keep their order (lane 0 is the lowest address).
 //! The program names what is packed; nothing here chooses what to pack (no latency- or isomorphism-driven selection).
 
-use unpopped::exec::{AllocDecl, Extent, LaunchShape, MemorySpace};
+use unpopped::exec::{AllocDecl, AllocLayout, Extent, LaunchShape, MemorySpace};
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{
     Block, BufferRole, KernelError, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel,
@@ -247,4 +247,47 @@ fn a_vector_store_through_a_peer_place_is_refused_by_name() {
     ]);
     ok.launch = Some(LaunchShape::new([1, 1, 1], [1, 1, 1]).with_devices(2));
     assert_eq!(check_kernel(&ok), Ok(()));
+}
+
+/// A lane-wise operator over packed **locals** is its scalar meaning per lane, stored whole or read one lane.
+#[test]
+fn a_lane_wise_operator_over_packed_locals_evaluates() {
+    let sum = || {
+        ScalarExpr::Add(
+            Box::new(ScalarExpr::Local(0)),
+            Box::new(ScalarExpr::Local(1)),
+        )
+    };
+    let k = kernel(vec![
+        load(0, 0, 0),
+        load(1, 0, 4),
+        Stmt::Store {
+            place: at(1, 0),
+            value: sum(),
+        },
+        Stmt::Store {
+            place: at(1, 4),
+            value: ScalarExpr::Extract(Box::new(sum()), 3),
+        },
+    ]);
+    // in = 1..8: the sums are 6, 8, 10, 12
+    assert_eq!(
+        run(&k, 8).unwrap(),
+        [6.0, 8.0, 10.0, 12.0, 12.0, 0.0, 0.0, 0.0]
+    );
+}
+
+/// A layout does not keep consecutive logical elements together, so a vector access of a laid-out allocation traps
+/// rather than reading other elements.
+#[test]
+fn a_vector_access_of_a_laid_out_allocation_traps() {
+    let mut k = kernel(vec![Stmt::Load {
+        local: 0,
+        place: Place::Alloc {
+            alloc: 0,
+            index: u(0),
+        },
+    }]);
+    k.allocs[0].layout = Some("(2,4):(4,1)".parse::<AllocLayout>().expect("a layout"));
+    assert!(matches!(run(&k, 8), Err(KernelTrap::Unsupported(w)) if w.contains("laid-out")));
 }

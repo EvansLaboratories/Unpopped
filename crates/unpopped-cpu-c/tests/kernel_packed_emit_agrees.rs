@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **The serial C of a kernel with packed locals agrees with the launch interpreter** (ROADMAP U15, slice 2): a vector
+//! `Load` and `Store` of 4, 8 and 16 lanes, lane-wise arithmetic, a lane swap that must read the old lanes, buffer and
+//! `Shared` and `Private` allocation places, and the unaligned and out-of-range traps.
+
+use unpopped::backend::Backend;
+use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace};
+use unpopped::ir::ScalarExpr;
+use unpopped::kernel::{Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel};
+use unpopped::oracle::TypedBuffer;
+use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
+use unpopped::oracle::kernel_launch::run_launch;
+use unpopped_cpu_c::CpuC;
+use unpopped_vocab::ElementKind;
+
+#[path = "support/cc.rs"]
+mod cc;
+#[expect(
+    dead_code,
+    reason = "the shared driver; this file uses the part that runs a launched kernel"
+)]
+#[path = "support/kernel_run.rs"]
+mod kernel_run;
+#[expect(dead_code, reason = "this file checks the traps itself")]
+#[path = "support/launch_run.rs"]
+mod launch_run;
+use launch_run::written;
+
+const F32: ElementKind = ElementKind::F32;
+const U32: ElementKind = ElementKind::U32;
+const U8: ElementKind = ElementKind::U8;
+
+fn u(v: i64) -> ScalarExpr {
+    ScalarExpr::ConstInt(v, U32)
+}
+
+fn local(i: u32) -> ScalarExpr {
+    ScalarExpr::Local(i)
+}
+
+fn lane(i: u32, j: u8) -> ScalarExpr {
+    ScalarExpr::Extract(Box::new(local(i)), j)
+}
+
+fn at(buffer: u32, i: i64) -> Place {
+    Place::Logical {
+        buffer,
+        coords: vec![u(i)],
+    }
+}
+
+fn tile(i: i64) -> Place {
+    Place::Alloc {
+        alloc: 0,
+        index: u(i),
+    }
+}
+
+fn load(l: u32, place: Place) -> Stmt {
+    Stmt::Load { local: l, place }
+}
+
+fn store(place: Place, value: ScalarExpr) -> Stmt {
+    Stmt::Store { place, value }
+}
+
+/// `in` and `out` of `elem`, locals 0 and 1 packed `lanes` wide, a 32-element allocation in `space`.
+fn kernel(elem: ElementKind, lanes: u8, space: MemorySpace, body: Vec<Stmt>) -> KernelFn {
+    let mut k = KernelFn::new(
+        "packed",
+        F32,
+        vec![
+            Param::buffer("in", elem, BufferRole::Read, Some(1)),
+            Param::buffer("out", elem, BufferRole::ReadWrite, Some(1)),
+        ],
+        vec![
+            LocalDecl::packed(elem, lanes),
+            LocalDecl::packed(elem, lanes),
+        ],
+        Block(body),
+    )
+    .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    k.allocs = vec![AllocDecl::new("tile", space, elem, Extent::Static(32))];
+    k
+}
+
+fn f32_args(n: usize) -> Vec<KernelArg> {
+    let vals: Vec<f32> = (1..=n).map(|i| i as f32).collect();
+    vec![
+        KernelArg::Buffer(TypedBuffer::from_f32(&[n as i64], &vals)),
+        KernelArg::Buffer(TypedBuffer::from_f32(&[32], &[0.0; 32])),
+    ]
+}
+
+fn u8_args() -> Vec<KernelArg> {
+    let buf = |bytes: Vec<u8>| {
+        KernelArg::Buffer(TypedBuffer {
+            bytes,
+            dtype: U8,
+            shape: vec![32],
+            strides: vec![1],
+            base_offset: 0,
+        })
+    };
+    vec![
+        buf((0..32).map(|i| 250u8.wrapping_add(i)).collect()),
+        buf(vec![0; 32]),
+    ]
+}
+
+/// The C and the interpreter finish with the same bytes.
+fn agree(tag: &str, k: &KernelFn, args: Vec<KernelArg>) {
+    assert_eq!(check_kernel(k), Ok(()), "{tag}: well formed");
+    let mut interp = args.clone();
+    run_launch(k, &mut interp).unwrap_or_else(|e| panic!("{tag}: the interpreter trapped {e:?}"));
+    let Some(c) = kernel_run::run_c(tag, k, &args) else {
+        return;
+    };
+    assert_eq!(c.status, 0, "{tag}");
+    let (want, dtypes) = written(k, &interp);
+    kernel_run::same_bytes(tag, &c.outs, &want, &dtypes, 0);
+}
+
+fn arithmetic_body(lanes: u8) -> Vec<Stmt> {
+    let n = i64::from(lanes);
+    let add = |a, b| ScalarExpr::Add(Box::new(a), Box::new(b));
+    let swapped = (0..lanes).rev().map(|j| lane(0, j)).collect();
+    vec![
+        load(0, at(0, 0)),
+        load(1, at(0, n)),
+        // the lanes of local 0 reversed: every lane must read the old value
+        Stmt::Assign {
+            local: 0,
+            value: ScalarExpr::Pack(swapped),
+        },
+        store(at(1, 0), add(local(0), local(1))),
+        store(at(1, n), local(0)),
+        // one lane of a lane-wise sum of two packed locals
+        store(
+            at(1, 2 * n - 1),
+            ScalarExpr::Extract(Box::new(add(local(0), local(1))), 1),
+        ),
+    ]
+}
+
+#[test]
+fn vector_access_and_lane_wise_arithmetic_agree_at_4_8_and_16_lanes() {
+    for (tag, elem, lanes, args) in [
+        ("packed_f32x4", F32, 4u8, f32_args(32)),
+        ("packed_u8x8", U8, 8, u8_args()),
+        ("packed_u8x16", U8, 16, u8_args()),
+    ] {
+        let k = kernel(elem, lanes, MemorySpace::Shared, arithmetic_body(lanes));
+        agree(tag, &k, args);
+    }
+}
+
+#[test]
+fn a_round_trip_through_shared_and_private_allocations_agrees() {
+    for (tag, space) in [
+        ("packed_shared", MemorySpace::Shared),
+        ("packed_private", MemorySpace::Private),
+    ] {
+        let k = kernel(
+            F32,
+            4,
+            space,
+            vec![
+                load(0, at(0, 4)),
+                store(tile(8), local(0)),
+                load(1, tile(8)),
+                store(at(1, 4), local(1)),
+                Stmt::Store {
+                    place: at(1, 0),
+                    value: lane(1, 3),
+                },
+            ],
+        );
+        agree(tag, &k, f32_args(32));
+    }
+}
+
+#[test]
+fn several_threads_each_hold_their_own_lanes() {
+    let tid = ScalarExpr::Exec(ExecId::ThreadIdx(0));
+    let first = ScalarExpr::Mul(Box::new(tid.clone()), Box::new(u(4)));
+    let place = |buffer| Place::Logical {
+        buffer,
+        coords: vec![first.clone()],
+    };
+    let k = kernel(
+        F32,
+        4,
+        MemorySpace::Shared,
+        vec![load(0, place(0)), store(place(1), local(0))],
+    )
+    .with_launch(LaunchShape::new([4, 1, 1], [1, 1, 1]));
+    agree("packed_threads", &k, f32_args(32));
+}
+
+#[test]
+fn the_unaligned_and_out_of_range_traps_have_their_status() {
+    // (tag, place of the load, buffer length, the interpreter's trap, the C status)
+    let cases = [
+        (
+            "packed_unaligned",
+            at(0, 2),
+            8,
+            KernelTrap::UnalignedVectorAccess { lanes: 4 },
+            4,
+        ),
+        (
+            "packed_unaligned_alloc",
+            tile(2),
+            8,
+            KernelTrap::UnalignedVectorAccess { lanes: 4 },
+            4,
+        ),
+        (
+            "packed_past_end",
+            at(0, 4),
+            6,
+            KernelTrap::OutOfBounds { buffer: 0 },
+            1,
+        ),
+        (
+            "packed_past_alloc",
+            tile(28 + 4),
+            8,
+            KernelTrap::AllocOutOfBounds { alloc: 0 },
+            1,
+        ),
+    ];
+    for (tag, place, n, trap, status) in cases {
+        let k = kernel(F32, 4, MemorySpace::Shared, vec![load(0, place)]);
+        let args = f32_args(n);
+        assert_eq!(run_launch(&k, &mut args.clone()), Err(trap), "{tag}");
+        let Some(c) = kernel_run::run_c(tag, &k, &args) else {
+            return;
+        };
+        assert_eq!(c.status, status, "{tag}");
+    }
+}
+
+#[test]
+fn what_it_does_not_spell_is_declined_by_name() {
+    let narrow = kernel(
+        ElementKind::F16,
+        4,
+        MemorySpace::Shared,
+        vec![load(0, at(0, 0))],
+    );
+    let mut devices = kernel(F32, 4, MemorySpace::Shared, vec![load(0, at(0, 0))]);
+    devices.launch = Some(LaunchShape::new([1, 1, 1], [1, 1, 1]).with_devices(2));
+    for k in [narrow, devices] {
+        assert_eq!(check_kernel(&k), Ok(()), "well formed");
+        let err = CpuC.lower_kernel(&k).expect_err("declined");
+        assert!(format!("{err:?}").contains("packed"), "{err:?}");
+    }
+}

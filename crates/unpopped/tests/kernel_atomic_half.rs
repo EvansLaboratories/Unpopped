@@ -9,7 +9,7 @@ use unpopped::kernel::{
     AtomicOp, Block, BufferRole, KernelFn, LocalDecl, MemoryOrder, Param, Place, Stmt, check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
-use unpopped::oracle::kernel_eval::KernelArg;
+use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
 use unpopped::oracle::kernel_launch::run_launch;
 use unpopped_vocab::ElementKind;
 
@@ -102,5 +102,112 @@ fn max_and_min_on_a_16_bit_float_are_still_refused() {
         for op in [AtomicOp::Max, AtomicOp::Min, AtomicOp::And] {
             assert!(check_kernel(&kernel(t, op)).is_err(), "{t:?} {op:?}");
         }
+    }
+}
+
+/// The two-lane `Add` (ROADMAP U12b): every thread adds `(inp[0], inp[1])` to the pair at `acc[at]` and, if `keep`, stores
+/// the old pair to `acc[2..4]`.
+fn pair_kernel(t: ElementKind, op: AtomicOp, at: i64, keep: bool) -> KernelFn {
+    let place = |buffer, i| Place::Logical {
+        buffer,
+        coords: vec![ScalarExpr::ConstInt(i, I32)],
+    };
+    let mut body = vec![
+        Stmt::Load {
+            local: 0,
+            place: place(0, 0),
+        },
+        Stmt::AtomicRmw {
+            op,
+            place: place(1, at),
+            value: ScalarExpr::Local(0),
+            old: keep.then_some(1),
+            order: MemoryOrder::Relaxed,
+            scope: Scope::Device,
+        },
+    ];
+    if keep {
+        body.push(Stmt::Store {
+            place: place(1, 2),
+            value: ScalarExpr::Local(1),
+        });
+    }
+    let params = vec![
+        Param::buffer("inp", t, BufferRole::Read, Some(1)),
+        Param::buffer("acc", t, BufferRole::ReadWrite, Some(1)),
+    ];
+    KernelFn::new(
+        "half_pair_atomic",
+        ElementKind::F32,
+        params,
+        vec![LocalDecl::packed(t, 2), LocalDecl::packed(t, 2)],
+        Block(body),
+    )
+}
+
+fn run_pair(
+    k: &KernelFn,
+    t: ElementKind,
+    inp: [u16; 2],
+    acc: [u16; 4],
+) -> Result<[u16; 4], KernelTrap> {
+    assert_eq!(check_kernel(k), Ok(()), "{t:?}");
+    let bytes = |v: &[u16]| v.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let buf =
+        |v: &[u16]| KernelArg::Buffer(TypedBuffer::new(t, vec![v.len() as i64], vec![1], bytes(v)));
+    let mut args = vec![buf(&inp), buf(&acc)];
+    run_launch(k, &mut args)?;
+    let KernelArg::Buffer(b) = &args[1] else {
+        unreachable!()
+    };
+    Ok(std::array::from_fn(|i| {
+        u16::from_le_bytes(b.bytes[2 * i..2 * i + 2].try_into().unwrap())
+    }))
+}
+
+#[test]
+fn a_two_lane_add_rounds_each_lane_alone_and_returns_the_old_pair() {
+    // one thread: lane 0 is 2048 + 1 (stays 2048, a tie to even), lane 1 is 0 + 0.5
+    let t = ElementKind::F16;
+    let k =
+        pair_kernel(t, AtomicOp::Add, 0, true).with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    assert_eq!(
+        run_pair(&k, t, [0x3C00, 0x3800], [0x6800, 0, 7, 7]),
+        Ok([0x6800, 0x3800, 0x6800, 0]),
+    );
+    // twelve threads: lane 1 sums to 6.0 exactly, lane 0 stays at the tie; Bf16 likewise (256, 1.0, 0.5, 6.0)
+    for (t, one, half, big, six) in [
+        (ElementKind::F16, 0x3C00, 0x3800, 0x6800, 0x4600),
+        (ElementKind::Bf16, 0x3F80, 0x3F00, 0x4380, 0x40C0),
+    ] {
+        let k = pair_kernel(t, AtomicOp::Add, 0, false)
+            .with_launch(LaunchShape::new([4, 1, 1], [3, 1, 1]));
+        assert_eq!(
+            run_pair(&k, t, [one, half], [big, 0, 0, 0]),
+            Ok([big, six, 0, 0]),
+            "{t:?}"
+        );
+    }
+}
+
+#[test]
+fn a_two_lane_add_is_aligned_to_its_pair_and_stays_inside_the_buffer() {
+    let t = ElementKind::F16;
+    let at = |i| {
+        let k = pair_kernel(t, AtomicOp::Add, i, false)
+            .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+        run_pair(&k, t, [0x3C00, 0x3C00], [0; 4])
+    };
+    assert_eq!(at(2), Ok([0, 0, 0x3C00, 0x3C00]), "the control");
+    assert_eq!(at(1), Err(KernelTrap::UnalignedVectorAccess { lanes: 2 }));
+    assert!(matches!(at(4), Err(KernelTrap::OutOfBounds { .. })));
+}
+
+#[test]
+fn a_two_lane_atomic_is_an_add_only() {
+    for op in [AtomicOp::Exchange, AtomicOp::Max] {
+        let k = pair_kernel(ElementKind::F16, op, 0, false)
+            .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+        assert!(check_kernel(&k).is_err(), "{op:?}");
     }
 }

@@ -67,6 +67,7 @@ mod matrix;
 mod mma;
 mod module;
 mod narrow;
+mod packed;
 pub use module::lower_module;
 mod qualified;
 mod typed;
