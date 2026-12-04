@@ -1059,9 +1059,8 @@ impl<'a> Machine<'a> {
             let ((x, t), (y, _)) = (self.wide_operand(a)?, self.wide_operand(b)?);
             return Ok(i128::from(wide_compare(op, x, y, t).expect("a comparison")));
         }
-        if let Ok(Ty::Scalar(t)) = types::infer_ty_in(a, self.k.compute, &self.local_tys)
-            && !types::is_subbyte_int(t)
-            && types::int_range(t).is_none()
+        let a_ty = types::infer_ty_in(a, self.k.compute, &self.local_tys);
+        if matches!(a_ty, Ok(Ty::Scalar(t)) if !types::is_subbyte_int(t) && types::int_range(t).is_none())
         {
             let e = ScalarExpr::Binary(op, Box::new(a.clone()), Box::new(b.clone()));
             return Ok(i128::from(
