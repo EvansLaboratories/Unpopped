@@ -1289,7 +1289,8 @@ fn check_atomic(
             elem,
             ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
         );
-    if crate::types::int_range(elem).is_none() && !float_ok {
+    let wide_ok = op == AtomicOp::Exchange && wide_atomic(place, elem);
+    if crate::types::int_range(elem).is_none() && !float_ok && !wide_ok {
         return Err(KernelError::AtomicUnsupported {
             what: "an atomic on a non-integer element (only an F16/Bf16/F32/F64 Add or Exchange is admitted)",
         });
@@ -1322,6 +1323,13 @@ fn check_packed_add(place: &Place, op: AtomicOp, elem: ElementKind) -> Result<()
     vector_access_place(place)
 }
 
+/// A 128-bit integer element an atomic `Exchange` or `AtomicCas` takes (ROADMAP U64; CUDA 128-bit `atomicExch` and
+/// `atomicCAS`), at any atomic place but the multicast one.
+fn wide_atomic(place: &Place, elem: ElementKind) -> bool {
+    matches!(elem, ElementKind::I128 | ElementKind::U128)
+        && !matches!(place, Place::Multicast { .. })
+}
+
 /// An `AtomicCas`: an integer element at an atomic site, `expected` and `desired` of that type, and an
 /// `old` local (if any) of that type.
 fn check_cas(
@@ -1333,7 +1341,7 @@ fn check_cas(
     declared_here: &mut Vec<usize>,
 ) -> Result<(), KernelError> {
     let elem = check_atomic_site(k, place, site, sc)?;
-    if crate::types::int_range(elem).is_none() {
+    if crate::types::int_range(elem).is_none() && !wide_atomic(place, elem) {
         return Err(KernelError::AtomicUnsupported {
             what: "an AtomicCas on a non-integer element (compare-and-exchange is integer only)",
         });

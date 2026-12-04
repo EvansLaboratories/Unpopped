@@ -504,6 +504,8 @@ pub(super) fn store_val(v: Val, out: ElementKind, buf: &mut [u8], off: usize) {
     if crate::wide_int::wide_int_bits(out).is_some() {
         match v {
             Val::Wide(w, dt) if dt == out => write_wide(buf, off, out, w),
+            // a 128-bit atomic step works on the raw pattern
+            Val::Raw(b, dt) if dt == out && elem_size(out) == 16 => write_elem(buf, off, out, b),
             other => panic!("oracle: store of {other:?} into wide integer {out:?} (E2 slice 2b)"),
         }
         return;
