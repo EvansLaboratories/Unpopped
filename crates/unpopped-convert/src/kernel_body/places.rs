@@ -287,16 +287,16 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// `&a[i]`: the place, its element type and the scope an atomic on it has.
     pub(super) fn address_of(&mut self, n: Node<'_>) -> R<(Place, E, Scope)> {
-        if !self.is_plain_address(n) {
-            if let Some(p) = self.ptr_expr(n)? {
-                let (place, elem) = self.pointer_place(&p, None, n)?;
-                let scope = if matches!(place, Place::AllocRaw { .. }) {
-                    Scope::Block
-                } else {
-                    Scope::Device
-                };
-                return Ok((place, elem, scope));
-            }
+        if !self.is_plain_address(n)
+            && let Some(p) = self.ptr_expr(n)?
+        {
+            let (place, elem) = self.pointer_place(&p, None, n)?;
+            let scope = if matches!(place, Place::AllocRaw { .. }) {
+                Scope::Block
+            } else {
+                Scope::Device
+            };
+            return Ok((place, elem, scope));
         }
         let inner = if n.kind() == "parenthesized_expression" {
             n.named_child(0)

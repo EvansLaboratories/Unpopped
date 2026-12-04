@@ -74,14 +74,13 @@ pub(super) fn expand_text(
         }
         let entry = functions.get(word);
         let callable = entry.is_some() && j < b.len() && b[j] == b'(' && depth < MAX_MACRO_DEPTH;
-        if let (true, Some((params, body))) = (callable, entry) {
-            if let Some((args, end)) = call_arguments(text, j) {
-                if args.len() == params.len() || (params.is_empty() && args == [String::new()]) {
-                    out.push_str(&substitute(body, params, &args, functions, depth));
-                    i = end;
-                    continue;
-                }
-            }
+        if let (true, Some((params, body))) = (callable, entry)
+            && let Some((args, end)) = call_arguments(text, j)
+            && (args.len() == params.len() || (params.is_empty() && args == [String::new()]))
+        {
+            out.push_str(&substitute(body, params, &args, functions, depth));
+            i = end;
+            continue;
         }
         out.push_str(word);
     }

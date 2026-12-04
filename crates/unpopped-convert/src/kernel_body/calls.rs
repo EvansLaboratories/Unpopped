@@ -22,10 +22,10 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = self.memcpy_statement(e, out) {
             return Some(r);
         }
-        if let Some(f) = e.child_by_field_name("function") {
-            if let Some(r) = self.functor_call(e, f, out) {
-                return Some(r.map(|_| ()));
-            }
+        if let Some(f) = e.child_by_field_name("function")
+            && let Some(r) = self.functor_call(e, f, out)
+        {
+            return Some(r.map(|_| ()));
         }
         None
     }
