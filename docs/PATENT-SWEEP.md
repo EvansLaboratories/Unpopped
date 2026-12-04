@@ -2152,3 +2152,13 @@ AI-assisted, **NOT legal advice**; findings only, nothing here is a clearance. C
 No new search; dependent claims not read.
 
 — lane: unpopped-patents-1
+
+## US9058192B2 claims 1/9 re-fetched, 2026-12-04 (`unpopped-patents-1`)
+
+AI-assisted, **NOT legal advice**. Google Patents `/patent/US9058192B2/en`, HTTP 200 at about 22:34Z, claims section parsed. This follows the HTTP 503 noted in the `T&` section above.
+
+- Claims 1 and 9, the words quoted in the 2026-11-25 row ("identifying a pointer ... unspecified address space; analyzing ... to determine one or more address spaces to which the pointer may point; and updating metadata for the pointer"): **match** verbatim.
+- The excerpt stopped short of the end of that limb, in both claims: "to indicate the one or more address spaces to which the pointer may point, the metadata enabling a determination of an address space to which the pointer points during subsequent execution of the compiled program code".
+- The `T&` verdict is unchanged: **outside as read**, with the same construction question for a person. Status and expiry were not re-checked.
+
+— lane: unpopped-patents-1
