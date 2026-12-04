@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.70.1` — Added
+
+`unpopped-cpu-c` lowers pointer locals, `SetPtr` and `Place::Ptr` to native `T*` (ROADMAP U9c slice 4), checked against the interpreter. It carries no base id and does not bounds-check a dereference.
+
+---
+
 ## `0.70.0` — **BREAKING**: pointer locals, `Stmt::SetPtr` and `Place::Ptr` in the IR, checker and interpreter (U9c)
 
 - `LocalDecl::pointer(elem, space)`, `Stmt::SetPtr` with `PtrExpr::{Base, Offset, Select}` over `PtrBase::{Buffer, Alloc}`, and

@@ -324,7 +324,7 @@ impl Emitter<'_> {
         }
         let nt = info.threads();
         for (i, d) in self.k.locals.iter().enumerate() {
-            let t = ctype(d.elem, &format!("local {i}"))?;
+            let t = crate::pointer::decl_ctype(d, i)?;
             if d.lanes == 1 {
                 self.line(&format!("{t} l{i}[{nt}];"));
             } else {
@@ -481,7 +481,7 @@ impl Emitter<'_> {
         let nt = info.threads();
         let nb: u32 = info.grid.iter().product::<u32>() * info.devices;
         for (i, d) in self.k.locals.iter().enumerate() {
-            let t = ctype(d.elem, &format!("local {i}"))?;
+            let t = crate::pointer::decl_ctype(d, i)?;
             self.line(&format!("{t} l{i}_all[{}];", nb * nt));
         }
         for (i, a) in self.k.allocs.iter().enumerate() {
@@ -526,7 +526,7 @@ impl Emitter<'_> {
             "const long long bl = {first_of_device}(blk2 * {gy} + blk1) * {gx} + blk0; (void)bl;"
         ));
         for (i, d) in self.k.locals.iter().enumerate() {
-            let t = ctype(d.elem, &format!("local {i}"))?;
+            let t = crate::pointer::decl_ctype(d, i)?;
             self.line(&format!("{t} *l{i} = &l{i}_all[bl * {nt}];"));
         }
         self.view_shared_of_block()?;

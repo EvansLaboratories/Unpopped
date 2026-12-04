@@ -116,4 +116,9 @@ trigger if the interpreter grows such arrays (slice 3 and anything like it).
   sub-byte pointee; a pointer that may name both a read-only and a write-only base.
 * A load through a pointer is treated as divergent by the barrier-uniformity check.
 
+## 11. As built in slice 4
+
+* `unpopped-cpu-c` (`src/pointer.rs`): a native `T*`, per thread in a launch; displacement is integer arithmetic, so an
+  out-of-bounds intermediate offset is not C undefined behaviour. No base id, no bounds check on a dereference.
+
 — lane: unpopped-conformance
