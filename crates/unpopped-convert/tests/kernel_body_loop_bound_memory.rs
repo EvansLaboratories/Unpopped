@@ -46,7 +46,7 @@ fn one_pass(src: &str) {
 }
 
 #[test]
-fn a_bound_through_a_dereference_or_a_subscript_alias() {
+fn a_bound_through_a_dereference() {
     one_pass(
         "void k(float* out, const float* in) { int* p = (int*)out + 3; *p = 3; for (int i = 0; i < *p; ++i) { *p = 1; BODY } }",
     );
