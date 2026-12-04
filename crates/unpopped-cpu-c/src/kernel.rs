@@ -249,7 +249,7 @@ impl Emitter<'_> {
                 self.nested_loop(body)?;
                 self.line("}");
             }
-            Stmt::SetPtr { .. } => return Err(refuse("a SetPtr (ROADMAP U9c)")),
+            Stmt::SetPtr { local, value } => self.set_ptr(*local, value)?,
             Stmt::Break | Stmt::Continue => self.escape(matches!(s, Stmt::Break))?,
             Stmt::Return => self.ret()?,
             Stmt::Barrier { .. } => return Err(refuse("a Barrier needs a launch (U3 row 4)")),
@@ -611,6 +611,9 @@ impl Emitter<'_> {
 
     /// An lvalue for `place`, after the statements that bounds-check its coordinates.
     pub(crate) fn address(&mut self, place: &Place) -> Result<String, LowerError> {
+        if let Place::Ptr { local, offset } = place {
+            return self.ptr_address(*local, offset);
+        }
         let Place::Logical { buffer, coords } = place else {
             return self.alloc_address(place);
         };
@@ -835,6 +838,7 @@ impl Emitter<'_> {
             }
         }
         self.declare_serial_packed()?;
+        self.declare_pointers()?;
         let body = &self.k.body;
         self.block(body)
     }
