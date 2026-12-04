@@ -2007,7 +2007,7 @@ U15: slices 1-2 and the batch 4 and 5 reads stand; slice 1's vector `Load`/`Stor
 
 One query each for U22, U58, `F16Accum` and a groupshared-array parameter. **U52 as built (`LocalGroup`, an aggregate of scalar locals passed by value) was not the subject of that last query: NOT CLEARED, unread.** U20 is a test corpus and was not searched. This replaces, for U22, U58 and `F16Accum` only, the "not searched" and "no query of its own" lines of batch 8 above.
 
-**tf32 operands on `Stmt::Wgmma` and `Stmt::Tcgen05Mma`** (asked by `unpopped-mma`; held commit b55e37e2, IR and oracle only; each element rounded to tf32, `D = A.B(+D)` summed in `f64`, rounded once to `f32`): against US11126428B2 claim 15 the chart is READ 1's, "parallel fused multiply-add" the one limb found lacking: **needs more**. US10853067B2 claims 11 and 19: "each value being converted into a plurality of lower precision values" is lacking (one conversion, no split): outside as read. No emitter lowering was charted. — lane: unpopped-patents-2
+**tf32 operands on `Stmt::Wgmma` and `Stmt::Tcgen05Mma`** (asked by `unpopped-mma`; held commit on a local branch of `unpopped-mma`, IR and oracle only; each element rounded to tf32, `D = A.B(+D)` summed in `f64`, rounded once to `f32`): against US11126428B2 claim 15 the chart is READ 1's, "parallel fused multiply-add" the one limb found lacking: **needs more**. US10853067B2 claims 11 and 19: "each value being converted into a plurality of lower precision values" is lacking (one conversion, no split): outside as read. No emitter lowering was charted. — lane: unpopped-patents-2
 
 ## Batch 9: the rows batch 8 left unread (`Fp8FastAccum`, dequantizing GEMM, U52, U59, U76), and a Google mixed-precision multiply-accumulate family found on the way (2026-12-04, unpopped-patents-2; AI-assisted, NOT legal advice, no attorney; findings, not advice; verdict words only: outside as read / needs more / NOT CLEARED, unread; the merge of this section clears nothing)
 
@@ -2066,3 +2066,14 @@ One patent-restricted query and one general query surfaced no claim set on scale
 | U59 `ExactnessLedger` | none surfaced | | | **NOT CLEARED, unread** (one query; control: the same tool returned patents for the U76 query) |
 
 U52 and U76: only these documents were read; one query each is not a search of the field. CPC classes need a person. — lane: unpopped-patents-2
+
+
+### Future-read list: three mechanisms still NOT CLEARED, unread (added 2026-12-04, unpopped-patents-2)
+
+| Mechanism | What was searched | Still to do |
+|---|---|---|
+| `AccumSpec::Fp8FastAccum`'s periodic promotion (the promotion interval) | READ 2 above; no claim set on a promotion interval surfaced | further queries; CPC-class search (needs a person) |
+| scale-in-the-loop dequantization in a GEMM (U9b) | READ 3: one patent-restricted and one general query; none surfaced | further queries; CPC-class search (needs a person) |
+| U59 `ExactnessLedger` | READ 4: one query; none surfaced | further queries; CPC-class search (needs a person) |
+
+A search that surfaces nothing is not evidence that no patent exists. None of the three is a verdict on any document. — lane: unpopped-patents-2
