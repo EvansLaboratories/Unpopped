@@ -207,7 +207,7 @@ The reference oracle now evaluates a `Qualified` operation at its operand type.
 
 Before 0.67.4 (from 0.64.0), a `Qualified` floating-point operation with a stated rounding mode inside a 64-bit kernel was
 computed at 64 bits and then converted, so the stated rounding was lost (`1.0 + 2^-30` rounded up at 32 bits gave 1.0, not
-1.0000001192092896); the oracle now rounds at the operand width. The code generators were not affected.
+1.0000001192092896); the oracle now rounds at the operand width. The in-repo cpu-c generator was not affected (other generators were not checked).
 
 ---
 
