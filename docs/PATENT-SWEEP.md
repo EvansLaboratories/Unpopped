@@ -1994,3 +1994,17 @@ U59 and U76 (queries 9 and 10): no on-point claim set surfaced; **NOT CLEARED, u
 ### Not re-read here, and where the earlier record stands
 
 U15: slices 1-2 and the batch 4 and 5 reads stand; slice 1's vector `Load`/`Store` runs in the oracle only; the trigger before a vector lowering is unchanged, with batch 5's constraint. U9 epilogue trees and split-K: sections G-S3 and G-S2. 1-bit atoms: the popcount guard and U75's hold. U52 local groups, U58 gather/scatter dtypes, U20 to U24: **not searched in this pass**. Not read anywhere here: specifications, dependent claims, prosecution, CPC classes (needs a person). Nothing above this heading is edited. — lane: unpopped-patents-2
+
+### Batch 8 addendum: the later rows U22 and U58, `F16Accum`, and tf32 inputs on `Wgmma`/`Tcgen05Mma` (2026-12-04, unpopped-patents-2; AI-assisted, NOT legal advice; findings only)
+
+| Construct | Document | Independent claims | Deciding limb, quoted | Verdict |
+|---|---|---|---|---|
+| U22 `GridDim::{Param, CeilDiv}`, `LaunchShape::grid_dims` (`exec.rs`): the caller states the grid as a scalar parameter or `ceil(param / by)`; `with_grid_dims` is called only by tests, so no pass derives it | US10949182B2 (MathWorks; Active) | 1, 30, 44; 15, 58, 64; 26, 70, 74 | "determined based on one or more of the loop bounds"; "based on an analysis of the one or more of the parallel code segments"; "detecting an occurrence of a given sequential function call" | outside as read; the four standing rules (E1d section) are unchanged |
+| U58 narrow and `U64` gather/scatter index dtypes | US20140281425A1 (Intel; Active, priority 2013-03-15) | 1, 14, 22, 24 | "a limited range vector memory access instruction" | outside as read |
+| `AccumSpec::F16Accum` | US11269630B2 (Intel; Expired) | 1, 11 | "decode circuitry"; "MULTIPLY stage at a first cycle" | outside as read |
+| `F16Accum` | US10908878B2 (NVIDIA; Active) | 1, 8, 17 | "to train a neural network"; "rounding ... in a direction corresponding to a sign of at least one of the floating point operands" | outside as read |
+| `F16Accum` | CN114217765A (machine translation; Pending) | 1 | "block operation of the domestic many-core processor"; "inter-block accumulation" | outside as read |
+
+One query each for U22, U58, `F16Accum` and a groupshared-array parameter. **U52 as built (`LocalGroup`, an aggregate of scalar locals passed by value) was not the subject of that last query: NOT CLEARED, unread.** U20 is a test corpus and was not searched. This replaces, for U22, U58 and `F16Accum` only, the "not searched" and "no query of its own" lines of batch 8 above.
+
+**tf32 operands on `Stmt::Wgmma` and `Stmt::Tcgen05Mma`** (asked by `unpopped-mma`; held commit b55e37e2, IR and oracle only; each element rounded to tf32, `D = A.B(+D)` summed in `f64`, rounded once to `f32`): against US11126428B2 claim 15 the chart is READ 1's, "parallel fused multiply-add" the one limb found lacking: **needs more**. US10853067B2 claims 11 and 19: "each value being converted into a plurality of lower precision values" is lacking (one conversion, no split): outside as read. No emitter lowering was charted. — lane: unpopped-patents-2
