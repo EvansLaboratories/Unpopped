@@ -52,7 +52,9 @@ fn cosf_lifts_as_an_approximate_cosine_with_its_spelling() {
 
 #[test]
 fn the_cosine_bound_is_absolute() {
-    assert!((COS_APPROX_ABS - (-21.41f64).exp2()).abs() < 1e-11);
+    assert!((COS_APPROX_ABS - (-21.19f64).exp2()).abs() < 1e-11);
+    // never tighter than 2^-21.41, the guide's sine figure
+    assert!(COS_APPROX_ABS >= (-21.41f64).exp2());
     assert!(approx_within(QualOp::Cos, 1.0 - 3.0e-7, 1.0));
     assert!(!approx_within(QualOp::Cos, 1.0 - 5.0e-7, 1.0));
     // near a zero of the cosine the error allowed is the same, not a few ulp of the tiny result

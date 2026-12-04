@@ -209,7 +209,8 @@ pub enum QualOp {
     /// Base-2 logarithm.
     Log2,
     /// Cosine (radians). Marked `approx`, its bound is absolute and holds on `[-pi, pi]` only
-    /// ([`crate::numerics::COS_APPROX_ABS`]).
+    /// ([`crate::numerics::COS_APPROX_ABS`]: the CUDA Programming Guide lists 2^-21.41 (v13.5) and 2^-21.19 (v10.2 and
+    /// earlier); the larger is used).
     Cos,
 }
 

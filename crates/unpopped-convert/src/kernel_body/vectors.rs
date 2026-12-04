@@ -16,12 +16,16 @@ impl<'s, 't> Walker<'s, 't> {
         }
         if declares_array(n) {
             // `float4 d[N];`: N vectors, held as one allocation of N * lanes scalars read and written as vectors
-            let space = if text(n, self.src).trim_start().starts_with("__shared__") {
+            let space = if super::declarations::is_shared(n, self.src) {
                 MemorySpace::Shared
             } else {
                 MemorySpace::Private
             };
             return self.array_declaration(n, elem, space, lanes, out);
+        }
+        // vector lanes are scalarized into locals, which cannot model block-shared storage
+        if super::declarations::is_shared(n, self.src) {
+            return self.not_yet(n, "a `__shared__` vector that is not an array");
         }
         self.vector_declaration(n, (elem, lanes), out)
     }

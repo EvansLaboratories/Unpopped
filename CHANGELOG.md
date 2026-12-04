@@ -15,6 +15,29 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.68.1` — **fix**: the accuracy bound of `approx` `Cos` is corrected
+
+`numerics::COS_APPROX_ABS` is 2^-21.19 (it was 2^-21.41). For `__cosf` the CUDA Programming Guide lists 2^-21.41 (v13.5) and
+2^-21.19 (v10.2 and earlier); the larger is used.
+
+`lift_kernel_in` lifts a `for` with no initializer over a variable declared before it (the grid-stride shape
+`for (; i < n; i += stride)`), and a non-counted `for` whose body holds its own `continue`: the update then leads every pass
+after the first, so a `continue` runs it. Both were typed declines. Checked by oracle runs in `kernel_body_general_for`.
+
+`int a = v < 2.5f ? n : 0;` stopped in the reference evaluator with `Unsupported("comparison of a non-integer operand")`: a
+comparison inside an integer expression read both operands as integers. Float operands now compare as floats. Found while
+testing the general `for`; regression test in `kernel_body_general_for`.
+
+- **Changed (convert):** `__shared__` arrays and scalars lift as block-shared storage wherever `__shared__` stands among the
+  specifiers; `__shared__` vectors, structs and `auto` decline by name.
+- **Added (convert, U19):** `__shared__ T x;` scalars lift as one-element `Shared` allocations (load, store, compound
+  assignment, integer `++`/`--` statements, atomics through `&x`).
+
+A constant that passes through an integer cast now has the cast's width when the walker evaluates it, as at run time. The unary
+`~` on integers lifts, in C's promoted type (it was a typed decline). Checked by oracle runs in `kernel_body_complement`.
+
+---
+
 ## `0.68.0` — **BREAKING**: `QualOp::Cos`; the walker lifts `__cosf`
 
 The kernel-body walker binds a `const T&` parameter of an inlined function to the memory element (`a[i]`, `*p`, a vector
@@ -22,9 +45,9 @@ read through a pointer) or struct member it is given: every read of the name see
 one evaluated at the call, as C++ does (ROADMAP U19). Verified by oracle runs in `kernel_body_const_ref_element.rs`.
 
 `QualOp` (exhaustive) gains `Cos` and `ApproxSpelling` gains `Cosf`: the kernel-body walker lifts `__cosf(x)` as an `approx`
-`Qualified` cosine (ROADMAP U37). The bound is `numerics::COS_APPROX_ABS`, absolute 2^-21.41 for an operand in `[-pi, pi]`,
-as the CUDA C++ Programming Guide states it for `__cosf` (5.6.9.2; "not guaranteed"); outside that interval nothing is
-promised. `unpopped-cpu-c` declines a `Qualified(Cos, ..)` by name. A match on `QualOp` needs the new arm.
+`Qualified` cosine (ROADMAP U37). The bound is `numerics::COS_APPROX_ABS`, absolute, for an operand in `[-pi, pi]`: the CUDA
+Programming Guide lists 2^-21.41 (v13.5) and 2^-21.19 (v10.2 and earlier); the larger is used (corrected after 0.68.0,
+which shipped the smaller). Outside that interval nothing is promised. `unpopped-cpu-c` declines a `Qualified(Cos, ..)` by name. A match on `QualOp` needs the new arm.
 
 ---
 

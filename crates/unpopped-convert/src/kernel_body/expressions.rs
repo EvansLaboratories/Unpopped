@@ -417,6 +417,19 @@ impl<'s, 't> Walker<'s, 't> {
                 let e = ScalarExpr::Select(Box::new(v), Box::new(zero), Box::new(one));
                 self.c_int((e, self.compute), n)
             }
+            "~" if int_range(t).is_some() => {
+                let wide = promote(t);
+                let v = self.convert(v, t, wide, arg)?;
+                let ones = match wide {
+                    E::U32 => ScalarExpr::ConstInt(i64::from(u32::MAX), wide),
+                    E::U64 => self.convert(ScalarExpr::ConstInt(-1, E::I64), E::I64, wide, n)?,
+                    _ => ScalarExpr::ConstInt(-1, wide),
+                };
+                Ok((
+                    ScalarExpr::Binary(BinaryOp::BitXor, Box::new(v), Box::new(ones)),
+                    wide,
+                ))
+            }
             other => self.not_yet(n, format!("the unary operator `{other}`")),
         }
     }

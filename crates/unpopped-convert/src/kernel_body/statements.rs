@@ -256,7 +256,7 @@ impl<'s, 't> Walker<'s, 't> {
 
     pub(super) fn lit_one_for(sym: Option<Sym>) -> Option<(ScalarExpr, E)> {
         match sym {
-            Some(Sym::Scalar(_, t, _)) if int_range(t).is_some() => {
+            Some(Sym::Scalar(_, t, _) | Sym::VecAlloc(_, t, 1)) if int_range(t).is_some() => {
                 Some((ScalarExpr::ConstInt(1, t), t))
             }
             _ => None,
@@ -271,6 +271,20 @@ impl<'s, 't> Walker<'s, 't> {
         out: &mut Vec<Stmt>,
     ) -> R<()> {
         let name = text(lhs, self.src);
+        if let Some(Sym::VecAlloc(alloc, elem, 1)) = self.lookup(name) {
+            let cur = self.vecalloc_lanes(alloc, (elem, 1))[0].clone();
+            let value = self.compound(cur, elem, op, v, lhs)?;
+            self.flush(out);
+            out.push(Stmt::Store {
+                place: Place::AllocRaw {
+                    alloc,
+                    byte_offset: ScalarExpr::ConstInt(0, E::I64),
+                    elem,
+                },
+                value,
+            });
+            return Ok(());
+        }
         let Some(Sym::Scalar(local, ty, fixed)) = self.lookup(name) else {
             return self.not_yet(lhs, format!("an update of `{name}`"));
         };

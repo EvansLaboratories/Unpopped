@@ -15,10 +15,10 @@ use crate::ir::{Numerics, QualOp, RoundMode};
 /// The `approx` bound for every operation but `Log2`, in ulps of the exact result.
 pub const APPROX_ULP: f64 = 4.0;
 
-/// The `approx` bound of `Cos`: an **absolute** error of 2^-21.41, for an operand in `[-pi, pi]` only. It is the figure the
-/// CUDA C++ Programming Guide states for `__cosf` (section 5.6.9.2, table "Single-Precision Only Floating-Point Intrinsic
-/// Functions"), which calls its bounds tested, not guaranteed. Outside the interval nothing is promised.
-pub const COS_APPROX_ABS: f64 = 3.588_787_9e-7;
+/// The `approx` bound of `Cos`: an **absolute** error of 2^-21.19, for an operand in `[-pi, pi]` only. For `__cosf` the
+/// CUDA Programming Guide lists 2^-21.41 (v13.5) and 2^-21.19 (v10.2 and earlier); the larger is used. The guide calls its
+/// bounds tested, not guaranteed. Outside the interval nothing is promised.
+pub const COS_APPROX_ABS: f64 = 4.179_981_8e-7;
 
 /// `Log2`'s absolute floor: near `log2(1) = 0` no hardware approximation meets an
 /// ulp bound, so the bound is `max(4 ulp, 2^-20)`.

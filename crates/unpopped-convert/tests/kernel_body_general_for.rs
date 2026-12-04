@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Census wall: a `for` that is not a counted loop** (`for (k = 2; k <= n; k <<= 1)`, `for (j = k >> 1; j > 0; j >>= 1)`, the bitonic
-//! sort loops; a condition on a product). `T i = a; while (cond) { body; update }`, the counter an ordinary local. A `continue` in the
-//! body would skip the update, so such a loop still declines (a `continue` inside a nested loop is that loop's own). Oracle runs.
+//! sort loops; a condition on a product), and `for (; i < n; i += step)` over a variable declared before the loop.
+//! `T i = a; while (cond) { body; update }`, the counter an ordinary local. A `continue` in the body must still run the update, so
+//! there the update leads every pass after the first (a `continue` inside a nested loop is that loop's own). Oracle runs.
 
 use unpopped::exec::LaunchShape;
 use unpopped::kernel::KernelFn;
@@ -70,14 +71,16 @@ fn a_break_ends_it_and_a_condition_that_reads_memory_is_re_read_each_pass() {
 }
 
 #[test]
-fn a_continue_that_would_skip_the_update_declines_but_a_nested_loops_own_does_not() {
-    let r = lift(
-        "void k(float* out, const float* in, int n) { for (int k = 1; k < n; k <<= 1) { if (k == 2) continue; out[0] = 1.0f; } }",
-    );
-    assert!(
-        matches!(r, Err(KernelLiftError::NotYetLifted { .. })),
-        "{r:?}"
-    );
+fn a_continue_still_runs_the_update_and_a_nested_loops_own_stays_its_own() {
+    let k = lift(
+        "void k(float* out, const float* in, int n) { int a = 0; \
+         for (int k = 1; k < n; k <<= 1) { if (k == 2) continue; a += k; } out[0] = (float)a; }",
+    )
+    .unwrap();
+    // n = 9: k = 1, 2, 4, 8, the 2 skipped
+    assert_eq!(run(&k, 9, 1), vec![13.0]);
+    // n = 1: the update does not run before the first test
+    assert_eq!(run(&k, 1, 1), vec![0.0]);
     let k = lift(
         "void k(float* out, const float* in, int n) { int a = 0; for (int k = 1; k < n; k <<= 1) { \
          for (int q = 0; q < 3; ++q) { if (q == 1) continue; a += 1; } } out[0] = (float)a; }",
@@ -85,4 +88,37 @@ fn a_continue_that_would_skip_the_update_declines_but_a_nested_loops_own_does_no
     .unwrap();
     // n = 9: k = 1, 2, 4, 8 (four passes), each adding q = 0 and q = 2
     assert_eq!(run(&k, 9, 1), vec![8.0]);
+}
+
+#[test]
+fn a_for_with_no_initializer_steps_the_outer_variable() {
+    let k = lift(
+        "void k(float* out, const float* in, int n) { int i = 1; int s = 0; \
+         for (; i < n; i += 3) { s += i; } out[0] = (float)s; out[1] = (float)i; }",
+    )
+    .unwrap();
+    // n = 9: i = 1, 4, 7 and leaves at 10
+    assert_eq!(run(&k, 9, 2), vec![12.0, 10.0]);
+    assert_eq!(run(&k, 0, 2), vec![0.0, 1.0]);
+}
+
+#[test]
+fn a_grid_stride_loop_with_a_continue_and_a_condition_that_reads_memory() {
+    let k = lift(
+        "void k(float* out, const float* in, int n) { int m = 0; float s = 0.0f; \
+         for (; in[m] < 3.5f; m += 1) { if (in[m] == 2.0f) continue; s += in[m]; } out[0] = s; out[1] = (float)m; }",
+    )
+    .unwrap();
+    // in = 1, 2, 3, 4: 1 + 3, and the loop leaves at index 3
+    assert_eq!(run(&k, 0, 2), vec![4.0, 3.0]);
+}
+
+#[test]
+fn an_integer_choice_on_a_float_comparison_runs() {
+    let k = lift(
+        "void k(float* out, const float* in, int n) { float v = in[1]; int a = v < 2.5f ? n : 0; int b = in[0] > v ? n : 7; \
+         out[0] = (float)a; out[1] = (float)b; }",
+    )
+    .unwrap();
+    assert_eq!(run(&k, 5, 2), vec![5.0, 7.0]);
 }
