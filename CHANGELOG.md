@@ -205,6 +205,10 @@ The walker lifts `__dadd_*`, `__dsub_*`, `__dmul_*`, `__ddiv_*`, `__dsqrt_*` and
 
 The reference oracle now evaluates a `Qualified` operation at its operand type.
 
+Before 0.67.4 (from 0.64.0), a `Qualified` floating-point operation with a stated rounding mode inside a 64-bit kernel was
+computed at 64 bits and then converted, so the stated rounding was lost (`1.0 + 2^-30` rounded up at 32 bits gave 1.0, not
+1.0000001192092896); the oracle now rounds at the operand width. The code generators were not affected.
+
 ---
 
 ## `0.67.3` — `run_launch_scheduled`, a seeded resident-block scheduler for the launch oracle (U76)
