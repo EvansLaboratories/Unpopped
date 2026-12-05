@@ -89,7 +89,7 @@ impl Machine<'_> {
             let v = self.f128_at(c)?;
             return Ok(v.partial_cmp(F128::ZERO) != Some(Ordering::Equal));
         }
-        Ok(self.eval_operand_int(c)? != 0)
+        self.value_taken(c)
     }
 
     /// An `F128` expression (the value is `Val::Raw(bits, F128)`).

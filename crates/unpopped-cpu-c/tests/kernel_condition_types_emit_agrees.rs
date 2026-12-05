@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The `unpopped-cpu-c` C and the launch interpreter agree on a non-integer condition: an integer `Select`, a float
+//! `Select`, an `If` and a `MaskedStore` over the smallest `F64`, which is zero in the kernel's `F32`.
+
+use unpopped::backend::Backend;
+use unpopped::exec::LaunchShape;
+use unpopped::ir::ScalarExpr;
+use unpopped::kernel::{Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel};
+use unpopped::oracle::TypedBuffer;
+use unpopped::oracle::kernel_eval::KernelArg;
+use unpopped_cpu_c::CpuC;
+use unpopped_vocab::ElementKind::{self, F32, F64, U32};
+
+#[path = "support/cc.rs"]
+mod cc;
+#[expect(dead_code, reason = "the shared driver needs the module")]
+#[path = "support/kernel_data.rs"]
+mod kernel_data;
+#[expect(
+    dead_code,
+    reason = "the shared driver; this file uses the part that runs a launched kernel"
+)]
+#[path = "support/kernel_run.rs"]
+mod kernel_run;
+#[path = "support/launch_run.rs"]
+mod launch_run;
+use launch_run::agree_launch;
+
+fn at(buffer: u32) -> Place {
+    Place::Logical {
+        buffer,
+        coords: vec![ScalarExpr::ConstInt(0, U32)],
+    }
+}
+
+fn select(a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
+    ScalarExpr::Select(Box::new(ScalarExpr::Local(0)), Box::new(a), Box::new(b))
+}
+
+fn check(tag: &str, out: ElementKind, tail: Stmt) {
+    let k = KernelFn::new(
+        "c",
+        F32,
+        vec![
+            Param::buffer("in", F64, BufferRole::Read, Some(1)),
+            Param::buffer("out", out, BufferRole::ReadWrite, Some(1)),
+        ],
+        vec![LocalDecl::scalar(F64)],
+        Block(vec![
+            Stmt::Load {
+                local: 0,
+                place: at(0),
+            },
+            tail,
+        ]),
+    )
+    .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    assert_eq!(check_kernel(&k), Ok(()), "{tag}");
+    assert!(CpuC.lower_kernel(&k).is_ok(), "{tag}: lowered");
+    let buffer = |t, bytes| KernelArg::Buffer(TypedBuffer::new(t, vec![1], vec![1], bytes));
+    let smallest = 1u64.to_le_bytes().to_vec();
+    agree_launch(
+        tag,
+        &k,
+        vec![buffer(F64, smallest), buffer(out, vec![0; 4])],
+    );
+}
+
+fn store(value: ScalarExpr) -> Stmt {
+    Stmt::Store {
+        place: at(1),
+        value,
+    }
+}
+
+#[test]
+fn a_tiny_f64_condition_agrees_in_every_form() {
+    let u = |v| ScalarExpr::ConstInt(v, U32);
+    check("int_select", U32, store(select(u(1), u(0))));
+    let (one, zero) = (ScalarExpr::Const(1.0), ScalarExpr::Const(0.0));
+    check("float_select", F32, store(select(one, zero)));
+    let branch = Stmt::If {
+        cond: ScalarExpr::Local(0),
+        then: Block(vec![store(u(1))]),
+        els: Block(vec![store(u(0))]),
+    };
+    check("if", U32, branch);
+    let masked = Stmt::MaskedStore {
+        place: at(1),
+        value: u(1),
+        mask: ScalarExpr::Local(0),
+    };
+    check("masked_store", U32, masked);
+}
