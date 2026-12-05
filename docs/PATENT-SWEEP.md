@@ -2077,3 +2077,90 @@ U52 and U76: only these documents were read; one query each is not a search of t
 | U59 `ExactnessLedger` | READ 4: one query; none surfaced | further queries; CPC-class search (needs a person) |
 
 A search that surfaces nothing is not evidence that no patent exists. None of the three is a verdict on any document. — lane: unpopped-patents-2
+## Pointer values re-read before `Place::Ptr` (U9c), 2026-12-04 (`unpopped-patents-1`)
+
+AI-assisted, **NOT legal advice**, not a freedom-to-operate opinion; findings only, nothing here is a clearance. No earlier verdict is edited. pm-kernels TASK (re-read before any pointer value). Source: `tools/patent-claims.py` on Google Patents, 2026-12-04 (machine text; status and expiry are Google's own); independent claims only, except that the description of US8997066B2 was searched for "tag"; no prosecution history; no construction. Unpopped `origin/main` 5255dff5. No `Place::Ptr` exists. What exists: `Place::Raw`/`AllocRaw` and the walker's **symbolic pointers** (`kernel_body/pointer.rs`): `PtrVal { base: PBase::Buffer|Alloc, off: I64 expression }`, base fixed in the compiler's own table, callees inlined, a pointer that must survive as a value declines.
+
+### New to this file: two granted US documents the earlier reads did not cover
+
+**US8997066B2, "Emulating pointers" (Microsoft; priority 2010-12-27; Google: Active, est. expiry 2034-01-17).** The US grant of the family; earlier verdicts were against EP2659362A2 (Ceased). Independent claims 1, 13, 18, 21.
+- 1, 13, 18 recite "defining one or more arrays, the one or more arrays for storing the set of local variables and the set of shared variables" and assigning each variable a position in them.
+- **21 has no array limb.** It recites lower-level code with pointers, locals, shared variables and global resources; "inlining the plurality of lower level instructions into a single function"; "generating lower level pointer emulation instructions ... representing each of the one or more pointers by at least defining a tag variable for storing a tag value to identify an array or a global memory resource and an offset variable for storing an offset value to identify a position within the array or global memory resource which are useable to either emulate assigning ... or to emulate dereferencing"; and replacing the inlined instructions with them.
+- Walker today: inlines (present in effect), reads pointers/locals/shared/global (present), keeps the offset in a fresh immutable local (an offset variable, present in effect); **no tag variable and no tag value is defined in the lifted code**: the base is a compile-time field of the walker (0 hits for `p_tag`, `Value::Ptr` under `kernel_body/` and `unpopped/src`; control: `PBase` hits 10 times in `pointer.rs`). Claims 1/13/18 also lack the arrays. **Verdict: outside as read.** A person should construe "tag variable": the description also shows a compile-time-known tag (`int p1_tag = 1`) and data-flow trimming of constant tags; the claims still recite "defining a tag variable".
+
+**US12578941B2 (NVIDIA; priority 2011-11-07; Google: Active, est. expiry 2033-05-03).** A grant from application 16/195,776 in the family of WO2013070636A1 (earlier recorded as unread). Independent claims 1, 14, 18, 24; claim 24: "identifying, from source code, a memory access operation to access a first type of memory; generating an indicator ... representing the first type of memory; generating a dependency list related to the indicator ..., the dependency list to include one or more constant addresses and one or more declarations in the source code that reference the indicator; modifying the memory access operation to access a second type of memory based, at least in part, on the indicator representing a second type of memory different from the first type of memory and the dependency list; and ... compile source code with the modified access operation". 1/14/18 are the same limbs on "one or more circuits". The walker reads source and picks `Raw` or `AllocRaw` from the declaration; it builds no dependency list of constant addresses and declarations and rewrites no access from one memory type to another. **Verdict: outside as read** (limb: the dependency list and the modification to a second type of memory).
+US20190087164A1 is the publication of the same filing, with far broader text (claim 1: "determining, during compilation of a program, whether data ... stored in a generic memory space is to be stored in a ... local ..., shared ..., or constant memory space"). Read as the pre-grant text, not charted as an enforceable claim; whether a further continuation is pending: **NOT CLEARED, unread**.
+
+### Re-read of the named documents
+
+| Document (Google status) | Independent claims | Deciding limb | Verdict (walker + `Raw`/`AllocRaw`) |
+|---|---|---|---|
+| WO2013070636A1 (Ceased) | 1, 10 | "targets a generic memory space; ascending a use-definition chain ...; adding the first pointer to a vector" | outside as read (unchanged) |
+| US20130113809A1 (Abandoned) | 1, 10, 19 | the same | outside as read (unchanged) |
+| EP2659362A2 (Ceased) | 1, 7, 8 | arrays, tag and offset variables | outside as read (unchanged) |
+| US20100122264A1 (application; granted as US8397241B2) | 1 | "shared memory semantics between a CPU and a GPU" | outside as read (unchanged) |
+| US8397241B2 (Active, 2032-01-10) | 1, 12 | 1: remote call between CPU and GPU, partial virtual address space; 12: runtime API registering function addresses, jump table | outside as read |
+| US8531471B2 (Active, 2032-07-12) | 1 | PCI aperture, task and message queues, differing page tables | outside as read |
+| US8683487B2 (Active, 2032-01-10) | 1, 11, 17 | "issuance of a remote call" between CPU and GPU | outside as read |
+| US8997114B2 (Active, 2032-01-10) | 1, 12 | 1: remote calls; 12: jump table of function addresses | outside as read |
+| US9400702B2 (Active) / US9588826B2 (Active), 2032-01-10 | 1 / 1 | CPU and GPU caches with coherence, shared physical memory, copy then pointer pass | outside as read |
+| EP2386087B1 (Active) | 1 | shared/private partition, differing page tables, copy buffers, queues | outside as read |
+| US20120254497A1 / US8566537B2 (Expired) | 1, 8, 16 | pointer shared/passed between two processing cores | outside as read |
+| US8862831B2 (**Active**, no expiry shown) | 1, 8, 15 | "receive, from a first processing device ..., a first pointer ... not in a format usable by the second processing device ...; generate a second pointer ...; and provide the second pointer to the second processing device" | outside as read: no pointer is received from a second device; `Raw` indexes a buffer bound by position. **Broad** |
+| US9606919B2 (Expired) | 1, 8, 14 | the same, by the second device | outside as read |
+
+### `Place::Ptr` (not designed): conditions, charted against shapes, not code
+
+1. **Static base, runtime offset** (base fixed by the checker, no pointer stored, passed or selected): same absences as today. Outside as read.
+2. **Runtime-selected base** (a pointer value that may point into different buffers/allocations: stored, loaded, phi-ed, pointer arrays) represented as (which-base id, offset) by a lowering that also inlines (a likely Slang/HLSL lowering, and a likely oracle `Value`): **needs more** against US8997066B2 claim 21 (and EP2659362A2's tag/offset limbs). **HOLD on this shape** until a person construes it. A native-address representation (CUDA `T*`, C pointer, PTX address) defines no tag variable: outside as read for that lowering only.
+3. **A generic memory space plus a pass that infers or rewrites spaces**: **needs more** against US12578941B2, the NVIDIA use-def claims, and US9058192B2 (not re-read today).
+4. **Host or other-device pointers passed into a kernel and translated** (grouped GEMM with a host-built pointer array): **needs more** against US8862831B2 claims 1/8/15. Passing them untranslated over shared memory: US8397241B2's other limbs are still absent; re-chart with the launcher design.
+
+**Not read: NOT CLEARED, unread:** CN103339621A, DE112012000214T5 and the TW member (NVIDIA); CN/KR/TW and EP2691852A4 (Intel shared pointers), CN104298621B; CN102609243B (Microsoft); US20150186165A1 and US20140049550A1 (Google: Abandoned, claims not read); US9058192B2, US20080109795A1, US12299766B2 (earlier verdicts stand, not re-read); US10747519B2. No new search was run. Adopters (Baracuda, Fuel) were not charted.
+
+**Re-read triggers:** any `Place::Ptr` design note (chart it before code); a pointer value in the interpreter or an emitter that carries a base id at run time; a generic space or space inference; a launch argument that is a host pointer.
+
+— lane: unpopped-patents-1
+
+## `T&` bound to a memory element (U19), 2026-12-04 (`unpopped-patents-1`)
+
+AI-assisted, **NOT legal advice**; findings only, not a clearance. Charted: Unpopped 747f942d (diff), against the pointer shapes above. The base is fixed at lift time (`Place::Logical`/`Alloc`/`Raw`/`AllocRaw`), only the index is a run-time value, and no pointer value enters the IR.
+
+- US8997066B2 claim 21, limb "defining at least a tag variable for storing a tag value": no tag variable. **outside as read.**
+- US12578941B2, limb "generating a dependency list related to the indicator": none. **outside as read.**
+- US9058192B2 claims 1/9, limbs "identifying a pointer in the program code that points to an unspecified address space ... updating metadata for the pointer" (excerpt from the 2026-11-25 row; a re-fetch on 2026-12-04 returned HTTP 503): the name takes the argument's own place. **outside as read**; broad, a person should construe whether a C++ `T&` is that "pointer".
+- US8862831B2 claims 1/8/15, limb "receive, from a first processing device ..., a first pointer": no pointer from another device. **outside as read.**
+
+No new search. Other commits of that slice were not charted.
+
+— lane: unpopped-patents-1
+
+## Read of the `Place::Ptr` design note (U9c), 2026-12-04 (`unpopped-patents-1`)
+
+AI-assisted, **NOT legal advice**; findings only, nothing here is a clearance. Charted: `docs/design-u9c-place-ptr.md` at 4f215c54 (a shape, not code). Claim limbs are those quoted in the two sections above; a re-fetch of US8997066B2 on 2026-12-04 returned HTTP 503, so no claim text was re-read. Board 554: B (CireSnave) accepts the risk on US8997066B2 claim 21 for the (buffer id, offset) lowering; that is a risk decision, not a reading.
+
+| Part of the note | Verdict | Deciding limb / note |
+|---|---|---|
+| Section 3-4, IR and checker (question 1) | **outside as read** | US8997066B2 cl21 "defining at least a tag variable for storing a tag value": the IR holds an opaque pointer; `SetPtr` names its base statically and no variable stores a tag. Broad: a person should construe whether an opaque local whose run-time value fixes the base is that tag. US12578941B2 / US9058192B2 "unspecified address space": the space is written, none is generic. |
+| Native lowering (CUDA, `cpu-c`, PTX; slice 4) | **outside as read** | no tag variable, as long as no base id is added |
+| HLSL / Slang / WGSL (buffer id, offset) | **needs more** (unchanged) | cl21; risk accepted by 554: B. Claims 1/13/18 are NOT covered by 554: they recite "defining one or more arrays ... for storing the set of local variables and the set of shared variables"; a lowering that defines such arrays needs a re-read. |
+| Interpreter (base, offset) (slice 2, question 2) | **needs more** (as the 2026-12-04 pointer record) | a tag and an offset in a value. The interpreter generates no lowered instructions, which a person could read as missing the "generating ... instructions" limbs; not construed here. 554 names HLSL, Slang and WGSL, not the interpreter: whether it covers this is the PM's question. |
+| Pointer arrays in kernel memory (slice 3) | **NOT CLEARED, unread** | not designed; chart the amendment |
+| Walker lift of a run-time `T*` (slice 5) | **needs more** | CUDA source pointers carry no space; choosing the written space by following what a pointer can point to is the shape of US9058192B2 cl1/9 ("identifying a pointer ... unspecified address space; analyzing ... to determine one or more address spaces") and the held inference shape (US12578941B2). Not covered by 554. |
+| Launch boundary (section 2) | **outside as read** | US8862831B2 "receive, from a first processing device ..., a first pointer": none crosses. Broad: a person should construe whether a host-passed offset turned into a pointer (#605 pattern) is such a pointer. |
+
+No new search; dependent claims not read.
+
+— lane: unpopped-patents-1
+
+## US9058192B2 claims 1/9 re-fetched, 2026-12-04 (`unpopped-patents-1`)
+
+AI-assisted, **NOT legal advice**. Google Patents `/patent/US9058192B2/en`, HTTP 200 at about 22:34Z, claims section parsed. This follows the HTTP 503 noted in the `T&` section above.
+
+- Claims 1 and 9, the words quoted in the 2026-11-25 row ("identifying a pointer ... unspecified address space; analyzing ... to determine one or more address spaces to which the pointer may point; and updating metadata for the pointer"): **match** verbatim.
+- The excerpt stopped short of the end of that limb, in both claims: "to indicate the one or more address spaces to which the pointer may point, the metadata enabling a determination of an address space to which the pointer points during subsequent execution of the compiled program code".
+- The `T&` verdict is unchanged: **outside as read**, with the same construction question for a person. Status and expiry were not re-checked.
+
+— lane: unpopped-patents-1
+
+**G-T2 addendum, 2026-12-04 (`unpopped-patents-1`; nothing above is edited, no earlier verdict is changed): US12314717B2 claim 25, the element-size limb only, against the `ue4m3` block-scaled `Stmt::Mma` atom (Unpopped#611 at a43710a1).** Task: pm-kernels. Findings, not advice; no attorney. Claim 25 re-fetched from Google Patents this day (machine-converted): "the first M×K matrix having data elements of a first size, the second K×N matrix having data elements of the first size, and the third M×N matrix having data elements of a second size four times the first size". **Atom:** `nvidia.mma.sync.m16n8k64.mxf4nvf4.e2m1.ue4m3x16.f32` (`crates/unpopped/src/mma_blockscaled.rs`, `nvidia_m16n8k64_mxf4nvf4_f32(F8UE4M3, 16)`): A and B are `F4E2M1` (`types::elem_bits` 4), the accumulator `F32` (32), a ratio of **8**. The `F8UE4M3` operands (8 bits) are the two **scale** matrices, `M x K/16` and `K/16 x N`, not the claim's `M x K` first or `K x N` second matrix. **Verdict, this atom against claim 25: outside as read**, limb "a second size four times the first size". **Different from the shipped s8 atom** (`m16n8k32.s8.s32`, 8 into 32, ratio 4), whose `needs more` stands. **Not decided here:** a reading that takes the "first size" from the scale element (32/8 = 4) or from a scaled intermediate would have to treat something other than the stored `M x K` and `K x N` elements as their data elements; equivalents are not assessed. **Scope:** this atom only. The `mxf8f6f4` block-scaled atoms (`ue8m0` scales) are not charted by this line; their 8-bit input pairings have the 4x ratio. **Seen, not run:** #611 lets a `Private` `F8UE4M3` allocation pass `check_declared_dtypes`, which is the scale fragment this atom needs; `tests/mma_atoms_blockscaled.rs` still says `F8UE4M3` is declined as a fragment element. Every other claim and limb: unchanged from the records above. — lane: unpopped-patents-1
