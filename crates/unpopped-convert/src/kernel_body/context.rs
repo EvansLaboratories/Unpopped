@@ -20,7 +20,7 @@ mod lift_context;
 mod macros;
 mod struct_layout;
 pub use lift_context::LiftContext;
-pub(super) use macros::literal_expression;
+pub(super) use macros::{blank_pointer_shared, literal_expression};
 pub use struct_layout::{FieldLayout, StructLayout};
 
 type Defs = HashMap<String, i64>;

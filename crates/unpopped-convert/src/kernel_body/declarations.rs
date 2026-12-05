@@ -42,7 +42,8 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = self.tile_declaration(n) {
             return r;
         }
-        // a pointer local is per-thread here, so a declaration that marks one `__shared__` (on either side of `*`) is refused
+        // a pointer local is per-thread here, so a declaration that marks one `__shared__` is refused (the initialised after-`*`
+        // form, which `nvcc` ignores, is blanked before parsing)
         let head = text(n, self.src).split('=').next().unwrap_or_default();
         if declares_pointer(n) && head.contains("__shared__") {
             return self.not_yet(n, "a `__shared__` pointer declaration");

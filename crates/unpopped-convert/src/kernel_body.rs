@@ -245,7 +245,8 @@ fn lift_preprocessed(
     ctx: &LiftContext,
     pre: &context::Preprocessed,
 ) -> Result<KernelFn, KernelLiftError> {
-    let src = pre.text.as_str();
+    let text = context::blank_pointer_shared(&pre.text);
+    let src = text.as_str();
     let unexpanded = pre.unexpanded.clone();
     let expanded = expand_kernel_source(fe, name, ctx, src)?;
     let src = expanded.as_str();

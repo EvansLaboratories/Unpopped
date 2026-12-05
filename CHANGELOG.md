@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.75.1` — `unpopped-convert` lifts `int* __shared__ p = s;` as a per-thread pointer (U19)
+
+- **Changed (convert, U19):** `__shared__` after the `*` of an initialised pointer lifts, as a per-thread pointer; `nvcc` 13.3
+  ignores the attribute there ("__declspec attributes ignored"). Oracle run in `kernel_body_shared_pointer`, matching the
+  same kernel compiled by `nvcc` on an RTX 4070 (driver 621.47). Other `__shared__` pointer declarations still decline. Not run: HIP compilers.
+- **Added (roadmap):** U78, a Windows CI leg for `kernel_ptr_emit_agrees`.
+
+---
+
 ## `0.75.0` — **BREAKING**: a float `Select` in a kernel tests its condition at the condition's own type
 
 A float Select condition is now tested at its own type, as If and integer Select are; earlier cpu-c versions rounded it
