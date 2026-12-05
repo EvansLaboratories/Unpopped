@@ -9,7 +9,7 @@
 //! `32x32b` shape: thread `l` of warp `w` reads lane `32 (w % 4) + l`.
 
 use super::Val;
-use super::accum_policy::to_f16;
+use super::accum_policy::{tf32, to_f16};
 use super::float_codec::{f16_to_f64, f32_to_f16_bits};
 use super::kernel_eval::{KernelTrap, Machine};
 use super::kernel_wgmma::ReadMark;
@@ -185,9 +185,12 @@ impl Machine<'_> {
         let half_acc = *acc == unpopped_vocab::ElementKind::F16;
         // negating A's or B's elements flips every product's sign; both cancel
         let sign = if negate_a ^ negate_b { -1.0 } else { 1.0 };
-        // `.kind::f8f6f4` takes K = 32 per instruction, the 16-bit kinds 16 (PTX ISA 9.5 Table 50)
+        // `.kind::f8f6f4` takes K = 32 per instruction, the 16-bit kinds 16, `.kind::tf32` 8 (PTX ISA 9.5 Table 50)
         let bt = b_ty.unwrap_or(*ab);
-        let k = if matches!(
+        let narrow = *ab == unpopped_vocab::ElementKind::F32;
+        let k = if narrow {
+            8
+        } else if matches!(
             ab,
             unpopped_vocab::ElementKind::F16 | unpopped_vocab::ElementKind::Bf16
         ) {
@@ -225,10 +228,12 @@ impl Machine<'_> {
                 } else {
                     self.alloc_load(d, &at)?.f64()
                 };
+                // `tf32` operands are rounded before the product (`cvt.rna.tf32.f32`)
+                let operand = |v: &Val| if narrow { tf32(v.f64()) } else { v.f64() };
                 let sum = arow
                     .iter()
                     .zip(brow)
-                    .fold(c, |s, (x, y)| s + sign * (x.f64() * y.f64()));
+                    .fold(c, |s, (x, y)| s + sign * (operand(x) * operand(y)));
                 let out = if half_acc {
                     let h = to_f16(sum) as f32;
                     Val::Int(i128::from(f32_to_f16_bits(h)))
