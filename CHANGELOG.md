@@ -15,6 +15,13 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.71.1` — docs: patent sweep records for pointer values (U9c) and `T&` element binding (U19)
+
+`docs/PATENT-SWEEP.md` records findings of 2026-12-04, AI-assisted, not legal advice and not a clearance.
+It also records US12314717B2 claim 25 (element-size limb) against the `ue4m3` block-scaled MMA atom.
+
+---
+
 ## `0.71.0` — **BREAKING**: `unpopped-convert` raises `rust-version` to 1.90; it declares the Rust version it builds with and CI builds it there
 
 - **Breaking (convert):** `unpopped-convert` raises `rust-version` from 1.85 to 1.90. It never built on 1.85, and did not build below 1.91. It now builds on 1.90, which its `tree-sitter` dependency needs; the other crates stay at 1.85. CI's MSRV job did not build this crate; it does now.
