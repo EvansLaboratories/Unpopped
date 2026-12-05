@@ -57,7 +57,7 @@ fn convert(tag: &str, (from, to): (ElementKind, ElementKind), n: usize) -> Kerne
             unroll: unpopped::kernel::Unroll::None,
             local: 0,
             start: ScalarExpr::ConstInt(0, I32),
-            end: ScalarExpr::ConstInt(n as i64, I32),
+            end: ScalarExpr::ConstInt(i128::from(n as i64), I32),
             step: ScalarExpr::ConstInt(1, I32),
             body: Block(body),
         }]),

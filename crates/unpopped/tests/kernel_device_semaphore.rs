@@ -24,7 +24,7 @@ const U32: ElementKind = ElementKind::U32;
 const DEV: Scope = Scope::Device;
 
 fn c(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn at(buffer: u32) -> Place {
@@ -38,7 +38,7 @@ fn block_is(t: i64) -> ScalarExpr {
     ScalarExpr::Binary(
         BinaryOp::CmpEq,
         Box::new(ScalarExpr::Exec(ExecId::BlockIdx(0))),
-        Box::new(ScalarExpr::ConstInt(t, U32)),
+        Box::new(ScalarExpr::ConstInt(i128::from(t), U32)),
     )
 }
 

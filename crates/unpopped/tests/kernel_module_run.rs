@@ -21,7 +21,7 @@ const I32: ElementKind = ElementKind::I32;
 fn at(buffer: u32, i: i64) -> Place {
     Place::Logical {
         buffer,
-        coords: vec![ScalarExpr::ConstInt(i, U32)],
+        coords: vec![ScalarExpr::ConstInt(i128::from(i), U32)],
     }
 }
 

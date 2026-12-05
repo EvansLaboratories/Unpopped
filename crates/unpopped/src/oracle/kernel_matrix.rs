@@ -158,7 +158,7 @@ impl Machine<'_> {
             let first = self.eval_int(index, t)?;
             let mut vals = Vec::with_capacity(shape.line);
             for j in 0..shape.line as i128 {
-                let at = ScalarExpr::ConstInt((first + j) as i64, t);
+                let at = ScalarExpr::ConstInt(first + j, t);
                 let v = self.alloc_load(*alloc, &at)?;
                 vals.push(if shape.widen { widen_s4(v)? } else { v });
             }
@@ -245,7 +245,7 @@ impl Machine<'_> {
         let shape = Shape::of(self.k.allocs[*src as usize].elem, true);
         let n = shape.per_lane * *count as usize;
         let mut frag = Vec::with_capacity(n);
-        for i in 0..n as i64 {
+        for i in 0..n as i128 {
             frag.push(self.alloc_load(*src, &ScalarExpr::ConstInt(i, ElementKind::U32))?);
         }
         let lane = self.exec_val(ExecId::LaneId)?;

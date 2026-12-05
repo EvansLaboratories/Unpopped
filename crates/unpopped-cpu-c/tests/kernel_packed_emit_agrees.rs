@@ -31,7 +31,7 @@ const U32: ElementKind = ElementKind::U32;
 const U8: ElementKind = ElementKind::U8;
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
 fn local(i: u32) -> ScalarExpr {

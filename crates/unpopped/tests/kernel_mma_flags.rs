@@ -49,7 +49,7 @@ fn scaled(atom: MmaAtom) -> Result<MmaAtom, MmaAtomError> {
 }
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, E::U32)
+    ScalarExpr::ConstInt(i128::from(v), E::U32)
 }
 
 /// `buffer[lane * vals + v]`.

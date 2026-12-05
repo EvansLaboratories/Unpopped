@@ -18,7 +18,7 @@ fn tid() -> ScalarExpr {
 }
 
 fn idx(i: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(i, ElementKind::U32)
+    ScalarExpr::ConstInt(i128::from(i), ElementKind::U32)
 }
 
 fn narrow(x: ScalarExpr, to: ElementKind) -> ScalarExpr {

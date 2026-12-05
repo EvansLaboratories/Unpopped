@@ -138,7 +138,7 @@ impl Machine<'_> {
                 ));
             }
         };
-        let at = ScalarExpr::ConstInt((self.eval_int(base, t)? + offset) as i64, t);
+        let at = ScalarExpr::ConstInt(self.eval_int(base, t)? + offset, t);
         Ok(match place {
             Place::Alloc { alloc, .. } => Place::Alloc {
                 alloc: *alloc,

@@ -17,7 +17,7 @@ const U32: ElementKind = ElementKind::U32;
 const I32: ElementKind = ElementKind::I32;
 
 fn n(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn base(buffer: u32, index: i64) -> PtrExpr {

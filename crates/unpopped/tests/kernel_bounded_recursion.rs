@@ -13,7 +13,7 @@ use unpopped_vocab::ElementKind;
 const U32: ElementKind = ElementKind::U32;
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
 fn local(i: u32) -> ScalarExpr {

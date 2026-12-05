@@ -11,7 +11,7 @@ use unpopped_cpu_c::lower_module;
 use unpopped_vocab::ElementKind;
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, ElementKind::U32)
+    ScalarExpr::ConstInt(i128::from(v), ElementKind::U32)
 }
 
 fn module(body: Vec<Stmt>) -> Module {

@@ -60,7 +60,7 @@ fn scaled(atom: MmaAtom) -> MmaAtom {
 }
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, E::U32)
+    ScalarExpr::ConstInt(i128::from(v), E::U32)
 }
 
 fn slot(buffer: u32, vals: u32, v: u32) -> Place {

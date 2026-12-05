@@ -34,7 +34,7 @@ const THREADS: u32 = 8;
 const PER: u32 = 8;
 
 fn c(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
 fn tid() -> ScalarExpr {

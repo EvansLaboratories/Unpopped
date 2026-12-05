@@ -17,7 +17,7 @@ use unpopped_vocab::layout_algebra::Layout;
 // ---- index arithmetic ------------------------------------------------------------------------------------------------
 
 pub(crate) fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 pub(crate) fn l(i: u32) -> ScalarExpr {
     ScalarExpr::Local(i)

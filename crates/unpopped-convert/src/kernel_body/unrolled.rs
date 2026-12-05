@@ -244,7 +244,7 @@ impl<'s, 't> Walker<'s, 't> {
             let local = self.new_local(ty);
             out.push(Stmt::Let {
                 local,
-                init: ScalarExpr::ConstInt(c, ty),
+                init: ScalarExpr::ConstInt(i128::from(c), ty),
             });
             self.scopes.push(HashMap::new());
             self.scopes

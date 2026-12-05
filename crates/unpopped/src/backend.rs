@@ -973,7 +973,7 @@ pub struct Lowering<'a> {
     pub coord_int: &'a dyn Fn(u8, ElementKind) -> Result<Spelling, LowerError>,
     /// Exact integer constant ([`ScalarExpr::ConstInt`]) of the given integer type.
     /// The default declines.
-    pub const_int: &'a dyn Fn(i64, ElementKind) -> Result<Spelling, LowerError>,
+    pub const_int: &'a dyn Fn(i128, ElementKind) -> Result<Spelling, LowerError>,
     /// Integer-typed operation spelling: `(op, operand type, already-lowered operands)`
     /// (`Select` takes `(cond, a, b)`, the rest two). `Add`/`Sub`/`Mul` MUST wrap in
     /// two's complement at the type's width (C's signed overflow is undefined, so an
@@ -1151,7 +1151,7 @@ mod default_seam {
             ),
         }))
     };
-    pub(super) static CONST_INT: fn(i64, ElementKind) -> Result<Spelling, LowerError> = |v, t| {
+    pub(super) static CONST_INT: fn(i128, ElementKind) -> Result<Spelling, LowerError> = |v, t| {
         Ok(Spelling::Declined(Decline::UnsupportedOp {
             op: DeclinedOp::Integer,
             why: format!(
@@ -1285,7 +1285,7 @@ impl<'a> LoweringBuilder<'a> {
     #[must_use]
     pub fn const_int(
         mut self,
-        f: &'a dyn Fn(i64, ElementKind) -> Result<Spelling, LowerError>,
+        f: &'a dyn Fn(i128, ElementKind) -> Result<Spelling, LowerError>,
     ) -> Self {
         self.inner.const_int = f;
         self

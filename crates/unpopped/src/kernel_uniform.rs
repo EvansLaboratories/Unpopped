@@ -213,7 +213,7 @@ impl Walk<'_> {
                     && (self.is_tid(a) || self.is_offset_tid(a, n, false))
             }
             ScalarExpr::Div(a, b) => {
-                const_int(b) == Some(i64::from(n))
+                const_int(b) == Some(i128::from(n))
                     && (self.is_tid(a) || self.is_offset_tid(a, n, true))
             }
             _ => false,
@@ -630,7 +630,7 @@ impl Walk<'_> {
 /// Is `e`, by its form, a multiple of `n`? `n` divides the block's x extent ([`stated_warp`]), so `blockDim.x` is one.
 fn multiple_of(e: &ScalarExpr, n: u32) -> bool {
     match e {
-        ScalarExpr::ConstInt(v, _) => v.rem_euclid(i64::from(n)) == 0,
+        ScalarExpr::ConstInt(v, _) => v.rem_euclid(i128::from(n)) == 0,
         ScalarExpr::Exec(ExecId::BlockDim(0)) => true,
         ScalarExpr::Mul(a, b) => multiple_of(a, n) || multiple_of(b, n),
         ScalarExpr::Add(a, b) => multiple_of(a, n) && multiple_of(b, n),
@@ -644,7 +644,7 @@ fn multiple_of(e: &ScalarExpr, n: u32) -> bool {
     }
 }
 
-fn const_int(e: &ScalarExpr) -> Option<i64> {
+fn const_int(e: &ScalarExpr) -> Option<i128> {
     match e {
         ScalarExpr::ConstInt(v, _) => Some(*v),
         ScalarExpr::Cast(inner, spec)

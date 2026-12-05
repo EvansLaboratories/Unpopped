@@ -50,7 +50,7 @@ fn alloc_at(i: ScalarExpr) -> Place {
 /// `sh[t] = in[t]`, a barrier, then `out[t] = sh[63 - t]`, through the allocation's layout.
 fn kernel(layout: &str, swizzled: bool) -> KernelFn {
     let rev = ScalarExpr::Sub(
-        Box::new(ScalarExpr::ConstInt(i64::from(N) - 1, U32)),
+        Box::new(ScalarExpr::ConstInt(i128::from(i64::from(N) - 1), U32)),
         Box::new(tid()),
     );
     let body = Block(vec![

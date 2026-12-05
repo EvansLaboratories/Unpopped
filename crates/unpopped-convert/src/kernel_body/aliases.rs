@@ -262,7 +262,7 @@ impl<'s, 't> Walker<'s, 't> {
     /// `INFINITY`, `FLT_MAX`, `INT_MAX` and kin: a C library limit as a constant, or `None` for any other name.
     pub(super) fn limit_constant(&self, name: &str) -> Option<(ScalarExpr, E)> {
         let float = |v: f32| Some((ScalarExpr::Const(f64::from(v)), self.compute));
-        let int = |v: i64, t: E| Some((ScalarExpr::ConstInt(v, t), t));
+        let int = |v: i64, t: E| Some((ScalarExpr::ConstInt(i128::from(v), t), t));
         match name {
             "INFINITY" if matches!(self.compute, E::F32 | E::F64) => {
                 Some((ScalarExpr::Const(f64::INFINITY), self.compute))

@@ -30,7 +30,7 @@ const F32: ElementKind = ElementKind::F32;
 const I32: ElementKind = ElementKind::I32;
 
 fn ci(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn at(buffer: u32, i: ScalarExpr) -> Place {

@@ -205,7 +205,7 @@ impl Scatter {
     }
 
     fn idx_const(&self, v: i64) -> ScalarExpr {
-        ScalarExpr::ConstInt(v, index_work_dtype(self.index_dtype))
+        ScalarExpr::ConstInt(i128::from(v), index_work_dtype(self.index_dtype))
     }
 
     /// The destination place: the counters, with the scattered axis read from the loaded index.
@@ -216,7 +216,7 @@ impl Scatter {
     /// The store of one source cell into its destination.
     fn write(&self, op: &OpDef) -> Vec<Stmt> {
         let value = match self.count {
-            Some(c) => ScalarExpr::ConstInt(c, self.out_dtype),
+            Some(c) => ScalarExpr::ConstInt(i128::from(c), self.out_dtype),
             None => substitute_inputs(&op.body, &|k| self.loaded(k)),
         };
         let combined = |f: &dyn Fn(Box<ScalarExpr>, Box<ScalarExpr>) -> ScalarExpr| {

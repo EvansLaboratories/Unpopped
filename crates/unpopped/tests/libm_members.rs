@@ -18,7 +18,7 @@ use unpopped_vocab::ElementKind::{F32, F64, I32};
 fn at(buffer: u32, i: i64) -> Place {
     Place::Logical {
         buffer,
-        coords: vec![ScalarExpr::ConstInt(i, I32)],
+        coords: vec![ScalarExpr::ConstInt(i128::from(i), I32)],
     }
 }
 

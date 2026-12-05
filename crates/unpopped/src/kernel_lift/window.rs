@@ -231,7 +231,7 @@ impl Win {
     fn seed(&self, op: ReduceOp) -> ScalarExpr {
         let one = matches!(op, ReduceOp::Prod);
         if self.is_int() {
-            ScalarExpr::ConstInt(i64::from(one), self.dtype)
+            ScalarExpr::ConstInt(i128::from(one), self.dtype)
         } else {
             self.up(ScalarExpr::Const(if one { 1.0 } else { 0.0 }))
         }

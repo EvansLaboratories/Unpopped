@@ -629,7 +629,7 @@ fn scan_stored(sh: &ReductionShape, sop: ReduceOp) -> ScalarExpr {
 /// The scan of one row: the prefix starts at the monoid identity and the scanned axis is walked
 /// ascending, or descending for a reverse scan.
 fn scan_row(sh: &ReductionShape, sop: ReduceOp, reverse: bool, pass: Vec<Stmt>) -> Block {
-    let int = |v: i64| ScalarExpr::ConstInt(v, ElementKind::I32);
+    let int = |v: i64| ScalarExpr::ConstInt(i128::from(v), ElementKind::I32);
     let scanned = sh.reduced[0];
     let extent = ScalarExpr::Local(scanned);
     let (start, end, step) = if reverse {
@@ -721,7 +721,7 @@ fn scan_identity(rop: ReduceOp, dtype: ElementKind) -> ScalarExpr {
                 unreachable!("check_accumulated_dtype declines it before a scan is lifted")
             }
         };
-        return ScalarExpr::ConstInt(i64::try_from(v).expect("an I32 or I64 extreme"), dtype);
+        return ScalarExpr::ConstInt(v, dtype);
     }
     let infinity = |neg: bool| {
         let (bits, int_ty) = if dtype == ElementKind::F64 {
@@ -739,7 +739,10 @@ fn scan_identity(rop: ReduceOp, dtype: ElementKind) -> ScalarExpr {
             };
             (i64::from(v.to_bits() as i32), ElementKind::I32)
         };
-        ScalarExpr::Bitcast(Box::new(ScalarExpr::ConstInt(bits, int_ty)), dtype)
+        ScalarExpr::Bitcast(
+            Box::new(ScalarExpr::ConstInt(i128::from(bits), int_ty)),
+            dtype,
+        )
     };
     match rop {
         ReduceOp::Prod => ScalarExpr::Const(1.0),
@@ -899,7 +902,7 @@ impl ReductionShape {
     fn fold_identity(&self, rop: ReduceOp) -> ScalarExpr {
         let one = matches!(rop, ReduceOp::Prod);
         if self.is_int() {
-            ScalarExpr::ConstInt(i64::from(one), self.dtype)
+            ScalarExpr::ConstInt(i128::from(one), self.dtype)
         } else {
             self.up(ScalarExpr::Const(if one { 1.0 } else { 0.0 }))
         }

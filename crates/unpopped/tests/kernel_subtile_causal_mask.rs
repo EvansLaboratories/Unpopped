@@ -27,7 +27,7 @@ enum Mutant {
 }
 
 fn ci(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 fn bx(e: ScalarExpr) -> Box<ScalarExpr> {
     Box::new(e)

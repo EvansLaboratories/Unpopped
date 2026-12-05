@@ -49,7 +49,7 @@ fn const_pack(n: usize, ty: ElementKind) -> ScalarExpr {
     // A narrow lane is a cast of an I32 leaf: an integer leaf itself is I32/I64/U32/U64.
     let lane = |i: usize| {
         ScalarExpr::Cast(
-            Box::new(ScalarExpr::ConstInt(i as i64, ElementKind::I32)),
+            Box::new(ScalarExpr::ConstInt(i128::from(i as i64), ElementKind::I32)),
             unpopped::ir::CastSpec {
                 to: ty,
                 round: unpopped::ir::RoundMode::NearestEven,
@@ -435,7 +435,10 @@ fn ci(v: i64, t: ElementKind) -> ScalarExpr {
         round: RoundMode::NearestEven,
         sat: Saturation::Wrap,
     };
-    ScalarExpr::Cast(bx(ScalarExpr::ConstInt(v, ElementKind::I32)), spec)
+    ScalarExpr::Cast(
+        bx(ScalarExpr::ConstInt(i128::from(v), ElementKind::I32)),
+        spec,
+    )
 }
 
 fn bitcast(x: ScalarExpr, to: ElementKind) -> ScalarExpr {

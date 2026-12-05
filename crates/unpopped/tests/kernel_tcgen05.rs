@@ -28,7 +28,7 @@ const F32: ElementKind = ElementKind::F32;
 const D_COL: i64 = 8;
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 fn local(i: u32) -> ScalarExpr {
     ScalarExpr::Local(i)

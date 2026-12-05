@@ -28,7 +28,7 @@ fn kernel(elem: ElementKind, op: AtomicOp, operand: i64) -> KernelFn {
     let body = vec![Stmt::AtomicRmw {
         op,
         place: cell,
-        value: ScalarExpr::ConstInt(operand, elem),
+        value: ScalarExpr::ConstInt(i128::from(operand), elem),
         old: None,
         order: MemoryOrder::Relaxed,
         scope: Scope::Device,

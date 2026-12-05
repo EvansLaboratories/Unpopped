@@ -28,7 +28,7 @@ const K: usize = 16;
 const INIT: f32 = 100.0;
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 fn local(i: u32) -> ScalarExpr {
     ScalarExpr::Local(i)

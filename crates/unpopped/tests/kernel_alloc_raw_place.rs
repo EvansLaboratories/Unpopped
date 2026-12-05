@@ -21,7 +21,7 @@ const F32: ElementKind = ElementKind::F32;
 
 fn narrow(v: i64, to: ElementKind) -> ScalarExpr {
     ScalarExpr::Cast(
-        Box::new(ScalarExpr::ConstInt(v, U32)),
+        Box::new(ScalarExpr::ConstInt(i128::from(v), U32)),
         CastSpec {
             to,
             round: RoundMode::NearestEven,
@@ -33,7 +33,7 @@ fn narrow(v: i64, to: ElementKind) -> ScalarExpr {
 fn araw(off: i64, elem: ElementKind) -> Place {
     Place::AllocRaw {
         alloc: 0,
-        byte_offset: ScalarExpr::ConstInt(off, ElementKind::I32),
+        byte_offset: ScalarExpr::ConstInt(i128::from(off), ElementKind::I32),
         elem,
     }
 }
@@ -41,7 +41,7 @@ fn araw(off: i64, elem: ElementKind) -> Place {
 fn cell(i: i64) -> Place {
     Place::Alloc {
         alloc: 0,
-        index: ScalarExpr::ConstInt(i, U32),
+        index: ScalarExpr::ConstInt(i128::from(i), U32),
     }
 }
 
@@ -59,7 +59,7 @@ fn fill() -> Vec<Stmt> {
         .enumerate()
         .map(|(i, v)| Stmt::Store {
             place: cell(i as i64),
-            value: ScalarExpr::ConstInt(*v, U32),
+            value: ScalarExpr::ConstInt(i128::from(*v), U32),
         })
         .collect()
 }
@@ -274,7 +274,7 @@ fn only(v: i64, st: Stmt) -> Stmt {
     let tid_is = ScalarExpr::Binary(
         BinaryOp::CmpEq,
         Box::new(ScalarExpr::Exec(ExecId::ThreadIdx(0))),
-        Box::new(ScalarExpr::ConstInt(v, U32)),
+        Box::new(ScalarExpr::ConstInt(i128::from(v), U32)),
     );
     Stmt::If {
         cond: tid_is,

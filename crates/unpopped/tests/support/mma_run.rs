@@ -17,7 +17,7 @@ use unpopped_vocab::{Fp8E4M3FN, Fp8E5M2};
 pub(crate) type Table = fn(usize, u32, u32) -> (u32, u32);
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
 fn slot(buffer: u32, vals: u32, v: u32) -> Place {

@@ -68,7 +68,7 @@ impl Machine<'_> {
         Ok(match base {
             PtrBase::Alloc(alloc) => Place::Alloc {
                 alloc,
-                index: ScalarExpr::ConstInt(at, I64),
+                index: ScalarExpr::ConstInt(i128::from(at), I64),
             },
             PtrBase::Buffer(buffer) => {
                 let Ty::Scalar(elem) = self.local_tys[local as usize] else {
@@ -78,7 +78,7 @@ impl Machine<'_> {
                 Place::Raw {
                     buffer,
                     byte_offset: ScalarExpr::ConstInt(
-                        at.checked_mul(size).ok_or_else(overflow)?,
+                        i128::from(at.checked_mul(size).ok_or_else(overflow)?),
                         I64,
                     ),
                     elem,

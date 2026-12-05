@@ -136,10 +136,8 @@ pub enum Ty {
 
 /// Integer types a `CoordInt` / `ConstInt` leaf may have.
 ///
-/// `U64` is a leaf type, but a `ConstInt` literal's payload is an `i64`, so a `U64` literal
-/// is limited to `0..=i64::MAX` (checked by [`check_int_leaf`]). Larger `U64` values are
-/// reached with `Cast`, arithmetic or `CoordInt`; widening the payload is a separate change
-/// together with the `Lowering::const_int` seam.
+/// A `ConstInt` literal's payload is an `i128`, so every value of each of these types is a
+/// literal; [`check_int_leaf`] refuses a value outside the type's range.
 #[must_use]
 pub const fn is_index_int(t: ElementKind) -> bool {
     matches!(
@@ -153,7 +151,7 @@ pub const fn is_index_int(t: ElementKind) -> bool {
 /// # Errors
 ///
 /// [`TypeError::IllegalIntLeaf`] naming the reason.
-pub fn check_int_leaf(ty: ElementKind, value: Option<i64>) -> Result<(), TypeError> {
+pub fn check_int_leaf(ty: ElementKind, value: Option<i128>) -> Result<(), TypeError> {
     if !is_index_int(ty) {
         return Err(TypeError::IllegalIntLeaf {
             ty,
@@ -161,7 +159,7 @@ pub fn check_int_leaf(ty: ElementKind, value: Option<i64>) -> Result<(), TypeErr
         });
     }
     if let (Some(v), Some((lo, hi))) = (value, int_range(ty)) {
-        if i128::from(v) < lo || i128::from(v) > hi {
+        if v < lo || v > hi {
             return Err(TypeError::IllegalIntLeaf {
                 ty,
                 why: "the constant is outside the type's range",

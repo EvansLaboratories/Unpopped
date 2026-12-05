@@ -14,7 +14,7 @@ use unpopped::oracle::kernel_launch::run_launch;
 use unpopped_vocab::ElementKind::{self, F32, I4, I8, I32, U4, U8, U32};
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
 fn at(buffer: u32) -> Place {

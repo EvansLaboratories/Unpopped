@@ -286,7 +286,7 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let off = ScalarExpr::Mul(
             Box::new(index),
-            Box::new(ScalarExpr::ConstInt(size, E::I64)),
+            Box::new(ScalarExpr::ConstInt(i128::from(size), E::I64)),
         );
         Ok(Some(PtrVal {
             base: PBase::Alloc(alloc),
@@ -433,7 +433,10 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let (r, rt) = self.expr(rhs)?;
         let n = self.convert(r, rt, E::I64, rhs)?;
-        let delta = ScalarExpr::Mul(Box::new(n), Box::new(ScalarExpr::ConstInt(size, E::I64)));
+        let delta = ScalarExpr::Mul(
+            Box::new(n),
+            Box::new(ScalarExpr::ConstInt(i128::from(size), E::I64)),
+        );
         let cur = Box::new(ScalarExpr::Local(*local));
         let value = if op == "+" {
             ScalarExpr::Add(cur, Box::new(delta))

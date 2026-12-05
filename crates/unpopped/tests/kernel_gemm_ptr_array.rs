@@ -46,11 +46,11 @@ fn l(i: u32) -> ScalarExpr {
 }
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, E::U32)
+    ScalarExpr::ConstInt(i128::from(v), E::U32)
 }
 
 fn long(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, E::I64)
+    ScalarExpr::ConstInt(i128::from(v), E::I64)
 }
 
 fn wide(x: ScalarExpr) -> ScalarExpr {

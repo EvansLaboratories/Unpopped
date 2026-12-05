@@ -25,7 +25,7 @@ fn gid() -> ScalarExpr {
     ScalarExpr::Add(
         Box::new(ScalarExpr::Mul(
             Box::new(ScalarExpr::Exec(ExecId::BlockIdx(0))),
-            Box::new(ScalarExpr::ConstInt(i64::from(N), U32)),
+            Box::new(ScalarExpr::ConstInt(i128::from(i64::from(N)), U32)),
         )),
         Box::new(tid()),
     )
