@@ -1371,7 +1371,7 @@ fn deliver_matrix(members: &mut [ThreadRun<'_>]) -> Result<(), KernelTrap> {
     Ok(())
 }
 
-/// A matrix store whose every lane has arrived: assemble the tiles and leave each supplying lane the 8 writes of its row,
+/// A matrix store whose every lane has arrived: assemble the tiles and leave each supplying lane the writes of its line,
 /// which it performs (and logs) when it next runs, so a race with another lane's access is the usual `DataRace`.
 fn deliver_matrix_store(members: &mut [ThreadRun<'_>]) -> Result<(), KernelTrap> {
     let lanes: Vec<StoreContribution> = members

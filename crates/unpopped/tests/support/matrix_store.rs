@@ -160,3 +160,100 @@ pub(crate) fn tiles_expected(count: u32, trans: bool) -> Vec<u16> {
     }
     out
 }
+
+/// The 8-bit element type, moved as bits.
+pub(crate) const H8: ElementKind = ElementKind::U8;
+
+/// The 8-bit store (`stmatrix.m16n8.trans.b8`): every lane loads `4 * count` elements from `frag_in[lane * 16 ..]`, the
+/// lanes below `8 * count` name 16-element lines of `Shared`, and the tiles are copied out. Params: 0 `frag_in`
+/// `[32 * 16]`, 1 `out` `[count * 128]`.
+pub(crate) fn matrix_store_b8_kernel(count: u32) -> KernelFn {
+    let load = counted(
+        2,
+        i64::from(4 * count),
+        vec![
+            Stmt::Load {
+                local: 0,
+                place: buf(0, add(mul(lane(), u(16)), local(2))),
+            },
+            Stmt::Store {
+                place: alloc(1, local(2)),
+                value: local(0),
+            },
+        ],
+    );
+    let cell = add(lane(), mul(local(1), u(32)));
+    let copy = counted(
+        1,
+        i64::from(4 * count),
+        vec![
+            Stmt::Load {
+                local: 0,
+                place: alloc(0, cell.clone()),
+            },
+            Stmt::Store {
+                place: buf(1, cell),
+                value: local(0),
+            },
+        ],
+    );
+    let mut k = KernelFn::new(
+        "matrix_store_b8",
+        ElementKind::F32,
+        vec![
+            Param::buffer("frag_in", H8, BufferRole::Read, Some(1)),
+            Param::buffer("out", H8, BufferRole::ReadWrite, Some(1)),
+        ],
+        vec![
+            LocalDecl::scalar(H8),
+            LocalDecl::scalar(U32),
+            LocalDecl::scalar(U32),
+        ],
+        Block(vec![
+            load,
+            Stmt::MatrixStore {
+                count,
+                trans: true,
+                dst: alloc(0, mul(lane(), u(16))),
+                src: 1,
+            },
+            Stmt::barrier(unpopped::exec::Scope::Block),
+            copy,
+        ]),
+    )
+    .with_launch(LaunchShape::new([32, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
+    k.allocs = vec![
+        AllocDecl::new(
+            "tiles",
+            MemorySpace::Shared,
+            H8,
+            Extent::Static(128 * count),
+        ),
+        AllocDecl::new("frag", MemorySpace::Private, H8, Extent::Static(4 * count)),
+    ];
+    k
+}
+
+/// Element `i` of lane `l`'s input: distinct for the 4 x 4 x 32 values used (`l * 8 + i`, `i < 16`, folded with `i / 8`).
+pub(crate) fn fragment_b8_input() -> Vec<u8> {
+    (0..32 * 16)
+        .map(|i| ((i / 16) * 8 + i % 8 + (i % 16 / 8) * 3) as u8)
+        .collect()
+}
+
+/// PTX ISA 9.5 Figure 111, transcribed: the cell at (row, column) of tile `t` comes from thread `4 * (row % 8) +
+/// column / 2`, byte `2 * (row / 8) + column % 2` of its register `t`; column `c` of the tile is line `c` of `Shared`.
+pub(crate) fn tiles_b8_expected(count: u32) -> Vec<u8> {
+    let input = fragment_b8_input();
+    let mut out = vec![0u8; 128 * count as usize];
+    for t in 0..count as usize {
+        for row in 0..16 {
+            for col in 0..8 {
+                let thread = 4 * (row % 8) + col / 2;
+                let element = 4 * t + 2 * (row / 8) + col % 2;
+                out[t * 128 + col * 16 + row] = input[thread * 16 + element];
+            }
+        }
+    }
+    out
+}

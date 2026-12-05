@@ -5,14 +5,17 @@
 //! barrier makes each have a program that raises them and a control that does not.
 
 use unpopped::exec::{AllocDecl, Extent, LaunchShape, MemorySpace};
-use unpopped::kernel::{KernelError, check_kernel};
+use unpopped::kernel::{KernelError, Stmt, check_kernel};
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
 use unpopped::oracle::kernel_launch::run_launch;
 
 #[path = "support/matrix_load.rs"]
 mod matrix_load;
-use matrix_load::{H16, matrix_expected, matrix_input, matrix_load_kernel};
+use matrix_load::{
+    H8, H16, matrix_b8_expected, matrix_b8_input, matrix_expected, matrix_input,
+    matrix_load_b8_kernel, matrix_load_kernel,
+};
 
 fn buf(v: &[u16]) -> KernelArg {
     KernelArg::Buffer(TypedBuffer::new(
@@ -104,4 +107,49 @@ fn the_checker_refuses_what_a_warp_load_cannot_be() {
     assert_eq!(check_kernel(&matrix_load_kernel(4, true, true)), Ok(()));
     // a wider element is a type error elsewhere (the staging store) or a refusal here; it must not check
     assert!(check_kernel(&wide).is_err());
+}
+
+fn buf8(v: &[u8]) -> KernelArg {
+    KernelArg::Buffer(TypedBuffer::new(
+        H8,
+        vec![v.len() as i64],
+        vec![1],
+        v.to_vec(),
+    ))
+}
+
+#[test]
+fn every_8_bit_cell_is_where_the_ptx_figure_puts_it() {
+    for count in [1, 2] {
+        let k = matrix_load_b8_kernel(count);
+        assert_eq!(check_kernel(&k), Ok(()));
+        let mut args = [buf8(&matrix_b8_input(count)), buf8(&vec![0; 32 * 16])];
+        run_launch(&k, &mut args).expect("the oracle runs it");
+        let KernelArg::Buffer(b) = &args[1] else {
+            unreachable!("a buffer")
+        };
+        assert_eq!(b.bytes, matrix_b8_expected(count), "count {count}");
+    }
+}
+
+#[test]
+fn an_8_bit_matrix_without_trans_is_refused() {
+    let mut k = matrix_load_b8_kernel(1);
+    let Stmt::MatrixLoad { trans, .. } = &mut k.body.0[2] else {
+        panic!("the matrix statement")
+    };
+    *trans = false;
+    assert!(matches!(
+        check_kernel(&k),
+        Err(KernelError::MatrixLoadUnsupported { what }) if what.contains("without trans")
+    ));
+    let mut four = matrix_load_b8_kernel(2);
+    let Stmt::MatrixLoad { count, .. } = &mut four.body.0[2] else {
+        panic!("the load")
+    };
+    *count = 4;
+    assert!(matches!(
+        check_kernel(&four),
+        Err(KernelError::MatrixLoadUnsupported { what }) if what.contains("4 tiles")
+    ));
 }

@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.71.4` — **feat**: 8-bit forms of `Stmt::MatrixLoad` and `Stmt::MatrixStore` (U8b)
+
+- **Added:** with 8-bit elements `MatrixLoad` is `ldmatrix.m16n16.trans.b8` (`count` 1 or 2) and `MatrixStore` is
+  `stmatrix.m16n8.trans.b8` (`count` 1, 2 or 4); `trans` is required. Oracle and serial C. No type changes; kernels with
+  16-bit elements are unaffected. The expanded 4-bit and 6-bit forms are not built.
+
+---
+
 ## `0.71.3` — **feat**: 8-bit float and `tf32` inputs for `Stmt::Wgmma`; `tf32` for `Stmt::Tcgen05Mma`
 
 - **Added:** `Wgmma { ab: Fp8E4M3FN | Fp8E5M2 }` (PTX `wgmma.mma_async.m64nNk32`, `A` and `B` of one type, `f32`
