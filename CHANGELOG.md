@@ -15,6 +15,19 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.74.0` — **BREAKING**: the launch interpreter runs a `Select` on a non-integer condition; a wider-than-compute condition is not rounded away
+
+`check_kernel` accepts a `Select` condition of any scalar type but `I4`/`U4`, and the launch interpreter trapped on a
+non-integer one in an integer `Select`. It now tests the value `!= 0`. An `If`, `While` or mask over a condition wider than
+the compute type (`F64`, or `F32` in an `F16`/`Bf16` kernel) was rounded to the compute type first, so a tiny nonzero value
+was not taken; the interpreter now tests such a condition as it is, and its results change for such kernels. Run for the
+`If` and the integer `Select` over the smallest `F64` in an `F32` kernel: `unpopped` 0.34.3 (the oldest with a launch
+interpreter) and 0.73.1 did not take the `If` and trapped on the `Select`; the versions between were not measured. Other
+condition paths are not yet covered; see ROADMAP U9f.
+Test: `tests/kernel_condition_types.rs`.
+
+---
+
 ## `0.73.1` — docs: which versions accepted an `F4E2M1`/`B1` `Store` outside `Private` (note to `0.73.0`)
 
 Note to `0.73.0` (U9b).

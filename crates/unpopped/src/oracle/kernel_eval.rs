@@ -636,14 +636,37 @@ impl<'a> Machine<'a> {
         Ok(Flow::Next)
     }
 
-    pub(super) fn truthy(&mut self, cond: &ScalarExpr) -> Result<bool, KernelTrap> {
+    pub(super) fn truthy(&self, cond: &ScalarExpr) -> Result<bool, KernelTrap> {
         if self.is_f128(cond) {
             return self.f128_taken(cond);
         }
         Ok(match self.eval_expr(cond)? {
             Val::Raw(b, dt) if types::int_range(dt).is_some() => raw_to_i128(b, dt) != 0,
-            v => super::round_to_compute(v.f64(), self.k.compute) != 0.0,
+            // rounded to the compute type, EXCEPT a condition wider than it (an `F64`, or an `F32` in a half kernel):
+            // that is tested as it is
+            v => {
+                use ElementKind::{Bf16, F16, F32, F32Strict, F64};
+                let half = matches!(self.k.compute, F16 | Bf16);
+                let wider = match types::infer_ty_in(cond, self.k.compute, &self.local_tys) {
+                    Ok(Ty::Scalar(F64)) => true,
+                    Ok(Ty::Scalar(F32 | F32Strict)) => half,
+                    _ => false,
+                };
+                let at = if wider { F64 } else { self.k.compute };
+                super::round_to_compute(v.f64(), at) != 0.0
+            }
         })
+    }
+
+    /// A `Select` condition that is not a comparison: an integer by its own value; any other scalar (a float, a `Bool`, a
+    /// `B1` bit) by [`Self::truthy`], as an `If` tests it.
+    pub(super) fn value_taken(&self, c: &ScalarExpr) -> Result<bool, KernelTrap> {
+        match types::infer_ty_in(c, self.k.compute, &self.local_tys) {
+            Ok(Ty::Scalar(t)) if types::is_subbyte_int(t) || types::int_range(t).is_some() => {
+                Ok(self.eval_operand_int(c)? != 0)
+            }
+            _ => self.truthy(c),
+        }
     }
 
     // ---- places -------------------------------------------------------------------------
@@ -1152,7 +1175,7 @@ impl<'a> Machine<'a> {
         let taken = match c {
             ScalarExpr::Binary(op, x, y) if op.is_cmp() => self.eval_cmp(*op, x, y)? != 0,
             _ if self.wide_ty_of(c).is_some() => !self.wide_operand(c)?.0.is_zero(),
-            _ => self.eval_operand_int(c)? != 0,
+            _ => self.value_taken(c)?,
         };
         let arm = if taken { a } else { b };
         self.eval_int(arm, t)
@@ -1224,7 +1247,7 @@ impl<'a> Machine<'a> {
         Ok(match c {
             ScalarExpr::Binary(op, x, y) if op.is_cmp() => self.eval_cmp(*op, x, y)? != 0,
             _ if self.wide_ty_of(c).is_some() => !self.wide_operand(c)?.0.is_zero(),
-            other => self.eval_operand_int(other)? != 0,
+            other => self.value_taken(other)?,
         })
     }
 
