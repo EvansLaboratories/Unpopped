@@ -312,6 +312,34 @@ pub(super) fn blank_words(text: &str, names: &[String]) -> String {
     out
 }
 
+/// `text` with `__shared__` blanked (same length) where it follows the `*` of an initialised pointer (`int* __shared__ p = s;`).
+/// `nvcc` 13.3 ignores the attribute there ("__declspec attributes ignored"), so `p` is a per-thread pointer. Every other
+/// position stays for the walker to refuse.
+pub(crate) fn blank_pointer_shared(text: &str) -> String {
+    const WORD: &str = "__shared__";
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (at, _) in text.match_indices(WORD) {
+        let end = at + WORD.len();
+        let after = text[end..].trim_start();
+        let name = after.find(|c: char| !word(c)).unwrap_or(after.len());
+        let value = after[name..].trim_start();
+        let initialised = name > 0 && value.starts_with('=') && !value.starts_with("==");
+        if initialised
+            && text[..at].trim_end().ends_with('*')
+            && !after.starts_with(WORD)
+            && text[end..].starts_with(char::is_whitespace)
+        {
+            out.push_str(&text[from..at]);
+            out.push_str("          ");
+            from = end;
+        }
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
 /// A macro body with its comments removed, as C does it after splicing the continuation lines: a complete `/* ... */` is one space
 /// (the code on both sides stays: `void* c, /* note; text */ void* s`), a `/*` that never closes and a `//` end the body (a `//`
 /// comment runs to the end of the logical line), and a string or character literal is copied whole (`"http://x"` has no comment).
