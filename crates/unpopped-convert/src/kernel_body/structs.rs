@@ -52,12 +52,11 @@ pub(super) fn collect_structs(root: Node<'_>, src: &str) -> HashMap<String, Vec<
     let mut out = HashMap::new();
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
-        if n.kind() == "struct_specifier" {
-            if let (Some(name), Some(body)) =
+        if n.kind() == "struct_specifier"
+            && let (Some(name), Some(body)) =
                 (n.child_by_field_name("name"), n.child_by_field_name("body"))
-            {
-                out.insert(text(name, src).to_string(), struct_fields(body, src));
-            }
+        {
+            out.insert(text(name, src).to_string(), struct_fields(body, src));
         }
         let mut c = n.walk();
         stack.extend(n.children(&mut c));

@@ -8,4 +8,6 @@ No grammar is bundled here. CUDA's parser is `baracuda-cuda-parse`; Slang's is `
 
 This code lived in `unpopped` behind the `convert` feature until 0.46.0. It moved so the stable core no longer names `tree_sitter`. To migrate: depend on `unpopped-convert` (same version number as `unpopped`) instead of `unpopped` with `features = ["convert"]`, and change `unpopped::convert::` to `unpopped_convert::`.
 
+Changes to what the converter produced from the same source: [Converter behaviour fixed after release](https://github.com/EvansLaboratories/Unpopped/blob/main/docs/converter-behaviour-fixed.md).
+
 Licensed under MIT OR Apache-2.0.
