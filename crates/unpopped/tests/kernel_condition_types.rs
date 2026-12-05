@@ -131,3 +131,35 @@ fn a_float_or_bool_condition_is_taken_when_its_value_is_not_zero() {
         assert_eq!(got, Ok([want, float_select, want]), "{ty:?} {bits:#x}");
     }
 }
+
+#[test]
+fn an_f32_condition_in_a_half_kernel_is_not_rounded_to_the_half_type() {
+    // the smallest `F32` is zero in `F16` and `Bf16`, but the condition itself is not zero
+    for compute in [F16, Bf16] {
+        let u = |v| ScalarExpr::ConstInt(v, U32);
+        let out = |value| {
+            Block(vec![Stmt::Store {
+                place: at(1, 0),
+                value,
+            }])
+        };
+        let mut k = kernel(F32, 0);
+        k.compute = compute;
+        k.params.truncate(2);
+        k.body.0.truncate(1);
+        k.body.0.push(Stmt::If {
+            cond: ScalarExpr::Local(0),
+            then: out(u(1)),
+            els: out(u(0)),
+        });
+        assert_eq!(check_kernel(&k), Ok(()), "{compute:?}");
+        let buffer = |t, bytes| KernelArg::Buffer(TypedBuffer::new(t, vec![1], vec![1], bytes));
+        let smallest = 1u32.to_le_bytes().to_vec();
+        let mut args = [buffer(F32, smallest), buffer(U32, vec![0; 4])];
+        run_launch(&k, &mut args).expect("runs");
+        let KernelArg::Buffer(b) = &args[1] else {
+            unreachable!("a buffer")
+        };
+        assert_eq!(b.bytes, 1u32.to_le_bytes(), "{compute:?}: taken");
+    }
+}
