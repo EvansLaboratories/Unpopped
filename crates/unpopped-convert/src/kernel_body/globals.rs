@@ -253,28 +253,37 @@ pub(super) fn fold_with(
 ) -> Option<i128> {
     let fold = |x: &ScalarExpr| fold_with(x, leaf);
     let two = |a: &ScalarExpr, b: &ScalarExpr| Some((fold(a)?, fold(b)?));
-    Some(match e {
+    let v = match e {
         ScalarExpr::ConstInt(v, _) => i128::from(*v),
         ScalarExpr::Cast(x, spec) => folded_cast(fold(x)?, spec),
         ScalarExpr::Add(a, b) => {
             let (x, y) = two(a, b)?;
-            x + y
+            at_width(e, x.wrapping_add(y))
         }
         ScalarExpr::Sub(a, b) => {
             let (x, y) = two(a, b)?;
-            x - y
+            at_width(e, x.wrapping_sub(y))
         }
         ScalarExpr::Mul(a, b) => {
             let (x, y) = two(a, b)?;
-            x * y
+            at_width(e, x.wrapping_mul(y))
         }
         ScalarExpr::Div(a, b) => {
             let (x, y) = two(a, b)?;
-            if y == 0 { return None } else { x / y }
+            if y == 0 {
+                return None;
+            } else {
+                at_width(e, x.checked_div(y)?)
+            }
         }
         ScalarExpr::Binary(op, a, b) => {
             let (x, y) = two(a, b)?;
-            return fold_binary(*op, x, y);
+            let v = fold_binary(*op, x, y)?;
+            if *op == unpopped::ir::BinaryOp::Shl {
+                at_width(a, v)
+            } else {
+                v
+            }
         }
         ScalarExpr::Select(c, a, b) => {
             if fold(c)? != 0 {
@@ -284,7 +293,33 @@ pub(super) fn fold_with(
             }
         }
         _ => return leaf(e),
-    })
+    };
+    Some(v)
+}
+
+/// The integer type an expression's value has, read off its constants and casts (the walker casts both operands of an
+/// arithmetic operator to their common type); `None` when only a leaf could say.
+fn int_kind(e: &ScalarExpr) -> Option<E> {
+    match e {
+        ScalarExpr::ConstInt(_, t) => Some(*t),
+        ScalarExpr::Cast(_, spec) => Some(spec.to),
+        ScalarExpr::Add(a, b)
+        | ScalarExpr::Sub(a, b)
+        | ScalarExpr::Mul(a, b)
+        | ScalarExpr::Div(a, b)
+        | ScalarExpr::Select(_, a, b) => int_kind(a).or_else(|| int_kind(b)),
+        ScalarExpr::Binary(_, a, _) => int_kind(a),
+        _ => None,
+    }
+}
+
+/// `v` wrapped to the width of `e`'s type: C's constant arithmetic is modulo the type's width for an unsigned type (and
+/// undefined on signed overflow, so wrapping refines it).
+fn at_width(e: &ScalarExpr, v: i128) -> i128 {
+    match int_kind(e).and_then(int_range) {
+        Some((lo, hi)) => v.wrapping_sub(lo).rem_euclid(hi - lo + 1) + lo,
+        None => v,
+    }
 }
 
 /// A constant integer after a cast: wrapped (or clamped) to an integer target, as the kernel does at run time.

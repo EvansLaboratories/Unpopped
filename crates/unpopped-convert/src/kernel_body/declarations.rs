@@ -42,6 +42,11 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = self.tile_declaration(n) {
             return r;
         }
+        // a pointer local is per-thread here, so a declaration that marks one `__shared__` (on either side of `*`) is refused
+        let head = text(n, self.src).split('=').next().unwrap_or_default();
+        if declares_pointer(n) && head.contains("__shared__") {
+            return self.not_yet(n, "a `__shared__` pointer declaration");
+        }
         let struct_type = n
             .child_by_field_name("type")
             .and_then(|t| self.struct_named(t));

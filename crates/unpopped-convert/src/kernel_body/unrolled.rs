@@ -4,7 +4,7 @@
 //! loop over its induction variable** (start, condition and update all constant) and emits the body once per value, the
 //! variable a constant local in each copy. At most `MAX_TRIPS` trips: a longer loop declines rather than bloating the IR.
 
-use super::{Fixed, R, Sym, Walker, text};
+use super::{Fixed, R, Sym, Walker, promote, text};
 use std::collections::HashMap;
 use tree_sitter::Node;
 use unpopped::kernel::Stmt;
@@ -27,6 +27,20 @@ enum Update {
 }
 
 impl Update {
+    fn is_shift(self) -> bool {
+        matches!(self, Self::Shl(_) | Self::Shr(_))
+    }
+
+    /// The update with its operand converted to the type the operation is done in (a shift count keeps its own).
+    fn converted(self, to: impl Fn(i128) -> i128) -> Self {
+        match self {
+            Self::Add(k) => Self::Add(to(k)),
+            Self::Mul(k) => Self::Mul(to(k)),
+            Self::Div(k) => Self::Div(to(k)),
+            shift => shift,
+        }
+    }
+
     fn apply(self, v: i128) -> Option<i128> {
         match self {
             Self::Add(k) => v.checked_add(k),
@@ -60,15 +74,16 @@ impl<'s, 't> Walker<'s, 't> {
         })
     }
 
-    /// A constant loop's expression value: [`Self::const_value`] with the launch folded in.
-    fn loop_const_value(&mut self, n: Node<'_>) -> R<Option<i128>> {
+    /// A constant loop's expression value and type: [`Self::const_value`] with the launch folded in.
+    fn loop_const_value(&mut self, n: Node<'_>) -> R<Option<(i128, ElementKind)>> {
         let mark = self.hoisted.len();
         let r = self.expr(n);
         self.hoisted.truncate(mark);
-        Ok(self.launch_fold(&r?.0))
+        let (e, t) = r?;
+        Ok(self.launch_fold(&e).map(|v| (v, t)))
     }
 
-    fn loop_update(&mut self, upd: Node<'_>, name: &str) -> R<Option<Update>> {
+    fn loop_update(&mut self, upd: Node<'_>, name: &str) -> R<Option<(Update, ElementKind)>> {
         let is_var = |n: Option<Node<'_>>| n.is_some_and(|a| text(a, self.src) == name);
         match upd.kind() {
             "update_expression" => {
@@ -79,8 +94,8 @@ impl<'s, 't> Walker<'s, 't> {
                     return Ok(None);
                 }
                 Ok(match op {
-                    Some("++") => Some(Update::Add(1)),
-                    Some("--") => Some(Update::Add(-1)),
+                    Some("++") => Some((Update::Add(1), ElementKind::I32)),
+                    Some("--") => Some((Update::Add(-1), ElementKind::I32)),
                     _ => None,
                 })
             }
@@ -95,7 +110,7 @@ impl<'s, 't> Walker<'s, 't> {
                 if !is_var(Some(l)) {
                     return Ok(None);
                 }
-                let Some(k) = self.loop_const_value(r)? else {
+                let Some((k, kt)) = self.loop_const_value(r)? else {
                     return Ok(None);
                 };
                 Ok(match text(op, self.src) {
@@ -106,7 +121,8 @@ impl<'s, 't> Walker<'s, 't> {
                     "<<=" => Some(Update::Shl(k)),
                     ">>=" => Some(Update::Shr(k)),
                     _ => None,
-                })
+                }
+                .map(|u| (u, kt)))
             }
             _ => Ok(None),
         }
@@ -157,33 +173,44 @@ impl<'s, 't> Walker<'s, 't> {
         n: Node<'_>,
         op: Node<'_>,
         ty: ElementKind,
-        (start, bound): (i128, i128),
-        update: Update,
+        (start, (bound, bound_ty)): (i128, (i128, ElementKind)),
+        (update, operand_ty): (Update, ElementKind),
     ) -> R<Option<Vec<i128>>> {
         // the counter has its type's range: an unsigned counter that steps below zero wraps (C), so `for (unsigned i = 3; i >= 0;
-        // --i)` never ends and is refused by the trip limit below, not run as four trips; a bound outside the type's range is
-        // compared after C's conversion, which is not modelled
+        // --i)` never ends and is refused by the trip limit below, not run as four trips; a bound outside the type's range
+        // declines. The condition and a compound update work in C's common type of the two operands (a shift in the promoted
+        // counter type)
         let range = super::int_range(ty);
         if range.is_some_and(|(lo, hi)| bound < lo || bound > hi) {
             return self.not_yet(n, "a loop bound outside the range of the counter's type");
         }
-        let wrap = |x: i128| match range {
+        let compare_ty = self.common_type(ty, bound_ty, n)?;
+        let update_ty = if update.is_shift() {
+            promote(ty)
+        } else {
+            self.common_type(ty, operand_ty, n)?
+        };
+        let wrap_to = |t: ElementKind, x: i128| match super::int_range(t) {
             Some((lo, hi)) => (x - lo).rem_euclid(hi - lo + 1) + lo,
             None => x,
         };
+        let update = update.converted(|k| wrap_to(update_ty, k));
+        let bound = wrap_to(compare_ty, bound);
         let holds = |v: i128| match text(op, self.src) {
-            "<" => Some(v < bound),
-            "<=" => Some(v <= bound),
-            ">" => Some(v > bound),
-            ">=" => Some(v >= bound),
-            "!=" => Some(v != bound),
+            "<" => Some(wrap_to(compare_ty, v) < bound),
+            "<=" => Some(wrap_to(compare_ty, v) <= bound),
+            ">" => Some(wrap_to(compare_ty, v) > bound),
+            ">=" => Some(wrap_to(compare_ty, v) >= bound),
+            "!=" => Some(wrap_to(compare_ty, v) != bound),
             _ => None,
         };
         let mut values = Vec::new();
         let mut v = start;
         while holds(v) == Some(true) {
             values.push(v);
-            let next = update.apply(v).map(wrap);
+            let next = update
+                .apply(wrap_to(update_ty, v))
+                .map(|x| wrap_to(ty, wrap_to(update_ty, x)));
             match next {
                 Some(x) if values.len() < MAX_TRIPS && x != v => v = x,
                 _ => {
