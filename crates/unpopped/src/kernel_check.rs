@@ -119,9 +119,13 @@ fn check_declared_dtypes(k: &KernelFn) -> Result<(), KernelError> {
     // which runs every node `types::check_f128_node` admits and nothing else); the rest of union batch 1 is declined by name (the two
     // 6-bit floats are held in an 8-bit container by the oracle since f6-oracle-storage and are no longer declined)
     let declined = |t: ElementKind| {
-        types::is_union_batch1(t) && !types::is_wide_int(t) && t != ElementKind::F128
+        types::is_union_batch1(t)
+            && !types::is_wide_int(t)
+            && !matches!(t, ElementKind::F128 | ElementKind::F8UE4M3)
     };
-    if declined(k.compute) {
+    // `F8UE4M3` (ROADMAP U47, the NVFP4 scale) is declared as a stored element, held in one byte and read through a `Cast`;
+    // nothing computes IN it, so it stays declined as the compute type
+    if declined(k.compute) || k.compute == ElementKind::F8UE4M3 {
         return refuse(k.compute);
     }
     for p in &k.params {
@@ -1304,7 +1308,8 @@ fn check_atomic(
             elem,
             ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
         );
-    if crate::types::int_range(elem).is_none() && !float_ok {
+    let wide_ok = op == AtomicOp::Exchange && wide_atomic(place, elem);
+    if crate::types::int_range(elem).is_none() && !float_ok && !wide_ok {
         return Err(KernelError::AtomicUnsupported {
             what: "an atomic on a non-integer element (only an F16/Bf16/F32/F64 Add or Exchange is admitted)",
         });
@@ -1337,6 +1342,13 @@ fn check_packed_add(place: &Place, op: AtomicOp, elem: ElementKind) -> Result<()
     vector_access_place(place)
 }
 
+/// A 128-bit integer element an atomic `Exchange` or `AtomicCas` takes (ROADMAP U64; CUDA 128-bit `atomicExch` and
+/// `atomicCAS`), at any atomic place but the multicast one.
+fn wide_atomic(place: &Place, elem: ElementKind) -> bool {
+    matches!(elem, ElementKind::I128 | ElementKind::U128)
+        && !matches!(place, Place::Multicast { .. })
+}
+
 /// An `AtomicCas`: an integer element at an atomic site, `expected` and `desired` of that type, and an
 /// `old` local (if any) of that type.
 fn check_cas(
@@ -1348,7 +1360,7 @@ fn check_cas(
     declared_here: &mut Vec<usize>,
 ) -> Result<(), KernelError> {
     let elem = check_atomic_site(k, place, site, sc)?;
-    if crate::types::int_range(elem).is_none() {
+    if crate::types::int_range(elem).is_none() && !wide_atomic(place, elem) {
         return Err(KernelError::AtomicUnsupported {
             what: "an AtomicCas on a non-integer element (compare-and-exchange is integer only)",
         });

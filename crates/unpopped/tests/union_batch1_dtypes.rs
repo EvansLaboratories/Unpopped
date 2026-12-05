@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Union batch 1 (KISS 0.24.0, board 501 and 515; plan E1a): the seven new dtype rows. Each has its token, width and kind (pinned
-//! against KISS's manifest in `unpopped-vocab`) and survives the text codec. Two (`F8E3M4`, `F8UE4M3`) are **declined by name**
-//! wherever a kernel would compute them: `check_kernel` refuses a kernel that declares one (`DtypeNotComputed`); the four wide integers are
+//! against KISS's manifest in `unpopped-vocab`) and survives the text codec. `F8E3M4` is **declined by name** wherever a kernel
+//! declares it (`DtypeNotComputed`) and `F8UE4M3` as the compute type only (a stored element since U47); the four wide integers are
 //! computed since 0.61.3 (E2) and `F128` since E3 (`tests/kernel_f128.rs`). A float `Cast` into a wide integer is still the typed
 //! `IllegalCast`. Before this guard the oracle ran a `Load` of an `F128`/`I128`/`U128`/`F8*` buffer
 //! without holding a value of the type and panicked on `I256`/`U256` (probed 2026-11-26): the silent default this repository refuses.
@@ -59,11 +59,11 @@ fn refused(dtype: ElementKind) -> Result<(), KernelError> {
 
 #[test]
 fn a_kernel_that_declares_a_batch_1_dtype_is_refused_by_name_and_the_control_passes() {
-    // the four wide integers are computed since E2 and `F128` since E3 (`a_kernel_may_declare_a_wide_integer` below); the rest stay
-    // declined
+    // the four wide integers are computed since E2 and `F128` since E3 (`a_kernel_may_declare_a_wide_integer` below); `F8UE4M3` is
+    // stored since U47 (`tests/kernel_ue4m3_storage.rs`)
     for (dt, name, _) in ROWS
         .into_iter()
-        .filter(|(dt, _, _)| !unpopped::types::is_wide_int(*dt) && *dt != ElementKind::F128)
+        .filter(|(dt, _, _)| *dt == ElementKind::F8E3M4)
     {
         // a buffer parameter, a local, a scalar parameter, an allocation, the compute type: each refused
         assert_eq!(
@@ -172,14 +172,14 @@ fn a_kernel_may_declare_a_wide_integer() {
 }
 
 #[test]
-fn the_declined_set_is_exactly_the_two_fp8_rows() {
+fn the_declined_set_is_exactly_f8e3m4() {
     // the one place the set is pinned: a change to which dtypes `check_kernel` computes flips this test
     let declined: Vec<ElementKind> = ROWS
         .into_iter()
         .map(|(dt, _, _)| dt)
         .filter(|dt| check_kernel(&load_from(*dt, ElementKind::F32)) == refused(*dt))
         .collect();
-    assert_eq!(declined, vec![ElementKind::F8E3M4, ElementKind::F8UE4M3]);
+    assert_eq!(declined, vec![ElementKind::F8E3M4]);
     // every other row passes the same kernel
     for (dt, name, _) in ROWS {
         if !declined.contains(&dt) {
