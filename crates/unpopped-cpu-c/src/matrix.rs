@@ -18,6 +18,8 @@ use crate::base::{Emitter, ctype, refuse};
 fn spell(bits: u32, store: bool, trans: bool) -> (u32, u32, &'static str, &'static str) {
     match (bits, store) {
         (8, false) => (16, 8, "4 * (l % 4) + e % 4", "8 * (e / 4) + l / 4"),
+        // `.s8.s4`: the `Shared` array already holds each element sign-extended in a `signed char`
+        (4, false) => (8, 4, "l / 4", "4 * (l % 4) + e"),
         (8, true) => (8, 4, "2 * (l % 4) + e % 2", "8 * (e / 2) + l / 4"),
         _ if trans => (8, 2, "2 * (l % 4) + e", "l / 4"),
         _ => (8, 2, "l / 4", "2 * (l % 4) + e"),
@@ -42,14 +44,19 @@ impl Emitter<'_> {
             return Err(refuse("a matrix load in a block that is not whole warps"));
         }
         let elem = self.k.allocs[*dst as usize].elem;
-        let t = ctype(elem, "a matrix fragment")?;
         let n = self.fresh;
         self.fresh += 1;
-        let (lines, per, row, col) = spell(dtype_storage_bits(elem), false, *trans);
+        // the place decides the shape (an `I4` source is `.s8.s4`); the pointers have the place's C type
+        let from = match src {
+            unpopped::kernel::Place::Alloc { alloc, .. } => self.k.allocs[*alloc as usize].elem,
+            _ => elem,
+        };
+        let line_t = ctype(from, "a matrix source")?;
+        let (lines, per, row, col) = spell(dtype_storage_bits(from), false, *trans);
         let (supplied, width) = (lines * count, per * count);
         self.line("{");
         self.depth += 1;
-        self.line(&format!("const {t} *mr{n}[{nt}];"));
+        self.line(&format!("const {line_t} *mr{n}[{nt}];"));
         // the address (and its bounds check) is evaluated only by the lanes that supply a row, inside the thread loop
         self.line(&format!("for (int t = 0; t < {nt}; ++t) {{"));
         self.depth += 1;

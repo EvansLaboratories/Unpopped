@@ -14,7 +14,8 @@ use unpopped::oracle::kernel_launch::run_launch;
 mod matrix_load;
 use matrix_load::{
     H8, H16, matrix_b8_expected, matrix_b8_input, matrix_expected, matrix_input,
-    matrix_load_b8_kernel, matrix_load_kernel,
+    matrix_load_b8_kernel, matrix_load_kernel, matrix_load_s4_kernel, matrix_s4_expected,
+    matrix_s4_input,
 };
 
 fn buf(v: &[u16]) -> KernelArg {
@@ -152,4 +153,56 @@ fn an_8_bit_matrix_without_trans_is_refused() {
         check_kernel(&four),
         Err(KernelError::MatrixLoadUnsupported { what }) if what.contains("4 tiles")
     ));
+}
+
+fn s4_args(count: u32) -> Vec<KernelArg> {
+    let data = matrix_s4_input(count);
+    vec![
+        KernelArg::Buffer(TypedBuffer::from_sub_byte(
+            unpopped_vocab::ElementKind::I4,
+            &[data.len() as i64],
+            &data,
+        )),
+        KernelArg::Buffer(TypedBuffer::new(
+            unpopped_vocab::ElementKind::I8,
+            vec![32 * 16],
+            vec![1],
+            vec![0; 32 * 16],
+        )),
+    ]
+}
+
+#[test]
+fn s4_elements_arrive_sign_extended_where_the_ptx_figure_puts_them() {
+    for count in [1, 2, 4] {
+        let k = matrix_load_s4_kernel(count);
+        check_kernel(&k).expect("the s8.s4 form is well formed");
+        let mut args = s4_args(count);
+        run_launch(&k, &mut args).expect("runs");
+        let KernelArg::Buffer(b) = &args[1] else {
+            panic!("a buffer");
+        };
+        assert_eq!(b.bytes, matrix_s4_expected(count), "count {count}");
+    }
+}
+
+#[test]
+fn the_s4_form_takes_no_trans_and_an_i8_fragment_of_four_per_tile() {
+    let refused = |k: &unpopped::kernel::KernelFn| match check_kernel(k) {
+        Err(KernelError::MatrixLoadUnsupported { what }) => what,
+        other => panic!("not refused: {other:?}"),
+    };
+    let mut trans = matrix_load_s4_kernel(1);
+    for s in &mut trans.body.0 {
+        if let Stmt::MatrixLoad { trans, .. } = s {
+            *trans = true;
+        }
+    }
+    assert!(refused(&trans).contains("4-bit matrix with trans"));
+    let mut long = matrix_load_s4_kernel(1);
+    long.allocs[1].extent = Extent::Static(8);
+    assert!(refused(&long).contains("length"));
+    let mut unsigned = matrix_load_s4_kernel(1);
+    unsigned.allocs[1].elem = unpopped_vocab::ElementKind::U8;
+    assert!(refused(&unsigned).contains("element type"));
 }

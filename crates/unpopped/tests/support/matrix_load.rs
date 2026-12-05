@@ -265,3 +265,98 @@ pub(crate) fn matrix_b8_expected(count: u32) -> Vec<u8> {
     }
     out
 }
+
+/// The `.s8.s4` form (`ldmatrix.m8n16.s8.s4`). Params: 0 `src` `[count * 8 * 16]` `I4` read, 1 `out` `[32 * 16]` `I8`.
+/// Lanes below `8 * count` stage their 16 packed elements with a `CopyAsync` (a kernel cannot `Store` a sub-byte element to
+/// `Shared`), the warp loads, and each lane writes its `4 * count` widened elements to `out[l * 16 ..]`.
+pub(crate) fn matrix_load_s4_kernel(count: u32) -> KernelFn {
+    let supplied = i64::from(8 * count);
+    let stage = Stmt::If {
+        cond: ScalarExpr::Binary(BinaryOp::CmpLt, Box::new(lane()), Box::new(u(supplied))),
+        then: Block(vec![Stmt::CopyAsync {
+            dst: alloc(0, mul(lane(), u(16))),
+            src: buf(0, mul(lane(), u(16))),
+            elems: 16,
+            valid: None,
+            cache: unpopped::kernel::CacheHint::Auto,
+            l2_prefetch: None,
+        }]),
+        els: Block(vec![]),
+    };
+    let write = counted(
+        0,
+        i64::from(4 * count),
+        vec![
+            Stmt::Load {
+                local: 1,
+                place: alloc(1, local(0)),
+            },
+            Stmt::Store {
+                place: buf(1, add(mul(lane(), u(16)), local(0))),
+                value: local(1),
+            },
+        ],
+    );
+    let mut k = KernelFn::new(
+        "matrix_load_s4",
+        ElementKind::F32,
+        vec![
+            Param::buffer("src", ElementKind::I4, BufferRole::Read, Some(1)),
+            Param::buffer("out", ElementKind::I8, BufferRole::ReadWrite, Some(1)),
+        ],
+        vec![LocalDecl::scalar(U32), LocalDecl::scalar(ElementKind::I8)],
+        Block(vec![
+            stage,
+            Stmt::AsyncCommit,
+            Stmt::AsyncWait { pending: 0 },
+            Stmt::barrier(unpopped::exec::Scope::Block),
+            Stmt::MatrixLoad {
+                count,
+                trans: false,
+                src: alloc(0, mul(lane(), u(16))),
+                dst: 1,
+            },
+            write,
+        ]),
+    )
+    .with_launch(LaunchShape::new([32, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
+    k.allocs = vec![
+        AllocDecl::new(
+            "tiles",
+            MemorySpace::Shared,
+            ElementKind::I4,
+            Extent::Static(128 * count),
+        ),
+        AllocDecl::new(
+            "frag",
+            MemorySpace::Private,
+            ElementKind::I8,
+            Extent::Static(4 * count),
+        ),
+    ];
+    k
+}
+
+/// Element `(row, col)` of tile `t`: varied over all 16 signed nibbles, with both signs in every row.
+fn s4_cell(t: usize, row: usize, col: usize) -> i8 {
+    ((5 * t + 3 * row + 7 * col) % 16) as i8 - 8
+}
+
+pub(crate) fn matrix_s4_input(count: u32) -> Vec<i8> {
+    (0..count as usize * 128)
+        .map(|i| s4_cell(i / 128, (i / 16) % 8, i % 16))
+        .collect()
+}
+
+/// PTX ISA 9.5 Figure 109 written out: lane `l` holds row `l / 4`, columns `4 * (l % 4) ..+ 4`, of each tile.
+pub(crate) fn matrix_s4_expected(count: u32) -> Vec<u8> {
+    let mut out = vec![0u8; 32 * 16];
+    for l in 0..32 {
+        for t in 0..count as usize {
+            for e in 0..4 {
+                out[l * 16 + 4 * t + e] = s4_cell(t, l / 4, 4 * (l % 4) + e) as u8;
+            }
+        }
+    }
+    out
+}
