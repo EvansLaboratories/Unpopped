@@ -74,7 +74,7 @@ fn mutated(m: Mutant) -> [Axis; 3] {
 }
 
 fn ci(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 fn l(i: u32) -> ScalarExpr {
     ScalarExpr::Local(i)

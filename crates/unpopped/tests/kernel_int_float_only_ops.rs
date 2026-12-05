@@ -17,7 +17,7 @@ use unpopped_vocab::ElementKind as E;
 fn kernel(ty: E, op: BinaryOp) -> KernelFn {
     let at = |i: i64| Place::Logical {
         buffer: 1,
-        coords: vec![ScalarExpr::ConstInt(i, E::I32)],
+        coords: vec![ScalarExpr::ConstInt(i128::from(i), E::I32)],
     };
     KernelFn::new(
         "k",

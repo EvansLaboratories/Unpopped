@@ -72,7 +72,7 @@ fn pair_index(v: ScalarExpr, k: i64) -> ScalarExpr {
             Box::new(v),
             Box::new(ScalarExpr::ConstInt(2, U32)),
         )),
-        Box::new(ScalarExpr::ConstInt(k, U32)),
+        Box::new(ScalarExpr::ConstInt(i128::from(k), U32)),
     )
 }
 

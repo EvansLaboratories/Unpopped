@@ -194,7 +194,7 @@ fn store_i32(at: i64, local: u32) -> Stmt {
     Stmt::Store {
         place: Place::Logical {
             buffer: 0,
-            coords: vec![ScalarExpr::ConstInt(at, ElementKind::I32)],
+            coords: vec![ScalarExpr::ConstInt(i128::from(at), ElementKind::I32)],
         },
         value: ScalarExpr::Local(local),
     }
@@ -226,7 +226,7 @@ fn cast_kernel(sat: unpopped::ir::Saturation) -> KernelFn {
             Block(vec![
                 Stmt::Let {
                     local: 0,
-                    init: ScalarExpr::ConstInt(i64::from(u32::MAX), ElementKind::U32),
+                    init: ScalarExpr::ConstInt(i128::from(i64::from(u32::MAX)), ElementKind::U32),
                 },
                 Stmt::Let {
                     local: 1,

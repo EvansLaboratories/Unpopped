@@ -151,7 +151,7 @@ impl Shape {
     }
 
     fn idx_const(&self, v: i64) -> ScalarExpr {
-        ScalarExpr::ConstInt(v, index_work_dtype(self.index_dtype))
+        ScalarExpr::ConstInt(i128::from(v), index_work_dtype(self.index_dtype))
     }
 
     fn at_counters(&self, buffer: u32, axis: Option<(u32, u32)>) -> Place {

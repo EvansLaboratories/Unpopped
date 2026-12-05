@@ -420,6 +420,6 @@ fn element_index(byte_offset: ScalarExpr, elem: E) -> ScalarExpr {
     let size = super::pointer::byte_size(elem).unwrap_or(1);
     ScalarExpr::Div(
         Box::new(byte_offset),
-        Box::new(ScalarExpr::ConstInt(size, E::I64)),
+        Box::new(ScalarExpr::ConstInt(i128::from(size), E::I64)),
     )
 }

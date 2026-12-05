@@ -140,7 +140,7 @@ pub(super) fn thread() -> ScalarExpr {
 }
 
 pub(super) fn uconst(v: u32) -> ScalarExpr {
-    ScalarExpr::ConstInt(i64::from(v), ElementKind::U32)
+    ScalarExpr::ConstInt(i128::from(v), ElementKind::U32)
 }
 
 /// An unsigned id as the `I32` the counters and indices are.

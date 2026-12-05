@@ -70,7 +70,11 @@ fn an_integer_leaf_outside_the_index_types_or_range_is_a_typed_error() {
         (i64::MAX, I64),
         (i64::MIN, I64),
     ] {
-        assert_eq!(infer(&konst_int(v, t).0, F32), Ok(t), "{v} fits {t:?}");
+        assert_eq!(
+            infer(&konst_int(i128::from(v), t).0, F32),
+            Ok(t),
+            "{v} fits {t:?}"
+        );
     }
 }
 
@@ -373,7 +377,10 @@ fn integer_arithmetic_wraps_at_the_types_width() {
     };
     // i32::MAX + 1 wraps to i32::MIN; a signed overflow must not be undefined here.
     assert_eq!(
-        wrap(konst_int(i64::from(i32::MAX), I32) + konst_int(1, I32), I32) as u32,
+        wrap(
+            konst_int(i128::from(i64::from(i32::MAX)), I32) + konst_int(1, I32),
+            I32
+        ) as u32,
         i32::MIN as u32
     );
     // u32 0 - 1 wraps to u32::MAX (zero-extended, not read as -1).
@@ -383,7 +390,10 @@ fn integer_arithmetic_wraps_at_the_types_width() {
     );
     // i64::MIN * -1 wraps to i64::MIN.
     assert_eq!(
-        wrap(konst_int(i64::MIN, I64) * konst_int(-1, I64), I64) as u64,
+        wrap(
+            konst_int(i128::from(i64::MIN), I64) * konst_int(-1, I64),
+            I64
+        ) as u64,
         i64::MIN as u64
     );
     // Control: a non-overflowing sum is the sum.
@@ -525,7 +535,7 @@ const U64: ElementKind = ElementKind::U64;
 fn u64_is_an_integer_leaf_type_with_a_literal_limited_to_the_i64_range() {
     assert_eq!(infer(&coord_int(0, U64).0, F32), Ok(U64));
     assert_eq!(infer(&konst_int(0, U64).0, F32), Ok(U64));
-    assert_eq!(infer(&konst_int(i64::MAX, U64).0, F32), Ok(U64));
+    assert_eq!(infer(&konst_int(i128::from(i64::MAX), U64).0, F32), Ok(U64));
     // A negative literal is a typed reject, never a wrap to a huge value.
     assert!(matches!(
         infer(&konst_int(-1, U64).0, F32),
@@ -565,7 +575,7 @@ fn u64_values_above_the_literal_limit_stay_reachable_by_cast_and_arithmetic() {
     );
     // i64::MAX * 2 + 1 = u64::MAX, computed (not written) in u64.
     assert_eq!(
-        one(konst_int(i64::MAX, U64) * konst_int(2, U64) + konst_int(1, U64)),
+        one(konst_int(i128::from(i64::MAX), U64) * konst_int(2, U64) + konst_int(1, U64)),
         u64::MAX
     );
     // u64::MAX * u64::MAX = 1 (wrapping at 64 bits, not 128).

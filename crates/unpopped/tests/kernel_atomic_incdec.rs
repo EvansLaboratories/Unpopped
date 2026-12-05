@@ -32,7 +32,7 @@ fn kernel(op: AtomicOp, elem: ElementKind, limit: i64) -> KernelFn {
         Block(vec![Stmt::atomic_rmw(
             op,
             cell,
-            ScalarExpr::ConstInt(limit, elem),
+            ScalarExpr::ConstInt(i128::from(limit), elem),
         )]),
     );
     k.launch = Some(LaunchShape::new([1, 1, 1], [N, 1, 1]));

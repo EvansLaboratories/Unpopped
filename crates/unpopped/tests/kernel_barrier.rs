@@ -26,7 +26,7 @@ const V: u32 = 3; // i32 scratch
 const W: u32 = 4; // i32 scratch
 
 fn ci(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn local(i: u32) -> ScalarExpr {

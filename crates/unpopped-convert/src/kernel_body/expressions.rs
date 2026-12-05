@@ -6,10 +6,13 @@ use super::*;
 impl<'s, 't> Walker<'s, 't> {
     pub(super) fn constant(&self, v: i64) -> (ScalarExpr, E) {
         if matches!(self.compute, E::I32 | E::I64 | E::U32 | E::U64) {
-            (ScalarExpr::ConstInt(v, self.compute), self.compute)
+            (
+                ScalarExpr::ConstInt(i128::from(v), self.compute),
+                self.compute,
+            )
         } else if int_range(self.compute).is_some() {
             // a narrow integer compute type (`uint8_t` buffers): an integer leaf is I32 at the narrowest, which is also C's `int`
-            (ScalarExpr::ConstInt(v, E::I32), E::I32)
+            (ScalarExpr::ConstInt(i128::from(v), E::I32), E::I32)
         } else {
             (ScalarExpr::Const(v as f64), self.compute)
         }
@@ -129,7 +132,7 @@ impl<'s, 't> Walker<'s, 't> {
                 None if self.macros.contains_key(name) => {
                     let v = self.macros[name];
                     let t = if i32::try_from(v).is_ok() { E::I32 } else { E::I64 };
-                    Ok((ScalarExpr::ConstInt(v, t), t))
+                    Ok((ScalarExpr::ConstInt(i128::from(v), t), t))
                 }
                 None if self.limit_constant(name).is_some() => {
                     Ok(self.limit_constant(name).expect("checked above"))
@@ -185,7 +188,7 @@ impl<'s, 't> Walker<'s, 't> {
         let p = ptr.filter(|p| self.is_pointer_name(*p))?;
         let present = !self.pointer_is_null(text(p, self.src));
         let v = i64::from(present == (op == "!="));
-        Some((ScalarExpr::ConstInt(v, E::I32), E::I32))
+        Some((ScalarExpr::ConstInt(i128::from(v), E::I32), E::I32))
     }
 
     pub(super) fn binary_node(&mut self, n: Node<'_>) -> R<(ScalarExpr, E)> {
@@ -212,7 +215,7 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(t) = known {
             let short = (op == "&&") != t;
             if short {
-                return Ok((ScalarExpr::ConstInt(i64::from(t), E::I32), E::I32));
+                return Ok((ScalarExpr::ConstInt(i128::from(t), E::I32), E::I32));
             }
             let rv = self.truth_expr(r)?;
             let v = self.logical(op, lv.0, rv.0);
@@ -421,7 +424,7 @@ impl<'s, 't> Walker<'s, 't> {
                 let wide = promote(t);
                 let v = self.convert(v, t, wide, arg)?;
                 let ones = match wide {
-                    E::U32 => ScalarExpr::ConstInt(i64::from(u32::MAX), wide),
+                    E::U32 => ScalarExpr::ConstInt(i128::from(u32::MAX), wide),
                     E::U64 => self.convert(ScalarExpr::ConstInt(-1, E::I64), E::I64, wide, n)?,
                     _ => ScalarExpr::ConstInt(-1, wide),
                 };

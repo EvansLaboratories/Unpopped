@@ -49,7 +49,7 @@ fn at(buffer: u32, r: ScalarExpr, c: ScalarExpr) -> Place {
 }
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, E::U32)
+    ScalarExpr::ConstInt(i128::from(v), E::U32)
 }
 
 fn l(i: u32) -> ScalarExpr {

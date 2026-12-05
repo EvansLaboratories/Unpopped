@@ -141,7 +141,7 @@ fn kernel2(body: ScalarExpr) -> KernelFn {
         local,
         place: Place::Logical {
             buffer: 0,
-            coords: vec![ScalarExpr::ConstInt(i, I32)],
+            coords: vec![ScalarExpr::ConstInt(i128::from(i), I32)],
         },
     };
     KernelFn::new(

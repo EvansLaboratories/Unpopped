@@ -153,7 +153,7 @@ impl<'s, 't> Walker<'s, 't> {
         }
         off = ScalarExpr::Add(
             Box::new(off),
-            Box::new(ScalarExpr::ConstInt(i64::from(f.offset), E::I64)),
+            Box::new(ScalarExpr::ConstInt(i128::from(f.offset), E::I64)),
         );
         match (f.count, index) {
             (1, None) => {}
@@ -255,7 +255,7 @@ impl<'s, 't> Walker<'s, 't> {
         for k in 0..i64::from(lanes) {
             let at = ScalarExpr::Add(
                 Box::new(off.clone()),
-                Box::new(ScalarExpr::ConstInt(k * width, E::I64)),
+                Box::new(ScalarExpr::ConstInt(i128::from(k * width), E::I64)),
             );
             out.push(self.load_at(Self::raw_place(&p, at, elem), elem));
         }
@@ -329,7 +329,7 @@ impl<'s, 't> Walker<'s, 't> {
         let at = ScalarExpr::Add(
             Box::new(off),
             Box::new(ScalarExpr::ConstInt(
-                i64::from(k) * byte_size(elem).unwrap_or(1),
+                i128::from(k) * i128::from(byte_size(elem).unwrap_or(1)),
                 E::I64,
             )),
         );

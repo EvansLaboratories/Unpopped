@@ -28,7 +28,7 @@ struct Shape {
 }
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
 fn at(buffer: u32) -> Place {

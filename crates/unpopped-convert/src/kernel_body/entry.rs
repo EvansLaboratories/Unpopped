@@ -33,7 +33,7 @@ fn axis_value(s: Semantic, axis: u8, block: [u32; 3]) -> ScalarExpr {
             let term = |a: u8, scale: i64| {
                 ScalarExpr::Mul(
                     Box::new(exec(ExecId::ThreadIdx, a)),
-                    Box::new(ScalarExpr::ConstInt(scale, E::U32)),
+                    Box::new(ScalarExpr::ConstInt(i128::from(scale), E::U32)),
                 )
             };
             ScalarExpr::Add(

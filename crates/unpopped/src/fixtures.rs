@@ -162,11 +162,11 @@ fn c(v: f64) -> ScalarExpr {
 }
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
 fn ci(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn l(i: u32) -> ScalarExpr {
@@ -1384,7 +1384,7 @@ fn retyped(k: &KernelFn, to: ElementKind) -> Option<KernelFn> {
 fn retype_block(b: &mut Block, to: ElementKind) {
     let int = |e: &mut ScalarExpr| {
         if let ScalarExpr::Const(v) = e {
-            *e = ScalarExpr::ConstInt(*v as i64, to);
+            *e = ScalarExpr::ConstInt(*v as i128, to);
         }
     };
     for st in &mut b.0 {

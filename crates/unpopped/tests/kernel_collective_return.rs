@@ -16,7 +16,7 @@ const I32: ElementKind = ElementKind::I32;
 const U32: ElementKind = ElementKind::U32;
 
 fn ci(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn thread(axis: u8) -> ScalarExpr {

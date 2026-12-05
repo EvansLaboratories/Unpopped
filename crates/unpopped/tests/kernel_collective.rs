@@ -38,7 +38,7 @@ fn cast(e: ScalarExpr, to: ElementKind) -> ScalarExpr {
 }
 
 fn c(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 /// `ThreadIdx.x + 1` as an `I32`.

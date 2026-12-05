@@ -10,7 +10,7 @@ use unpopped_vocab::ElementKind;
 const K: usize = 16;
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, ElementKind::U32)
+    ScalarExpr::ConstInt(i128::from(v), ElementKind::U32)
 }
 fn add(a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
     ScalarExpr::Add(Box::new(a), Box::new(b))

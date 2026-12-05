@@ -19,7 +19,7 @@ pub(crate) const T: i64 = 4;
 pub(crate) const N: usize = 16;
 
 pub(crate) fn c(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 pub(crate) fn local(i: u32) -> ScalarExpr {

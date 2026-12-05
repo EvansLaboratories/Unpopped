@@ -121,7 +121,7 @@ pub(super) fn index_ladder(ie: &ScalarExpr, it: E, locals: &[u32], zero: ScalarE
             unpopped::ir::BinaryOp::CmpEq,
             Box::new(ie.clone()),
             Box::new(ScalarExpr::ConstInt(
-                i64::try_from(k).unwrap_or(i64::MAX),
+                i128::from(i64::try_from(k).unwrap_or(i64::MAX)),
                 it,
             )),
         );
@@ -398,7 +398,7 @@ impl<'s, 't> Walker<'s, 't> {
         out.push(Stmt::For {
             local: counter,
             start: ScalarExpr::ConstInt(0, E::I32),
-            end: ScalarExpr::ConstInt(i64::from(n), E::I32),
+            end: ScalarExpr::ConstInt(i128::from(n), E::I32),
             step: ScalarExpr::ConstInt(1, E::I32),
             unroll: Unroll::None,
             body: Block(vec![store]),

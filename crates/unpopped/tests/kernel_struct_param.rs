@@ -27,7 +27,7 @@ fn local(i: u32) -> ScalarExpr {
 fn out_at(i: i64) -> Place {
     Place::Logical {
         buffer: 0,
-        coords: vec![ScalarExpr::ConstInt(i, I32)],
+        coords: vec![ScalarExpr::ConstInt(i128::from(i), I32)],
     }
 }
 

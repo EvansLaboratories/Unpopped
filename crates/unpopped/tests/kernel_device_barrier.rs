@@ -22,7 +22,7 @@ const U32: ElementKind = ElementKind::U32;
 const GRID: u32 = 3;
 
 fn c(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn local(i: u32) -> ScalarExpr {
@@ -54,7 +54,7 @@ fn at(buffer: u32, i: ScalarExpr) -> Place {
 }
 
 fn at_const(buffer: u32, i: u32) -> Place {
-    at(buffer, ScalarExpr::ConstInt(i64::from(i), U32))
+    at(buffer, ScalarExpr::ConstInt(i128::from(i64::from(i)), U32))
 }
 
 fn barrier(scope: Scope) -> Stmt {

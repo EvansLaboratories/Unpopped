@@ -373,10 +373,10 @@ pub enum ScalarExpr {
     /// [`ScalarExpr::Coord`]'s (Elementwise, `axis < rank`, `Schedule::Strided`).
     /// A leaf, opaque to the optimizer.
     CoordInt(u8, #[serde(with = "crate::text::ek")] ElementKind),
-    /// A compile-time **integer** constant of type `.1` (`I32`, `I64` or `U32`),
+    /// A compile-time **integer** constant of type `.1` (`I32`, `I64`, `U32` or `U64`),
     /// exact (never a float), which `Const` cannot be at an integer type without the
     /// double-math hazard. The value must be in the type's range.
-    ConstInt(i64, #[serde(with = "crate::text::ek")] ElementKind),
+    ConstInt(i128, #[serde(with = "crate::text::ek")] ElementKind),
     /// A read of kernel-layer local `.0` (`docs/ir-kernel-layer.md` section 3). A leaf that has
     /// meaning only inside a `crate::kernel::KernelFn`; its type comes from that function's
     /// local declarations, so [`crate::types::infer`] refuses it (`TypeError::LocalOutsideKernel`)
@@ -1398,7 +1398,7 @@ pub enum DagNode {
     /// Exact integer output coordinate ([`ScalarExpr::CoordInt`]). (Leaf.)
     CoordInt(u8, ElementKind),
     /// Exact integer constant ([`ScalarExpr::ConstInt`]). (Leaf.)
-    ConstInt(i64, ElementKind),
+    ConstInt(i128, ElementKind),
     /// Sum of two nodes.
     Add(NodeId, NodeId),
     /// Difference of two nodes.
@@ -1660,7 +1660,7 @@ enum DagKey {
     Reduced(u8),
     Coord(u8),
     CoordInt(u8, ElementKind),
-    ConstInt(i64, ElementKind),
+    ConstInt(i128, ElementKind),
     Add(NodeId, NodeId),
     Sub(NodeId, NodeId),
     Mul(NodeId, NodeId),
@@ -1991,7 +1991,7 @@ pub fn coord_int(axis: u8, t: ElementKind) -> Expr {
 
 /// A compile-time exact integer constant leaf of type `t` ([`ScalarExpr::ConstInt`]).
 #[must_use]
-pub fn konst_int(v: i64, t: ElementKind) -> Expr {
+pub fn konst_int(v: i128, t: ElementKind) -> Expr {
     Expr(ScalarExpr::ConstInt(v, t))
 }
 

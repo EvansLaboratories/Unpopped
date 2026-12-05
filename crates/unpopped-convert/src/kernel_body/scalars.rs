@@ -114,7 +114,7 @@ pub(crate) fn c_type(t: &str) -> Result<E, String> {
 }
 
 pub(crate) enum Lit {
-    Int(i64, E),
+    Int(i128, E),
     Float(f64, E),
 }
 
@@ -140,13 +140,17 @@ pub(crate) fn parse_literal(s: &str) -> Option<Lit> {
     }
     let digits = lower.trim_end_matches(['u', 'l']);
     let suffix = &lower[digits.len()..];
-    let v: i64 = digits.parse().ok()?;
+    let v: i128 = digits.parse().ok()?;
+    if v < i128::from(i64::MIN) || v > i128::from(u64::MAX) {
+        return None;
+    }
+    let fits64 = i64::try_from(v).is_ok();
     let ty = match suffix {
         "" if i32::try_from(v).is_ok() => E::I32,
-        "" => E::I64,
+        "" if fits64 => E::I64,
         "u" if u32::try_from(v).is_ok() => E::U32,
         "u" => E::U64,
-        "ll" | "l" => E::I64,
+        "ll" | "l" if fits64 => E::I64,
         "ull" | "ul" | "lu" | "llu" => E::U64,
         _ => return None,
     };
@@ -154,24 +158,26 @@ pub(crate) fn parse_literal(s: &str) -> Option<Lit> {
 }
 
 /// A hexadecimal integer literal (the digits after `0x`), typed as C types it: the first of `int`, `unsigned int`, `long long`,
-/// `unsigned long long` that holds it (`u` skips the signed types, `l`/`ll` the 32-bit ones). A value above `i64::MAX` is not
-/// representable here and declines.
+/// `unsigned long long` that holds it (`u` skips the signed types, `l`/`ll` the 32-bit ones). A value above `u64::MAX` declines.
 pub(crate) fn parse_hex(hex: &str) -> Option<Lit> {
     let digits = hex.trim_end_matches(['u', 'l']);
     let suffix = &hex[digits.len()..];
     if digits.is_empty() {
         return None;
     }
-    let v = i64::from_str_radix(digits, 16).ok()?;
+    let v = i128::from(u64::from_str_radix(digits, 16).ok()?);
     let fits32 = i32::try_from(v).is_ok();
     let fitsu32 = u32::try_from(v).is_ok();
+    let fits64 = i64::try_from(v).is_ok();
     let ty = match suffix {
         "" if fits32 => E::I32,
         "" if fitsu32 => E::U32,
-        "" => E::I64,
+        "" if fits64 => E::I64,
+        "" => E::U64,
         "u" if fitsu32 => E::U32,
         "u" | "ull" | "ul" | "lu" | "llu" => E::U64,
-        "l" | "ll" => E::I64,
+        "l" | "ll" if fits64 => E::I64,
+        "l" | "ll" => E::U64,
         _ => return None,
     };
     Some(Lit::Int(v, ty))

@@ -64,7 +64,7 @@ impl<'s, 't> Walker<'s, 't> {
             .map(|k| {
                 let byte_offset = ScalarExpr::Add(
                     Box::new(base.clone()),
-                    Box::new(ScalarExpr::ConstInt(k * size, E::I64)),
+                    Box::new(ScalarExpr::ConstInt(i128::from(k * size), E::I64)),
                 );
                 match p.base {
                     super::pointer::PBase::Buffer(buffer) => Place::Raw {
@@ -204,7 +204,7 @@ impl<'s, 't> Walker<'s, 't> {
             out.push(Stmt::Store {
                 place: Place::AllocRaw {
                     alloc,
-                    byte_offset: ScalarExpr::ConstInt(k as i64 * size, E::I64),
+                    byte_offset: ScalarExpr::ConstInt(i128::from(k as i64 * size), E::I64),
                     elem,
                 },
                 value,
@@ -227,7 +227,7 @@ impl<'s, 't> Walker<'s, 't> {
                     local,
                     place: Place::AllocRaw {
                         alloc,
-                        byte_offset: ScalarExpr::ConstInt(k * size, E::I64),
+                        byte_offset: ScalarExpr::ConstInt(i128::from(k * size), E::I64),
                         elem,
                     },
                 });

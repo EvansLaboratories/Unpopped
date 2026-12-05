@@ -32,7 +32,7 @@ pub(crate) enum Mutant {
 }
 
 fn ci(v: usize) -> ScalarExpr {
-    ScalarExpr::ConstInt(v as i64, I32)
+    ScalarExpr::ConstInt(i128::from(v as i64), I32)
 }
 fn l(i: u32) -> ScalarExpr {
     ScalarExpr::Local(i)

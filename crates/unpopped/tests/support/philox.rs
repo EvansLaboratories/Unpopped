@@ -37,7 +37,7 @@ fn l(i: u32) -> ScalarExpr {
     ScalarExpr::Local(i)
 }
 fn cu(v: u32) -> ScalarExpr {
-    ScalarExpr::ConstInt(i64::from(v), U32)
+    ScalarExpr::ConstInt(i128::from(i64::from(v)), U32)
 }
 fn bin(op: BinaryOp, a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
     ScalarExpr::Binary(op, Box::new(a), Box::new(b))
@@ -70,9 +70,9 @@ fn word(buffer: u32, width: i64, j: i64) -> Place {
         coords: vec![ScalarExpr::Add(
             Box::new(ScalarExpr::Mul(
                 Box::new(block),
-                Box::new(ScalarExpr::ConstInt(width, U32)),
+                Box::new(ScalarExpr::ConstInt(i128::from(width), U32)),
             )),
-            Box::new(ScalarExpr::ConstInt(j, U32)),
+            Box::new(ScalarExpr::ConstInt(i128::from(j), U32)),
         )],
     }
 }
@@ -86,7 +86,7 @@ fn round(mutant: Mutant) -> Vec<Stmt> {
     };
     let product = |m: u32, c: u32| {
         ScalarExpr::Mul(
-            Box::new(ScalarExpr::ConstInt(i64::from(m), U64)),
+            Box::new(ScalarExpr::ConstInt(i128::from(i64::from(m)), U64)),
             Box::new(cast(l(c), U64)),
         )
     };
@@ -129,7 +129,7 @@ pub(crate) fn philox(mutant: Mutant) -> KernelFn {
         unroll: Unroll::None,
         local: 6,
         start: cu(0),
-        end: ScalarExpr::ConstInt(rounds, U32),
+        end: ScalarExpr::ConstInt(i128::from(rounds), U32),
         step: cu(1),
         body: Block(round(mutant)),
     });

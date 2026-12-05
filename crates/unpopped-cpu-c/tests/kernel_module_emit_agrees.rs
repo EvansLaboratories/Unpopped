@@ -36,7 +36,7 @@ const U32: ElementKind = ElementKind::U32;
 fn at(buffer: u32, i: i64) -> Place {
     Place::Logical {
         buffer,
-        coords: vec![ScalarExpr::ConstInt(i, U32)],
+        coords: vec![ScalarExpr::ConstInt(i128::from(i), U32)],
     }
 }
 
@@ -227,7 +227,7 @@ fn id(e: ExecId) -> ScalarExpr {
 }
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
 fn f32_of(e: ScalarExpr) -> ScalarExpr {

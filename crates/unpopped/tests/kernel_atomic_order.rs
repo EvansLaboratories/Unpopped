@@ -29,13 +29,13 @@ const U32: ElementKind = ElementKind::U32;
 use MemoryOrder::{AcqRel, Acquire, Relaxed, Release, SeqCst};
 
 fn c(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn at(buffer: u32, i: u32) -> Place {
     Place::Logical {
         buffer,
-        coords: vec![ScalarExpr::ConstInt(i64::from(i), U32)],
+        coords: vec![ScalarExpr::ConstInt(i128::from(i64::from(i)), U32)],
     }
 }
 
@@ -53,7 +53,7 @@ fn is(by_block: bool, t: i64) -> ScalarExpr {
     ScalarExpr::Binary(
         BinaryOp::CmpEq,
         Box::new(ScalarExpr::Exec(id)),
-        Box::new(ScalarExpr::ConstInt(t, U32)),
+        Box::new(ScalarExpr::ConstInt(i128::from(t), U32)),
     )
 }
 

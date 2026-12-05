@@ -43,7 +43,7 @@ const GRID: u32 = 3;
 const T: u32 = 4;
 
 fn c(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, I32)
+    ScalarExpr::ConstInt(i128::from(v), I32)
 }
 
 fn local(i: u32) -> ScalarExpr {
@@ -149,7 +149,7 @@ fn sum_all(src: u32, dst: u32) -> Vec<Stmt> {
     let mut v: Vec<Stmt> = (0..GRID)
         .map(|i| Stmt::Load {
             local: 1 + i,
-            place: at(src, ScalarExpr::ConstInt(i64::from(i), U32)),
+            place: at(src, ScalarExpr::ConstInt(i128::from(i64::from(i)), U32)),
         })
         .collect();
     v.push(Stmt::Store {
@@ -240,7 +240,7 @@ fn a_local_and_a_shared_array_survive_the_barrier() {
                     ScalarExpr::Add(
                         Box::new(ScalarExpr::Mul(
                             Box::new(linear_block()),
-                            Box::new(ScalarExpr::ConstInt(i64::from(T), U32)),
+                            Box::new(ScalarExpr::ConstInt(i128::from(i64::from(T)), U32)),
                         )),
                         Box::new(thread_idx()),
                     ),
@@ -266,7 +266,7 @@ fn a_two_dimensional_grid_and_a_scalar_parameter_across_the_barrier() {
     );
     let loads = (0..6).map(|i| Stmt::Load {
         local: 1 + i,
-        place: at(0, ScalarExpr::ConstInt(i64::from(i), U32)),
+        place: at(0, ScalarExpr::ConstInt(i128::from(i64::from(i)), U32)),
     });
     let total = (1..=6).map(local).fold(local(0), |acc, l| {
         ScalarExpr::Add(Box::new(acc), Box::new(l))

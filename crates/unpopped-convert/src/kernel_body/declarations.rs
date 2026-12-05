@@ -339,7 +339,10 @@ impl<'s, 't> Walker<'s, 't> {
             out.push(Stmt::Store {
                 place: Place::Alloc {
                     alloc,
-                    index: ScalarExpr::ConstInt(i64::try_from(i).unwrap_or(i64::MAX), E::I32),
+                    index: ScalarExpr::ConstInt(
+                        i128::from(i64::try_from(i).unwrap_or(i64::MAX)),
+                        E::I32,
+                    ),
                 },
                 value,
             });
