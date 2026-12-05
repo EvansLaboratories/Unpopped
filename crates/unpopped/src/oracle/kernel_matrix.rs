@@ -8,6 +8,7 @@
 
 use super::Val;
 use super::kernel_eval::{KernelTrap, Machine};
+use super::value::raw_to_i128;
 use crate::exec::ExecId;
 use crate::ir::ScalarExpr;
 use crate::kernel::{Place, Stmt};
@@ -30,6 +31,8 @@ pub(super) struct Shape {
     pub(super) lines: usize,
     pub(super) line: usize,
     pub(super) per_lane: usize,
+    /// `.s8.s4`: the line holds signed 4-bit elements and the fragment receives them as 8-bit ones.
+    pub(super) widen: bool,
 }
 
 impl Shape {
@@ -37,18 +40,22 @@ impl Shape {
         let (lines, line, per_lane) = match (types::elem_bits(elem), store) {
             (8, false) => (16, 16, 8),
             (8, true) => (8, 16, 4),
+            (4, false) => (8, 16, 4),
             _ => (8, 8, 2),
         };
         Shape {
             lines,
             line,
             per_lane,
+            widen: types::elem_bits(elem) == 4,
         }
     }
 
     /// Where lane `l`'s element `e` of a tile lives: `(line, position in the line)`.
     fn at(self, trans: bool, l: usize, e: usize) -> (usize, usize) {
         match self.per_lane {
+            // `.s8.s4`: row `l / 4`, four consecutive columns (PTX ISA 9.5 Figure 109)
+            _ if self.widen => (l / 4, 4 * (l % 4) + e),
             // load: register `e / 4` is 8 positions further along, its four bytes are four consecutive lines
             8 => (4 * (l % 4) + e % 4, 8 * (e / 4) + l / 4),
             // store: bytes 0, 1 are two consecutive lines; bytes 2, 3 the same lines 8 positions further along
@@ -100,6 +107,20 @@ pub(super) fn distribute(lanes: &[MatrixContribution]) -> Result<Vec<Vec<Val>>, 
         .collect()
 }
 
+/// A signed 4-bit element as the signed 8-bit one of the same value.
+fn widen_s4(v: Val) -> Result<Val, KernelTrap> {
+    match v {
+        Val::Raw(bits, from) => Ok(Val::Raw(
+            u128::from(raw_to_i128(bits, from) as u8),
+            ElementKind::I8,
+        )),
+        Val::Int(i) => Ok(Val::Int(i)),
+        _ => Err(KernelTrap::Unsupported(
+            "a 4-bit matrix element that is not an integer",
+        )),
+    }
+}
+
 impl Machine<'_> {
     /// This lane's hand-over for the `Stmt::MatrixLoad` `st`: a lane below `8 * count` reads its row now.
     pub(super) fn matrix_contribution(
@@ -115,7 +136,13 @@ impl Machine<'_> {
         else {
             unreachable!("matrix_contribution is called for a MatrixLoad");
         };
-        let shape = Shape::of(self.k.allocs[*dst as usize].elem, false);
+        // the place decides the shape: an `I4` source is `.s8.s4`, whose `I8` fragment has the 8-bit width
+        let Place::Alloc { alloc: from, .. } = src else {
+            return Err(KernelTrap::Unsupported(
+                "a matrix load source that is not an allocation place",
+            ));
+        };
+        let shape = Shape::of(self.k.allocs[*from as usize].elem, false);
         let lane = self.exec_val(ExecId::LaneId)?;
         let row = if lane < shape.lines as i128 * i128::from(*count) {
             let Place::Alloc { alloc, index } = src else {
@@ -132,7 +159,8 @@ impl Machine<'_> {
             let mut vals = Vec::with_capacity(shape.line);
             for j in 0..shape.line as i128 {
                 let at = ScalarExpr::ConstInt(first + j, t);
-                vals.push(self.alloc_load(*alloc, &at)?);
+                let v = self.alloc_load(*alloc, &at)?;
+                vals.push(if shape.widen { widen_s4(v)? } else { v });
             }
             Some(vals)
         } else {

@@ -860,6 +860,10 @@ pub enum Stmt {
     /// **16 contiguous elements** each, column `i` of tile `t`; lane `l` receives 8 elements per tile (`dst` holds
     /// `8 * count`): row `l / 4`, columns `4 * (l % 4) ..+ 4`, then row `8 + l / 4`, the same columns.
     ///
+    /// **4-bit signed elements** (`ldmatrix.m8n16.s8.s4`, `count` 1, 2 or 4, no `trans`): `src` is an `I4` place and `dst`
+    /// holds `4 * count` `I8` elements. Lanes `8t + r` name **16 contiguous elements**, row `r` of the `8 x 16` tile `t`;
+    /// lane `l` receives, per tile, row `l / 4`, columns `4 * (l % 4) ..+ 4`, sign-extended.
+    ///
     /// **Patent:** see `docs/PATENT-SWEEP.md` (U8b section; no claim found, claims of adjacent hits unread): a lane-to-element distribution of a warp load
     /// is the hardware's published behaviour; this statement describes it and does not claim an implementation.
     MatrixLoad {

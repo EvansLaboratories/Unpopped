@@ -4,11 +4,13 @@
 //! `Shared` allocation of 16-bit or 8-bit elements; the fragment is a `Private`, statically sized allocation of the
 //! source's element type: `2 * count` elements for 16 bits, `8 * count` for an 8-bit load, `4 * count` for an 8-bit store.
 //! The 8-bit forms are `trans` only, and an 8-bit load takes 1 or 2 tiles (PTX ISA 9.5, `ldmatrix`/`stmatrix`).
+//! A load from an `I4` place is `.s8.s4` (`m8n16`): no `trans`, an `I8` fragment of `4 * count` elements.
 
 use super::{Scope, check_place};
 use crate::exec::{Extent, MemorySpace};
 use crate::kernel::{KernelError, KernelFn, Place, Stmt};
 use crate::types::elem_bits;
+use unpopped_vocab::ElementKind;
 
 fn refuse_load(what: &'static str) -> KernelError {
     KernelError::MatrixLoadUnsupported { what }
@@ -78,12 +80,22 @@ fn check_matrix(
         ));
     }
     let (elem, _) = check_place(k, place, sc)?;
+    // `.s8.s4`: a signed 4-bit source widened into a signed 8-bit fragment (`m8n16`; a load only)
+    let widening = elem == ElementKind::I4 && !store;
     let per_lane = match (elem_bits(elem), store) {
+        (4, false) if widening => {
+            if trans {
+                return Err(refuse("a 4-bit matrix with trans"));
+            }
+            4
+        }
         (16, _) => 2,
         (8, false) => 8,
         (8, true) => 4,
         _ => {
-            return Err(refuse("a matrix place whose elements are not 16 or 8 bits"));
+            return Err(refuse(
+                "a matrix place whose elements are not 16 or 8 bits (or a 4-bit signed load)",
+            ));
         }
     };
     if elem_bits(elem) == 8 {
@@ -100,7 +112,8 @@ fn check_matrix(
     if d.space != MemorySpace::Private {
         return Err(refuse("a fragment outside Private memory"));
     }
-    if d.elem != elem {
+    let fragment = if widening { ElementKind::I8 } else { elem };
+    if d.elem != fragment {
         return Err(refuse("a fragment whose element type is not the place's"));
     }
     if d.extent != Extent::Static(per_lane * count) {

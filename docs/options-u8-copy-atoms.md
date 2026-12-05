@@ -77,6 +77,15 @@ Figure 108. **Discrepancy:** the PTX address table says eight addresses per matr
 (threads 0-15 for the first tile, 16-31 for the second), and that is what is modelled. Not run on hardware. Not built:
 `m8n16` and the `.src_fmt`/`.dst_fmt` and `.s8.s4` expansions.
 
+**2026-12-04, `.s8.s4` built** (`ldmatrix.m8n16`, `count` 1, 2 or 4). The source element type picks the form: an `I4`
+`Shared` place, an `I8` fragment, no `trans`. A kernel fills such a place with `CopyAsync` (it cannot `Store` a sub-byte
+element there). **Sources:** PTX ISA 9.5 9.7.16.5.15, pp. 601-605: eight row addresses per matrix; Figure 109 (page image)
+gives lane `l` row `l / 4`, columns `4 * (l % 4)` to `+ 3`. **Inferred:** Figure 109's caption names 4-bit/6-bit data in
+8-bit elements, and it is applied to `.s8.s4` because the shape is the same; the low nibble first order is the one KISS
+packs sub-byte buffers in. Address alignment is not checked. Not run on hardware.
+**Still open:** `.b4x16_p64` and `.b6x16_p32`. PTX says the 8-bit result has 4 or 2 bits of padding and does not say
+which bits or what they hold, and there is no raw 6-bit element type. Both need a source or a ruling first.
+
 **Built 2026-11-15 (U8b, slice 2: `MatrixStore`).** `Stmt::MatrixStore { count, trans, dst, src }`, the inverse of the load: lane `l` holds the fragment a load of the same `count` and `trans` would have given it (`src`, a `Private` allocation of `2*count` 16-bit elements) and lane `8t + r` supplies in `dst` the address of row `r` of tile `t` and **writes** that row's 8 elements (tile cell `(r, c)` is, without `trans`, element `2t + c%2` of lane `4r + c/2`; transposed, element `2t + r%2` of lane `r/2 + 4c`). The oracle assembles the tiles when the warp has arrived and leaves each supplying lane its 8 writes, which that lane performs (as ordinary logged `Shared` writes) when it next runs, so a reader that skips the barrier is the usual `DataRace` (or `UninitializedShared`). **Sources, stated honestly:** the data distribution (lane `4r + c/2`, element `c%2`) is the same fragment the TVM `ldstmatrix` page and the mlc.ai layout chapter give for the 8x8 b16 fragment, and `stmatrix` is the documented reverse of `ldmatrix` (libcudacxx PTX page: forms `.x1/.x2/.x4`, `.trans`, PTX ISA 78, `sm_90`). **Not independently confirmed:** that for `stmatrix` too lanes `8t..8t+7` supply the row addresses of tile `t`; it is taken by symmetry with `ldmatrix` (the same open point as slice 1, flagged there). The ISA text itself was not read.
 
 ### S3, `mbarrier`, TMA and descriptors (wait for a consumer)
