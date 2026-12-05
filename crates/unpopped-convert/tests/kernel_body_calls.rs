@@ -198,12 +198,18 @@ fn an_atomic_in_a_conditional_arm_runs_only_when_that_arm_is_taken() {
             "n = {n}"
         );
     }
-    // the `&&` operand keeps its guard: an effect there is not hoisted unconditionally
-    let r = one_thread(
+    // the `&&` operand keeps its guard: the atomic runs only when the left operand is true
+    let k = one_thread(
         "void k(int* out, int* c, int n) { out[0] = n > 0 && atomicAdd(&c[0], 1) > 0; }",
-    );
-    assert!(
-        matches!(r, Err(KernelLiftError::NotYetLifted { .. })),
-        "{r:?}"
-    );
+    )
+    .unwrap();
+    for (n, want_out, want_c) in [(1, 1.0, 6.0), (0, 0.0, 5.0)] {
+        let mut args = vec![i32s(&[0]), i32s(&[5]), KernelArg::Int(n)];
+        run_launch(&k, &mut args).expect("runs");
+        assert_eq!(
+            (buf(&args[0]), buf(&args[1])),
+            (vec![want_out], vec![want_c]),
+            "n = {n}"
+        );
+    }
 }
