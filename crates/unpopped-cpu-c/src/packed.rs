@@ -12,12 +12,12 @@
 //!
 //! # Declined by name
 //!
-//! Sub-byte lanes, a `BitcastPacked`, a packed local in a module or in a launch that spans
+//! Sub-byte lanes, a `BitcastPacked` to narrow-float lanes or under a lane-wise operator, a packed local in a module or in a launch that spans
 //! `Device` barriers or devices, and a vector access of a laid-out allocation.
 
 use unpopped::backend::LowerError;
 use unpopped::exec::MemorySpace;
-use unpopped::ir::ScalarExpr;
+use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
 use unpopped::kernel::{KernelFn, LocalDecl, Place};
 use unpopped::types::{self, Ty, lane_of, map_children};
 use unpopped_vocab::ElementKind;
@@ -62,6 +62,70 @@ pub(crate) fn lane_of_id(k: &KernelFn, id: u32) -> Option<(u32, u8)> {
     lane_ids(k).nth(n)
 }
 
+/// Lane `j` of a `BitcastPacked` of `x`: the operand's bits as an unsigned word, shifted down (lane 0 least
+/// significant) and truncated to the lane. Integer and `F32` lanes of a 32- or 64-bit operand; anything else is declined.
+fn bits_lane(
+    k: &KernelFn,
+    x: &ScalarExpr,
+    (elem, lanes): (ElementKind, u8),
+    j: u8,
+) -> Result<ScalarExpr, LowerError> {
+    let declined = || {
+        refuse(format!(
+            "a packed BitcastPacked to {lanes} lanes of {elem:?}"
+        ))
+    };
+    let tys = local_types(k);
+    let Ok(Ty::Scalar(from)) = types::infer_ty_in(x, k.compute, &tys) else {
+        return Err(declined());
+    };
+    let word = match types::typed_bits(from) {
+        Some(32) => ElementKind::U32,
+        Some(64) => ElementKind::U64,
+        _ => return Err(declined()),
+    };
+    let width = types::typed_bits(elem).ok_or_else(declined)?;
+    if j >= lanes || !(types::is_cast_int(elem) || elem == ElementKind::F32) {
+        return Err(declined());
+    }
+    let mut bits = if from == word {
+        x.clone()
+    } else {
+        ScalarExpr::Bitcast(Box::new(x.clone()), word)
+    };
+    if j > 0 {
+        let by = ScalarExpr::ConstInt(i128::from(u32::from(j) * width), word);
+        bits = ScalarExpr::Binary(BinaryOp::Shr, Box::new(bits), Box::new(by));
+    }
+    let to = if elem == ElementKind::F32 {
+        ElementKind::U32
+    } else {
+        elem
+    };
+    let cast = |v, to| {
+        let spec = CastSpec {
+            to,
+            round: RoundMode::NearestEven,
+            sat: Saturation::Wrap,
+        };
+        ScalarExpr::Cast(Box::new(v), spec)
+    };
+    // there is no exact `U64` conversion helper: a wrapping cut of the same bits read as `I64` keeps the same low bits
+    if word == ElementKind::U64 {
+        bits = ScalarExpr::Bitcast(Box::new(bits), ElementKind::I64);
+    }
+    let cut = if to == ElementKind::U32 && word == ElementKind::U32 {
+        bits
+    } else {
+        cast(bits, to)
+    };
+    Ok(if elem == ElementKind::F32 {
+        ScalarExpr::Bitcast(Box::new(cut), elem)
+    } else {
+        cut
+    })
+}
+
 /// The element of local `id`: a real local's, or that of the packed local whose lane the pseudo-local names.
 pub(crate) fn elem_of(k: &KernelFn, id: u32) -> Option<ElementKind> {
     let real = lane_of_id(k, id).map_or(id, |(p, _)| p);
@@ -86,6 +150,9 @@ pub(crate) fn scalarize(k: &KernelFn, e: &ScalarExpr) -> Result<ScalarExpr, Lowe
         }
         ScalarExpr::Extract(x, j) => {
             let x = scalarize(k, x)?;
+            if let ScalarExpr::BitcastPacked(y, elem, lanes) = &x {
+                return bits_lane(k, y, (*elem, *lanes), *j);
+            }
             match lane_of(&x, *j) {
                 Ok(lane) => Ok(lane),
                 // no packed local is involved: the lowering spells or declines the node itself
@@ -125,8 +192,11 @@ impl Emitter<'_> {
         let t = ctype(elem, "a packed lane")?;
         (0..lanes)
             .map(|j| {
-                let lane = lane_of(&whole, j)
-                    .map_err(|err| refuse(format!("a packed expression: {err:?}")))?;
+                let lane = match &whole {
+                    ScalarExpr::BitcastPacked(y, e, n) => bits_lane(self.k, y, (*e, *n), j)?,
+                    _ => lane_of(&whole, j)
+                        .map_err(|err| refuse(format!("a packed expression: {err:?}")))?,
+                };
                 Ok(format!("({t})({})", self.value_expr(&lane)?))
             })
             .collect()

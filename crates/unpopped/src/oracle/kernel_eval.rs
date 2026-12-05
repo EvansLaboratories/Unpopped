@@ -1124,7 +1124,8 @@ impl<'a> Machine<'a> {
             ScalarExpr::Local(i) => self.int_local(*i)?,
             // an integer lane of a packed local, of a `Pack`, or of a lane-wise operator over them (ROADMAP U15)
             ScalarExpr::Extract(x, lane)
-                if types::lane_of(&self.expand_packed_locals(x)?, *lane).is_ok() =>
+                if matches!(**x, ScalarExpr::BitcastPacked(..))
+                    || types::lane_of(&self.expand_packed_locals(x)?, *lane).is_ok() =>
             {
                 match self.eval_mixed(e)? {
                     Val::Raw(b, dt) => raw_to_i128(b, dt),
@@ -1431,6 +1432,9 @@ impl<'a> Machine<'a> {
                 if let Ty::Packed(elem, lanes) = self.local_tys[*p as usize] {
                     return self.packed_local_lane(*p, (elem, lanes), *lane);
                 }
+            }
+            if matches!(**x, ScalarExpr::BitcastPacked(..)) {
+                return self.packed_value_lane(x, *lane);
             }
             // a lane of a `Pack`, or of a lane-wise operator over `Pack`s and packed locals
             if let Ok(one) = types::lane_of(&self.expand_packed_locals(x)?, *lane) {

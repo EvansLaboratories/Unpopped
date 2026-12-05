@@ -338,3 +338,74 @@ fn a_lane_of_a_pack_of_narrow_scalars_is_computed_as_a_float() {
     ]);
     agree("pack_lane_f16", &k, narrow_args(elem));
 }
+
+/// A `BitcastPacked` bound to a packed local and read a lane at a time: lane 0 is the least significant bits.
+#[test]
+fn a_bitcast_packed_value_agrees_lane_for_lane() {
+    let int = |v: i128, t| ScalarExpr::ConstInt(v, t);
+    let cases = [
+        ("bc_u32_u8x4", U8, 4u8, int(0x8403_02FF, U32)),
+        (
+            "bc_u64_u8x8",
+            U8,
+            8,
+            int(0xF807_0605_0403_02FF, ElementKind::U64),
+        ),
+        (
+            "bc_u64_u32x2",
+            U32,
+            2,
+            int(0x8000_0001_7FFF_FFFF, ElementKind::U64),
+        ),
+        (
+            "bc_i64_u16x4",
+            ElementKind::U16,
+            4,
+            int(-2, ElementKind::I64),
+        ),
+        (
+            "bc_i32_i8x4",
+            ElementKind::I8,
+            4,
+            int(-0x0102_0380, ElementKind::I32),
+        ),
+        (
+            "bc_u64_f32x2",
+            F32,
+            2,
+            int(0x4040_0000_BF80_0000, ElementKind::U64),
+        ),
+    ];
+    for (tag, elem, lanes, word) in cases {
+        let value = ScalarExpr::BitcastPacked(Box::new(word), elem, lanes);
+        let mut body = vec![
+            Stmt::Let {
+                local: 0,
+                init: value.clone(),
+            },
+            store(at(1, 0), local(0)),
+        ];
+        // one lane read straight from the bitcast
+        body.push(store(
+            at(1, i64::from(lanes)),
+            ScalarExpr::Extract(Box::new(value), lanes - 1),
+        ));
+        let mut k = kernel(elem, lanes, MemorySpace::Shared, body);
+        k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
+        let width = match elem {
+            ElementKind::U16 => 2,
+            ElementKind::U32 | ElementKind::F32 => 4,
+            _ => 1,
+        };
+        let buf = || {
+            KernelArg::Buffer(TypedBuffer {
+                bytes: vec![0; 32 * width],
+                dtype: elem,
+                shape: vec![32],
+                strides: vec![1],
+                base_offset: 0,
+            })
+        };
+        agree(tag, &k, vec![buf(), buf()]);
+    }
+}
