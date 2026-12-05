@@ -187,8 +187,32 @@ pub(super) fn compute(lanes: &[MmaContribution]) -> Result<Vec<Vec<Val>>, Kernel
     Ok(out)
 }
 
+/// A `B1` operand handed over as `.b32` words (32 times fewer slots than the atom's values) becomes one value per bit,
+/// low to high.
+fn unpack_words(lanes: &[MmaContribution]) -> Vec<MmaContribution> {
+    let mut out = lanes.to_vec();
+    for c in &mut out {
+        if c.atom.bit_op().is_none() {
+            continue;
+        }
+        for which in 0..2 {
+            if c.frags[which].len() * 32 == c.atom.values(which) as usize {
+                c.frags[which] = c.frags[which]
+                    .iter()
+                    .flat_map(|w| {
+                        let word = w.i128();
+                        (0..32).map(move |i| int_val((word >> i) & 1, ElementKind::U32))
+                    })
+                    .collect();
+            }
+        }
+    }
+    out
+}
+
 /// One MMA over the `atom.lanes()` lanes of one group, in local lane order.
 fn compute_group(lanes: &[MmaContribution]) -> Result<Vec<Vec<Val>>, KernelTrap> {
+    let lanes = &unpack_words(lanes);
     let atom = &lanes[0].atom;
     let (m, n, k) = atom.mnk();
     let (m, n, k) = (m as usize, n as usize, k as usize);

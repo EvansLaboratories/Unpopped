@@ -313,7 +313,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// The argument's own symbol when it names a scalar local (or struct member, or bound element) of type `t`.
-    fn local_of_type(&mut self, arg: Node<'_>, t: E) -> Option<Sym> {
+    pub(super) fn local_of_type(&mut self, arg: Node<'_>, t: E) -> Option<Sym> {
         let sym = match arg.kind() {
             "identifier" => self.lookup(text(arg, self.src)),
             "field_expression" => self.resolve_member(arg).ok().flatten(),
@@ -323,7 +323,12 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// The symbol for an argument that is a memory element (`a[i]`, `*p`) of type `t`: its place, the index evaluated now.
-    fn element_of_type(&mut self, arg: Node<'_>, t: E, out: &mut Vec<Stmt>) -> R<Option<Sym>> {
+    pub(super) fn element_of_type(
+        &mut self,
+        arg: Node<'_>,
+        t: E,
+        out: &mut Vec<Stmt>,
+    ) -> R<Option<Sym>> {
         let mut inner = arg;
         while inner.kind() == "parenthesized_expression" {
             let Some(i) = inner.named_child(0) else {
