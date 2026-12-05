@@ -6,8 +6,8 @@
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::{
-    BarrierKind, Block, BufferRole, CallArg, KernelFn, LocalDecl, Module, Param, Place, Stmt,
-    check_kernel,
+    AtomicOp, BarrierKind, Block, BufferRole, CallArg, KernelFn, LocalDecl, MemoryOrder, Module,
+    Param, Place, Stmt, check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
@@ -505,4 +505,62 @@ fn a_bitcast_packed_value_agrees_lane_for_lane() {
         };
         agree(tag, &k, vec![buf(), buf()]);
     }
+}
+
+/// The two-lane `Add` on a pair, old value kept, in a buffer and in `Shared` memory.
+#[test]
+fn a_two_lane_atomic_add_agrees() {
+    for (tag, elem) in [("f16", ElementKind::F16), ("bf16", ElementKind::Bf16)] {
+        for (space, place) in [("buffer", at(1, 2)), ("shared", tile(4))] {
+            let add = Stmt::AtomicRmw {
+                op: AtomicOp::Add,
+                place: place.clone(),
+                value: local(0),
+                old: Some(1),
+                order: MemoryOrder::Relaxed,
+                scope: Scope::Device,
+            };
+            for first in [0, 6, 10, 12, 14] {
+                let body = vec![
+                    load(0, at(0, first)),
+                    store(tile(4), local(0)),
+                    add.clone(),
+                    store(at(1, 8), local(1)),
+                    load(2, place.clone()),
+                    store(at(1, 12), local(2)),
+                ];
+                let mut k = kernel(elem, 2, MemorySpace::Shared, body);
+                k.locals.push(LocalDecl::packed(elem, 2));
+                k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
+                let name = format!("pair_add_{tag}_{space}_{first}");
+                agree(&name, &k, narrow_args(elem));
+            }
+        }
+    }
+}
+
+/// A pair that is not aligned to two elements traps like the interpreter.
+#[test]
+fn a_misaligned_two_lane_atomic_traps() {
+    let elem = ElementKind::F16;
+    let add = Stmt::AtomicRmw {
+        op: AtomicOp::Add,
+        place: at(1, 1),
+        value: local(0),
+        old: None,
+        order: MemoryOrder::Relaxed,
+        scope: Scope::Device,
+    };
+    let body = vec![load(0, at(0, 0)), add];
+    let mut k = kernel(elem, 2, MemorySpace::Shared, body);
+    k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
+    let args = narrow_args(elem);
+    assert_eq!(
+        run_launch(&k, &mut args.clone()),
+        Err(KernelTrap::UnalignedVectorAccess { lanes: 2 })
+    );
+    let Some(c) = kernel_run::run_c("pair_add_misaligned", &k, &args) else {
+        return;
+    };
+    assert_eq!(c.status, 4);
 }

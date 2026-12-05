@@ -12,12 +12,12 @@
 //!
 //! # Declined by name
 //!
-//! Sub-byte lanes, a `BitcastPacked` to narrow-float lanes or under a lane-wise operator, a packed function result, a packed atomic, and a vector access of a laid-out allocation.
+//! Sub-byte lanes, a `BitcastPacked` to narrow-float lanes or under a lane-wise operator, a packed function result, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, and a vector access of a laid-out allocation.
 
 use unpopped::backend::LowerError;
 use unpopped::exec::MemorySpace;
 use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
-use unpopped::kernel::{KernelFn, LocalDecl, Place};
+use unpopped::kernel::{AtomicOp, KernelFn, LocalDecl, Place};
 use unpopped::types::{self, Ty, lane_of, map_children};
 use unpopped_vocab::ElementKind;
 
@@ -230,6 +230,76 @@ impl Emitter<'_> {
             shape.1,
             lanes.join(", ")
         ));
+        Ok(())
+    }
+
+    /// The two-lane `Add` on a pair of `F16` or `Bf16` elements (ROADMAP U12b): each lane decoded, added and encoded
+    /// once. The pair is aligned to two elements and lies inside the buffer; a `Place::Multicast` adds into the pair of
+    /// every device's copy. `old` receives the pair read.
+    pub(crate) fn atomic_pair(
+        &mut self,
+        op: AtomicOp,
+        place: &Place,
+        value: &ScalarExpr,
+        old: Option<u32>,
+    ) -> Result<(), LowerError> {
+        let elem = self.place_elem(place)?;
+        if op != AtomicOp::Add || !crate::narrow::is_narrow(elem) {
+            return Err(refuse(format!("a packed atomic {op:?} on {elem:?}")));
+        }
+        let t = ctype(elem, "an atomic element")?;
+        let parts = self.lanes_c(value, (elem, 2))?;
+        let m = self.fresh;
+        self.fresh += 1;
+        self.line("{");
+        self.depth += 1;
+        self.line(&format!("{t} av{m}[2] = {{{}}};", parts.join(", ")));
+        let sums = [0, 1].map(|j| {
+            crate::launch::atomic_new(op, elem, &format!("ap{m}[{j}]"), &format!("av{m}[{j}]"))
+        });
+        let [low, high] = sums;
+        let update = format!("ap{m}[0] = {}; ap{m}[1] = {};", low?, high?);
+        if let Place::Multicast { buffer, coords } = place {
+            if old.is_some() {
+                return Err(refuse("a multicast atomic that returns the old value"));
+            }
+            let info = self.peer_info(*buffer, "a Place::Multicast")?;
+            self.line(&format!(
+                "for (long long md{m} = 0; md{m} < {}; ++md{m}) {{",
+                info.devices
+            ));
+            self.depth += 1;
+            let pd = format!("md{m}");
+            let n = self.fresh;
+            self.fresh += 1;
+            let at = self.btab_address(*buffer, &pd, (coords, n))?;
+            self.line(&format!("if (o{n} % 2 != 0) return 4;"));
+            let mut reach = format!("btab{buffer}_base[{pd}]");
+            for d in 0..coords.len() {
+                let (shape, stride) = (
+                    format!("btab{buffer}_shape[{pd}][{d}]"),
+                    format!("btab{buffer}_stride[{pd}][{d}]"),
+                );
+                reach.push_str(&format!(" + ({stride} > 0 ? ({shape} - 1) * {stride} : 0)"));
+            }
+            self.line(&format!("if (o{n} + 1 > {reach}) return 1;"));
+            self.line(&format!("{t} *ap{m} = &{at}; {update}"));
+            self.depth -= 1;
+            self.line("}");
+        } else {
+            let at = self.vector_address(place, 2)?;
+            self.line(&format!("{t} *ap{m} = &{at};"));
+            self.line(&format!(
+                "{t} ao{m}[2] = {{ap{m}[0], ap{m}[1]}}; (void)ao{m};"
+            ));
+            self.line(&update);
+            if let Some(local) = old {
+                let r = self.local_ref(local);
+                self.line(&format!("memcpy({r}, ao{m}, sizeof ao{m});"));
+            }
+        }
+        self.depth -= 1;
+        self.line("}");
         Ok(())
     }
 
