@@ -66,6 +66,7 @@ Head is `9a43e8be`, whose tree equals main `99ad854e` (#625); the control is `4e
 | walker at | guess mode: kernels lifted (of them templates) | real mode: kernels lifted (templates) | real mode: ALL / MIXED / NONE | real instantiations lifted | no instantiation found |
 |---|---|---|---|---|---|
 | `99ad854e` | 408 of 539 (304) | 393 of 539 (289) | 353 / 40 / 44 | 1827 of 2043 | 102 |
+| `d6d2fa18` (`&&`/`\|\|` conditional reads, on `99ad854e`) | 412 of 539 (307) | 397 of 539 (292) | 355 / 42 / 40 | 1838 of 2043 | 102 |
 | `4ee1f411` (control) | 406 of 539 (304) | 391 of 539 (289) | 351 / 40 / 46 | 1825 of 2043 | 102 |
 
 The decline class that disappears between the two is the b1 `mma.sync` asm template (2 kernels, first example `gemm_bin_rcr_sm89_kernel`). The corpus differs
