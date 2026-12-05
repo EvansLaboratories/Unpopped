@@ -3,18 +3,23 @@
 //! `Load` and `Store` of 4, 8 and 16 lanes, lane-wise arithmetic, a lane swap that must read the old lanes, buffer and
 //! `Shared` and `Private` allocation places, and the unaligned and out-of-range traps.
 
-use unpopped::backend::Backend;
-use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace};
+use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{BinaryOp, ScalarExpr};
-use unpopped::kernel::{Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel};
+use unpopped::kernel::{
+    BarrierKind, Block, BufferRole, CallArg, KernelFn, LocalDecl, Module, Param, Place, Stmt,
+    check_kernel,
+};
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
-use unpopped::oracle::kernel_launch::run_launch;
-use unpopped_cpu_c::CpuC;
+use unpopped::oracle::kernel_launch::{run_launch, run_launch_module};
+use unpopped::oracle::run_module;
+use unpopped_cpu_c::lower_module;
 use unpopped_vocab::ElementKind;
 
 #[path = "support/cc.rs"]
 mod cc;
+#[path = "support/devices_run.rs"]
+mod devices_run;
 #[expect(
     dead_code,
     reason = "the shared driver; this file uses the part that runs a launched kernel"
@@ -118,6 +123,25 @@ fn agree(tag: &str, k: &KernelFn, args: Vec<KernelArg>) {
     };
     assert_eq!(c.status, 0, "{tag}");
     let (want, dtypes) = written(k, &interp);
+    kernel_run::same_bytes(tag, &c.outs, &want, &dtypes, 0);
+}
+
+/// The module's C and the interpreter finish with the same bytes.
+fn module_agrees(tag: &str, m: &Module, args: Vec<KernelArg>) {
+    let g = lower_module(m, 0).unwrap_or_else(|e| panic!("{tag}: lowering refused: {e}"));
+    let entry = &m.fns[0];
+    let mut interp = args.clone();
+    if entry.launch.is_some() {
+        run_launch_module(m, 0, &mut interp)
+    } else {
+        run_module(m, 0, &mut interp)
+    }
+    .unwrap_or_else(|e| panic!("{tag}: the interpreter trapped {e:?}"));
+    let Some(c) = kernel_run::run_generated(tag, entry, &g, &args, |s| s) else {
+        return;
+    };
+    assert_eq!(c.status, 0, "{tag}");
+    let (want, dtypes) = written(entry, &interp);
     kernel_run::same_bytes(tag, &c.outs, &want, &dtypes, 0);
 }
 
@@ -310,13 +334,86 @@ fn narrow_float_lanes_agree_at_4_and_8_lanes() {
     }
 }
 
+/// A packed local keeps its lanes across a `Device` barrier, per block.
 #[test]
-fn what_it_does_not_spell_is_declined_by_name() {
-    let mut devices = kernel(F32, 4, MemorySpace::Shared, vec![load(0, at(0, 0))]);
-    devices.launch = Some(LaunchShape::new([1, 1, 1], [1, 1, 1]).with_devices(2));
-    assert_eq!(check_kernel(&devices), Ok(()), "well formed");
-    let err = CpuC.lower_kernel(&devices).expect_err("declined");
-    assert!(format!("{err:?}").contains("packed"), "{err:?}");
+fn lanes_survive_a_device_barrier_in_every_block() {
+    let block = ScalarExpr::Exec(ExecId::BlockIdx(0));
+    let first = ScalarExpr::Mul(Box::new(block), Box::new(u(4)));
+    let place = |buffer| Place::Logical {
+        buffer,
+        coords: vec![first.clone()],
+    };
+    let barrier = Stmt::Barrier {
+        kind: BarrierKind::Full,
+        scope: Scope::Device,
+    };
+    let double = ScalarExpr::Add(Box::new(local(0)), Box::new(local(0)));
+    let body = vec![load(0, place(0)), barrier, store(place(1), double)];
+    let k = kernel(F32, 4, MemorySpace::Shared, body)
+        .with_launch(LaunchShape::new([1, 1, 1], [3, 1, 1]));
+    agree("packed_device_barrier", &k, f32_args(32));
+}
+
+/// A launch of two devices holds each device's lanes apart across a `Device` barrier.
+#[test]
+fn each_device_holds_its_own_lanes() {
+    let barrier = Stmt::Barrier {
+        kind: BarrierKind::Full,
+        scope: Scope::Device,
+    };
+    let double = ScalarExpr::Add(Box::new(local(0)), Box::new(local(0)));
+    let body = vec![load(0, at(0, 0)), barrier, store(at(1, 0), double)];
+    let k = kernel(F32, 4, MemorySpace::Shared, body)
+        .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]).with_devices(2));
+    let mut second = f32_args(32);
+    if let KernelArg::Buffer(b) = &mut second[0] {
+        b.bytes.rotate_left(16);
+    }
+    devices_run::agree_devices("packed_two_devices", &k, vec![f32_args(32), second]);
+}
+
+/// A callee with a packed local, serial and under a launch.
+#[test]
+fn a_packed_local_in_a_module_function_agrees() {
+    for launched in [false, true] {
+        let io = || {
+            vec![
+                Param::buffer("in", F32, BufferRole::Read, Some(1)),
+                Param::buffer("out", F32, BufferRole::ReadWrite, Some(1)),
+            ]
+        };
+        let callee = KernelFn::new(
+            "twice",
+            F32,
+            io(),
+            vec![LocalDecl::packed(F32, 4)],
+            Block(vec![
+                load(0, at(0, 4)),
+                store(
+                    at(1, 0),
+                    ScalarExpr::Add(Box::new(local(0)), Box::new(local(0))),
+                ),
+            ]),
+        );
+        let call = Stmt::Call {
+            callee: 1,
+            args: vec![CallArg::Buffer(0), CallArg::Buffer(1)],
+            result: None,
+        };
+        let own = vec![load(0, at(0, 0)), call, store(at(1, 4), local(0))];
+        let mut entry = KernelFn::new(
+            "entry",
+            F32,
+            io(),
+            vec![LocalDecl::packed(F32, 4)],
+            Block(own),
+        );
+        if launched {
+            entry = entry.with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+        }
+        let m = Module::new(vec![entry, callee]);
+        module_agrees(&format!("packed_module_{launched}"), &m, f32_args(32));
+    }
 }
 
 /// A lane of a `Pack` of narrow values, in a kernel with no packed local, is computed on as a float, not as bits.

@@ -95,7 +95,7 @@ fn admit(k: &KernelFn, in_module: bool) -> Result<(), LowerError> {
         };
     }
     for (i, d) in k.locals.iter().enumerate() {
-        crate::packed::admit_local(i, d, in_module)?;
+        crate::packed::admit_local(k, i, d)?;
         ctype(d.elem, &format!("local {i}"))?;
     }
     Ok(())

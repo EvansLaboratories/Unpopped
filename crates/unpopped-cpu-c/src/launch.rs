@@ -315,11 +315,6 @@ impl Emitter<'_> {
         let body = &self.k.body;
         let segments = device_segments(&body.0);
         if segments.len() > 1 || reaches_peer(&body.0) || info.devices > 1 {
-            if self.k.locals.iter().any(|d| d.lanes != 1) {
-                return Err(refuse(
-                    "a packed local in a launch with a Device barrier, a peer place or several devices",
-                ));
-            }
             return self.device_body(info, &segments);
         }
         let nt = info.threads();
@@ -482,7 +477,15 @@ impl Emitter<'_> {
         let nb: u32 = info.grid.iter().product::<u32>() * info.devices;
         for (i, d) in self.k.locals.iter().enumerate() {
             let t = crate::pointer::decl_ctype(d, i)?;
-            self.line(&format!("{t} l{i}_all[{}];", nb * nt));
+            if d.lanes == 1 {
+                self.line(&format!("{t} l{i}_all[{}];", nb * nt));
+            } else {
+                self.line(&format!(
+                    "{t} l{i}_all[{}][{}] = {{{{0}}}};",
+                    nb * nt,
+                    d.lanes
+                ));
+            }
         }
         for (i, a) in self.k.allocs.iter().enumerate() {
             let t = ctype(a.elem, "an allocation")?;
@@ -527,7 +530,12 @@ impl Emitter<'_> {
         ));
         for (i, d) in self.k.locals.iter().enumerate() {
             let t = crate::pointer::decl_ctype(d, i)?;
-            self.line(&format!("{t} *l{i} = &l{i}_all[bl * {nt}];"));
+            if d.lanes == 1 {
+                self.line(&format!("{t} *l{i} = &l{i}_all[bl * {nt}];"));
+            } else {
+                let lanes = d.lanes;
+                self.line(&format!("{t} (*l{i})[{lanes}] = &l{i}_all[bl * {nt}];"));
+            }
         }
         self.view_shared_of_block()?;
         if first {
@@ -978,11 +986,11 @@ impl Emitter<'_> {
         if self.launch.is_none() {
             return Err(refuse("an AtomicRmw without a launch shape"));
         }
-        if matches!(place, Place::Multicast { .. }) {
-            return self.multicast_red(*op, place, value);
-        }
         if self.is_packed_value(value) {
             return Err(refuse("a packed (two-lane) atomic"));
+        }
+        if matches!(place, Place::Multicast { .. }) {
+            return self.multicast_red(*op, place, value);
         }
         let elem = self.place_elem(place)?;
         let t = ctype(elem, "an atomic element")?;

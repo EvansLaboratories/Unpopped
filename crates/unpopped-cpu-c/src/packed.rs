@@ -12,8 +12,7 @@
 //!
 //! # Declined by name
 //!
-//! Sub-byte lanes, a `BitcastPacked` to narrow-float lanes or under a lane-wise operator, a packed local in a module or in a launch that spans
-//! `Device` barriers or devices, and a vector access of a laid-out allocation.
+//! Sub-byte lanes, a `BitcastPacked` to narrow-float lanes or under a lane-wise operator, a packed function result, a packed atomic, and a vector access of a laid-out allocation.
 
 use unpopped::backend::LowerError;
 use unpopped::exec::MemorySpace;
@@ -25,12 +24,13 @@ use unpopped_vocab::ElementKind;
 use crate::base::{Emitter, ctype, refuse};
 
 /// The refusal for a packed local this emitter does not spell.
-pub(crate) fn admit_local(i: usize, d: &LocalDecl, in_module: bool) -> Result<(), LowerError> {
+pub(crate) fn admit_local(k: &KernelFn, i: usize, d: &LocalDecl) -> Result<(), LowerError> {
     if d.lanes == 1 {
         return Ok(());
     }
-    if in_module {
-        return Err(refuse(format!("local {i} is packed in a module")));
+    // a function's result crosses the C boundary as one scalar
+    if k.all_results().any(|r| r as usize == i) {
+        return Err(refuse(format!("local {i} is a packed function result")));
     }
     if types::is_subbyte_int(d.elem) {
         return Err(refuse(format!(
