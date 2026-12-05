@@ -867,8 +867,7 @@ impl Emitter<'_> {
     }
 }
 
-/// A kernel's `Select`: at a float compute type the condition is tested `!= 0` at its own C type, as an `If` tests it, not
-/// cast to the compute type first ([`cpu_select`], which expression plans use).
+/// A kernel's `Select`: at a float compute type the condition is tested `!= 0` at its own C type, as an `If` tests it.
 fn kernel_select(
     c: String,
     a: String,
