@@ -574,7 +574,7 @@ impl<'a> Machine<'a> {
                     self.set_site(*order, *scope);
                     (self.packed_atomic(*op, place, (elem, lanes), word)?, old)
                 } else {
-                    let v = self.eval_expr(value)?;
+                    let v = atomic_operand(self.eval_expr(value)?);
                     self.set_site(*order, *scope);
                     (self.atomic_rmw(*op, place, v)?, old)
                 }
@@ -587,14 +587,15 @@ impl<'a> Machine<'a> {
                 order,
                 scope,
             } => {
-                let (e, d) = (self.eval_expr(expected)?, self.eval_expr(desired)?);
+                let e = atomic_operand(self.eval_expr(expected)?);
+                let d = atomic_operand(self.eval_expr(desired)?);
                 self.set_site(*order, *scope);
                 (self.atomic_cas(place, e, d)?, old)
             }
             _ => unreachable!("exec_atomic is called for atomic statements only"),
         };
         if let Some(local) = old {
-            self.locals[*local as usize] = Some(prev);
+            self.locals[*local as usize] = Some(atomic_old(prev));
         }
         Ok(())
     }
@@ -837,7 +838,12 @@ impl<'a> Machine<'a> {
             return Err(KernelTrap::Unsupported("a non-integer AtomicCas operand"));
         };
         self.atomic_step(place, &|before, dt| {
-            let same = raw_to_i128(before, dt) == raw_to_i128(e, edt);
+            // a 128-bit element compares its whole pattern; a narrower one its value
+            let same = if types::is_wide_int(dt) {
+                before == e
+            } else {
+                raw_to_i128(before, dt) == raw_to_i128(e, edt)
+            };
             Ok(if same {
                 Val::Raw(d, ddt)
             } else {
@@ -1711,6 +1717,24 @@ impl<'a> Machine<'a> {
     }
 }
 
+/// A 128-bit operand of an atomic as the raw pattern the step works on; any other value as it is.
+fn atomic_operand(v: Val) -> Val {
+    match v {
+        Val::Wide(w, dt) => Val::Raw(w.low_u128(), dt),
+        v => v,
+    }
+}
+
+/// The value an atomic returns, a 128-bit one back in the wide form a local of it holds.
+fn atomic_old(v: Val) -> Val {
+    match v {
+        Val::Raw(b, dt) if types::is_wide_int(dt) => {
+            Val::Wide(crate::wide_int::W256::from_u128(b).wrap_to(dt), dt)
+        }
+        v => v,
+    }
+}
+
 /// `x / y` at integer type `t`, total (`docs/int-div-shift-semantics.md`, rules 1 and 2): `y == 0` gives
 /// `x`; so does `MIN / -1` (the wrapping result); otherwise the quotient truncated toward zero.
 /// `old (op) new` at the element type `t`, from the raw bits of both. Integers: `Add` wraps,
@@ -1730,7 +1754,8 @@ pub(super) fn atomic_apply(
         (
             ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16,
             AtomicOp::Exchange,
-        ) => Ok(Val::Raw(new, t)),
+        )
+        | (ElementKind::I128 | ElementKind::U128, AtomicOp::Exchange) => Ok(Val::Raw(new, t)),
         (ElementKind::F16 | ElementKind::Bf16, AtomicOp::Add) => {
             // the sum of two 16-bit floats is exact in an `f64` for `F16` (and rounds like the exact sum for `Bf16`,
             // whose far-apart operands differ by far more than a `Bf16` half-ulp), so one rounding to `t` is the result

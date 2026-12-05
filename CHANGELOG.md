@@ -15,6 +15,20 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.71.2` — `F8UE4M3` is admitted as a stored kernel element (U47)
+
+`check_kernel` accepts `F8UE4M3` (the NVFP4 scale) as a buffer, scalar parameter, local or allocation element; a value of
+it is read and written through a `Cast`. It is still declined as the compute type (`DtypeNotComputed`), and `F8E3M4` is
+still declined everywhere.
+
+Of the block-scaled `mma.sync` atoms this makes one runnable, `mxf4nvf4` with `ue4m3` scales per 16; the `ue8m0`-scaled `mxf4nvf4` and `mxf8f6f4` atoms already ran (`tests/mma_atoms_blockscaled_run.rs` runs all of them).
+
+`check_kernel` and the launch interpreter take a `Stmt::AtomicRmw` `Exchange` and a `Stmt::AtomicCas` on an `I128` or
+`U128` buffer or `Shared` element (CUDA 128-bit `atomicExch`/`atomicCAS`): all 128 bits are compared and moved. The
+arithmetic and bitwise ops, `I256`/`U256` and the multicast place are refused. No patent search or read was done.
+
+---
+
 ## `0.71.1` — docs: patent sweep records for pointer values (U9c) and `T&` element binding (U19)
 
 `docs/PATENT-SWEEP.md` records findings of 2026-12-04, AI-assisted, not legal advice and not a clearance.
