@@ -50,127 +50,143 @@ fn groups(words: &[&str], counts: [usize; 4]) -> Option<[Vec<usize>; 4]> {
     numbers.next().is_none().then_some(out)
 }
 
+/// The C expressions of an `mma` asm: the `A`, `B` and `C` registers read and the `D` registers written.
+struct Registers<'n> {
+    a: Vec<Node<'n>>,
+    b: Vec<Node<'n>>,
+    c: Vec<Node<'n>>,
+    d: Vec<Node<'n>>,
+}
+
+/// The registers the template's `%N` words name, if each has the constraint its role needs: a result is a distinct `"+r"` or
+/// `"=r"` output, `A` and `B` are `"r"` inputs, `C` is a `"r"` input or a `"+r"` output.
+fn registers<'n>(
+    atom: &MmaAtom,
+    words: &[&str],
+    (outs, ins): (&[Operand<'n>], &[Operand<'n>]),
+) -> Option<Registers<'n>> {
+    let acc = atom.values(2) as usize;
+    let counts = [
+        acc,
+        atom.values(0) as usize / 32,
+        atom.values(1) as usize / 32,
+        acc,
+    ];
+    let [d, a, b, c] = groups(words, counts)?;
+    let input = |n: usize| {
+        let i = n.checked_sub(outs.len())?;
+        ins.get(i).filter(|o| o.constraint == "r").map(|o| o.value)
+    };
+    let read = |n: usize| match outs.get(n) {
+        Some(o) => (o.constraint == "+r").then_some(o.value),
+        None => input(n),
+    };
+    let written = |n: usize| {
+        outs.get(n)
+            .filter(|o| o.constraint == "+r" || o.constraint == "=r")
+            .map(|o| o.value)
+    };
+    if d.iter().enumerate().any(|(i, n)| d[..i].contains(n)) {
+        return None;
+    }
+    Some(Registers {
+        a: a.into_iter().map(input).collect::<Option<_>>()?,
+        b: b.into_iter().map(input).collect::<Option<_>>()?,
+        c: c.into_iter().map(read).collect::<Option<_>>()?,
+        d: d.into_iter().map(written).collect::<Option<_>>()?,
+    })
+}
+
+/// Where a result register lands: a scalar local, or a memory element.
+enum Target {
+    Local(u32),
+    Element(Rc<Place>),
+}
+
 impl Walker<'_, '_> {
     pub(super) fn asm_mma_b1(
         &mut self,
         e: Node<'_>,
         atom: MmaAtom,
         words: &[&str],
-        (outs, ins): (&[Operand<'_>], &[Operand<'_>]),
+        operands: (&[Operand<'_>], &[Operand<'_>]),
         out: &mut Vec<Stmt>,
     ) -> R<()> {
-        let acc = atom.values(2) as usize;
-        let counts = [
-            acc,
-            atom.values(0) as usize / 32,
-            atom.values(1) as usize / 32,
-            acc,
-        ];
-        let Some([d, a, b, c]) = groups(&words[1..], counts) else {
-            return self.not_yet(e, format!("the asm template `{}`", words.join(" ")));
-        };
-        let input = |n: usize| n.checked_sub(outs.len()).and_then(|i| ins.get(i));
-        let written = |n: &usize| {
-            outs.get(*n)
-                .is_some_and(|o| o.constraint == "+r" || o.constraint == "=r")
-        };
-        // C is read: an `"r"` input or a `"+r"` output
-        let read = |n: usize| {
-            outs.get(n)
-                .filter(|o| o.constraint == "+r")
-                .or_else(|| input(n).filter(|o| o.constraint == "r"))
-        };
-        let distinct = d.iter().enumerate().all(|(i, n)| !d[..i].contains(n));
-        let a: Option<Vec<_>> = a
-            .iter()
-            .map(|&n| input(n).filter(|o| o.constraint == "r"))
-            .collect();
-        let b: Option<Vec<_>> = b
-            .iter()
-            .map(|&n| input(n).filter(|o| o.constraint == "r"))
-            .collect();
-        let c: Option<Vec<_>> = c.iter().map(|&n| read(n)).collect();
-        let (Some(a), Some(b), Some(c), true) = (a, b, c, distinct && d.iter().all(written)) else {
-            return self.not_yet(e, "an `mma` asm with operands other than `\"+r\"`/`\"=r\"` results and `\"r\"` inputs");
+        let Some(regs) = registers(&atom, &words[1..], operands) else {
+            return self.not_yet(
+                e,
+                format!("the asm template `{}` with these operands", words.join(" ")),
+            );
         };
         let tacc = atom.dtypes().2;
-        let frag_a = self.asm_fragment(e, "mma_a", E::U32, atom.values(0) / 32);
-        let frag_b = self.asm_fragment(e, "mma_b", E::U32, atom.values(1) / 32);
-        let frag_c = self.asm_fragment(e, "mma_c", tacc, atom.values(2));
-        let frag_d = self.asm_fragment(e, "mma_d", tacc, atom.values(2));
-        for (alloc, regs) in [(frag_a, &a), (frag_b, &b)] {
-            for (r, operand) in regs.iter().enumerate() {
-                let value = self.asm_word(operand.value, E::U32)?;
-                self.flush(out);
-                out.push(Stmt::Store {
-                    place: element(alloc, r),
-                    value,
-                });
-            }
-        }
-        for (r, operand) in c.iter().enumerate() {
-            let value = self.asm_word(operand.value, tacc)?;
-            self.flush(out);
-            out.push(Stmt::Store {
-                place: element(frag_c, r),
-                value,
-            });
-        }
+        let a = self.asm_fragment(e, "mma_a", E::U32, atom.values(0) / 32);
+        let b = self.asm_fragment(e, "mma_b", E::U32, atom.values(1) / 32);
+        let c = self.asm_fragment(e, "mma_c", tacc, atom.values(2));
+        let d = self.asm_fragment(e, "mma_d", tacc, atom.values(2));
+        self.asm_fill(a, E::U32, &regs.a, out)?;
+        self.asm_fill(b, E::U32, &regs.b, out)?;
+        self.asm_fill(c, tacc, &regs.c, out)?;
         // resolve every result target before the first write, so no index reads a register already overwritten
-        let mut targets = Vec::new();
-        for &n in &d {
-            let node = outs[n].value;
-            let sym = match self.local_of_type(node, E::I32) {
-                Some(s) => Some(s),
-                None => self.element_of_type(node, E::I32, out)?,
-            };
-            match sym {
-                Some(Sym::Scalar(l, _, super::Fixed::No)) => targets.push(Ok(l)),
-                Some(Sym::Element(place, _)) => targets.push(Err(place)),
-                _ => {
-                    return self.not_yet(
-                        node,
-                        "an `mma` result that is not an `int` local or memory element",
-                    );
-                }
-            }
-        }
+        let targets = regs
+            .d
+            .iter()
+            .map(|&n| self.asm_target(n, out))
+            .collect::<R<Vec<_>>>()?;
         out.push(Stmt::Mma {
             atom,
-            a: frag_a,
-            b: frag_b,
-            c: frag_c,
-            d: frag_d,
+            a,
+            b,
+            c,
+            d,
             extra: Vec::new(),
         });
         for (r, target) in targets.into_iter().enumerate() {
-            let place = element(frag_d, r);
-            match target {
-                Ok(local) => {
-                    let fresh = self.new_local(E::I32);
-                    out.push(Stmt::Load {
-                        local: fresh,
-                        place,
-                    });
-                    out.push(Stmt::Assign {
-                        local,
-                        value: ScalarExpr::Local(fresh),
-                    });
-                }
-                Err(to) => {
-                    let fresh = self.new_local(E::I32);
-                    out.push(Stmt::Load {
-                        local: fresh,
-                        place,
-                    });
-                    out.push(Stmt::Store {
-                        place: Rc::unwrap_or_clone(to),
-                        value: ScalarExpr::Local(fresh),
-                    });
-                }
-            }
+            self.asm_write(element(d, r), target, out);
         }
         Ok(())
+    }
+
+    /// Store each register of one operand into its fragment.
+    fn asm_fill(&mut self, alloc: u32, word: E, regs: &[Node<'_>], out: &mut Vec<Stmt>) -> R<()> {
+        for (r, &n) in regs.iter().enumerate() {
+            let value = self.asm_word(n, word)?;
+            self.flush(out);
+            out.push(Stmt::Store {
+                place: element(alloc, r),
+                value,
+            });
+        }
+        Ok(())
+    }
+
+    /// The `int` local or memory element a result register names, its index evaluated now.
+    fn asm_target(&mut self, n: Node<'_>, out: &mut Vec<Stmt>) -> R<Target> {
+        let sym = match self.local_of_type(n, E::I32) {
+            Some(s) => Some(s),
+            None => self.element_of_type(n, E::I32, out)?,
+        };
+        match sym {
+            Some(Sym::Scalar(l, _, super::Fixed::No)) => Ok(Target::Local(l)),
+            Some(Sym::Element(place, _)) => Ok(Target::Element(place)),
+            _ => self.not_yet(
+                n,
+                "an `mma` result that is not an `int` local or memory element",
+            ),
+        }
+    }
+
+    /// Move the `D` fragment element at `from` to its target.
+    fn asm_write(&mut self, from: Place, to: Target, out: &mut Vec<Stmt>) {
+        let local = self.new_local(E::I32);
+        out.push(Stmt::Load { local, place: from });
+        let value = ScalarExpr::Local(local);
+        out.push(match to {
+            Target::Local(local) => Stmt::Assign { local, value },
+            Target::Element(place) => Stmt::Store {
+                place: Rc::unwrap_or_clone(place),
+                value,
+            },
+        });
     }
 
     /// A new `Private` fragment array.
