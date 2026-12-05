@@ -5,7 +5,7 @@
 
 use unpopped::backend::Backend;
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace};
-use unpopped::ir::ScalarExpr;
+use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::{Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel};
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
@@ -242,19 +242,101 @@ fn the_unaligned_and_out_of_range_traps_have_their_status() {
     }
 }
 
+/// 32 narrow floats as bit patterns: signed zeros, subnormals, infinities, a NaN (one sign only: which of two NaNs a C addition keeps is the compiler's choice), values whose sum or product
+/// overflows, and values that need rounding.
+fn narrow_args(elem: ElementKind) -> Vec<KernelArg> {
+    let specials: [u16; 16] = if elem == ElementKind::F16 {
+        [
+            0x3C00, 0xBC00, 0x0000, 0x8000, 0x0001, 0x03FF, 0x7C00, 0xFC00, 0xC000, 0xFE00, 0x7BFF,
+            0x7BFF, 0x3C01, 0x1000, 0x4248, 0xC500,
+        ]
+    } else {
+        [
+            0x3F80, 0xBF80, 0x0000, 0x8000, 0x0001, 0x007F, 0x7F80, 0xFF80, 0xC000, 0xFFC0, 0x7F7F,
+            0x7F7F, 0x3F81, 0x3B80, 0x4049, 0xC0A0,
+        ]
+    };
+    let buf = |vals: Vec<u16>| {
+        KernelArg::Buffer(TypedBuffer {
+            bytes: vals.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            dtype: elem,
+            shape: vec![vals.len() as i64],
+            strides: vec![1],
+            base_offset: 0,
+        })
+    };
+    // the second half is the first rotated, so a lane pairs with a different value
+    let input = (0..32).map(|i| specials[(i + i / 16 * 5) % 16]).collect();
+    vec![buf(input), buf(vec![0; 64])]
+}
+
+/// Two packed loads `first` elements apart, one lane-wise operator, a vector store, one lane of a lane-wise difference
+/// and one lane moved unchanged.
+fn narrow_body(lanes: u8, first: i64, op: usize) -> Vec<Stmt> {
+    let n = i64::from(lanes);
+    let bx = Box::new;
+    let value = match op {
+        0 => ScalarExpr::Add(bx(local(0)), bx(local(1))),
+        1 => ScalarExpr::Mul(bx(local(0)), bx(local(1))),
+        2 => ScalarExpr::Fma(bx(local(0)), bx(local(1)), bx(local(0))),
+        _ => ScalarExpr::Binary(BinaryOp::Min, bx(local(0)), bx(local(1))),
+    };
+    let difference = ScalarExpr::Sub(bx(local(0)), bx(local(1)));
+    vec![
+        load(0, at(0, first)),
+        load(1, at(0, (first + 16 + n) % 32)),
+        store(at(1, 0), value.clone()),
+        store(at(1, n), ScalarExpr::Extract(bx(difference), 1)),
+        store(at(1, n + 1), lane(0, 1)),
+        Stmt::Assign { local: 1, value },
+        store(at(1, 2 * n), local(1)),
+    ]
+}
+
+#[test]
+fn narrow_float_lanes_agree_at_4_and_8_lanes() {
+    for (tag, elem) in [("f16", ElementKind::F16), ("bf16", ElementKind::Bf16)] {
+        for lanes in [4u8, 8] {
+            for op in 0..4 {
+                for first in [0, 8] {
+                    let body = narrow_body(lanes, first, op);
+                    let mut k = kernel(elem, lanes, MemorySpace::Shared, body);
+                    k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
+                    let tag = format!("packed_{tag}x{lanes}_{op}_{first}");
+                    agree(&tag, &k, narrow_args(elem));
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn what_it_does_not_spell_is_declined_by_name() {
-    let narrow = kernel(
-        ElementKind::F16,
-        4,
-        MemorySpace::Shared,
-        vec![load(0, at(0, 0))],
-    );
     let mut devices = kernel(F32, 4, MemorySpace::Shared, vec![load(0, at(0, 0))]);
     devices.launch = Some(LaunchShape::new([1, 1, 1], [1, 1, 1]).with_devices(2));
-    for k in [narrow, devices] {
+    for k in [devices] {
         assert_eq!(check_kernel(&k), Ok(()), "well formed");
         let err = CpuC.lower_kernel(&k).expect_err("declined");
         assert!(format!("{err:?}").contains("packed"), "{err:?}");
     }
+}
+
+/// A lane of a `Pack` of narrow values, in a kernel with no packed local, is computed on as a float, not as bits.
+#[test]
+fn a_lane_of_a_pack_of_narrow_scalars_is_computed_as_a_float() {
+    let elem = ElementKind::F16;
+    let pick = |j| {
+        let pack = ScalarExpr::Pack(vec![local(0), local(1)]);
+        ScalarExpr::Extract(Box::new(pack), j)
+    };
+    let sum = ScalarExpr::Add(Box::new(pick(0)), Box::new(pick(1)));
+    let mut k = kernel(elem, 4, MemorySpace::Shared, Vec::new());
+    k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
+    k.locals = vec![LocalDecl::scalar(elem), LocalDecl::scalar(elem)];
+    k.body = Block(vec![
+        load(0, at(0, 0)),
+        load(1, at(0, 14)),
+        store(at(1, 0), sum),
+    ]);
+    agree("pack_lane_f16", &k, narrow_args(elem));
 }

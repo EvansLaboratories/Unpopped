@@ -1122,8 +1122,10 @@ impl<'a> Machine<'a> {
         Ok(match e {
             ScalarExpr::ConstInt(v, _) => wrap(t, *v),
             ScalarExpr::Local(i) => self.int_local(*i)?,
-            // an integer lane of a packed local, or of a lane-wise operator over packed locals (ROADMAP U15)
-            ScalarExpr::Extract(x, _) if self.expand_packed_locals(x)? != **x => {
+            // an integer lane of a packed local, of a `Pack`, or of a lane-wise operator over them (ROADMAP U15)
+            ScalarExpr::Extract(x, lane)
+                if types::lane_of(&self.expand_packed_locals(x)?, *lane).is_ok() =>
+            {
                 match self.eval_mixed(e)? {
                     Val::Raw(b, dt) => raw_to_i128(b, dt),
                     _ => Err(KernelTrap::Unsupported(
@@ -1430,12 +1432,8 @@ impl<'a> Machine<'a> {
                     return self.packed_local_lane(*p, (elem, lanes), *lane);
                 }
             }
-            // a lane of a lane-wise operator over packed locals
-            let whole = self.expand_packed_locals(x)?;
-            if whole != **x {
-                let one = types::lane_of(&whole, *lane).map_err(|_| {
-                    KernelTrap::Unsupported("a packed expression with no lane form")
-                })?;
+            // a lane of a `Pack`, or of a lane-wise operator over `Pack`s and packed locals
+            if let Ok(one) = types::lane_of(&self.expand_packed_locals(x)?, *lane) {
                 return self.eval_expr(&one);
             }
         }

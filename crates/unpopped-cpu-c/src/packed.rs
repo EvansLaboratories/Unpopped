@@ -12,7 +12,7 @@
 //!
 //! # Declined by name
 //!
-//! Narrow-float and sub-byte lanes, a `BitcastPacked`, a packed local in a module or in a launch that spans
+//! Sub-byte lanes, a `BitcastPacked`, a packed local in a module or in a launch that spans
 //! `Device` barriers or devices, and a vector access of a laid-out allocation.
 
 use unpopped::backend::LowerError;
@@ -32,9 +32,9 @@ pub(crate) fn admit_local(i: usize, d: &LocalDecl, in_module: bool) -> Result<()
     if in_module {
         return Err(refuse(format!("local {i} is packed in a module")));
     }
-    if crate::narrow::is_narrow(d.elem) || types::is_subbyte_int(d.elem) {
+    if types::is_subbyte_int(d.elem) {
         return Err(refuse(format!(
-            "local {i} is packed with {:?} lanes, which have no byte-wide C element to compute on",
+            "local {i} is packed with {:?} lanes, which have no whole-byte C element",
             d.elem
         )));
     }
@@ -62,6 +62,12 @@ pub(crate) fn lane_of_id(k: &KernelFn, id: u32) -> Option<(u32, u8)> {
     lane_ids(k).nth(n)
 }
 
+/// The element of local `id`: a real local's, or that of the packed local whose lane the pseudo-local names.
+pub(crate) fn elem_of(k: &KernelFn, id: u32) -> Option<ElementKind> {
+    let real = lane_of_id(k, id).map_or(id, |(p, _)| p);
+    k.locals.get(real as usize).map(|d| d.elem)
+}
+
 /// A packed local read whole, as the `Pack` of its lanes' pseudo-locals.
 fn as_pack(k: &KernelFn, p: u32) -> ScalarExpr {
     let lanes = (k.locals.len()..)
@@ -74,16 +80,20 @@ fn as_pack(k: &KernelFn, p: u32) -> ScalarExpr {
 
 /// `e` with every lane of a packed value spelled as scalar code over the pseudo-locals.
 pub(crate) fn scalarize(k: &KernelFn, e: &ScalarExpr) -> Result<ScalarExpr, LowerError> {
-    if k.locals.iter().all(|d| d.lanes == 1) {
-        return Ok(e.clone());
-    }
     match e {
         ScalarExpr::Local(p) if k.locals.get(*p as usize).is_some_and(|d| d.lanes != 1) => {
             Ok(as_pack(k, *p))
         }
         ScalarExpr::Extract(x, j) => {
             let x = scalarize(k, x)?;
-            lane_of(&x, *j).map_err(|err| refuse(format!("a lane of a packed value: {err:?}")))
+            match lane_of(&x, *j) {
+                Ok(lane) => Ok(lane),
+                // no packed local is involved: the lowering spells or declines the node itself
+                Err(_) if k.locals.iter().all(|d| d.lanes == 1) => {
+                    Ok(ScalarExpr::Extract(Box::new(x), *j))
+                }
+                Err(err) => Err(refuse(format!("a lane of a packed value: {err:?}"))),
+            }
         }
         _ => map_children(e, &mut |c| scalarize(k, c)),
     }

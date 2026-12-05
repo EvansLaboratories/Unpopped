@@ -192,11 +192,8 @@ fn narrow_ty(k: &KernelFn, e: &ScalarExpr) -> Option<ElementKind> {
     match e {
         // a constant has the kernel's compute dtype
         ScalarExpr::Const(_) => Some(k.compute).filter(|t| is_narrow(*t)),
-        ScalarExpr::Local(i) => k
-            .locals
-            .get(*i as usize)
-            .map(|d| d.elem)
-            .filter(|t| is_narrow(*t)),
+        // a real local, or the pseudo-local of a packed local's lane
+        ScalarExpr::Local(i) => crate::packed::elem_of(k, *i).filter(|t| is_narrow(*t)),
         ScalarExpr::Param(i) => match k.params.get(*i as usize).map(|p| &p.kind) {
             Some(ParamKind::Scalar { ty, .. }) if is_narrow(*ty) => Some(*ty),
             _ => None,

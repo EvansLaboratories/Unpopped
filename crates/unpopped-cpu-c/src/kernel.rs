@@ -111,15 +111,16 @@ impl Emitter<'_> {
     }
 
     pub(crate) fn expr(&self, e: &ScalarExpr) -> Result<String, LowerError> {
-        let e = crate::narrow::operand(self.k, e);
-        let e = crate::packed::scalarize(self.k, &e)?;
+        // lanes first: the narrow-float rewrite types each lane, not the packed value
+        let e = crate::packed::scalarize(self.k, e)?;
+        let e = crate::narrow::operand(self.k, &e);
         lower_expr(&e, self.lo)?.spelled().map_err(LowerError::from)
     }
 
     /// A value that is bound, assigned or stored: a narrow float's bit pattern may be this whole expression.
     pub(crate) fn value_expr(&self, e: &ScalarExpr) -> Result<String, LowerError> {
-        let e = crate::narrow::moved(self.k, e);
-        let e = crate::packed::scalarize(self.k, &e)?;
+        let e = crate::packed::scalarize(self.k, e)?;
+        let e = crate::narrow::moved(self.k, &e);
         lower_expr(&e, self.lo)?.spelled().map_err(LowerError::from)
     }
 
