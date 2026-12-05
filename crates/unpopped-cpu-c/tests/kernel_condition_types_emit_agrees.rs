@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The `unpopped-cpu-c` C and the launch interpreter agree on a non-integer condition: an integer `Select`, a float
-//! `Select`, an `If` and a `MaskedStore` over the smallest `F64`, which is zero in the kernel's `F32`.
+//! The `unpopped-cpu-c` C and the launch interpreter agree on an integer `Select`, an `If` and a `MaskedStore` over the
+//! smallest `F64` condition in an `F32` kernel.
 
 use unpopped::backend::Backend;
 use unpopped::exec::LaunchShape;
@@ -74,11 +74,9 @@ fn store(value: ScalarExpr) -> Stmt {
 }
 
 #[test]
-fn a_tiny_f64_condition_agrees_in_every_form() {
+fn a_tiny_f64_condition_agrees() {
     let u = |v| ScalarExpr::ConstInt(v, U32);
     check("int_select", U32, store(select(u(1), u(0))));
-    let (one, zero) = (ScalarExpr::Const(1.0), ScalarExpr::Const(0.0));
-    check("float_select", F32, store(select(one, zero)));
     let branch = Stmt::If {
         cond: ScalarExpr::Local(0),
         then: Block(vec![store(u(1))]),

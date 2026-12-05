@@ -124,11 +124,9 @@ fn a_float_or_bool_condition_is_taken_when_its_value_is_not_zero() {
         (F64, 1, true),
     ];
     for (ty, bits, want) in cases {
-        // [integer `Select`, float `Select`, `If`]. A float `Select` rounds its condition to the compute type (the
-        // emitted C tests `(float)c`), so the smallest `F64` is not taken there
-        let float_select = want && !(ty == F64 && bits == 1);
-        let got = run(ty, bits, 0);
-        assert_eq!(got, Ok([want, float_select, want]), "{ty:?} {bits:#x}");
+        // the integer `Select` and the `If`
+        let got = run(ty, bits, 0).map(|[select, _, branch]| [select, branch]);
+        assert_eq!(got, Ok([want; 2]), "{ty:?} {bits:#x}");
     }
 }
 

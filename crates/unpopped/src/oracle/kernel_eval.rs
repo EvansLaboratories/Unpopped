@@ -643,7 +643,7 @@ impl<'a> Machine<'a> {
         Ok(match self.eval_expr(cond)? {
             Val::Raw(b, dt) if types::int_range(dt).is_some() => raw_to_i128(b, dt) != 0,
             // rounded to the compute type, EXCEPT a condition wider than it (an `F64`, or an `F32` in a half kernel):
-            // that is tested as it is, as the emitted C tests it
+            // that is tested as it is
             v => {
                 use ElementKind::{Bf16, F16, F32, F32Strict, F64};
                 let half = matches!(self.k.compute, F16 | Bf16);
