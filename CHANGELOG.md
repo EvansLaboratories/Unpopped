@@ -15,6 +15,24 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.75.0` — **BREAKING**: a float `Select` in a kernel tests its condition at the condition's own type
+
+A float Select condition is now tested at its own type, as If and integer Select are; earlier cpu-c versions rounded it
+to the compute type first: run on the 30 non-yanked cpu-c versions with the smallest F64 subnormal; not run: yanked
+versions, 0.32.1/0.34.3, F16/F32-in-half cases, other values than the smallest subnormal. No project of ours was found
+that builds such a condition: a text search of 75 repositories, and a text read of how baracuda, fishstringer and vulkane
+type a Select condition (each uses the plan's compute type); aliases and macros were not assessed. The launch interpreter
+now tests it the same way.
+Test: `tests/kernel_condition_types.rs`.
+
+`check_kernel` now admits an `AtomicRmw` `Add` of a two-lane `F16` or `Bf16` value on a `Place::Multicast`, and the launch
+interpreter adds each lane, rounded once, into the pair of every device's copy; the pair is aligned to two elements.
+`unpopped-cpu-c` declines such a kernel: it does not compute on packed `F16`/`Bf16` locals. ROADMAP U12b. No patent search or read was
+done for it.
+Test: `tests/kernel_atomic_half.rs`.
+
+---
+
 ## `0.74.0` — **BREAKING**: the launch interpreter runs a `Select` on a non-integer condition; a wider-than-compute condition is not rounded away
 
 `check_kernel` accepts a `Select` condition of any scalar type but `I4`/`U4`, and the launch interpreter trapped on a
