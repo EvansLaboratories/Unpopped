@@ -10,7 +10,7 @@ use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
 use unpopped::oracle::kernel_launch::run_launch;
 use unpopped_cpu_c::CpuC;
-use unpopped_vocab::ElementKind::{self, F32, F64, U32};
+use unpopped_vocab::ElementKind::{self, Bf16, F16, F32, F64, U32};
 
 #[path = "support/cc.rs"]
 mod cc;
@@ -112,4 +112,38 @@ fn a_float_select_takes_a_tiny_f64_condition() {
         unreachable!("a buffer")
     };
     assert_eq!(b.bytes, 1.0f32.to_le_bytes());
+}
+
+/// A float `Select` in a half kernel tests an `F32` or `F16` condition at the condition's type: the smallest subnormal
+/// is taken, negative zero is not.
+#[test]
+fn a_float_select_in_a_half_kernel_agrees() {
+    let cases = [
+        (F32, 1u32.to_le_bytes().to_vec(), true),
+        (F32, 0x8000_0000u32.to_le_bytes().to_vec(), false),
+        (F16, 1u16.to_le_bytes().to_vec(), true),
+        (F16, 0x8000u16.to_le_bytes().to_vec(), false),
+    ];
+    for (compute, one_bits) in [(F16, 0x3C00u16), (Bf16, 0x3F80)] {
+        for (ty, bits, taken) in &cases {
+            let tag = format!("{compute:?}_{ty:?}_{taken}");
+            let (one, zero) = (ScalarExpr::Const(1.0), ScalarExpr::Const(0.0));
+            let mut k = kernel("half", F32, store(select(one, zero)));
+            k.compute = compute;
+            k.params[0] = Param::buffer("in", *ty, BufferRole::Read, Some(1));
+            k.locals[0] = LocalDecl::scalar(*ty);
+            k.params[1] = Param::buffer("out", compute, BufferRole::ReadWrite, Some(1));
+            assert_eq!(check_kernel(&k), Ok(()), "{tag}");
+            let buffer = |t, b| KernelArg::Buffer(TypedBuffer::new(t, vec![1], vec![1], b));
+            let args = || vec![buffer(*ty, bits.clone()), buffer(compute, vec![0; 2])];
+            agree_launch(&tag, &k, args());
+            let mut run = args();
+            run_launch(&k, &mut run).expect("runs");
+            let KernelArg::Buffer(b) = &run[1] else {
+                unreachable!("a buffer")
+            };
+            let want = if *taken { one_bits } else { 0 };
+            assert_eq!(b.bytes, want.to_le_bytes(), "{tag}");
+        }
+    }
 }
