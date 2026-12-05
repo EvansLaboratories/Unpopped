@@ -1442,6 +1442,10 @@ impl<'a> Machine<'a> {
             tys.push(t);
             vals.push(self.eval_expr(k)?);
         }
+        // a `Select` takes its condition as an `If` does, at the condition's own type, not rounded to the arms' type
+        if matches!(e, ScalarExpr::Select(..)) {
+            vals[0] = Val::Float(f64::from(u8::from(self.value_taken(kids[0])?)));
+        }
         // The dtype the node runs at: its operands' (a `Select`'s arms are operands 1 and 2).
         let dtype = if matches!(e, ScalarExpr::Select(..)) {
             tys[1]

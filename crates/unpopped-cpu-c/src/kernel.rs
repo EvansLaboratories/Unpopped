@@ -761,7 +761,7 @@ pub(crate) fn function_text(
         }
     };
     let ar = |op, a: String, b: String| infix(dtype, op, a, b);
-    let sel = |c, a, b| cpu_select(c, a, b, dtype);
+    let sel = |c, a, b| kernel_select(c, a, b, dtype);
     let fm = |a, b, c| cpu_fma(a, b, c, dtype);
     let cs = |x: String, from, spec| typed::cpu_cast(x, from, spec);
     let bc = |x: String, from, to| typed::cpu_bitcast(x, from, to);
@@ -865,4 +865,22 @@ impl Emitter<'_> {
         let body = &self.k.body;
         self.block(body)
     }
+}
+
+/// A kernel's `Select`: at a float compute type the condition is tested `!= 0` at its own C type, as an `If` tests it, not
+/// cast to the compute type first ([`cpu_select`], which expression plans use).
+fn kernel_select(
+    c: String,
+    a: String,
+    b: String,
+    dtype: ElementKind,
+) -> Result<Spelling, LowerError> {
+    let t = match dtype {
+        ElementKind::F32 | ElementKind::F32Strict => "float",
+        ElementKind::F64 => "double",
+        _ => return cpu_select(c, a, b, dtype),
+    };
+    Ok(Spelling::Spelled(format!(
+        "((({c}) != 0) ? ({t})({a}) : ({t})({b}))"
+    )))
 }

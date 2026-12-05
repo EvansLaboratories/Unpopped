@@ -8,6 +8,7 @@ use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel};
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
+use unpopped::oracle::kernel_launch::run_launch;
 use unpopped_cpu_c::CpuC;
 use unpopped_vocab::ElementKind::{self, F32, F64, U32};
 
@@ -37,7 +38,7 @@ fn select(a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
     ScalarExpr::Select(Box::new(ScalarExpr::Local(0)), Box::new(a), Box::new(b))
 }
 
-fn check(tag: &str, out: ElementKind, tail: Stmt) {
+fn kernel(tag: &str, out: ElementKind, tail: Stmt) -> KernelFn {
     let k = KernelFn::new(
         "c",
         F32,
@@ -57,6 +58,11 @@ fn check(tag: &str, out: ElementKind, tail: Stmt) {
     .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
     assert_eq!(check_kernel(&k), Ok(()), "{tag}");
     assert!(CpuC.lower_kernel(&k).is_ok(), "{tag}: lowered");
+    k
+}
+
+fn check(tag: &str, out: ElementKind, tail: Stmt) {
+    let k = kernel(tag, out, tail);
     let buffer = |t, bytes| KernelArg::Buffer(TypedBuffer::new(t, vec![1], vec![1], bytes));
     let smallest = 1u64.to_le_bytes().to_vec();
     agree_launch(
@@ -89,4 +95,21 @@ fn a_tiny_f64_condition_agrees() {
         mask: ScalarExpr::Local(0),
     };
     check("masked_store", U32, masked);
+}
+
+/// The float `Select` takes a tiny `F64` condition, as the `If` does: agreement alone would pass if both did not.
+#[test]
+fn a_float_select_takes_a_tiny_f64_condition() {
+    let (one, zero) = (ScalarExpr::Const(1.0), ScalarExpr::Const(0.0));
+    let k = kernel("taken", F32, store(select(one, zero)));
+    let buffer = |t, bytes| KernelArg::Buffer(TypedBuffer::new(t, vec![1], vec![1], bytes));
+    let mut args = [
+        buffer(F64, 1u64.to_le_bytes().to_vec()),
+        buffer(F32, vec![0; 4]),
+    ];
+    run_launch(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(b) = &args[1] else {
+        unreachable!("a buffer")
+    };
+    assert_eq!(b.bytes, 1.0f32.to_le_bytes());
 }

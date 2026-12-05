@@ -124,9 +124,7 @@ fn a_float_or_bool_condition_is_taken_when_its_value_is_not_zero() {
         (F64, 1, true),
     ];
     for (ty, bits, want) in cases {
-        // the integer `Select` and the `If`
-        let got = run(ty, bits, 0).map(|[select, _, branch]| [select, branch]);
-        assert_eq!(got, Ok([want; 2]), "{ty:?} {bits:#x}");
+        assert_eq!(run(ty, bits, 0), Ok([want; 3]), "{ty:?} {bits:#x}");
     }
 }
 
