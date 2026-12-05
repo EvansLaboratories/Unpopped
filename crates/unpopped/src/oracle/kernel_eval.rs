@@ -766,17 +766,31 @@ impl<'a> Machine<'a> {
         let width = types::typed_bits(elem).ok_or(KernelTrap::Unsupported(
             "a packed atomic of an untyped lane",
         ))?;
-        let (target, at) = self.packed_target(place, lanes)?;
+        // `multimem.red`: every device's pair, all of them checked before any is written
+        let targets = if matches!(place, Place::Multicast { .. }) {
+            let mut all = Vec::new();
+            for (b, at) in self.multicast_targets(place)? {
+                self.check_pair((Ok(b), at), lanes)?;
+                all.push((Ok(b), at));
+            }
+            all
+        } else {
+            vec![self.packed_target(place, lanes)?]
+        };
         let mask = (1u128 << width) - 1;
-        let mut old = 0u128;
-        for j in 0..usize::from(lanes) {
-            let shift = j as u32 * width;
-            let new = (word >> shift) & mask;
-            let step = |before, dt| atomic_apply(op, dt, before, new, elem);
-            let before = self.packed_lane(target, at + j, &step)?;
-            old |= (Self::element_bits(before, elem)? & mask) << shift;
+        let mut first = None;
+        for (target, at) in targets {
+            let mut old = 0u128;
+            for j in 0..usize::from(lanes) {
+                let shift = j as u32 * width;
+                let new = (word >> shift) & mask;
+                let step = |before, dt| atomic_apply(op, dt, before, new, elem);
+                let before = self.packed_lane(target, at + j, &step)?;
+                old |= (Self::element_bits(before, elem)? & mask) << shift;
+            }
+            first.get_or_insert(Val::Raw(old, elem));
         }
-        Ok(Val::Raw(old, elem))
+        first.ok_or(KernelTrap::Unsupported("a multicast place on no device"))
     }
 
     /// The first element of a two-lane atomic, aligned to `lanes` and in bounds: `Err(alloc)` of an allocation,
@@ -800,6 +814,16 @@ impl<'a> Machine<'a> {
                 (Ok(b), off)
             }
         };
+        self.check_pair((target, at), lanes)?;
+        Ok((target, at))
+    }
+
+    /// A packed atomic's first element `at` is aligned to `lanes`, and a global buffer holds all of them.
+    fn check_pair(
+        &self,
+        (target, at): (Result<usize, u32>, usize),
+        lanes: u8,
+    ) -> Result<(), KernelTrap> {
         if at % usize::from(lanes) != 0 {
             return Err(KernelTrap::UnalignedVectorAccess { lanes });
         }
@@ -811,7 +835,7 @@ impl<'a> Machine<'a> {
                 return Err(KernelTrap::OutOfBounds { buffer: b as u32 });
             }
         }
-        Ok((target, at))
+        Ok(())
     }
 
     /// The atomic step of one lane at element `at`, returning the element held before.

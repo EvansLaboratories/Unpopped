@@ -10,7 +10,7 @@ use unpopped::kernel::{
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
-use unpopped::oracle::kernel_launch::run_launch;
+use unpopped::oracle::kernel_launch::{run_launch, run_launch_devices};
 use unpopped_vocab::ElementKind;
 
 const I32: ElementKind = ElementKind::I32;
@@ -210,4 +210,70 @@ fn a_two_lane_atomic_is_an_add_only() {
             .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
         assert!(check_kernel(&k).is_err(), "{op:?}");
     }
+}
+
+/// `multimem.red` of a pair (ROADMAP U12b): one thread on each of two devices adds its own `inp` pair into the pair at
+/// `acc[at]` of every device.
+fn red_pair(t: ElementKind, at: i64, inp: [[u16; 2]; 2]) -> Result<Vec<[u16; 4]>, KernelTrap> {
+    let mut k = pair_kernel(t, AtomicOp::Add, at, false)
+        .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]).with_devices(2));
+    let Stmt::AtomicRmw {
+        place,
+        order,
+        scope,
+        ..
+    } = &mut k.body.0[1]
+    else {
+        unreachable!("the pair kernel's atomic")
+    };
+    let Place::Logical { buffer, coords } = place.clone() else {
+        unreachable!("a buffer element")
+    };
+    *place = Place::Multicast { buffer, coords };
+    (*order, *scope) = (MemoryOrder::Release, Scope::System);
+    assert_eq!(check_kernel(&k), Ok(()), "{t:?}");
+    let bytes = |v: &[u16]| v.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let buf =
+        |v: &[u16]| KernelArg::Buffer(TypedBuffer::new(t, vec![v.len() as i64], vec![1], bytes(v)));
+    let mut devices: Vec<_> = inp.iter().map(|i| vec![buf(i), buf(&[0; 4])]).collect();
+    run_launch_devices(&k, &mut devices)?;
+    Ok(devices
+        .iter()
+        .map(|d| {
+            let KernelArg::Buffer(b) = &d[1] else {
+                unreachable!("a buffer")
+            };
+            std::array::from_fn(|i| u16::from_le_bytes([b.bytes[2 * i], b.bytes[2 * i + 1]]))
+        })
+        .collect())
+}
+
+#[test]
+fn a_multicast_two_lane_add_combines_each_lane_into_every_device() {
+    // lane 0: 1.0 + 2.0 = 3.0; lane 1: 0.5 + 0.5 = 1.0; the pair at acc[2..4], acc[0..2] untouched
+    for (t, one, two, three, half) in [
+        (ElementKind::F16, 0x3C00, 0x4000, 0x4200, 0x3800),
+        (ElementKind::Bf16, 0x3F80, 0x4000, 0x4040, 0x3F00),
+    ] {
+        let want = [0, 0, three, one];
+        assert_eq!(
+            red_pair(t, 2, [[one, half], [two, half]]),
+            Ok(vec![want; 2]),
+            "{t:?}"
+        );
+    }
+}
+
+#[test]
+fn a_multicast_two_lane_add_is_aligned_to_its_pair_and_stays_inside_the_buffer() {
+    let t = ElementKind::F16;
+    let one = [[0x3C00; 2]; 2];
+    assert_eq!(
+        red_pair(t, 1, one),
+        Err(KernelTrap::UnalignedVectorAccess { lanes: 2 })
+    );
+    assert!(matches!(
+        red_pair(t, 4, one),
+        Err(KernelTrap::OutOfBounds { .. })
+    ));
 }
