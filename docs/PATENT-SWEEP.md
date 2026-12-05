@@ -2036,6 +2036,8 @@ Chart, US10831862B2 claim 13 ("A system comprising one or more computers and one
 
 Not read: the specification (what "computers", "activation" and "format" are limited to), the prosecution of the three grants, any invalidity or prior-art question (an attorney's), US11989258B2's family siblings beyond these. A hold on a statement is the PM's decision; none is made here.
 
+**Board 557 (added 2026-12-04):** CireSnave, 2026-12-04, verbatim: "557: A." US10831862B2 stays **needs more**. Re-read on: a lowering to a hardware matrix instruction; a neural-network-layer API; a pending application granting.
+
 ### READ 2: `AccumSpec::Fp8FastAccum` (periodic promotion), and the two documents batch 8 surfaced and did not read
 
 | Document | Independent claims | Deciding limb, quoted | Verdict |

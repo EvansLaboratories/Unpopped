@@ -63,6 +63,10 @@ receive half rests on the TVM page above. The test pins both; a device run is th
 (U7's `mma.sp` hold has the same need, a source other than our own memory of the PTX manual); S2 should not start before one is
 found, so the two holds are cleared together. *Oracle and cpu-c:* gather and scatter by the table. One breaking minor.
 
+**2026-12-04, primary source read:** PTX ISA 9.5 9.7.16.5.15 (`ldmatrix`) and 9.7.16.5.16 (`stmatrix`), pp. 600-609: the address rule above is
+stated (so it is no longer by symmetry for the store), and four consecutive threads handle one row. The order of the columns within
+that group is in Figures 107 and 110, images not read here.
+
 **Built 2026-11-15 (U8b, slice 2: `MatrixStore`).** `Stmt::MatrixStore { count, trans, dst, src }`, the inverse of the load: lane `l` holds the fragment a load of the same `count` and `trans` would have given it (`src`, a `Private` allocation of `2*count` 16-bit elements) and lane `8t + r` supplies in `dst` the address of row `r` of tile `t` and **writes** that row's 8 elements (tile cell `(r, c)` is, without `trans`, element `2t + c%2` of lane `4r + c/2`; transposed, element `2t + r%2` of lane `r/2 + 4c`). The oracle assembles the tiles when the warp has arrived and leaves each supplying lane its 8 writes, which that lane performs (as ordinary logged `Shared` writes) when it next runs, so a reader that skips the barrier is the usual `DataRace` (or `UninitializedShared`). **Sources, stated honestly:** the data distribution (lane `4r + c/2`, element `c%2`) is the same fragment the TVM `ldstmatrix` page and the mlc.ai layout chapter give for the 8x8 b16 fragment, and `stmatrix` is the documented reverse of `ldmatrix` (libcudacxx PTX page: forms `.x1/.x2/.x4`, `.trans`, PTX ISA 78, `sm_90`). **Not independently confirmed:** that for `stmatrix` too lanes `8t..8t+7` supply the row addresses of tile `t`; it is taken by symmetry with `ldmatrix` (the same open point as slice 1, flagged there). The ISA text itself was not read.
 
 ### S3, `mbarrier`, TMA and descriptors (wait for a consumer)

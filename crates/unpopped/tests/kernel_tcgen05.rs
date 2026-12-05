@@ -123,14 +123,26 @@ impl Opt {
         if self.half_d { ElementKind::U32 } else { F32 }
     }
     fn k(self) -> usize {
-        if self.a_ty == BF16 { 16 } else { 32 }
+        match self.a_ty {
+            BF16 => 16,
+            F32 => 8,
+            _ => 32,
+        }
     }
     /// Bytes per element of A and of B.
     fn a_eb(self) -> usize {
-        if self.a_ty == BF16 { 2 } else { 1 }
+        match self.a_ty {
+            BF16 => 2,
+            F32 => 4,
+            _ => 1,
+        }
     }
     fn b_eb(self) -> usize {
-        if self.b_ty == BF16 { 2 } else { 1 }
+        match self.b_ty {
+            BF16 => 2,
+            F32 => 4,
+            _ => 1,
+        }
     }
     fn plain(n: u32) -> Self {
         Opt {
@@ -454,6 +466,7 @@ fn typed_buf(ty: ElementKind, rows: usize, k: usize, f: impl Fn(usize, usize) ->
             let codes: Vec<u8> = vals.map(code).collect();
             codes.chunks(2).map(|p| p[0] | (p[1] << 4)).collect()
         }
+        F32 => vals.flat_map(f32::to_le_bytes).collect(),
         _ => unreachable!("a type this test feeds"),
     };
     KernelArg::Buffer(TypedBuffer::new(
@@ -464,11 +477,32 @@ fn typed_buf(ty: ElementKind, rows: usize, k: usize, f: impl Fn(usize, usize) ->
     ))
 }
 
+/// `tf32` operands: more significant bits than tf32 keeps, so the rounding of each element shows in the sum.
+fn a_tf(m: usize, k: usize) -> f32 {
+    (a_val(m, k) + 1.0) * (1.0 + 3.0 / 4096.0)
+}
+fn b_tf(n: usize, k: usize) -> f32 {
+    (b_val(n, k) + 1.0) * (1.0 + 5.0 / 4096.0)
+}
+/// A positive normal value rounded to 11 significant bits, ties away from zero, written arithmetically.
+fn round_tf32(x: f32) -> f32 {
+    let x = f64::from(x);
+    let ulp = (2.0f64).powi(x.log2().floor() as i32 - 10);
+    ((x / ulp).round() * ulp) as f32
+}
 fn val_a(o: Opt) -> fn(usize, usize) -> f32 {
-    if o.a_ty == BF16 { a_val } else { a8_val }
+    match o.a_ty {
+        BF16 => a_val,
+        F32 => a_tf,
+        _ => a8_val,
+    }
 }
 fn val_b(o: Opt) -> fn(usize, usize) -> f32 {
-    if o.b_ty == BF16 { b_val } else { b8_val }
+    match o.b_ty {
+        BF16 => b_val,
+        F32 => b_tf,
+        _ => b8_val,
+    }
 }
 
 fn run(k: &KernelFn, o: Opt) -> Result<Vec<f32>, KernelTrap> {
@@ -520,7 +554,11 @@ fn expected(o: Opt) -> Vec<f32> {
         for j in 0..o.n as usize {
             out.push(row.map_or(0.0, |r| {
                 let (fa, fb) = (val_a(o), val_b(o));
-                let dot: f32 = (0..o.k()).map(|k| fa(r, k) * fb(j, k)).sum();
+                // in f64 and rounded once: exact for every operand set here, `tf32`'s rounded elements included
+                let operand = |x: f32| f64::from(if o.a_ty == F32 { round_tf32(x) } else { x });
+                let dot = (0..o.k())
+                    .map(|k| operand(fa(r, k)) * operand(fb(j, k)))
+                    .sum::<f64>() as f32;
                 let dot = if o.neg_a ^ o.neg_b { -dot } else { dot };
                 if o.half_d {
                     // each product rounds to binary16 once, from the old D plus the exact sum (the `half` crate is a
@@ -577,6 +615,52 @@ fn the_checker_applies_the_fp8_rules() {
     }));
     // the accepted shape passes
     assert_eq!(check_kernel(&kernel(Opt::f8(8, E4, E4))), Ok(()));
+}
+
+#[test]
+fn tf32_k8_matches_the_reference_at_m128_and_m64() {
+    for n in [16u32, 64] {
+        let o = Opt::f8(n, F32, F32);
+        assert_eq!(run(&kernel(o), o), Ok(expected(o)), "m = 128, n = {n}");
+        let o = Opt {
+            m: 64,
+            d_lane: 16,
+            ..o
+        };
+        assert_eq!(run(&kernel(o), o), Ok(expected(o)), "m = 64, n = {n}");
+    }
+    // negation flips the sign of the rounded products
+    let o = Opt {
+        neg_a: true,
+        ..Opt::f8(16, F32, F32)
+    };
+    assert_eq!(run(&kernel(o), o), Ok(expected(o)));
+    // the data discriminates: thread 1 reads row 1, column 0, whose unrounded sum is another f32
+    let o = Opt::f8(16, F32, F32);
+    let unrounded = (0..8)
+        .map(|k| f64::from(a_tf(1, k)) * f64::from(b_tf(0, k)))
+        .sum::<f64>() as f32;
+    assert_ne!(expected(o)[16], unrounded);
+}
+
+#[test]
+fn the_checker_applies_the_tf32_rules() {
+    let refuses = |o: Opt| check_kernel(&kernel(o)).is_err();
+    let plain = Opt::f8(16, F32, F32);
+    assert_eq!(check_kernel(&kernel(plain)), Ok(()));
+    // one atype/btype pair, an f32 accumulator, no transposed operand
+    assert!(refuses(Opt {
+        b_ty: BF16,
+        ..plain
+    }));
+    assert!(refuses(Opt {
+        half_d: true,
+        ..plain
+    }));
+    assert!(refuses(Opt {
+        b_layout: mn_major(128, 128),
+        ..plain
+    }));
 }
 
 #[test]

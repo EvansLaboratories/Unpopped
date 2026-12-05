@@ -4,7 +4,7 @@
 //! float type, `n` is a multiple of 8 up to 256, the accumulator is `F32`; a load needs 32-lane subgroups in a
 //! one-dimensional block and a `Private` destination of the tensor element type.
 
-use super::wgmma::{MAX_DESCRIPTOR_OFFSET, check_layout, check_tile};
+use super::wgmma::{MAX_DESCRIPTOR_OFFSET, check_layout, check_tile, is_mn_major};
 use super::{Scope, check_expr};
 use crate::exec::{Extent, MemorySpace};
 use crate::kernel::{KernelError, KernelFn, OperandLayout, Stmt};
@@ -78,11 +78,25 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     // `.kind::f8f6f4` atype and btype are independent fields; of its types only the 8-bit floats and FP4 are built
     let fp4 = |t: ElementKind| t == ElementKind::F4E2M1;
     let f8f6f4 = |t: ElementKind| fp8(t) || fp4(t);
-    if !((half(*ab) && bt == *ab) || (f8f6f4(*ab) && f8f6f4(bt))) {
+    // `.kind::tf32` (`F32` operands): one atype/btype pair, like `.kind::f16`
+    let tf32 = *ab == ElementKind::F32;
+    if !(((half(*ab) || tf32) && bt == *ab) || (f8f6f4(*ab) && f8f6f4(bt))) {
         return Err(refuse(
-            "input types other than f16, bf16 (A and B alike) or 8-bit floats (e4m3, e5m2) and FP4 (e2m1)",
+            "input types other than f16, bf16, tf32 (F32; A and B alike) or 8-bit floats (e4m3, e5m2) and FP4 (e2m1)",
         ));
     }
+    // PTX ISA 9.5 9.7.18.10.1: transposed `.kind::tf32` operands need a swizzle that is not modelled
+    if tf32 && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
+        return Err(refuse("a transposed (MN-major) tf32 operand"));
+    }
+    if tf32 && *acc != ElementKind::F32 {
+        return Err(refuse("a tf32 product with an accumulator other than f32"));
+    }
+    let bytes = |t: ElementKind| match t {
+        t if half(t) => 2,
+        ElementKind::F32 => 4,
+        _ => 1,
+    };
     // an FP4 tile is bytes: 16-byte slots of 16 elements (U8 Shared, filled by `CopyUnpack`), row-major, oracle only
     if (fp4(*ab) && *a_layout != OperandLayout::RowMajor)
         || (fp4(bt) && *b_layout != OperandLayout::RowMajor)
@@ -116,24 +130,8 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
             "an m other than 128 (d_lane 0) or 64 (d_lane 0 or 16)",
         ));
     }
-    check_layout(
-        k,
-        a,
-        a_layout,
-        *m as usize,
-        max_lbo,
-        if half(*ab) { 2 } else { 1 },
-    )
-    .map_err(refuse)?;
-    check_layout(
-        k,
-        b,
-        b_layout,
-        *n as usize,
-        max_lbo,
-        if half(bt) { 2 } else { 1 },
-    )
-    .map_err(refuse)?;
+    check_layout(k, a, a_layout, *m as usize, max_lbo, bytes(*ab)).map_err(refuse)?;
+    check_layout(k, b, b_layout, *n as usize, max_lbo, bytes(bt)).map_err(refuse)?;
     check_int(k, d_col, sc)?;
     check_int(k, scale_d, sc)
 }
