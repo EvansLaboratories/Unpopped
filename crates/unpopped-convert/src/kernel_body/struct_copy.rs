@@ -205,7 +205,7 @@ impl<'s, 't> Walker<'s, 't> {
         for k in 0..len {
             let at = |alloc| Place::Alloc {
                 alloc,
-                index: ScalarExpr::ConstInt(i64::from(k), E::I32),
+                index: ScalarExpr::ConstInt(i128::from(k), E::I32),
             };
             let tmp = self.new_local(elem);
             out.push(Stmt::Load {

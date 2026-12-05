@@ -144,7 +144,7 @@ impl<'s, 't> Walker<'s, 't> {
             let mut q = p.clone();
             q.off = ScalarExpr::Add(
                 Box::new(p.off.clone()),
-                Box::new(ScalarExpr::ConstInt(k, E::I64)),
+                Box::new(ScalarExpr::ConstInt(i128::from(k), E::I64)),
             );
             let (place, _) = self.pointer_place(&q, None, src)?;
             let byte = self.new_local(E::U8);
@@ -156,7 +156,7 @@ impl<'s, 't> Walker<'s, 't> {
                 ScalarExpr::Binary(
                     BinaryOp::Shl,
                     Box::new(widened),
-                    Box::new(ScalarExpr::ConstInt(8 * k, wide)),
+                    Box::new(ScalarExpr::ConstInt(i128::from(8 * k), wide)),
                 )
             };
             acc = Some(match acc {

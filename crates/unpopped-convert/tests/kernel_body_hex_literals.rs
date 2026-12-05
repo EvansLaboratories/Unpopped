@@ -68,12 +68,28 @@ fn a_hex_mask_selects_bits() {
 }
 
 #[test]
-fn a_value_that_does_not_fit_a_signed_64_bit_integer_declines() {
-    match lift("void k(float* out) { out[0] = (float)(0xffffffffffffffff > 0); }") {
-        Err(KernelLiftError::NotYetLifted { construct, .. }) => {
-            assert!(construct.contains("the literal"), "{construct}");
+fn a_literal_above_i64_max_is_an_unsigned_64_bit_value() {
+    // all ones is positive (unsigned), + 1 wraps to 0, and the top 4 bits shift down as zeros-filled
+    let src = "void k(float* out) { out[0] = (float)(0xffffffffffffffff > 0); out[1] = (float)(0xffffffffffffffff + 1);         out[2] = (float)(18446744073709551615ull >> 60); out[3] = (float)(0x8000000000000000ull >> 63); }";
+    assert_eq!(out(src, 4), vec![1.0, 0.0, 15.0, 1.0]);
+}
+
+#[test]
+fn a_value_that_does_not_fit_64_bits_declines() {
+    // 65 bits, and an unsuffixed or signed decimal above `i64::MAX`, which C has no signed type for
+    for lit in [
+        "0x10000000000000000",
+        "18446744073709551616ull",
+        "9223372036854775808",
+        "9223372036854775808ll",
+    ] {
+        let src = format!("void k(float* out) {{ out[0] = (float)({lit} > 0); }}");
+        match lift(&src) {
+            Err(KernelLiftError::NotYetLifted { construct, .. }) => {
+                assert!(construct.contains("the literal"), "{construct}");
+            }
+            other => panic!("{lit}: {other:?}"),
         }
-        other => panic!("{other:?}"),
     }
     // a bare prefix is not a literal
     assert!(lift("void k(float* out) { out[0] = (float)0x; }").is_err());

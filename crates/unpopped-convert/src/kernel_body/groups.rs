@@ -230,7 +230,7 @@ impl<'s, 't> Walker<'s, 't> {
         Some((|| match (m.as_str(), args.as_slice()) {
             ("thread_rank", []) => Ok((ScalarExpr::Exec(ExecId::LaneId), E::U32)),
             ("size" | "num_threads", []) => {
-                Ok((ScalarExpr::ConstInt(i64::from(width), E::U32), E::U32))
+                Ok((ScalarExpr::ConstInt(i128::from(width), E::U32), E::U32))
             }
             ("shfl" | "shfl_down" | "shfl_up" | "shfl_xor", [v, operand]) => {
                 let mode = match m.as_str() {

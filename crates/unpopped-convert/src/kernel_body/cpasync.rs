@@ -117,7 +117,10 @@ impl<'s, 't> Walker<'s, 't> {
             if esize == 1 {
                 v
             } else {
-                ScalarExpr::Div(Box::new(v), Box::new(ScalarExpr::ConstInt(esize, E::I64)))
+                ScalarExpr::Div(
+                    Box::new(v),
+                    Box::new(ScalarExpr::ConstInt(i128::from(esize), E::I64)),
+                )
             }
         };
         let valid = match rest.get(3).and_then(|w| operand(w)) {
@@ -187,7 +190,7 @@ impl<'s, 't> Walker<'s, 't> {
         let v = self.convert(v, vt, E::I32, value)?;
         Ok(ScalarExpr::Div(
             Box::new(v),
-            Box::new(ScalarExpr::ConstInt(esize, E::I32)),
+            Box::new(ScalarExpr::ConstInt(i128::from(esize), E::I32)),
         ))
     }
 

@@ -37,9 +37,7 @@ impl<'s, 't> Walker<'s, 't> {
         // An integer constant expression is a literal: `1 << 4` stays a literal 16, not a shift the oracle would have to type
         // inside a cast
         let e = match (fold(&e), t) {
-            (Some(v), E::I32 | E::I64 | E::U32 | E::U64) => {
-                i64::try_from(v).map_or(e, |v| ScalarExpr::ConstInt(v, t))
-            }
+            (Some(v), E::I32 | E::I64 | E::U32 | E::U64) => ScalarExpr::ConstInt(v, t),
             _ => e,
         };
         Ok(Some((self.convert(e, t, to, at)?, to)))
@@ -153,7 +151,7 @@ impl<'s, 't> Walker<'s, 't> {
                 }
             }
         };
-        Ok((ScalarExpr::ConstInt(size, E::U64), E::U64))
+        Ok((ScalarExpr::ConstInt(i128::from(size), E::U64), E::U64))
     }
 
     /// The element count of a local or shared array: a constant integer expression (a literal, a file-scope constant, `sizeof`,
@@ -254,7 +252,7 @@ pub(super) fn fold_with(
     let fold = |x: &ScalarExpr| fold_with(x, leaf);
     let two = |a: &ScalarExpr, b: &ScalarExpr| Some((fold(a)?, fold(b)?));
     let v = match e {
-        ScalarExpr::ConstInt(v, _) => i128::from(*v),
+        ScalarExpr::ConstInt(v, _) => *v,
         ScalarExpr::Cast(x, spec) => folded_cast(fold(x)?, spec),
         ScalarExpr::Add(a, b) => {
             let (x, y) = two(a, b)?;

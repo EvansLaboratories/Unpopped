@@ -96,7 +96,7 @@ impl<'s, 't> Walker<'s, 't> {
         let i = self.convert(i, it, E::I64, index)?;
         Ok(ScalarExpr::Mul(
             Box::new(i),
-            Box::new(ScalarExpr::ConstInt(size, E::I64)),
+            Box::new(ScalarExpr::ConstInt(i128::from(size), E::I64)),
         ))
     }
 }

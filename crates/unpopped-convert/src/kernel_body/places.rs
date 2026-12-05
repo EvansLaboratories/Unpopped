@@ -131,7 +131,7 @@ impl<'s, 't> Walker<'s, 't> {
                 Some(acc) => ScalarExpr::Add(
                     Box::new(ScalarExpr::Mul(
                         Box::new(acc),
-                        Box::new(ScalarExpr::ConstInt(i64::from(dims[i]), E::I64)),
+                        Box::new(ScalarExpr::ConstInt(i128::from(dims[i]), E::I64)),
                     )),
                     Box::new(ie),
                 ),
