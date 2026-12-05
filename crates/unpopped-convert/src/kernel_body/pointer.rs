@@ -267,10 +267,10 @@ impl<'s, 't> Walker<'s, 't> {
             }
             return self.offset_by(p, r, op == "-", n).map(Some);
         }
-        if op == "+" {
-            if let Some(p) = self.ptr_expr(r)? {
-                return self.offset_by(p, l, false, n).map(Some);
-            }
+        if op == "+"
+            && let Some(p) = self.ptr_expr(r)?
+        {
+            return self.offset_by(p, l, false, n).map(Some);
         }
         Ok(None)
     }

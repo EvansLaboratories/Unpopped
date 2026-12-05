@@ -64,10 +64,10 @@ pub(crate) fn find_scalar_out_store<'t>(
     src: &str,
     out_name: &str,
 ) -> Option<(String, Option<Node<'t>>, Option<String>)> {
-    if node.kind() == "assignment_expression" {
-        if let Some(hit) = scalar_store_of(node, src, out_name) {
-            return Some(hit);
-        }
+    if node.kind() == "assignment_expression"
+        && let Some(hit) = scalar_store_of(node, src, out_name)
+    {
+        return Some(hit);
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {

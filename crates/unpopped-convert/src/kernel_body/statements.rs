@@ -190,6 +190,9 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(Sym::VecAlloc(alloc, elem, 1)) = self.lookup(name) {
             return self.assign_memory_scalar((alloc, elem), lhs, op, rhs, out);
         }
+        if let Some(Sym::Element(place, elem)) = self.lookup(name) {
+            return self.assign_place(((*place).clone(), elem), lhs, op, rhs, out);
+        }
         let Some(Sym::Scalar(local, ty, fixed)) = self.lookup(name) else {
             return self.not_yet(
                 lhs,
@@ -219,7 +222,19 @@ impl<'s, 't> Walker<'s, 't> {
         rhs: Node<'_>,
         out: &mut Vec<Stmt>,
     ) -> R<()> {
-        let (place, elem) = self.element_place(lhs)?;
+        let target = self.element_place(lhs)?;
+        self.assign_place(target, lhs, op, rhs, out)
+    }
+
+    /// A store to a place already resolved, a read-modify-write for `+=`.
+    fn assign_place(
+        &mut self,
+        (place, elem): (Place, E),
+        lhs: Node<'_>,
+        op: &str,
+        rhs: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
         let (r, rt) = self.expr(rhs)?;
         let value = if op.is_empty() {
             self.convert(r, rt, elem, rhs)?
@@ -272,7 +287,9 @@ impl<'s, 't> Walker<'s, 't> {
 
     pub(super) fn lit_one_for(sym: Option<Sym>) -> Option<(ScalarExpr, E)> {
         match sym {
-            Some(Sym::Scalar(_, t, _) | Sym::VecAlloc(_, t, 1)) if int_range(t).is_some() => {
+            Some(Sym::Scalar(_, t, _) | Sym::VecAlloc(_, t, 1) | Sym::Element(_, t))
+                if int_range(t).is_some() =>
+            {
                 Some((ScalarExpr::ConstInt(1, t), t))
             }
             _ => None,
@@ -299,6 +316,18 @@ impl<'s, 't> Walker<'s, 't> {
                 },
                 value,
             });
+            return Ok(());
+        }
+        if let Some(Sym::Element(place, elem)) = self.lookup(name) {
+            let place = (*place).clone();
+            let cur = self.new_local(elem);
+            self.hoisted.push(Stmt::Load {
+                local: cur,
+                place: place.clone(),
+            });
+            let value = self.compound(ScalarExpr::Local(cur), elem, op, v, lhs)?;
+            self.flush(out);
+            out.push(Stmt::Store { place, value });
             return Ok(());
         }
         let Some(Sym::Scalar(local, ty, fixed)) = self.lookup(name) else {
