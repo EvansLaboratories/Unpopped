@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The checker for `Stmt::MatrixLoad` and `Stmt::MatrixStore` (ROADMAP U8b, `docs/options-u8-copy-atoms.md` S2). A matrix load is a rendezvous of
 //! one 32-lane warp, so the launch's subgroup size is exactly 32; `count` is 1, 2 or 4; the source is a place of a
-//! `Shared` allocation of 16-bit elements; the destination is a `Private`, statically sized allocation of `2 * count`
-//! elements of the source's type.
+//! `Shared` allocation of 16-bit or 8-bit elements; the fragment is a `Private`, statically sized allocation of the
+//! source's element type: `2 * count` elements for 16 bits, `8 * count` for an 8-bit load, `4 * count` for an 8-bit store.
+//! The 8-bit forms are `trans` only, and an 8-bit load takes 1 or 2 tiles (PTX ISA 9.5, `ldmatrix`/`stmatrix`).
 
 use super::{Scope, check_place};
 use crate::exec::{Extent, MemorySpace};
@@ -23,12 +24,12 @@ pub(super) fn check_matrix_load(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(
         count,
         src,
         dst,
-        trans: _,
+        trans,
     } = st
     else {
         unreachable!("check_matrix_load is called for a MatrixLoad");
     };
-    check_matrix(k, (*count, src, *dst), sc, refuse_load)
+    check_matrix(k, (*count, *trans, false), (src, *dst), sc, refuse_load)
 }
 
 /// Check a `Stmt::MatrixStore`: the same shape as a load with the roles of the two operands exchanged.
@@ -37,18 +38,20 @@ pub(super) fn check_matrix_store(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<
         count,
         dst,
         src,
-        trans: _,
+        trans,
     } = st
     else {
         unreachable!("check_matrix_store is called for a MatrixStore");
     };
-    check_matrix(k, (*count, dst, *src), sc, refuse_store)
+    check_matrix(k, (*count, *trans, true), (dst, *src), sc, refuse_store)
 }
 
-/// What a matrix load or store needs: a 32-lane launch, a tile count, a `Shared` 16-bit place and a `Private` fragment.
+/// What a matrix load or store needs: a 32-lane launch, a tile count, a `Shared` 16-bit or 8-bit place and a `Private`
+/// fragment.
 fn check_matrix(
     k: &KernelFn,
-    (count, place, frag): (u32, &Place, u32),
+    (count, trans, store): (u32, bool, bool),
+    (place, frag): (&Place, u32),
     sc: &Scope,
     refuse: fn(&'static str) -> KernelError,
 ) -> Result<(), KernelError> {
@@ -75,8 +78,21 @@ fn check_matrix(
         ));
     }
     let (elem, _) = check_place(k, place, sc)?;
-    if elem_bits(elem) != 16 {
-        return Err(refuse("a matrix place whose elements are not 16 bits"));
+    let per_lane = match (elem_bits(elem), store) {
+        (16, _) => 2,
+        (8, false) => 8,
+        (8, true) => 4,
+        _ => {
+            return Err(refuse("a matrix place whose elements are not 16 or 8 bits"));
+        }
+    };
+    if elem_bits(elem) == 8 {
+        if !trans {
+            return Err(refuse("an 8-bit matrix without trans"));
+        }
+        if !store && count == 4 {
+            return Err(refuse("an 8-bit matrix load of 4 tiles"));
+        }
     }
     let Some(d) = k.allocs.get(frag as usize) else {
         return Err(refuse("a fragment that is not a declared allocation"));
@@ -87,8 +103,10 @@ fn check_matrix(
     if d.elem != elem {
         return Err(refuse("a fragment whose element type is not the place's"));
     }
-    if d.extent != Extent::Static(2 * count) {
-        return Err(refuse("a fragment whose length is not 2 * count"));
+    if d.extent != Extent::Static(per_lane * count) {
+        return Err(refuse(
+            "a fragment whose length is not the shape's elements per lane times count",
+        ));
     }
     Ok(())
 }

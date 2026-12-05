@@ -165,3 +165,103 @@ pub(crate) fn matrix_expected(count: u32, trans: bool) -> Vec<u16> {
     }
     out
 }
+
+/// The 8-bit element type, moved as bits.
+pub(crate) const H8: ElementKind = ElementKind::U8;
+
+/// The 8-bit load (`ldmatrix.m16n16.trans.b8`): lanes below `16 * count` stage one 16-element line of `src` and name it;
+/// every lane writes its `8 * count` elements to `out[lane * 16 ..]`. Params: 0 `src` `[count * 256]`, 1 `out` `[32 * 16]`.
+pub(crate) fn matrix_load_b8_kernel(count: u32) -> KernelFn {
+    let supplied = i64::from(16 * count);
+    let stage = Stmt::If {
+        cond: ScalarExpr::Binary(BinaryOp::CmpLt, Box::new(lane()), Box::new(u(supplied))),
+        then: Block(vec![counted(
+            1,
+            16,
+            vec![
+                Stmt::Load {
+                    local: 0,
+                    place: buf(0, add(mul(lane(), u(16)), local(1))),
+                },
+                Stmt::Store {
+                    place: alloc(0, add(mul(lane(), u(16)), local(1))),
+                    value: local(0),
+                },
+            ],
+        )]),
+        els: Block(vec![]),
+    };
+    let write = counted(
+        2,
+        i64::from(8 * count),
+        vec![
+            Stmt::Load {
+                local: 0,
+                place: alloc(1, local(2)),
+            },
+            Stmt::Store {
+                place: buf(1, add(mul(lane(), u(16)), local(2))),
+                value: local(0),
+            },
+        ],
+    );
+    let mut k = KernelFn::new(
+        "matrix_load_b8",
+        ElementKind::F32,
+        vec![
+            Param::buffer("src", H8, BufferRole::Read, Some(1)),
+            Param::buffer("out", H8, BufferRole::ReadWrite, Some(1)),
+        ],
+        vec![
+            LocalDecl::scalar(H8),
+            LocalDecl::scalar(U32),
+            LocalDecl::scalar(U32),
+        ],
+        Block(vec![
+            stage,
+            Stmt::barrier(unpopped::exec::Scope::Block),
+            Stmt::MatrixLoad {
+                count,
+                trans: true,
+                src: alloc(0, mul(lane(), u(16))),
+                dst: 1,
+            },
+            write,
+        ]),
+    )
+    .with_launch(LaunchShape::new([32, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
+    k.allocs = vec![
+        AllocDecl::new(
+            "tiles",
+            MemorySpace::Shared,
+            H8,
+            Extent::Static(256 * count),
+        ),
+        AllocDecl::new("frag", MemorySpace::Private, H8, Extent::Static(8 * count)),
+    ];
+    k
+}
+
+/// Element `i` of line `c` of tile `t`: distinct across lines, positions and tiles modulo 256 patterns.
+pub(crate) fn matrix_b8_input(count: u32) -> Vec<u8> {
+    (0..256 * count)
+        .map(|i| ((i % 256) ^ (i / 256 * 0x5b)) as u8)
+        .collect()
+}
+
+/// PTX ISA 9.5 Figure 108, transcribed: the cell at (row, column) of tile `t` is held by thread `4 * (row % 8) +
+/// column / 4`, register `row / 8`, byte `column % 4`; and column `c` of the tile is line `c` of `Shared`.
+pub(crate) fn matrix_b8_expected(count: u32) -> Vec<u8> {
+    let src = matrix_b8_input(count);
+    let mut out = vec![0u8; 32 * 16];
+    for t in 0..count as usize {
+        for row in 0..16 {
+            for col in 0..16 {
+                let thread = 4 * (row % 8) + col / 4;
+                let element = 8 * t + 4 * (row / 8) + col % 4;
+                out[thread * 16 + element] = src[t * 256 + col * 16 + row];
+            }
+        }
+    }
+    out
+}
