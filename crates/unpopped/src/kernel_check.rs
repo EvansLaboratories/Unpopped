@@ -1108,7 +1108,9 @@ fn check_store(
             what: "a multicast Store of an element other than I32, U32, F32, F16 or Bf16",
         });
     }
-    if types::is_subbyte_int(elem) && !is_private_alloc_place(k, place) {
+    let subbyte =
+        types::is_subbyte_int(elem) || matches!(elem, ElementKind::F4E2M1 | ElementKind::B1);
+    if subbyte && !is_private_alloc_place(k, place) {
         // a sub-byte Store is a read-modify-write of a byte two threads share (ROADMAP U9b, ruled 2026-11-05); a `Private`
         // allocation is one thread's, so no byte is shared and the store is allowed (an MMA fragment of 4-bit elements)
         return Err(KernelError::TypeMismatch {
