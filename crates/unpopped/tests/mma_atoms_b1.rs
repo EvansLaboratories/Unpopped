@@ -117,3 +117,28 @@ fn the_harness_packs_b1_lowest_bit_first_like_the_oracle() {
     let xs = [1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     assert_eq!(support::buffer(B1, &xs).raw_bytes(), &[0b0000_0101]);
 }
+
+#[test]
+fn a_b1_operand_may_be_held_as_u32_words_of_the_right_count() {
+    use unpopped::exec::Extent;
+    use unpopped::kernel::check_kernel;
+    use unpopped_vocab::ElementKind::U32;
+
+    // m16n8k256: A is 128 values (4 words), B is 64 (2 words)
+    let base = support::mma_kernel(&MmaAtom::nvidia_m16n8k256_b1_s32(BitOp::Xor));
+    let words = |a: u32, b: u32| {
+        let mut k = base.clone();
+        k.body
+            .0
+            .retain(|s| matches!(s, unpopped::kernel::Stmt::Mma { .. }));
+        for (i, len) in [(0, a), (1, b)] {
+            k.allocs[i].elem = U32;
+            k.allocs[i].extent = Extent::Static(len);
+        }
+        check_kernel(&k)
+    };
+    assert_eq!(words(4, 2), Ok(()));
+    for (a, b) in [(128, 2), (4, 64), (3, 2)] {
+        assert!(words(a, b).is_err(), "{a} {b}");
+    }
+}

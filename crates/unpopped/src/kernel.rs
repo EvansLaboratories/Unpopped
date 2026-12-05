@@ -823,7 +823,9 @@ pub enum Stmt {
     },
     /// A warp-level matrix multiply-accumulate (ROADMAP U7 S2): every lane of `atom`'s scope contributes its
     /// fragments and receives its share of `D = A.B + C`. The fragments are the `Private` arrays `a`, `b`, `c` and
-    /// `d` (indices into [`KernelFn::allocs`]; `d` may be `c`), each `atom.values(..)` elements of the atom's type.
+    /// `d` (indices into [`KernelFn::allocs`]; `d` may be `c`), each `atom.values(..)` elements of the atom's type. A
+    /// `B1` `a` or `b` may instead be `atom.values(..) / 32` `U32` words (the PTX `.b32` registers): word `r` holds
+    /// elements `32r..32r+31`, low to high.
     /// A rendezvous like [`Stmt::Collective`]: it must be reached in uniform control by the whole group. The
     /// oracle gathers the lanes' fragments into the logical matrices through the atom's layouts, computes with
     /// exact products summed in `f64` (or exact integers, wrapping at the accumulator type) and rounded once to the

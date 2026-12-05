@@ -2,7 +2,7 @@
 //! The checker for `Stmt::Collective` (ROADMAP U5 P5, `docs/options-u5-collectives-and-richer-reductions.md`).
 //!
 //! A collective is a rendezvous of the threads of a `Subgroup` or `Block` in a launch. Its `value` is a numeric
-//! scalar (an integer, `F32` or `F64`); its `result` local is declared by the statement and has the type of `value`,
+//! scalar (an integer, `F16`, `Bf16`, `F32` or `F64`; a vote or match takes no half-precision value); its `result` local is declared by the statement and has the type of `value`,
 //! except a vote, whose result is a `U32` (`1`/`0`, or the ballot mask). The ops a reduction or scan folds with are
 //! `Sum`, `Max`, `Min` and, on integers, `And`, `Or`, `Xor`; an exclusive scan needs an identity, so it takes only
 //! `Sum`, `And`, `Or` and `Xor`. A ballot is a subgroup operation.
@@ -40,8 +40,13 @@ pub(super) fn check_collective(
     let Ty::Scalar(t) = check_expr(k, value, sc)? else {
         return Err(refuse("a packed collective value"));
     };
-    if types::int_range(t).is_none() && !matches!(t, ElementKind::F32 | ElementKind::F64) {
-        return Err(refuse("a collective value outside integers, F32 and F64"));
+    if !value_type(t) {
+        return Err(refuse(VALUE_TYPES));
+    }
+    if matches!(t, ElementKind::F16 | ElementKind::Bf16)
+        && matches!(kind, CollectiveKind::Vote(_) | CollectiveKind::MatchAny)
+    {
+        return Err(refuse("a vote or match over a half-precision value"));
     }
     let result_ty = match kind {
         CollectiveKind::Shuffle { operand, .. } => lane_operand(k, operand, sc).map(|()| t)?,
@@ -133,8 +138,8 @@ pub(super) fn check_collective_tuple(
         let Ty::Scalar(t) = check_expr(k, v, sc)? else {
             return Err(refuse("a packed collective value"));
         };
-        if types::int_range(t).is_none() && !matches!(t, ElementKind::F32 | ElementKind::F64) {
-            return Err(refuse("a collective value outside integers, F32 and F64"));
+        if !value_type(t) {
+            return Err(refuse(VALUE_TYPES));
         }
         tys.push(t);
     }
@@ -172,6 +177,13 @@ fn check_tuple_combine(sc: &Scope, callee: u32, tys: &[ElementKind]) -> Result<(
         return Err(refuse("a combine function that reaches a barrier"));
     }
     Ok(())
+}
+
+const VALUE_TYPES: &str = "a collective value outside integers, F16, Bf16, F32 and F64";
+
+fn value_type(t: ElementKind) -> bool {
+    use ElementKind::{Bf16, F16, F32, F64};
+    types::int_range(t).is_some() || matches!(t, F16 | Bf16 | F32 | F64)
 }
 
 fn refuse(what: &'static str) -> KernelError {

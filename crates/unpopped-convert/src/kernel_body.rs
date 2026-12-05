@@ -84,6 +84,7 @@ impl std::error::Error for KernelLiftError {}
 
 mod aliases;
 mod asm;
+mod asm_mma;
 mod context;
 pub use context::{FieldLayout, LiftContext, StructLayout};
 mod calls;

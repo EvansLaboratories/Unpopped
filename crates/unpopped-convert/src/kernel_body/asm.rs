@@ -5,7 +5,8 @@
 //!
 //! Table: `ex2`/`lg2`/`rcp` `.approx[.ftz].f32` to `Qualified(Exp2|Log2|Recip, Numerics { approx, ftz })`;
 //! `shfl.sync.bfly.b32 ... 0x1f, 0xffffffff` to a `Subgroup` XOR shuffle; `cp.async.commit_group` to `AsyncCommit`;
-//! `cp.async.wait_group N` to `AsyncWait`; `griddepcontrol.wait` and `.launch_dependents` to the grid-dependency statements.
+//! `cp.async.wait_group N` to `AsyncWait`; `griddepcontrol.wait` and `.launch_dependents` to the grid-dependency statements; the 1-bit `mma.sync` forms
+//! to `Stmt::Mma` (`asm_mma.rs`).
 
 use super::{R, Sym, Walker, text};
 use tree_sitter::Node;
@@ -53,6 +54,10 @@ impl<'s, 't> Walker<'s, 't> {
             h if h.starts_with("shfl.sync.bfly.b32") => {
                 self.asm_shuffle(e, &words, &outs, &ins, out)
             }
+            h if h.starts_with("mma.") => match super::asm_mma::b1_atom(h) {
+                Some(atom) => self.asm_mma_b1(e, atom, &words, (&outs, &ins), out),
+                None => self.not_yet(e, format!("the asm template `{template}`")),
+            },
             h if approx_op(h).is_some() => self.asm_approx(e, h, &words, &outs, &ins, out),
             _ => self.not_yet(e, format!("the asm template `{template}`")),
         }
@@ -60,11 +65,21 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// The template with escapes and separators flattened: `"cp.async.commit_group;\n"` becomes `cp.async.commit_group`.
     fn asm_template(&self, e: Node<'_>) -> String {
-        let raw = e
-            .child_by_field_name("assembly_code")
-            .map_or("", |c| text(c, self.src));
-        raw.trim_matches('"')
-            .replace("\\n", " ")
+        let Some(code) = e.child_by_field_name("assembly_code") else {
+            return String::new();
+        };
+        // adjacent literals are one template, as C joins them
+        let literal = |n: Node<'_>| text(n, self.src).trim_matches('"').to_string();
+        let raw = if code.kind() == "concatenated_string" {
+            let mut c = code.walk();
+            code.named_children(&mut c)
+                .filter(|p| p.kind() != "comment")
+                .map(literal)
+                .collect::<String>()
+        } else {
+            literal(code)
+        };
+        raw.replace("\\n", " ")
             .replace("\\t", " ")
             .replace(';', " ")
             .split_whitespace()
