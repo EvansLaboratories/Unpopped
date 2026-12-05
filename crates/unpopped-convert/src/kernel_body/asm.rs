@@ -65,11 +65,21 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// The template with escapes and separators flattened: `"cp.async.commit_group;\n"` becomes `cp.async.commit_group`.
     fn asm_template(&self, e: Node<'_>) -> String {
-        let raw = e
-            .child_by_field_name("assembly_code")
-            .map_or("", |c| text(c, self.src));
-        raw.trim_matches('"')
-            .replace("\\n", " ")
+        let Some(code) = e.child_by_field_name("assembly_code") else {
+            return String::new();
+        };
+        // adjacent literals are one template, as C joins them
+        let literal = |n: Node<'_>| text(n, self.src).trim_matches('"').to_string();
+        let raw = if code.kind() == "concatenated_string" {
+            let mut c = code.walk();
+            code.named_children(&mut c)
+                .filter(|p| p.kind() != "comment")
+                .map(literal)
+                .collect::<String>()
+        } else {
+            literal(code)
+        };
+        raw.replace("\\n", " ")
             .replace("\\t", " ")
             .replace(';', " ")
             .split_whitespace()

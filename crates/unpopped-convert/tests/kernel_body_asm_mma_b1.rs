@@ -156,3 +156,16 @@ fn other_shapes_of_the_template_decline() {
         );
     }
 }
+
+#[test]
+fn a_template_split_over_adjacent_literals_is_read_whole() {
+    // as Baracuda's wrapper writes it: the mnemonic in one literal, the operands in the next
+    let split = XOR.replacen(
+        ".popc ",
+        ".popc \"
+               \"",
+        1,
+    );
+    assert_ne!(split, XOR);
+    lift(&source(&split)).unwrap_or_else(|e| panic!("{e}"));
+}
