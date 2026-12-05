@@ -40,10 +40,9 @@ fn qualified(k: &KernelFn) -> (UnaryOp, Numerics) {
             value: ScalarExpr::Qualified(inner, n),
             ..
         } = s
+            && let ScalarExpr::Unary(op, _) = **inner
         {
-            if let ScalarExpr::Unary(op, _) = **inner {
-                return (op, *n);
-            }
+            return (op, *n);
         }
     }
     panic!("no qualified unary assignment in {:?}", k.body);

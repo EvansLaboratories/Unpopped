@@ -25,20 +25,19 @@ pub(super) fn collect_methods<'t>(
     let mut out: HashMap<String, HashMap<String, Node<'t>>> = HashMap::new();
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
-        if n.kind() == "struct_specifier" {
-            if let (Some(name), Some(body)) =
+        if n.kind() == "struct_specifier"
+            && let (Some(name), Some(body)) =
                 (n.child_by_field_name("name"), n.child_by_field_name("body"))
+        {
+            let mut c = body.walk();
+            for f in body
+                .named_children(&mut c)
+                .filter(|f| f.kind() == "function_definition")
             {
-                let mut c = body.walk();
-                for f in body
-                    .named_children(&mut c)
-                    .filter(|f| f.kind() == "function_definition")
-                {
-                    if let Some(key) = method_key(f, src) {
-                        out.entry(text(name, src).to_string())
-                            .or_default()
-                            .insert(key, f);
-                    }
+                if let Some(key) = method_key(f, src) {
+                    out.entry(text(name, src).to_string())
+                        .or_default()
+                        .insert(key, f);
                 }
             }
         }
