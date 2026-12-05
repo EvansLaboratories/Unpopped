@@ -29,7 +29,7 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// `x++`, `++x`, `x--`, `--x` as a value (`a[bi++]`): the update goes before the statement and the value is a copy of the local
     /// taken at the right moment (before the update for the postfix form, after it for the prefix form). In the right operand of `&&`
-    /// or `||` (which runs only sometimes) the hoisted statement makes the walker decline, as for a memory read there.
+    /// or `||` (which runs only sometimes) the hoisted update goes under an `If` on the left operand (`short_circuit`).
     fn update_value(&mut self, n: Node<'_>) -> R<(ScalarExpr, E)> {
         let (Some(arg), Some(op)) = (
             n.child_by_field_name("argument"),
@@ -221,20 +221,56 @@ impl<'s, 't> Walker<'s, 't> {
             let v = self.logical(op, lv.0, rv.0);
             return self.c_int(v, n);
         }
-        let before = self.hoisted.len();
-        let rv = if logical {
-            self.truth_expr(r)?
-        } else {
-            self.expr(r)?
-        };
         if logical {
-            if self.hoisted.len() != before {
-                return self.not_yet(r, "a memory read in the right operand of `&&`/`||` (it is conditionally evaluated)");
-            }
-            let v = self.logical(op, lv.0, rv.0);
+            return self.short_circuit(op, lv.0, r, n);
+        }
+        let rv = self.expr(r)?;
+        self.binary(op, lv, rv, n)
+    }
+
+    /// `lv && r` / `lv || r`. A right operand that hoists nothing is pure and stays a `Select`. One that hoists a statement (a
+    /// memory read, `i++`) may only run when the left operand lets it, as an arm of `?:`: the statements and the value go in an
+    /// `If` on the left operand, and a local holds the C `int` result (the short-circuit value until then).
+    fn short_circuit(
+        &mut self,
+        op: &str,
+        lv: ScalarExpr,
+        r: Node<'_>,
+        n: Node<'_>,
+    ) -> R<(ScalarExpr, E)> {
+        // taken apart for the reason `conditional` gives: an inlined call in the operand flushes `hoisted`
+        let outer = std::mem::take(&mut self.hoisted);
+        let rv = self.truth_expr(r)?;
+        let mut right = std::mem::replace(&mut self.hoisted, outer);
+        if right.is_empty() {
+            let v = self.logical(op, lv, rv.0);
             return self.c_int(v, n);
         }
-        self.binary(op, lv, rv, n)
+        let and = op == "&&";
+        // the value when the right operand runs is its truth: `1 && r`
+        let one = self.constant(1).0;
+        let v = self.logical("&&", one, rv.0);
+        let value = self.c_int(v, n)?.0;
+        let result = self.new_local(E::I32);
+        right.push(Stmt::Assign {
+            local: result,
+            value,
+        });
+        self.hoisted.push(Stmt::Let {
+            local: result,
+            init: ScalarExpr::ConstInt(i128::from(!and), E::I32),
+        });
+        let (then, els) = if and {
+            (right, Vec::new())
+        } else {
+            (Vec::new(), right)
+        };
+        self.hoisted.push(Stmt::If {
+            cond: lv,
+            then: Block(then),
+            els: Block(els),
+        });
+        Ok((ScalarExpr::Local(result), E::I32))
     }
 
     /// The value of a comparison, `&&`, `||` or `!` is C's `int` 0 or 1, where the IR types it as the compute type.

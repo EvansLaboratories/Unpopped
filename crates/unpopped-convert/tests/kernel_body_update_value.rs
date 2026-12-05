@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Census wall: `x++` / `++x` / `x--` / `--x` used as a value** (`c = bcast_coord[bi++];`, 12 real instantiations). The update is
 //! hoisted before the statement and the value is a copy of the local taken before it (postfix) or after it (prefix). An update in
-//! the right operand of `&&`/`||` declines (the walker declines any hoisted statement there: it runs only sometimes), and so does one on something that is not an integer local.
+//! the right operand of `&&`/`||` runs only when the left operand lets it (tests/kernel_body_short_circuit.rs). One on something that is not an integer local.
 //! Oracle runs against Rust references.
 
 use unpopped::exec::LaunchShape;
@@ -86,15 +86,6 @@ fn an_update_in_a_loop_body_and_a_ternary_arm_runs_when_the_c_runs_it() {
 #[test]
 fn an_update_that_may_not_run_or_is_not_an_integer_local_declines() {
     for (src, why) in [
-        // the right operand of `&&` runs only when the left is true, and that of `||` only when it is false
-        (
-            "void k(float* out, const float* in) { int i = 0; int a = 0; if (a > 0 && i++ > 0) { out[0] = 1.0f; } out[1] = (float)i; }",
-            "right operand",
-        ),
-        (
-            "void k(float* out, const float* in) { int i = 0; int a = 1; if (a > 0 || i++ > 0) { out[0] = 1.0f; } out[1] = (float)i; }",
-            "right operand",
-        ),
         // a float is not an integer local
         (
             "void k(float* out, const float* in) { float f = 1.0f; out[0] = f++; }",
