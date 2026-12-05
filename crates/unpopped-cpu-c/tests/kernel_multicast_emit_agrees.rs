@@ -637,5 +637,5 @@ fn a_two_lane_red_is_declined() {
     .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]).with_devices(2));
     assert_eq!(check_kernel(&k), Ok(()));
     let said = format!("{:?}", unpopped_cpu_c::CpuC.lower_kernel(&k));
-    assert!(said.contains("packed with F16 lanes"), "{said}");
+    assert!(said.contains("a packed local in a launch with"), "{said}");
 }
