@@ -69,6 +69,9 @@ impl Emitter<'_> {
         let Ok(Ty::Scalar(ty)) = types::infer_ty_in(value, self.k.compute, &tys) else {
             return Err(refuse("a collective value this emitter cannot type"));
         };
+        if matches!(ty, ElementKind::F16 | ElementKind::Bf16) {
+            return Err(refuse("a half-precision collective value"));
+        }
         let n = self.fresh;
         self.fresh += 1;
         let spec = Spec {

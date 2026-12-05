@@ -263,11 +263,7 @@ fn combine(op: ReduceOp, ty: ElementKind, a: Val, b: Val) -> Result<Val, KernelT
             ));
         }
     };
-    Ok(Val::Float(if ty == ElementKind::F32 {
-        f64::from(r as f32)
-    } else {
-        r
-    }))
+    Ok(Val::Float(super::value::round_to_compute(r, ty)))
 }
 
 /// `Max`/`Min` on floats: a NaN is kept once seen; otherwise the strictly better one replaces.
