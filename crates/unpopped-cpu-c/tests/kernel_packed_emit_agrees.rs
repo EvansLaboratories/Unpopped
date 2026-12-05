@@ -314,11 +314,9 @@ fn narrow_float_lanes_agree_at_4_and_8_lanes() {
 fn what_it_does_not_spell_is_declined_by_name() {
     let mut devices = kernel(F32, 4, MemorySpace::Shared, vec![load(0, at(0, 0))]);
     devices.launch = Some(LaunchShape::new([1, 1, 1], [1, 1, 1]).with_devices(2));
-    for k in [devices] {
-        assert_eq!(check_kernel(&k), Ok(()), "well formed");
-        let err = CpuC.lower_kernel(&k).expect_err("declined");
-        assert!(format!("{err:?}").contains("packed"), "{err:?}");
-    }
+    assert_eq!(check_kernel(&devices), Ok(()), "well formed");
+    let err = CpuC.lower_kernel(&devices).expect_err("declined");
+    assert!(format!("{err:?}").contains("packed"), "{err:?}");
 }
 
 /// A lane of a `Pack` of narrow values, in a kernel with no packed local, is computed on as a float, not as bits.
