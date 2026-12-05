@@ -599,3 +599,43 @@ fn the_corpus_catches_seeded_mutants_of_the_emitted_multicast_code() {
         assert_ne!(ran.outs, want, "{tag}: the mutant went unnoticed");
     }
 }
+
+/// The two-lane `red` (ROADMAP U12b) has no C spelling here: declined by name, not emitted as a one-element combine.
+#[test]
+fn a_two_lane_red_is_declined() {
+    use unpopped::backend::Backend;
+    use unpopped::exec::LaunchShape;
+    use unpopped::ir::ScalarExpr;
+    use unpopped::kernel::{Block, BufferRole, LocalDecl, Param, Stmt, check_kernel};
+
+    let place = || ScalarExpr::ConstInt(0, I32);
+    let load = Stmt::Load {
+        local: 0,
+        place: unpopped::kernel::Place::Logical {
+            buffer: 0,
+            coords: vec![place()],
+        },
+    };
+    let red = Stmt::AtomicRmw {
+        op: AtomicOp::Add,
+        place: mc::multicast(1, place()),
+        value: ScalarExpr::Local(0),
+        old: None,
+        order: MemoryOrder::Release,
+        scope: Scope::System,
+    };
+    let k = KernelFn::new(
+        "pair_red",
+        F32,
+        vec![
+            Param::buffer("inp", ElementKind::F16, BufferRole::Read, Some(1)),
+            Param::buffer("acc", ElementKind::F16, BufferRole::ReadWrite, Some(1)),
+        ],
+        vec![LocalDecl::packed(ElementKind::F16, 2)],
+        Block(vec![load, red]),
+    )
+    .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]).with_devices(2));
+    assert_eq!(check_kernel(&k), Ok(()));
+    let said = format!("{:?}", unpopped_cpu_c::CpuC.lower_kernel(&k));
+    assert!(said.contains("packed with F16 lanes"), "{said}");
+}

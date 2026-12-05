@@ -1180,7 +1180,10 @@ fn check_multicast_red(
             "a multicast AtomicRmw other than Add, Min, Max, And, Or or Xor on I32/U32/I64/U64, or Add on F32/F64/F16/Bf16 (multimem.red has no exchange, increment or decrement, and .and/.or/.xor take .b32/.b64 only)",
         );
     }
-    if check_expr(k, value, sc)? != Ty::Scalar(elem) {
+    // `multimem.red.f16x2`/`.bf16x2`: a pair of `F16` or `Bf16` lanes added into two consecutive elements (U12b)
+    let pair = matches!(elem, ElementKind::F16 | ElementKind::Bf16);
+    let ty = check_expr(k, value, sc)?;
+    if ty != Ty::Scalar(elem) && !(pair && ty == Ty::Packed(elem, 2)) {
         return Err(KernelError::TypeMismatch { what: "AtomicRmw" });
     }
     Ok(())
