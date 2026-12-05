@@ -15,6 +15,26 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.71.0` — **BREAKING**: `unpopped-convert` raises `rust-version` to 1.90; it declares the Rust version it builds with and CI builds it there
+
+- **Breaking (convert):** `unpopped-convert` raises `rust-version` from 1.85 to 1.90. It never built on 1.85, and did not build below 1.91. It now builds on 1.90, which its `tree-sitter` dependency needs; the other crates stay at 1.85. CI's MSRV job did not build this crate; it does now.
+
+- **Added (docs):** `docs/converter-behaviour-fixed.md`, linked from the `unpopped-convert` README: converter behaviour that
+  changed after release, with first affected and fixed-in versions.
+
+- **Changed (convert):** a counted `for` whose bound or step reads memory lifts as a `while` that reads it again on each
+  iteration. Oracle runs in `kernel_body_loop_bound_memory`.
+
+- **Added (convert, U19):** a mutable reference parameter of an inlined function binds to a memory element: reads and writes are
+  loads and stores at the index the call saw. Oracle runs in `kernel_body_mutable_ref_element`.
+
+- **Changed (convert, U77):** constant arithmetic wraps at its type's width; constant loops evaluate their condition and update in
+  C's types; a counted loop compares as signed only when its start is known to be non-negative. Oracle runs in
+  `kernel_body_constant_types`.
+- **Changed (convert):** a `__shared__` pointer declaration declines by name (`kernel_body_shared_pointer`).
+
+---
+
 ## `0.70.2` — `unpopped-cpu-c`: `CopyAsync` copies packed 4-bit elements one per destination element
 
 `CopyAsync` from a packed 4-bit buffer: the emitted C copied one packed byte per element, giving wrong values (measured at 0.45.12, 0.60.20 and 0.69.3); by
