@@ -174,11 +174,8 @@ fn a_pointer_that_must_survive_as_a_value_declines() {
     // an atomic through a pointer that names an element of its own base lifts (the census wall slice: `q` is element 1 of `c`)
     assert!(lift("void k(int* c) { int* q = c + 1; atomicAdd(q, 1); }").is_ok());
     assert!(lift("void k(int* c) { atomicAdd(&(c + 1)[0], 1); }").is_ok());
-    // one through a pointer cast to another type names no element of the buffer
-    not_yet(
-        "void k(int* c) { unsigned* q = (unsigned*)c + 1; atomicAdd(q, 1u); }",
-        "through a pointer",
-    );
+    // one through a pointer cast to another type is a byte-offset (raw) atomic
+    assert!(lift("void k(int* c) { unsigned* q = (unsigned*)c + 1; atomicAdd(q, 1u); }").is_ok());
     // Control: the plain spelling lifts.
     assert!(lift(&format!("{h} const float* q = a + 1; out[0] = q[0]; }}")).is_ok());
 }

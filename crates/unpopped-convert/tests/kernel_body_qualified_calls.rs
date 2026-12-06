@@ -91,16 +91,20 @@ fn an_atomic_through_a_shared_array_pointer_lands_on_the_element() {
 }
 
 #[test]
-fn an_atomic_through_a_cast_pointer_still_declines() {
-    // the pointer is read at another type than the buffer's: no element of the buffer is named
+fn an_atomic_cas_through_an_int_cast_over_a_float_buffer_lifts_and_runs() {
+    // the segment min/max idiom: a compare-and-swap on the bits of a float cell, through an `int*`
+    let src = "void k(float* out, const float* in) { int* p = (int*)out; int old = atomicCAS(p, 0, 0x3f800000);                atomicCAS(p, 0, 0x40000000); }";
+    let k = lift(src, 1).expect("lifts");
+    // the first swap sees 0 and writes 1.0f; the second sees 1.0f, not 0, and leaves it
+    assert_eq!(run(&k, &[0.0], 1), vec![1.0]);
+}
+
+#[test]
+fn an_atomic_through_a_cast_pointer_lifts_to_a_raw_place() {
+    // the pointer is read at another type than the buffer's: the atomic is an `I32` one at byte 0 of the float buffer
     let src = "void k(float* out, const float* in) { int* p = (int*)out; atomicAdd(p, 1); }";
-    match lift(src, 1) {
-        Err(KernelLiftError::NotYetLifted { construct, .. }) => {
-            assert!(
-                construct.contains("atomic through a pointer"),
-                "{construct}"
-            );
-        }
-        other => panic!("{other:?}"),
-    }
+    let k = lift(src, 1).expect("lifts");
+    // adding the integer 1 to the bits of 0.0f makes the smallest subnormal
+    let out = run(&k, &[0.0], 1);
+    assert_eq!((out[0] as f32).to_bits(), 1, "{out:?}");
 }
