@@ -289,6 +289,7 @@ fn lift_preprocessed(
     w.type_aliases = aliases::collect_aliases(root, src);
     w.seed_complex_aliases();
     w.traits = aliases::collect_traits(root, src);
+    aliases::collect_enums(root, src, &mut w.traits);
     w.unexpanded = unexpanded;
     w.macros = pre.macros.clone();
     w.unary_fn = fe.unary_fn;

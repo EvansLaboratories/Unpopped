@@ -22,12 +22,151 @@ pub(super) fn collect_aliases(root: Node<'_>, src: &str) -> HashMap<String, Stri
         if let Some((name, ty)) = alias_of(n, src) {
             out.insert(name, ty);
         }
+        if let Some(e) = enum_of(n, src) {
+            out.insert(e.name, e.underlying);
+        }
         if !matches!(n.kind(), "function_definition" | "compound_statement") {
             let mut c = n.walk();
             stack.extend(n.children(&mut c));
         }
     }
     out
+}
+
+/// An `enum` declaration with the values of its enumerators.
+struct EnumDecl {
+    /// The enum's name (`adamMode_t`); for `typedef enum { .. } Name;` the typedef name.
+    name: String,
+    /// The underlying type text (`: uint8_t`), `int` when none is written.
+    underlying: String,
+    /// Whether the enumerators are also visible unqualified (a plain `enum`, not `enum class`/`enum struct`).
+    unscoped: bool,
+    /// Enumerator name and value, up to the first one whose value is not a constant this reader can compute.
+    values: Vec<(String, i128)>,
+}
+
+/// The value of an enumerator initialiser: integer literals, unary `-`/`+`/`~`, parentheses, `<<`, `|`, `+`, `-`, and the earlier
+/// enumerators of the same enum; `None` for anything else.
+fn enum_value(n: Node<'_>, src: &str, seen: &[(String, i128)]) -> Option<i128> {
+    match n.kind() {
+        "number_literal" => match super::parse_literal(text(n, src)) {
+            Some(super::Lit::Int(v, _)) => Some(v),
+            _ => None,
+        },
+        "identifier" => seen
+            .iter()
+            .find(|(k, _)| k == text(n, src))
+            .map(|(_, v)| *v),
+        "parenthesized_expression" => enum_value(n.named_child(0)?, src, seen),
+        "unary_expression" => {
+            let v = enum_value(n.child_by_field_name("argument")?, src, seen)?;
+            match text(n.child_by_field_name("operator")?, src) {
+                "-" => Some(-v),
+                "+" => Some(v),
+                "~" => Some(!v),
+                _ => None,
+            }
+        }
+        "binary_expression" => {
+            let l = enum_value(n.child_by_field_name("left")?, src, seen)?;
+            let r = enum_value(n.child_by_field_name("right")?, src, seen)?;
+            match text(n.child_by_field_name("operator")?, src) {
+                "<<" => u32::try_from(r).ok().filter(|s| *s < 64).map(|s| l << s),
+                "|" => Some(l | r),
+                "+" => Some(l + r),
+                "-" => Some(l - r),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `enum [class|struct] Name [: T] { A [= v], ... }`, or `typedef enum [Tag] { ... } Name;`.
+fn enum_of(n: Node<'_>, src: &str) -> Option<EnumDecl> {
+    let (spec, typedef_name) = match n.kind() {
+        "enum_specifier" => (n, None),
+        "type_definition" => {
+            let t = n
+                .child_by_field_name("type")
+                .filter(|t| t.kind() == "enum_specifier")?;
+            let d = n
+                .child_by_field_name("declarator")
+                .filter(|d| d.kind() == "type_identifier")?;
+            (t, Some(text(d, src).to_string()))
+        }
+        _ => return None,
+    };
+    let body = spec.child_by_field_name("body")?;
+    let name = typedef_name.or_else(|| {
+        spec.child_by_field_name("name")
+            .map(|x| text(x, src).to_string())
+    })?;
+    let underlying = spec.child_by_field_name("base").map_or_else(
+        || "int".to_string(),
+        |b| {
+            text(b, src)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        },
+    );
+    let mut c = spec.walk();
+    let scoped = spec
+        .children(&mut c)
+        .any(|k| matches!(k.kind(), "class" | "struct"));
+    let mut values: Vec<(String, i128)> = Vec::new();
+    let mut cursor = body.walk();
+    for m in body.named_children(&mut cursor) {
+        if m.kind() != "enumerator" {
+            continue;
+        }
+        let Some(ename) = m.child_by_field_name("name") else {
+            break;
+        };
+        let v = match m.child_by_field_name("value") {
+            Some(init) => enum_value(init, src, &values),
+            None => Some(values.last().map_or(0, |(_, p)| p + 1)),
+        };
+        match v {
+            Some(v) => values.push((text(ename, src).to_string(), v)),
+            None => break,
+        }
+    }
+    Some(EnumDecl {
+        name,
+        underlying,
+        unscoped: !scoped,
+        values,
+    })
+}
+
+/// Key of the pseudo-trait holding the enumerators of every plain `enum`, which are visible without a qualifier.
+pub(super) const UNSCOPED_ENUMS: &str = "#unscoped-enums";
+
+/// The enumerators of the source's enums as trait members (`Name` then `#ENUMERATOR` to `type|value`), so `Name::A` and
+/// `ns::Name::A` read through [`Walker::qualified_value`]; a plain `enum` also lists them under [`UNSCOPED_ENUMS`].
+pub(super) fn collect_enums(root: Node<'_>, src: &str, out: &mut Traits) {
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if let Some(e) = enum_of(n, src) {
+            for (k, v) in &e.values {
+                let entry = format!("{}|{v}", e.underlying);
+                out.entry(e.name.clone())
+                    .or_default()
+                    .insert(format!("#{k}"), entry.clone());
+                if e.unscoped {
+                    out.entry(UNSCOPED_ENUMS.to_string())
+                        .or_default()
+                        .insert(format!("#{k}"), entry);
+                }
+            }
+        }
+        if !matches!(n.kind(), "function_definition" | "compound_statement") {
+            let mut c = n.walk();
+            stack.extend(n.children(&mut c));
+        }
+    }
 }
 
 /// The member types of the struct templates of the source, for `typename Trait<Args>::member`: by the struct's name, or by
@@ -113,7 +252,18 @@ impl<'s, 't> Walker<'s, 't> {
                 Some(next) => t = next.clone(),
                 None => match self.trait_member(&t) {
                     Some(next) => t = next,
-                    None => break,
+                    // namespaces are not scopes here: `ba::adamMode_t` is the enum `adamMode_t` (only an enum, whose name is a key of
+                    // `traits`: any other `X::type` would name a member of something else)
+                    None => match t
+                        .rsplit_once("::")
+                        .filter(|(head, tail)| {
+                            !head.contains('<') && self.traits.contains_key(tail.trim())
+                        })
+                        .and_then(|(_, tail)| self.type_aliases.get(tail.trim()))
+                    {
+                        Some(next) => t = next.clone(),
+                        None => break,
+                    },
                 },
             }
         }
@@ -202,7 +352,8 @@ impl<'s, 't> Walker<'s, 't> {
                 format!("a `qualified_identifier` expression `{}`", t.trim()),
             );
         };
-        let value = match super::parse_literal(init) {
+        let value = match super::parse_literal(init.strip_prefix('-').unwrap_or(init)) {
+            Some(super::Lit::Int(v, _)) if init.starts_with('-') => -v,
             Some(super::Lit::Int(v, _)) => v,
             _ => {
                 return self.not_yet(
@@ -214,7 +365,7 @@ impl<'s, 't> Walker<'s, 't> {
                 );
             }
         };
-        match self.ctype(ty) {
+        match self.ctype(ty).map(super::scalars::promote) {
             Ok(e) if super::int_range(e).is_some() => Ok((ScalarExpr::ConstInt(value, e), e)),
             _ => self.not_yet(n, format!("the member `{}` of type `{ty}`", t.trim())),
         }
@@ -257,6 +408,19 @@ impl<'s, 't> Walker<'s, 't> {
             );
         }
         Ok(())
+    }
+
+    /// The value of an enumerator of a plain `enum`, written without a qualifier (`enum { A, B }; ... A`).
+    pub(super) fn unscoped_enumerator(&self, name: &str) -> Option<(ScalarExpr, E)> {
+        let entry = self.trait_entry(UNSCOPED_ENUMS, &format!("#{name}"))?;
+        let (ty, v) = entry.split_once('|')?;
+        // a constant of an enum with a narrow underlying type is used at `int`, as C promotes it
+        let e = self
+            .ctype(ty)
+            .ok()
+            .filter(|e| super::int_range(*e).is_some())
+            .map(super::scalars::promote)?;
+        Some((ScalarExpr::ConstInt(v.parse().ok()?, e), e))
     }
 
     /// `INFINITY`, `FLT_MAX`, `INT_MAX` and kin: a C library limit as a constant, or `None` for any other name.
