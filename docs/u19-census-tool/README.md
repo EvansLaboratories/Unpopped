@@ -116,3 +116,10 @@ Same tool, flags and corpus (`9ce03020c`, `CENSUS_LAYOUTS=1`, `--args --includes
 instantiations lifted **1911 to 1917 (+6)**, `RAWINST` declines 162 to 156. The six are the `T = double` instantiations of `causal_conv1d_fwd_kernel` and
 `causal_conv1d_bwd_kernel` (`Mul(F32, F64)` at `__expf(-x)`); the decline text appears 0 times after, 6 before.
 
+## `enum` and `enum class` (2026-12-06, on `1084a862`)
+
+Same tool, flags and corpus, run back to back with the section above (`d129f056`, 1917 of 2073, 156 `RAWINST` declines). With the change: **1917 of 2073, 156**, ALL / MIXED / NONE
+386 / 27 / 49: **no instantiation count moves on this corpus.** The decline text `the type ba::adamMode_t` goes from 3 to 0, and the same three `adam_kernel_launch`
+instantiations now decline one step later, on `the field tl.*  addresses[(4)][MAX_TENSORS_PER_LAUNCH] of a struct parameter` (a pointer-array field in a struct parameter: ruled, Baracuda flattens it,
+`docs/options-u19-slice5-decode-census.md`). The slice is the walker's missing enum support, tested on the oracle (`tests/kernel_body_enums.rs`), not a census gain.
+
