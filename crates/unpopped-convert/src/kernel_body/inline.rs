@@ -72,6 +72,7 @@ impl<'s, 't> Walker<'s, 't> {
                 self.unexpanded_or(name, format!("a call to `{name}`")),
             );
         };
+        let func = self.pick_overload(call, name, func)?;
         self.inline_function(call, func, name, None, out)
     }
 
@@ -208,6 +209,28 @@ impl<'s, 't> Walker<'s, 't> {
         if lambda {
             self.check_lambda_env(call, name)?;
         }
+        // a function template called without `<...>`: its type parameters are deduced and bound as aliases for this call only
+        let deduced = self.deduce_template(call, func, name)?;
+        let saved_aliases = (!deduced.is_empty()).then(|| self.type_aliases.clone());
+        self.type_aliases.extend(deduced);
+        let r = self.inline_body(call, func, body, name, this, out);
+        if let Some(saved) = saved_aliases {
+            self.type_aliases = saved;
+        }
+        r
+    }
+
+    /// The return type, the bound parameters and the body of one call.
+    fn inline_body(
+        &mut self,
+        call: Node<'_>,
+        func: Node<'t>,
+        body: Node<'t>,
+        name: &str,
+        this: Option<&Rc<StructInst>>,
+        out: &mut Vec<Stmt>,
+    ) -> R<Option<(ScalarExpr, E)>> {
+        let lambda = func.kind() == "lambda_expression";
         let ret_ty = self.return_type(func)?;
         let bound = self.bind_call_params(call, func, name, this, out)?;
         let exits = ret_ty.is_none() && self.inline_stack.is_empty() && is_kernel_tail_call(call);

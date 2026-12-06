@@ -22,6 +22,29 @@ pub(crate) fn all_functions<'t>(root: Node<'t>, src: &str) -> HashMap<String, No
     out
 }
 
+/// The definitions of every function name defined more than once (plain names only), in source order.
+pub(crate) fn overload_sets<'t>(root: Node<'t>, src: &str) -> HashMap<String, Vec<Node<'t>>> {
+    let mut all: HashMap<String, Vec<Node<'t>>> = HashMap::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.kind() == "function_definition" {
+            let id = n
+                .child_by_field_name("declarator")
+                .and_then(|d| d.child_by_field_name("declarator"));
+            if let Some(i) = id.filter(|i| i.kind() == "identifier") {
+                all.entry(text(i, src).to_string()).or_default().push(n);
+            }
+        }
+        let mut c = n.walk();
+        stack.extend(n.children(&mut c));
+    }
+    all.retain(|_, v| v.len() > 1);
+    for v in all.values_mut() {
+        v.sort_by_key(|n| n.start_byte());
+    }
+    all
+}
+
 /// The file-scope `constexpr` and `const` constants (namespace members included) with an initialiser, by name.
 pub(crate) fn collect_consts<'t>(root: Node<'t>, src: &str) -> HashMap<String, (String, Node<'t>)> {
     let mut out = HashMap::new();
