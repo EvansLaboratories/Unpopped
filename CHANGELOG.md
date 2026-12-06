@@ -15,6 +15,33 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.75.6` — `unpopped-cpu-c` spells the two-lane `F16`/`Bf16` atomic `Add`, multicast included
+
+`unpopped-cpu-c` now spells an `AtomicRmw` `Add` of a two-lane `F16` or `Bf16` value on a buffer or `Shared` pair, with
+its old value, and its multicast form (ROADMAP U12b). Each lane is rounded once; a pair not aligned to two elements or
+past the buffer returns the status the launch interpreter's trap maps to. No patent search or read was done for it.
+Test: `crates/unpopped-cpu-c/tests/kernel_packed_emit_agrees.rs`, `tests/kernel_multicast_emit_agrees.rs`.
+
+`unpopped-cpu-c` now spells a `BitcastPacked` of a 32- or 64-bit scalar to integer or `F32` lanes, bound to a packed
+local, stored, or read a lane at a time, lane 0 least significant (ROADMAP U15, slice 2). Narrow-float lanes and a
+`BitcastPacked` under a lane-wise operator are still declined. Fixed: the launch interpreter trapped `Unsupported` on an
+integer lane of a `BitcastPacked`. No patent search or read was done for it.
+Test: `crates/unpopped-cpu-c/tests/kernel_packed_emit_agrees.rs`.
+
+`unpopped-cpu-c` now spells a packed local in a module function and in a launch with a `Device`, `Cluster` or `System`
+barrier or several devices (ROADMAP U15, slice 2). A packed function result is declined by name. No patent search or read was done for it.
+Test: `crates/unpopped-cpu-c/tests/kernel_packed_emit_agrees.rs`.
+
+`unpopped-cpu-c` now spells a packed local with `F16` or `Bf16` lanes: lane-wise arithmetic, `Extract`, and the vector
+`Load`/`Store` (ROADMAP U15, slice 2). Sub-byte lanes are still declined. Two defects found building it are fixed:
+the launch interpreter trapped `Unsupported` on a lane of a `Pack` whose lanes are not read at the compute dtype, and
+the cpu-c C of such a lane of narrow floats computed on the bit patterns as integers. Not covered: a lane-wise operator
+over two NaNs of different payloads (which one a C addition keeps is the compiler's choice). No patent search or read
+was done for it.
+Test: `crates/unpopped-cpu-c/tests/kernel_packed_emit_agrees.rs`, `tests/kernel_packed.rs`.
+
+---
+
 ## `0.75.5` — fix: lift `(T)-x` with `T` a type alias; `isfinite`/`isinf` of an operand that is not the compute type (U19)
 
 The C-family kernel-body walker reads `(Acc)-1` / `(Acc)+x` as the cast of the signed operand when `Acc` is a type and no variable has the name (the grammar hands it over as a subtraction; it declined by name). `isfinite` and `isinf` compare with a constant of the operand's type, so `isfinite((double)x)` in a `float` kernel lifts (it was a type mismatch). Census at this change (`docs/u19-census-tool/README.md`): 1842 of 2043 real instantiations lift (was 1838).
