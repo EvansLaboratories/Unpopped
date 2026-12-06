@@ -116,22 +116,33 @@ impl<'s, 't> Walker<'s, 't> {
             spelling,
             ..unpopped::ir::Numerics::default()
         };
-        let c = |x: f32| Box::new(ScalarExpr::Const(f64::from(x)));
+        // an `f32` constant: a `Const` is typed at the kernel's compute type, so in a `double` kernel it is cast to `f32`, as
+        // `number` does for `0.5f`, or the product with the `f32` argument is a type mismatch
+        let c = |x: f32| -> R<Box<ScalarExpr>> {
+            let e = ScalarExpr::Const(f64::from(x));
+            Ok(Box::new(if self.compute == E::F32 {
+                e
+            } else {
+                self.convert(e, self.compute, E::F32, call)?
+            }))
+        };
         let un = |op, x: ScalarExpr| {
             ScalarExpr::Qualified(Box::new(ScalarExpr::Unary(op, Box::new(x))), approx())
         };
         let mut it = v.into_iter();
         let (a, b) = (it.next(), it.next());
         let e = match (name, a, b) {
-            ("__expf", Some(x), _) => un(UnaryOp::Exp2, ScalarExpr::Mul(Box::new(x), c(k::LOG2_E))),
+            ("__expf", Some(x), _) => {
+                un(UnaryOp::Exp2, ScalarExpr::Mul(Box::new(x), c(k::LOG2_E)?))
+            }
             ("__exp10f", Some(x), _) => {
-                un(UnaryOp::Exp2, ScalarExpr::Mul(Box::new(x), c(k::LOG2_10)))
+                un(UnaryOp::Exp2, ScalarExpr::Mul(Box::new(x), c(k::LOG2_10)?))
             }
             ("__log2f", Some(x), _) => un(UnaryOp::Log2, x),
             ("__cosf", Some(x), _) => un(UnaryOp::Cos, x),
-            ("__logf", Some(x), _) => ScalarExpr::Mul(Box::new(un(UnaryOp::Log2, x)), c(k::LN_2)),
+            ("__logf", Some(x), _) => ScalarExpr::Mul(Box::new(un(UnaryOp::Log2, x)), c(k::LN_2)?),
             ("__log10f", Some(x), _) => {
-                ScalarExpr::Mul(Box::new(un(UnaryOp::Log2, x)), c(k::LOG10_2))
+                ScalarExpr::Mul(Box::new(un(UnaryOp::Log2, x)), c(k::LOG10_2)?)
             }
             // CUDA defines it as `__exp2f(y * __log2f(x))`, so a negative base is NaN as it is there
             ("__powf", Some(x), Some(y)) => un(
