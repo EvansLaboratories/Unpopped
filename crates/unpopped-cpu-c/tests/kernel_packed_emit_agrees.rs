@@ -416,6 +416,74 @@ fn a_packed_local_in_a_module_function_agrees() {
     }
 }
 
+/// `(in, out)` as every kernel of the result test takes them.
+fn in_out() -> Vec<Param> {
+    vec![
+        Param::buffer("in", F32, BufferRole::Read, Some(1)),
+        Param::buffer("out", F32, BufferRole::ReadWrite, Some(1)),
+    ]
+}
+
+/// A function returning the 4 lanes at `first`, doubled, through an early `Return`.
+fn doubled_at(first: i64) -> KernelFn {
+    let double = ScalarExpr::Add(Box::new(local(0)), Box::new(local(0)));
+    let mut f = KernelFn::new(
+        "doubled",
+        F32,
+        in_out(),
+        vec![LocalDecl::packed(F32, 4)],
+        Block(vec![
+            load(0, at(0, first)),
+            Stmt::Assign {
+                local: 0,
+                value: double,
+            },
+            Stmt::Return,
+        ]),
+    );
+    f.result = Some(0);
+    f
+}
+
+/// A packed value returned by a callee, serial and in every thread of a launch.
+#[test]
+fn a_packed_function_result_agrees() {
+    for threads in [0u32, 2] {
+        let call = |callee, l| Stmt::Call {
+            callee,
+            args: vec![CallArg::Buffer(0), CallArg::Buffer(1)],
+            result: Some(l),
+        };
+        let first = if threads == 0 {
+            u(0)
+        } else {
+            let tid = ScalarExpr::Exec(ExecId::ThreadIdx(0));
+            ScalarExpr::Mul(Box::new(tid), Box::new(u(4)))
+        };
+        let out = |plus: i64| Place::Logical {
+            buffer: 1,
+            coords: vec![ScalarExpr::Add(Box::new(first.clone()), Box::new(u(plus)))],
+        };
+        let mut entry = KernelFn::new(
+            "entry",
+            F32,
+            in_out(),
+            vec![LocalDecl::packed(F32, 4); 2],
+            Block(vec![
+                call(1, 0),
+                call(2, 1),
+                store(out(0), local(0)),
+                store(out(8), local(1)),
+            ]),
+        );
+        if threads != 0 {
+            entry = entry.with_launch(LaunchShape::new([threads, 1, 1], [1, 1, 1]));
+        }
+        let m = Module::new(vec![entry, doubled_at(4), doubled_at(8)]);
+        module_agrees(&format!("packed_result_{threads}"), &m, f32_args(32));
+    }
+}
+
 /// A lane of a `Pack` of narrow values, in a kernel with no packed local, is computed on as a float, not as bits.
 #[test]
 fn a_lane_of_a_pack_of_narrow_scalars_is_computed_as_a_float() {

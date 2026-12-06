@@ -10,9 +10,12 @@
 //! The C ABI carries no storage length, so the buffer bound is the highest element the view's shape and strides can
 //! name: a vector access the oracle allows only because the storage is longer than its view returns `1` here.
 //!
+//! A packed function result crosses a call through the same out-pointer as a scalar one, which then points to an
+//! array of the lanes, copied whole at each `Return` and again into the caller's local.
+//!
 //! # Declined by name
 //!
-//! A `BitcastPacked` to narrow-float or `I4`/`U4` lanes or under a lane-wise operator, a packed function result, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, and a vector access of a laid-out allocation.
+//! A `BitcastPacked` to narrow-float or `I4`/`U4` lanes or under a lane-wise operator, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, and a vector access of a laid-out allocation.
 
 use unpopped::backend::LowerError;
 use unpopped::exec::MemorySpace;
@@ -24,13 +27,9 @@ use unpopped_vocab::ElementKind;
 use crate::base::{Emitter, ctype, refuse};
 
 /// The refusal for a packed local this emitter does not spell.
-pub(crate) fn admit_local(k: &KernelFn, i: usize, d: &LocalDecl) -> Result<(), LowerError> {
+pub(crate) fn admit_local(i: usize, d: &LocalDecl) -> Result<(), LowerError> {
     if d.lanes == 1 {
         return Ok(());
-    }
-    // a function's result crosses the C boundary as one scalar
-    if k.all_results().any(|r| r as usize == i) {
-        return Err(refuse(format!("local {i} is a packed function result")));
     }
     ctype(d.elem, &format!("local {i}")).map(|_| ())
 }
@@ -202,6 +201,35 @@ impl Emitter<'_> {
                 Ok(format!("({t})({})", self.value_expr(&lane)?))
             })
             .collect()
+    }
+
+    /// The statement that hands result local `r` of this function to its out-pointer `to`.
+    pub(crate) fn result_store(&self, to: &str, r: u32) -> String {
+        match self.packed_local(r) {
+            Some(_) => format!("memcpy({to}, l{r}, sizeof l{r}); "),
+            None => format!("*{to} = l{r}; "),
+        }
+    }
+
+    /// Declare `name`, which receives a callee's result of type `t` and `lanes` lanes, and return the argument that
+    /// points the callee at it.
+    pub(crate) fn declare_return(&mut self, name: &str, (t, lanes): (&str, u8)) -> String {
+        if lanes == 1 {
+            self.line(&format!("{t} {name} = 0;"));
+            return format!("&{name}");
+        }
+        self.line(&format!("{t} {name}[{lanes}] = {{0}};"));
+        name.to_string()
+    }
+
+    /// Bind the value a callee left in `name` to the caller's local `dst`.
+    pub(crate) fn bind_return(&mut self, dst: u32, name: &str) -> Result<(), LowerError> {
+        if self.packed_local(dst).is_none() {
+            return self.bind_local(dst, name);
+        }
+        let r = self.local_ref(dst);
+        self.line(&format!("memcpy({r}, {name}, sizeof {name});"));
+        Ok(())
     }
 
     /// Declare the packed local `l<i>` of a serial kernel, zeroed.
