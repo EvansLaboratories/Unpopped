@@ -184,19 +184,73 @@ impl<'s, 't> Walker<'s, 't> {
                 fits.push(def);
             }
         }
+        if fits.len() > 1 {
+            fits = self.exact_scalars(&args, fits)?;
+        }
         match fits.as_slice() {
             [one] => Ok(*one),
-            [] => self.not_yet(
-                call,
-                format!("`{name}`: no overload fits the pointer arguments"),
-            ),
-            _ => self.not_yet(
-                call,
-                format!(
-                    "`{name}`: more than one overload fits (only pointer parameters are told apart)"
-                ),
-            ),
+            [] => self.not_yet(call, format!("`{name}`: no overload fits the arguments")),
+            _ => self.not_yet(call, format!("`{name}`: more than one overload fits")),
         }
+    }
+
+    /// Of the overloads that fit by their pointers, those whose scalar parameters have exactly the type of the argument given
+    /// (an arithmetic conversion is not ranked here, so a call that needs one finds none). An argument is typed only when
+    /// evaluating it cannot change anything (no assignment, update or call to a function of this source).
+    fn exact_scalars(&mut self, args: &[Node<'_>], fits: Vec<Node<'t>>) -> R<Vec<Node<'t>>> {
+        let mut types = Vec::new();
+        for &a in args {
+            if self.has_effects(a) {
+                return Ok(fits);
+            }
+            let (nl, nh) = (self.locals.len(), self.hoisted.len());
+            let t = self.expr(a).map(|(_, t)| t);
+            self.locals.truncate(nl);
+            self.hoisted.truncate(nh);
+            types.push(t.ok());
+        }
+        let mut out = Vec::new();
+        for def in fits {
+            let Some(plist) = super::inline::callee_params(def) else {
+                continue;
+            };
+            let mut cursor = plist.walk();
+            let formals: Vec<_> = plist
+                .named_children(&mut cursor)
+                .filter(|p| p.kind() != "comment")
+                .collect();
+            let exact = formals.iter().zip(&types).all(|(p, at)| {
+                let d = p.child_by_field_name("declarator");
+                if d.is_some_and(|d| d.kind() == "pointer_declarator") {
+                    return true;
+                }
+                let ft = self.type_of(p.child_by_field_name("type"), *p).ok();
+                ft.is_some() && ft == *at
+            });
+            if exact {
+                out.push(def);
+            }
+        }
+        Ok(out)
+    }
+
+    fn has_effects(&self, n: Node<'_>) -> bool {
+        let mut stack = vec![n];
+        while let Some(x) = stack.pop() {
+            let bad = match x.kind() {
+                "assignment_expression" | "update_expression" | "lambda_expression" => true,
+                "call_expression" => x
+                    .child_by_field_name("function")
+                    .is_none_or(|f| self.functions.contains_key(text(f, self.src))),
+                _ => false,
+            };
+            if bad {
+                return true;
+            }
+            let mut c = x.walk();
+            stack.extend(x.children(&mut c));
+        }
+        false
     }
 }
 
