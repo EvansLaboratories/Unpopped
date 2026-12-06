@@ -1,0 +1,1 @@
+- U19: a function template called without `<...>` lifts when a `T*` argument fixes each type parameter (`float`, `double`, `int`, `unsigned int`); it declines when C++ would call a specialisation or another function of the name.

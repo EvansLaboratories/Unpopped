@@ -94,6 +94,7 @@ mod class_templates;
 mod complex;
 mod cpasync;
 mod declarations;
+mod deduce;
 mod entry;
 mod expressions;
 mod globals;

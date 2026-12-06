@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **U19**: a function template called without `<...>` whose type parameter a `T*` argument fixes.
+
+use unpopped::exec::LaunchShape;
+use unpopped::kernel::KernelFn;
+use unpopped::oracle::TypedBuffer;
+use unpopped::oracle::kernel_eval::KernelArg;
+use unpopped::oracle::kernel_launch::run_launch_with_subgroup;
+use unpopped_convert::{Frontend, KernelLiftError, lift_kernel_launched};
+
+fn parse(src: &str) -> Option<tree_sitter::Tree> {
+    let mut p = tree_sitter::Parser::new();
+    p.set_language(&tree_sitter_cpp::LANGUAGE.into()).ok()?;
+    p.parse(src, None)
+}
+
+const C: Frontend = Frontend::new("c", "void", &[], "out", "in", parse);
+
+const ADD: &str = "template <typename T> void put(T* a, T v) { T w = v + v; *a = w; }";
+
+fn lift(helpers: &str) -> Result<KernelFn, KernelLiftError> {
+    let src = format!(
+        "{helpers}
+void k(float* out, const float* in) {{ put(out + threadIdx.x, in[threadIdx.x]); }}"
+    );
+    lift_kernel_launched(&C, &src, "k", LaunchShape::new([4, 1, 1], [1, 1, 1]))
+}
+
+fn declines(helpers: &str, why: &str) {
+    match lift(helpers) {
+        Err(KernelLiftError::NotYetLifted { construct, .. }) => {
+            assert!(construct.contains(why), "{helpers}: {construct}");
+        }
+        other => panic!("{helpers}: expected a decline, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_pointee_is_the_type() {
+    // a specialisation for another type does not apply
+    let k = lift(&format!(
+        "{ADD}
+template <> void put<double>(double* a, double v) {{ *a = v; }}"
+    ))
+    .expect("lifts");
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::from_f32(&[4], &[0.0; 4])),
+        KernelArg::Buffer(TypedBuffer::from_f32(&[4], &[1.5, 2.0, -3.0, 4.0])),
+    ];
+    run_launch_with_subgroup(&k, &mut args, None).expect("runs");
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    assert_eq!(o.to_f64_vec(), [3.0, 4.0, -6.0, 8.0]);
+}
+
+#[test]
+fn what_cpp_would_call_instead_declines() {
+    declines(
+        &format!(
+            "{ADD}
+template <> void put<float>(float* a, float v) {{ *a = v; }}"
+        ),
+        "explicit specialisation",
+    );
+    declines(
+        &format!(
+            "{ADD}
+void put(float* a, float v) {{ *a = v; }}"
+        ),
+        "put",
+    );
+    declines(
+        "template <typename T> void put(T* a, T v) { *a = same<T>(v); }",
+        "naming the parameter",
+    );
+}
