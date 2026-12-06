@@ -200,6 +200,9 @@ impl<'s, 't> Walker<'s, 't> {
             return self.not_yet(n, "a binary expression of an unexpected shape");
         };
         let op = text(op, self.src);
+        if let Some(r) = self.parenthesised_type_sign(n, l, op, r) {
+            return r;
+        }
         if let Some(r) = self.null_comparison(l, r, op) {
             return Ok(r);
         }
@@ -441,15 +444,7 @@ impl<'s, 't> Walker<'s, 't> {
         };
         match text(op, self.src) {
             "+" => Ok((v, t)),
-            "-" if int_range(t).is_some() => {
-                let wide = promote(t);
-                let v = self.convert(v, t, wide, arg)?;
-                Ok((
-                    ScalarExpr::Sub(Box::new(ScalarExpr::ConstInt(0, wide)), Box::new(v)),
-                    wide,
-                ))
-            }
-            "-" => Ok((ScalarExpr::Unary(UnaryOp::Neg, Box::new(v)), t)),
+            "-" => self.negated(v, t, arg),
             "!" => {
                 let (one, _) = self.constant(1);
                 let (zero, _) = self.constant(0);
@@ -471,6 +466,56 @@ impl<'s, 't> Walker<'s, 't> {
             }
             other => self.not_yet(n, format!("the unary operator `{other}`")),
         }
+    }
+
+    /// C's unary `-`: an integer is promoted and subtracted from zero, a float is negated.
+    fn negated(&self, v: ScalarExpr, t: E, at: Node<'_>) -> R<(ScalarExpr, E)> {
+        if int_range(t).is_none() {
+            return Ok((ScalarExpr::Unary(UnaryOp::Neg, Box::new(v)), t));
+        }
+        let wide = promote(t);
+        let v = self.convert(v, t, wide, at)?;
+        Ok((
+            ScalarExpr::Sub(Box::new(ScalarExpr::ConstInt(0, wide)), Box::new(v)),
+            wide,
+        ))
+    }
+
+    /// `(Acc)-x` / `(Acc)+x`, which the grammar reads as `(Acc) - x` because it does not know `Acc` is a type: when the name is a
+    /// type and no variable has it, it is the C cast of the signed operand. Only an operand that binds tighter than the sign is
+    /// taken, so a whole `(Acc) - (x * y)` shape is never cast as one value. `None` for any other binary expression.
+    fn parenthesised_type_sign(
+        &mut self,
+        n: Node<'_>,
+        l: Node<'_>,
+        op: &str,
+        r: Node<'_>,
+    ) -> Option<R<(ScalarExpr, E)>> {
+        let tight = matches!(
+            r.kind(),
+            "number_literal"
+                | "identifier"
+                | "call_expression"
+                | "subscript_expression"
+                | "field_expression"
+                | "parenthesized_expression"
+        );
+        if !tight || !matches!(op, "-" | "+") || l.kind() != "parenthesized_expression" {
+            return None;
+        }
+        let inner = l.named_child(0).filter(|i| i.kind() == "identifier")?;
+        let name = text(inner, self.src);
+        if self.lookup(name).is_some() {
+            return None;
+        }
+        let to = self.ctype(name).ok()?;
+        Some((|| {
+            let (mut v, mut t) = self.expr(r)?;
+            if op == "-" {
+                (v, t) = self.negated(v, t, r)?;
+            }
+            Ok((self.convert(v, t, to, n)?, to))
+        })())
     }
 
     pub(super) fn conditional(&mut self, n: Node<'_>) -> R<(ScalarExpr, E)> {

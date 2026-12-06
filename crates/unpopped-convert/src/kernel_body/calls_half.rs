@@ -326,11 +326,15 @@ impl<'s, 't> Walker<'s, 't> {
                 "isnan" => self.binary("!=", x2(), x2(), call),
                 "isinf" => {
                     let abs = ScalarExpr::Unary(UnaryOp::Abs, Box::new(e.clone()));
-                    self.binary("==", (abs, t), (ScalarExpr::Const(f64::INFINITY), t), call)
+                    // a constant is of the kernel's compute type: converted to the operand's (`double` in a `float` kernel)
+                    let inf = ScalarExpr::Const(f64::INFINITY);
+                    let inf = self.convert(inf, self.compute, t, call)?;
+                    self.binary("==", (abs, t), (inf, t), call)
                 }
                 _ => {
                     let diff = self.binary("-", x2(), x2(), call)?;
-                    self.binary("==", diff, (ScalarExpr::Const(0.0), t), call)
+                    let zero = self.zero_of(t, call)?;
+                    self.binary("==", diff, (zero, t), call)
                 }
             }
         })())

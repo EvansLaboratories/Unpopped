@@ -71,3 +71,9 @@ Head is `9a43e8be`, whose tree equals main `99ad854e` (#625); the control is `4e
 
 The decline class that disappears between the two is the b1 `mma.sync` asm template (2 kernels, first example `gemm_bin_rcr_sm89_kernel`). The corpus differs
 from the section above (`5611265f0`), so its figures are not comparable with these.
+
+## `(T)-x` and float classification (2026-12-05, on `1337ca32`)
+
+Same tool, flags and corpus as the section above, real mode. Control: `1337ca32` (397 of 539 kernels, ALL / MIXED / NONE 355 / 42 / 40,
+1838 of 2043 real instantiations). With the change: 397 of 539 kernels, 359 / 38 / 40, 1842 of 2043. The four instantiations are of the
+`lp_pool` backward kernels; their remaining first decline is `the type `T`` in `baracuda_atomic.cuh`.
