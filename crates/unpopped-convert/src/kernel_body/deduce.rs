@@ -137,6 +137,69 @@ fn words(s: &str) -> impl Iterator<Item = &str> {
     s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
 }
 
+impl<'s, 't> Walker<'s, 't> {
+    /// The definition C++ would call among the overloads of `name`: the one whose pointer parameters all have the pointee type of
+    /// the argument given. Any other difference (a scalar parameter's type, a reference) is not read, so two survivors decline.
+    pub(super) fn pick_overload(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+        first: Node<'t>,
+    ) -> R<Node<'t>> {
+        let Some(set) = self.overloads.get(name).cloned() else {
+            return Ok(first);
+        };
+        let args = self.call_args(call);
+        let mut fits = Vec::new();
+        for def in set {
+            let Some(plist) = super::inline::callee_params(def) else {
+                continue;
+            };
+            let mut cursor = plist.walk();
+            let formals: Vec<_> = plist
+                .named_children(&mut cursor)
+                .filter(|p| p.kind() != "comment")
+                .collect();
+            if formals.len() != args.len() {
+                continue;
+            }
+            let mut ok = true;
+            for (p, &a) in formals.iter().zip(&args) {
+                let is_ptr = p
+                    .child_by_field_name("declarator")
+                    .is_some_and(|d| d.kind() == "pointer_declarator");
+                if !is_ptr {
+                    continue;
+                }
+                let hoisted = self.hoisted.len();
+                let ptr = self.ptr_expr(a)?;
+                self.hoisted.truncate(hoisted);
+                let formal = self.type_of(p.child_by_field_name("type"), *p).ok();
+                ok &= match (ptr, formal) {
+                    (Some(ptr), Some(f)) => ptr.pointee == f && ptr.lanes == 1,
+                    _ => false,
+                };
+            }
+            if ok {
+                fits.push(def);
+            }
+        }
+        match fits.as_slice() {
+            [one] => Ok(*one),
+            [] => self.not_yet(
+                call,
+                format!("`{name}`: no overload fits the pointer arguments"),
+            ),
+            _ => self.not_yet(
+                call,
+                format!(
+                    "`{name}`: more than one overload fits (only pointer parameters are told apart)"
+                ),
+            ),
+        }
+    }
+}
+
 /// The C spelling of an element type a pointer can have, for the types where it is unambiguous.
 fn c_spelling(e: unpopped_vocab::ElementKind) -> Option<&'static str> {
     use unpopped_vocab::ElementKind as E;

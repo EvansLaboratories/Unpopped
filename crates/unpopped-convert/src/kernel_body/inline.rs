@@ -72,6 +72,7 @@ impl<'s, 't> Walker<'s, 't> {
                 self.unexpanded_or(name, format!("a call to `{name}`")),
             );
         };
+        let func = self.pick_overload(call, name, func)?;
         self.inline_function(call, func, name, None, out)
     }
 

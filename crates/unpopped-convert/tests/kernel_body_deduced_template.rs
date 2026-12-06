@@ -64,14 +64,29 @@ template <> void put<float>(float* a, float v) {{ *a = v; }}"
         "explicit specialisation",
     );
     declines(
-        &format!(
-            "{ADD}
-void put(float* a, float v) {{ *a = v; }}"
-        ),
-        "put",
-    );
-    declines(
         "template <typename T> void put(T* a, T v) { *a = same<T>(v); }",
         "naming the parameter",
+    );
+}
+
+#[test]
+fn a_plain_function_of_the_name_is_called_in_preference_to_the_template() {
+    let k = lift(&format!(
+        "{ADD}
+void put(float* a, float v) {{ *a = v; }}"
+    ))
+    .expect("lifts");
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::from_f32(&[4], &[0.0; 4])),
+        KernelArg::Buffer(TypedBuffer::from_f32(&[4], &[1.5, 2.0, -3.0, 4.0])),
+    ];
+    run_launch_with_subgroup(&k, &mut args, None).expect("runs");
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    assert_eq!(
+        o.to_f64_vec(),
+        [1.5, 2.0, -3.0, 4.0],
+        "the template would double"
     );
 }

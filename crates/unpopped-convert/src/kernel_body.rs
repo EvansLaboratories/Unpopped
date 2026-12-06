@@ -265,6 +265,7 @@ fn lift_preprocessed(
     let mut w = Walker::new(src);
     w.root = Some(root);
     w.functions = all_functions(root, src);
+    w.overloads = tree::overload_sets(root, src);
     w.structs = structs::collect_structs(root, src);
     w.methods = methods::collect_methods(root, src);
     // a `static` member is a plain function under its qualified name: `S::load(p)` inlines like a free function
@@ -344,6 +345,8 @@ enum Fixed {
 struct Walker<'s, 't> {
     /// Every function defined in the source, by name (the kernel included), for inlining (slice 4c-2).
     functions: HashMap<String, Node<'t>>,
+    /// Every definition of a name defined more than once (overloads), by name.
+    overloads: HashMap<String, Vec<Node<'t>>>,
     /// Every struct defined in the source (slice 4d).
     structs: HashMap<String, Vec<structs::FieldDef>>,
     /// The methods of those structs, by struct then method name (slice 4e).
@@ -414,6 +417,7 @@ impl<'s, 't> Walker<'s, 't> {
     fn new(src: &'s str) -> Self {
         Self {
             functions: HashMap::new(),
+            overloads: HashMap::new(),
             structs: HashMap::new(),
             methods: HashMap::new(),
             inline_stack: Vec::new(),
