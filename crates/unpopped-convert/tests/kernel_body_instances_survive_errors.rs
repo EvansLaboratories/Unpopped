@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **U19**: a class template instance the walker adds must be read wherever the rest of the file leaves the parser.
 //! The instance used to be added at the END of the text, where an earlier region the parser could not read (a trailing macro call,
-//! a host `k<<<g, b>>>(..)` launch) could swallow it: it was then no struct, `typename Dt::Compute` found no trait and the kernel
+//! a host-side kernel launch) could swallow it: it was then no struct, `typename Dt::Compute` found no trait and the kernel
 //! declined. It is now added just before the kernel.
 
 use unpopped::exec::LaunchShape;
