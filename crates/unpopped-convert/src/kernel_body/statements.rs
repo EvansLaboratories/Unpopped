@@ -41,6 +41,8 @@ impl<'s, 't> Walker<'s, 't> {
             "declaration" => self.declaration(n, out),
             "alias_declaration" | "type_definition" => self.alias_statement(n),
             "static_assert_declaration" => self.static_assert(n),
+            // nvcuda only wraps namespaces (`wmma`): naming it changes no lookup this walker does
+            "using_declaration" if self.is_using_nvcuda(n) => Ok(()),
             "expression_statement" => self.expression_statement(n, out),
             "if_statement" => self.if_statement(n, out),
             "while_statement" | "for_statement" | "do_statement" => {
@@ -70,6 +72,11 @@ impl<'s, 't> Walker<'s, 't> {
             "comment" | ";" => Ok(()),
             other => self.not_yet(n, format!("a `{other}` statement")),
         }
+    }
+
+    fn is_using_nvcuda(&self, n: Node<'_>) -> bool {
+        let words: Vec<&str> = self.src[n.byte_range()].split_whitespace().collect();
+        matches!(words.as_slice(), ["using", "namespace", "nvcuda;"])
     }
 
     pub(super) fn flush(&mut self, out: &mut Vec<Stmt>) {
