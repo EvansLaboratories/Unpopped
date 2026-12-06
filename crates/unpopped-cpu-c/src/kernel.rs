@@ -587,7 +587,7 @@ impl Emitter<'_> {
     }
 
     /// The element `cp_` places after the one `place` (spelled `at`) names, unpacked if its buffer is sub-byte.
-    fn nth_element(&self, place: &Place, at: &str) -> Result<String, LowerError> {
+    pub(crate) fn nth_element(&self, place: &Place, at: &str) -> Result<String, LowerError> {
         let plain = || Ok(format!("(&({at}))[cp_]"));
         let Place::Logical { buffer, .. } = place else {
             return plain();

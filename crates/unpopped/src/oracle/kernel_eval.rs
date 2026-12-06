@@ -1347,6 +1347,13 @@ impl<'a> Machine<'a> {
                 )),
             },
             ScalarExpr::ConstInt(v, _) => Ok(wrap(*v)),
+            // a lane of a packed value is read as it is held (ROADMAP U15)
+            ScalarExpr::Extract(x, i) => match self.packed_value_lane(x, *i)? {
+                Val::Raw(b, dt) if dt == t => Ok(raw_to_i128(b, dt)),
+                _ => Err(KernelTrap::Unsupported(
+                    "a lane that is not a sub-byte value",
+                )),
+            },
             ScalarExpr::Cast(x, spec) if spec.to == t && spec.sat == Saturation::Wrap => {
                 Ok(wrap(self.eval_operand_int(x)?))
             }
@@ -1514,8 +1521,8 @@ impl<'a> Machine<'a> {
         value: &ScalarExpr,
         (elem, lanes): (ElementKind, u8),
     ) -> Result<u128, KernelTrap> {
-        let width = types::typed_bits(elem)
-            .ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
+        let width =
+            lane_width(elem).ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
         let mut bits = 0u128;
         for i in 0..lanes {
             let raw = match self.packed_value_lane(value, i)? {
@@ -1549,8 +1556,8 @@ impl<'a> Machine<'a> {
         place: &Place,
         (elem, lanes): (ElementKind, u8),
     ) -> Result<Val, KernelTrap> {
-        let width = types::typed_bits(elem)
-            .ok_or(KernelTrap::Unsupported("a packed local of an untyped lane"))?;
+        let width =
+            lane_width(elem).ok_or(KernelTrap::Unsupported("a packed local of an untyped lane"))?;
         let n = usize::from(lanes);
         let mut bits = 0u128;
         if let Place::Alloc { alloc, index } = place {
@@ -1600,8 +1607,8 @@ impl<'a> Machine<'a> {
         value: &ScalarExpr,
         (elem, lanes): (ElementKind, u8),
     ) -> Result<(), KernelTrap> {
-        let width = types::typed_bits(elem)
-            .ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
+        let width =
+            lane_width(elem).ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
         let bits = self.packed_word(value, (elem, lanes))?;
         let n = usize::from(lanes);
         let lane = |j: usize| (bits >> (j as u32 * width)) & ((1u128 << width) - 1);
@@ -1641,8 +1648,8 @@ impl<'a> Machine<'a> {
         (elem, lanes): (ElementKind, u8),
         bits: u128,
     ) -> Result<(), KernelTrap> {
-        let width = types::typed_bits(elem)
-            .ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
+        let width =
+            lane_width(elem).ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
         let n = usize::from(lanes);
         self.require_flat(alloc)?;
         let at = self.alloc_index(alloc, index)?;
@@ -1740,8 +1747,8 @@ impl<'a> Machine<'a> {
         if lane >= lanes {
             return Err(KernelTrap::Unsupported("a lane outside a packed local"));
         }
-        let width = types::typed_bits(elem)
-            .ok_or(KernelTrap::Unsupported("a packed local of an untyped lane"))?;
+        let width =
+            lane_width(elem).ok_or(KernelTrap::Unsupported("a packed local of an untyped lane"))?;
         let Val::Raw(bits, _) = self.local_val(p) else {
             return Err(KernelTrap::Unsupported("a packed local that holds no bits"));
         };
@@ -1971,4 +1978,13 @@ pub(super) fn int_bit_op(op: UnaryOp, t: ElementKind, v: i128) -> i128 {
         other => panic!("oracle: {other:?} is not an integer bit operation"),
     };
     wrap(t, out)
+}
+
+/// The bits one lane of a packed value takes: 4 for the sub-byte integers, otherwise the type's own width.
+fn lane_width(elem: ElementKind) -> Option<u32> {
+    if types::is_subbyte_int(elem) {
+        Some(4)
+    } else {
+        types::typed_bits(elem)
+    }
 }

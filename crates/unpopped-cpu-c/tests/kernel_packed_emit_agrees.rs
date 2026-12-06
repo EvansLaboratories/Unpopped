@@ -4,7 +4,7 @@
 //! `Shared` and `Private` allocation places, and the unaligned and out-of-range traps.
 
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
-use unpopped::ir::{BinaryOp, ScalarExpr};
+use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
 use unpopped::kernel::{
     AtomicOp, BarrierKind, Block, BufferRole, CallArg, KernelFn, LocalDecl, MemoryOrder, Module,
     Param, Place, Stmt, check_kernel,
@@ -571,4 +571,51 @@ fn a_misaligned_two_lane_atomic_traps() {
         return;
     };
     assert_eq!(c.status, 4);
+}
+
+/// 32 four-bit elements (16 bytes, every nibble value in both halves) and an `I32` buffer.
+fn nibble_args(elem: ElementKind) -> Vec<KernelArg> {
+    let buf = |bytes: Vec<u8>, dtype, n| {
+        KernelArg::Buffer(TypedBuffer {
+            bytes,
+            dtype,
+            shape: vec![n],
+            strides: vec![1],
+            base_offset: 0,
+        })
+    };
+    let packed = (0..16u8).map(|i| (i * 0x11).wrapping_add(0x10)).collect();
+    vec![
+        buf(packed, elem, 32),
+        buf(vec![0; 128], ElementKind::I32, 32),
+    ]
+}
+
+/// A vector `Load` of four-bit lanes, a round trip through a `Private` allocation, and each lane widened out.
+#[test]
+fn four_bit_packed_lanes_agree() {
+    for elem in [ElementKind::I4, ElementKind::U4] {
+        for (lanes, first) in [(2u8, 2i64), (4, 12), (8, 24), (16, 16)] {
+            let n = i64::from(lanes);
+            let mut body = vec![
+                load(0, at(0, first)),
+                store(tile(n), local(0)),
+                load(1, tile(n)),
+            ];
+            body.extend((0..lanes).map(|j| {
+                let wide = ScalarExpr::Cast(
+                    Box::new(lane(1, j)),
+                    CastSpec {
+                        to: ElementKind::I32,
+                        round: RoundMode::NearestEven,
+                        sat: Saturation::Wrap,
+                    },
+                );
+                store(at(1, i64::from(j)), wide)
+            }));
+            let mut k = kernel(elem, lanes, MemorySpace::Private, body);
+            k.params[1] = Param::buffer("out", ElementKind::I32, BufferRole::ReadWrite, Some(1));
+            agree(&format!("packed_{elem:?}x{lanes}"), &k, nibble_args(elem));
+        }
+    }
 }

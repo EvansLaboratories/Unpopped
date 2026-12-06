@@ -12,12 +12,12 @@
 //!
 //! # Declined by name
 //!
-//! Sub-byte lanes, a `BitcastPacked` to narrow-float lanes or under a lane-wise operator, a packed function result, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, and a vector access of a laid-out allocation.
+//! A `BitcastPacked` to narrow-float or `I4`/`U4` lanes or under a lane-wise operator, a packed function result, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, and a vector access of a laid-out allocation.
 
 use unpopped::backend::LowerError;
 use unpopped::exec::MemorySpace;
 use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
-use unpopped::kernel::{AtomicOp, KernelFn, LocalDecl, Place};
+use unpopped::kernel::{AtomicOp, KernelFn, LocalDecl, ParamKind, Place};
 use unpopped::types::{self, Ty, lane_of, map_children};
 use unpopped_vocab::ElementKind;
 
@@ -31,12 +31,6 @@ pub(crate) fn admit_local(k: &KernelFn, i: usize, d: &LocalDecl) -> Result<(), L
     // a function's result crosses the C boundary as one scalar
     if k.all_results().any(|r| r as usize == i) {
         return Err(refuse(format!("local {i} is a packed function result")));
-    }
-    if types::is_subbyte_int(d.elem) {
-        return Err(refuse(format!(
-            "local {i} is packed with {:?} lanes, which have no whole-byte C element",
-            d.elem
-        )));
     }
     ctype(d.elem, &format!("local {i}")).map(|_| ())
 }
@@ -357,6 +351,15 @@ impl Emitter<'_> {
         Ok(at)
     }
 
+    /// Whether `place` is an element of a packed `I4`/`U4` buffer.
+    fn is_subbyte_buffer(&self, place: &Place) -> bool {
+        let Place::Logical { buffer, .. } = place else {
+            return false;
+        };
+        matches!(&self.k.params[*buffer as usize].kind,
+            ParamKind::Buffer { elem, .. } if types::is_subbyte_int(*elem))
+    }
+
     /// A vector `Load` into the packed local `local`.
     pub(crate) fn vector_load(
         &mut self,
@@ -366,7 +369,15 @@ impl Emitter<'_> {
     ) -> Result<(), LowerError> {
         let at = self.vector_address(place, lanes)?;
         let r = self.local_ref(local);
-        self.line(&format!("memcpy({r}, &{at}, sizeof {r});"));
+        if self.is_subbyte_buffer(place) {
+            // two elements to a byte: each lane is unpacked on its own
+            let lane = self.nth_element(place, &at)?;
+            self.line(&format!(
+                "for (int cp_ = 0; cp_ < {lanes}; ++cp_) {r}[cp_] = {lane};"
+            ));
+        } else {
+            self.line(&format!("memcpy({r}, &{at}, sizeof {r});"));
+        }
         Ok(())
     }
 
