@@ -137,6 +137,9 @@ impl<'s, 't> Walker<'s, 't> {
                 None if self.limit_constant(name).is_some() => {
                     Ok(self.limit_constant(name).expect("checked above"))
                 }
+                None if self.unscoped_enumerator(name).is_some() => {
+                    Ok(self.unscoped_enumerator(name).expect("checked above"))
+                }
                 None => self.not_yet(
                     n,
                     self.unexpanded_or(
