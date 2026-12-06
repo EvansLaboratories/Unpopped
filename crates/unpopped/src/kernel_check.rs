@@ -1544,7 +1544,8 @@ fn scalar_cond(k: &KernelFn, cond: &ScalarExpr, sc: &Scope) -> Result<(), Kernel
 }
 
 /// The place of a statement other than a plain `Load`/`Store` (and their masked forms): a [`Place::Raw`] is refused here by
-/// name, since the atomics, the async copies, the matrix and barrier statements have no raw-byte rules yet (ROADMAP U9c).
+/// name, since the async copies, the matrix and barrier statements have no raw-byte rules yet (ROADMAP U9c). The atomics take a
+/// buffer `Raw` place through [`check_atomic_site`], which calls `check_place_raw_ok` itself.
 fn check_place(
     k: &KernelFn,
     p: &Place,

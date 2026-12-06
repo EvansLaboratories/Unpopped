@@ -324,10 +324,11 @@ impl<'s, 't> Walker<'s, 't> {
         }
         let (place, elem, scope) = self.address_of(args[0])?;
         let place = self.unraw(place);
-        if matches!(place, Place::Raw { .. } | Place::AllocRaw { .. }) {
+        // a buffer `Raw` place takes an atomic (the IR's `AtomicRmw`/`AtomicCas` byte-offset form); an allocation one does not yet
+        if matches!(place, Place::AllocRaw { .. }) {
             return self.not_yet(
                 n,
-                "an atomic through a pointer (the IR's atomics take no raw place)",
+                "an atomic through a pointer into an allocation at another type (the IR's allocation atomics take no raw place)",
             );
         }
         let old = want_old.then(|| self.new_local(elem));

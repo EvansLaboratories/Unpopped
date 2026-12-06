@@ -6,8 +6,8 @@
 //! is not inlined, reassigned) is not representable, so it declines.
 //!
 //! A pointer **local** is fixed when it is declared: its offset is evaluated into a fresh immutable local then, so a later
-//! change to a variable the expression mentioned cannot change where the pointer points. Atomics through a pointer decline (the
-//! IR's atomics take no raw place).
+//! change to a variable the expression mentioned cannot change where the pointer points. An atomic through a pointer into a buffer
+//! is an `AtomicRmw`/`AtomicCas` on the `Place::Raw` (a byte-offset atomic); one into an allocation at another type declines.
 
 use super::{R, Sym, Walker, text};
 use tree_sitter::Node;
