@@ -73,7 +73,10 @@ fn counter(threads: u32, off: i64, elem: ElementKind) -> KernelFn {
 
 fn args(counter_words: &[u32], threads: usize) -> Vec<KernelArg> {
     vec![
-        KernelArg::Buffer(TypedBuffer::from_u32(&[counter_words.len() as i64], counter_words)),
+        KernelArg::Buffer(TypedBuffer::from_u32(
+            &[counter_words.len() as i64],
+            counter_words,
+        )),
         KernelArg::Buffer(TypedBuffer::from_u32(&[threads as i64], &vec![0; threads])),
     ]
 }
@@ -96,7 +99,11 @@ fn eight_threads_through_a_raw_place_hand_out_distinct_old_values() {
     run_launch(&k, &mut a).expect("atomics on one word do not race");
     let mut olds = words(&a[1]);
     olds.sort_unstable();
-    assert_eq!(olds, (100..108).collect::<Vec<_>>(), "a permutation of the old values");
+    assert_eq!(
+        olds,
+        (100..108).collect::<Vec<_>>(),
+        "a permutation of the old values"
+    );
     // only the word at byte 4 changed
     assert_eq!(words(&a[0]), vec![7, 108, 9, 9]);
 }
