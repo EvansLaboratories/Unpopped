@@ -97,6 +97,42 @@ fn a_lane_of_a_bitcast_is_sliced_from_its_bits_lane_zero_least_significant() {
     assert_eq!(run_value(lane(3)), 4.0);
 }
 
+/// Four-bit lanes of a `BitcastPacked` (ROADMAP U15): lane 0 is the least significant nibble, `I4` sign-extends on widening.
+#[test]
+fn a_lane_of_a_four_bit_bitcast_is_a_nibble_of_its_bits() {
+    // 0x80F1 as four nibbles, lane 0 first: 1, F, 0, 8
+    let word = || ScalarExpr::ConstInt(0x80F1, U32);
+    let narrow = || {
+        ScalarExpr::Cast(
+            Box::new(word()),
+            CastSpec {
+                to: ElementKind::U16,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            },
+        )
+    };
+    let lane = |elem, i| {
+        to_f32(ScalarExpr::Cast(
+            Box::new(extract(
+                ScalarExpr::BitcastPacked(Box::new(narrow()), elem, 4),
+                i,
+            )),
+            CastSpec {
+                to: ElementKind::I32,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            },
+        ))
+    };
+    let u4 = ElementKind::U4;
+    let i4 = ElementKind::I4;
+    assert_eq!(run_value(lane(u4, 0)), 1.0);
+    assert_eq!(run_value(lane(u4, 1)), 15.0);
+    assert_eq!(run_value(lane(i4, 1)), -1.0);
+    assert_eq!(run_value(lane(i4, 3)), -8.0);
+}
+
 /// `let p: packed = <packed>; out[0] = <value over Local(0)>` (local 0 is the packed one, local 1 the F32 result).
 fn run_packed_local(packed: ScalarExpr, lanes: u8, value: ScalarExpr) -> Result<f32, String> {
     let k = KernelFn::new(
