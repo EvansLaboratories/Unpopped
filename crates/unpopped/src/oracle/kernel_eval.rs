@@ -1688,7 +1688,7 @@ impl<'a> Machine<'a> {
                 if i >= *lanes {
                     return Err(KernelTrap::Unsupported("a lane outside a packed value"));
                 }
-                let width = types::typed_bits(*elem)
+                let width = lane_width(*elem)
                     .ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
                 let Ty::Scalar(from) = types::infer_ty_in(y, self.k.compute, &self.local_tys)
                     .map_err(|_| KernelTrap::Unsupported("ill-typed packed operand"))?

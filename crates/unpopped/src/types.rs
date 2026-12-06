@@ -365,6 +365,16 @@ pub const fn subbyte_range(t: ElementKind) -> Option<(i128, i128)> {
     }
 }
 
+/// The bits one lane of a packed value takes: 4 for the sub-byte integers, otherwise the type's own [`typed_bits`] width.
+#[must_use]
+pub const fn lane_bits(t: ElementKind) -> Option<u32> {
+    if is_subbyte_int(t) {
+        Some(4)
+    } else {
+        typed_bits(t)
+    }
+}
+
 /// Bit width of a type the typed nodes accept, or `None`.
 #[must_use]
 pub const fn typed_bits(t: ElementKind) -> Option<u32> {
@@ -753,7 +763,7 @@ pub fn check_packed_bitcast(
     lanes: u8,
     to: ElementKind,
 ) -> Result<(), TypeError> {
-    match (typed_bits(elem), typed_bits(to)) {
+    match (lane_bits(elem), typed_bits(to)) {
         (Some(a), Some(b)) if a * u32::from(lanes) == b => Ok(()),
         (Some(_), Some(_)) => Err(TypeError::IllegalBitcast {
             from: elem,

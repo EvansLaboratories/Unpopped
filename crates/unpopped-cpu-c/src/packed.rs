@@ -15,7 +15,7 @@
 //!
 //! # Declined by name
 //!
-//! A `BitcastPacked` to narrow-float or `I4`/`U4` lanes or under a lane-wise operator, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, and a vector access of a laid-out allocation.
+//! A `BitcastPacked` under a lane-wise operator or to a lane type other than the integers, `F32`, `F16`, `Bf16` and `I4`/`U4`, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, and a vector access of a laid-out allocation.
 
 use unpopped::backend::LowerError;
 use unpopped::exec::MemorySpace;
@@ -56,7 +56,7 @@ pub(crate) fn lane_of_id(k: &KernelFn, id: u32) -> Option<(u32, u8)> {
 }
 
 /// Lane `j` of a `BitcastPacked` of `x`: the operand's bits as an unsigned word, shifted down (lane 0 least
-/// significant) and truncated to the lane. Integer and `F32` lanes of a 32- or 64-bit operand; anything else is declined.
+/// significant) and truncated to the lane. Integer, `F32`, `F16`, `Bf16` and four-bit lanes of an operand of 8 to 64 bits; anything else is declined.
 fn bits_lane(
     k: &KernelFn,
     x: &ScalarExpr,
@@ -73,12 +73,18 @@ fn bits_lane(
         return Err(declined());
     };
     let word = match types::typed_bits(from) {
-        Some(32) => ElementKind::U32,
+        Some(8 | 16 | 32) => ElementKind::U32,
         Some(64) => ElementKind::U64,
         _ => return Err(declined()),
     };
-    let width = types::typed_bits(elem).ok_or_else(declined)?;
-    if j >= lanes || !(types::is_cast_int(elem) || elem == ElementKind::F32) {
+    let width = types::lane_bits(elem).ok_or_else(declined)?;
+    let spelled = types::is_cast_int(elem)
+        || types::is_subbyte_int(elem)
+        || matches!(
+            elem,
+            ElementKind::F32 | ElementKind::F16 | ElementKind::Bf16
+        );
+    if j >= lanes || !spelled {
         return Err(declined());
     }
     let bits = shifted_word(x, from, word, u32::from(j) * width);
@@ -87,10 +93,28 @@ fn bits_lane(
 
 /// The bits of `x` (typed `from`) as the unsigned `word`, shifted down by `by` bits.
 fn shifted_word(x: &ScalarExpr, from: ElementKind, word: ElementKind, by: u32) -> ScalarExpr {
-    let bits = if from == word {
-        x.clone()
-    } else {
-        ScalarExpr::Bitcast(Box::new(x.clone()), word)
+    let bits = match types::typed_bits(from) {
+        _ if from == word => x.clone(),
+        // an 8- or 16-bit operand: its own bits as the unsigned type of its width, zero-extended into the word
+        Some(w @ (8 | 16)) => {
+            let own = if w == 8 {
+                ElementKind::U8
+            } else {
+                ElementKind::U16
+            };
+            let same = if from == own {
+                x.clone()
+            } else {
+                ScalarExpr::Bitcast(Box::new(x.clone()), own)
+            };
+            let spec = CastSpec {
+                to: word,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            };
+            ScalarExpr::Cast(Box::new(same), spec)
+        }
+        _ => ScalarExpr::Bitcast(Box::new(x.clone()), word),
     };
     if by == 0 {
         return bits;
@@ -101,10 +125,11 @@ fn shifted_word(x: &ScalarExpr, from: ElementKind, word: ElementKind, by: u32) -
 
 /// The low bits of the shifted `word` as a lane of `elem`.
 fn cut_lane(mut bits: ScalarExpr, word: ElementKind, elem: ElementKind) -> ScalarExpr {
-    let to = if elem == ElementKind::F32 {
-        ElementKind::U32
-    } else {
-        elem
+    // a float lane is cut as the unsigned word of its own width, then reinterpreted
+    let to = match elem {
+        ElementKind::F32 => ElementKind::U32,
+        ElementKind::F16 | ElementKind::Bf16 => ElementKind::U16,
+        _ => elem,
     };
     // there is no exact `U64` conversion helper: a wrapping cut of the same bits read as `I64` keeps the same low bits
     if word == ElementKind::U64 {
@@ -120,7 +145,10 @@ fn cut_lane(mut bits: ScalarExpr, word: ElementKind, elem: ElementKind) -> Scala
         };
         ScalarExpr::Cast(Box::new(bits), spec)
     };
-    if elem == ElementKind::F32 {
+    if matches!(
+        elem,
+        ElementKind::F32 | ElementKind::F16 | ElementKind::Bf16
+    ) {
         ScalarExpr::Bitcast(Box::new(cut), elem)
     } else {
         cut

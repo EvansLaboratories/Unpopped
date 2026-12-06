@@ -539,6 +539,18 @@ fn bitcast_cases() -> Vec<(&'static str, ElementKind, u8, ScalarExpr)> {
             2,
             int(0x4040_0000_BF80_0000, ElementKind::U64),
         ),
+        (
+            "bc_u32_f16x2",
+            ElementKind::F16,
+            2,
+            int(0xC500_3C01, U32),
+        ),
+        (
+            "bc_u64_bf16x4",
+            ElementKind::Bf16,
+            4,
+            int(0x7F80_FFC0_BF80_3F81, ElementKind::U64),
+        ),
     ]
 }
 
@@ -559,7 +571,7 @@ fn agree_bitcast(tag: &str, elem: ElementKind, lanes: u8, word: ScalarExpr) {
     let mut k = kernel(elem, lanes, MemorySpace::Shared, body);
     k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
     let width = match elem {
-        ElementKind::U16 => 2,
+        ElementKind::U16 | ElementKind::F16 | ElementKind::Bf16 => 2,
         ElementKind::U32 | ElementKind::F32 => 4,
         _ => 1,
     };
@@ -684,6 +696,61 @@ fn four_bit_packed_lanes_agree() {
             let mut k = kernel(elem, lanes, MemorySpace::Private, body);
             k.params[1] = Param::buffer("out", ElementKind::I32, BufferRole::ReadWrite, Some(1));
             agree(&format!("packed_{elem:?}x{lanes}"), &k, nibble_args(elem));
+        }
+    }
+}
+
+/// A `BitcastPacked` to four-bit lanes, each lane widened out: lane 0 is the least significant nibble.
+#[test]
+fn a_bitcast_packed_value_of_four_bit_lanes_agrees() {
+    let wide = |e: ScalarExpr| {
+        ScalarExpr::Cast(
+            Box::new(e),
+            CastSpec {
+                to: ElementKind::I32,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            },
+        )
+    };
+    // an integer leaf is 32 or 64 bits wide: the 8- and 16-bit words are a wrapping `Cast` of one
+    let narrowed = |v: i128, to| {
+        ScalarExpr::Cast(
+            Box::new(ScalarExpr::ConstInt(v, ElementKind::U32)),
+            CastSpec {
+                to,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            },
+        )
+    };
+    let words = [
+        (2u8, narrowed(0xA7, ElementKind::U8)),
+        (4, narrowed(0x80F1, ElementKind::U16)),
+        (8, ScalarExpr::ConstInt(0x8F07_1CA9, ElementKind::U32)),
+        (16, ScalarExpr::ConstInt(0xF807_0605_0403_02F8, ElementKind::U64)),
+    ];
+    for elem in [ElementKind::I4, ElementKind::U4] {
+        for (lanes, word) in &words {
+            let value = ScalarExpr::BitcastPacked(Box::new(word.clone()), elem, *lanes);
+            let mut body = vec![Stmt::Let {
+                local: 0,
+                init: value.clone(),
+            }];
+            for j in 0..*lanes {
+                body.push(store(at(1, i64::from(j)), wide(lane(0, j))));
+                body.push(store(
+                    at(1, 16 + i64::from(j)),
+                    wide(ScalarExpr::Extract(Box::new(value.clone()), j)),
+                ));
+            }
+            let mut k = kernel(elem, *lanes, MemorySpace::Private, body);
+            k.params[1] = Param::buffer("out", ElementKind::I32, BufferRole::ReadWrite, Some(1));
+            agree(
+                &format!("bc_{elem:?}x{lanes}"),
+                &k,
+                nibble_args(elem),
+            );
         }
     }
 }
