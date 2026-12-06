@@ -77,3 +77,12 @@ from the section above (`5611265f0`), so its figures are not comparable with the
 Same tool, flags and corpus as the section above, real mode. Control: `1337ca32` (397 of 539 kernels, ALL / MIXED / NONE 355 / 42 / 40,
 1838 of 2043 real instantiations). With the change: 397 of 539 kernels, 359 / 38 / 40, 1842 of 2043. The four instantiations are of the
 `lp_pool` backward kernels; their remaining first decline is `the type `T`` in `baracuda_atomic.cuh`.
+
+## Deduced function templates (2026-12-05, on `77f5f5fd`)
+
+Same tool, flags and corpus as the section above (`9ce03020c`, `CENSUS_LAYOUTS=1`, `--args --includes --real`), walker at the branch head `77f5f5fd`
+(`using namespace nvcuda;` and a template deduced from its `T*` argument, on main `d595db3e`). Control: `d595db3e`, from the section above
+(359 / 38 / 40, 1842 of 2043; its `--real` run was not repeated here, so the comparison is across two runs of one tool and corpus, not a same-time pair).
+With the change: 399 of 539 kernels in guess mode, ALL / MIXED / NONE 359 / 40 / 38, **1846 of 2043** real instantiations. The four instantiations
+are the `float` and `double` ones of `lp_pool1d_bw_kernel` and `lp_pool2d_bw_kernel` (2 of 4 each lift); the other two of each
+(`__half`, `__nv_bfloat16`) still decline on `T` in `baracuda_atomic.cuh:68`, as they must, since an explicit specialisation of `add` exists for those types.
