@@ -108,3 +108,11 @@ The class and function template instances the walker adds (`Trait<float>` to a p
 source. In a real `.cu` or `.cuh` an earlier region the parser cannot read (a trailing macro call with multi-line arguments, a host `<<<` launch) swallowed them, so a kernel that
 used one found no struct, no static member and no trait. They now go immediately before the kernel. 12 kernels left the MIXED list; `log_cumsum_exp_backward_kernel`
 (`typename DT::Compute`) is one, and the decline text appears 0 times in the run's raw declines. Each instantiation that was already lifting still lifts.
+
+## f32 constants of the fast-math intrinsics in a double kernel (2026-12-06, on `d129f056`)
+
+Same tool, flags and corpus (`9ce03020c`, `CENSUS_LAYOUTS=1`, `--args --includes --real`), run back to back at `1d5c1d45` (control) and `d129f056`. The tool's
+`ALL-vs-ANY` line (its own population, 2073 real instantiations on this run, not the 2043 of the sections above): ALL / MIXED / NONE 384 / 29 / 49 to **386 / 27 / 49**,
+instantiations lifted **1911 to 1917 (+6)**, `RAWINST` declines 162 to 156. The six are the `T = double` instantiations of `causal_conv1d_fwd_kernel` and
+`causal_conv1d_bwd_kernel` (`Mul(F32, F64)` at `__expf(-x)`); the decline text appears 0 times after, 6 before.
+
