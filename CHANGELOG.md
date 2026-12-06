@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.75.7` — feat: lift a function template called without `<...>` when a pointer argument fixes its type (U19)
+
+A `typename` parameter that a `T*` argument names is bound to that pointee (`float`, `double`, `int`, `unsigned int`). It declines when C++ would call an explicit specialisation or another function of the name, or when the body names the parameter in a template argument list. Census (`docs/u19-census-tool`): 1846 of 2043 real instantiations lift, from 1842; the `float` and `double` instantiations of `lp_pool1d_bw_kernel` and `lp_pool2d_bw_kernel` now lift. Tests: `tests/kernel_body_deduced_template.rs`.
+
+A helper defined for more than one pointer type (`nonzero_atomic_inc(int32_t*)` and `(int64_t*)`) used to inline whichever definition came last. The walker now picks the overload whose pointer parameters have the pointee type of the argument given, prefers a plain function to a template of the same name, tells scalar overloads (`acc_fabs(float)`/`(double)`) apart by the exact argument type (an argument with side effects is not typed, and a call needing an arithmetic conversion finds none), and declines when none fits or when more than one does. Tests: `tests/kernel_body_overloads.rs`. Found by it: a name defined for several types used to inline its first definition for every call, so a `double` kernel could lift as the `float` overload (`lp_pool*_kernel`, `__powf`); those now pick the right overload, and census 1845 of 2043 real instantiations (from 1846) is that correction, see `docs/u19-census-tool`.
+
+The C-family kernel-body walker reads `using namespace nvcuda;` inside a function as no statement (it declined `flash_decoding_split_kernel_tc`). Every other `using` directive or declaration still declines by name, since it can change name lookup. Tests: `tests/kernel_body_using_nvcuda.rs`.
+
+---
+
 ## `0.75.6` — `unpopped-cpu-c` spells the two-lane `F16`/`Bf16` atomic `Add`, multicast included
 
 `unpopped-cpu-c` now spells an `AtomicRmw` `Add` of a two-lane `F16` or `Bf16` value on a buffer or `Shared` pair, with
