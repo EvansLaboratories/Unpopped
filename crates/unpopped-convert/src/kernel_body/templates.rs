@@ -232,7 +232,7 @@ pub(super) fn expand_calls(
 
 /// Apply `edits` (in source order, non-overlapping) to `src`, then add the instance `text` the edits named at `anchor`, the start of
 /// the kernel, which moves with the edits before it. An instance added at the END of the text could land inside a region a syntax
-/// error elsewhere in the file (a host `k<<<g, b>>>(..)` launch, an unexpanded macro call) had swallowed, and was then not read as
+/// error elsewhere in the file (a host-side kernel launch, an unexpanded macro call) had swallowed, and was then not read as
 /// a struct or function at all; just before the kernel, everything above it still parses as it did.
 pub(super) fn apply_edits(
     src: &mut String,
