@@ -205,9 +205,13 @@ fn expand_kernel_source(
     let instantiated = templates::instantiate(src, first, name, ctx)?;
     let src = instantiated.as_deref().unwrap_or(src);
     // template helpers called with explicit arguments become plain functions (census slice 2)
-    let expanded = templates::expand_calls(fe.parse, src.to_string())?;
+    // (an instance is added just before the kernel, which `anchor` follows)
+    let tree = (fe.parse)(src).ok_or(KernelLiftError::SyntaxError { line: 0 })?;
+    let mut anchor =
+        find_function(tree.root_node(), src, name).map_or(src.len(), |f| f.start_byte());
+    let expanded = templates::expand_calls(fe.parse, src.to_string(), &mut anchor)?;
     // class templates used with explicit arguments become plain structs (U38b-1)
-    let expanded = class_templates::expand_types(fe.parse, expanded)?;
+    let expanded = class_templates::expand_types(fe.parse, expanded, &mut anchor)?;
     let expanded = switch::expand_switches(fe.parse, expanded)?;
     Ok(expanded)
 }

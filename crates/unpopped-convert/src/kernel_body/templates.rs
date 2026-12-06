@@ -211,7 +211,11 @@ pub(super) struct Instances {
 ///
 /// # Errors
 /// A chain of instantiations deeper than [`MAX_ROUNDS`], or a source that stops parsing.
-pub(super) fn expand_calls(parse: fn(&str) -> Option<Tree>, mut src: String) -> Res<String> {
+pub(super) fn expand_calls(
+    parse: fn(&str) -> Option<Tree>,
+    mut src: String,
+    anchor: &mut usize,
+) -> Res<String> {
     let mut inst = Instances::default();
     for _ in 0..MAX_ROUNDS {
         let tree = parse(&src).ok_or(KernelLiftError::SyntaxError { line: 0 })?;
@@ -219,14 +223,36 @@ pub(super) fn expand_calls(parse: fn(&str) -> Option<Tree>, mut src: String) -> 
         if edits.is_empty() {
             return Ok(src);
         }
-        for (start, end, name) in edits.into_iter().rev() {
-            src.replace_range(start..end, &name);
-        }
-        src.push_str(&std::mem::take(&mut inst.text));
+        apply_edits(&mut src, edits, &std::mem::take(&mut inst.text), anchor);
     }
     decline(format!(
         "template helper calls nested deeper than {MAX_ROUNDS} levels"
     ))
+}
+
+/// Apply `edits` (in source order, non-overlapping) to `src`, then add the instance `text` the edits named at `anchor`, the start of
+/// the kernel, which moves with the edits before it. An instance added at the END of the text could land inside a region a syntax
+/// error elsewhere in the file (a host `k<<<g, b>>>(..)` launch, an unexpanded macro call) had swallowed, and was then not read as
+/// a struct or function at all; just before the kernel, everything above it still parses as it did.
+pub(super) fn apply_edits(
+    src: &mut String,
+    edits: Vec<(usize, usize, String)>,
+    text: &str,
+    anchor: &mut usize,
+) {
+    for (start, end, name) in edits.into_iter().rev() {
+        src.replace_range(start..end, &name);
+        if end <= *anchor {
+            *anchor = *anchor + name.len() - (end - start);
+        }
+    }
+    let at = (*anchor).min(src.len());
+    let mut block = text.to_string();
+    if !block.is_empty() && !block.ends_with('\n') {
+        block.push('\n');
+    }
+    src.insert_str(at, &block);
+    *anchor = at + block.len();
 }
 
 /// The `f<T>` of a callee spelled `f<T>` or `ns::inner::f<T>` (a template helper is found by its last segment, since helpers

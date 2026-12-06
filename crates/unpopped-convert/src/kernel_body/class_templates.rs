@@ -24,7 +24,11 @@ pub(super) struct ClassTemplate<'t> {
 ///
 /// # Errors
 /// A chain of instantiations deeper than [`MAX_ROUNDS`], or a source that stops parsing.
-pub(super) fn expand_types(parse: fn(&str) -> Option<Tree>, mut src: String) -> Res<String> {
+pub(super) fn expand_types(
+    parse: fn(&str) -> Option<Tree>,
+    mut src: String,
+    anchor: &mut usize,
+) -> Res<String> {
     let mut inst = Instances::default();
     for _ in 0..MAX_TYPE_ROUNDS {
         let tree = parse(&src).ok_or(KernelLiftError::SyntaxError { line: 0 })?;
@@ -32,10 +36,7 @@ pub(super) fn expand_types(parse: fn(&str) -> Option<Tree>, mut src: String) -> 
         if edits.is_empty() {
             return Ok(src);
         }
-        for (start, end, name) in edits.into_iter().rev() {
-            src.replace_range(start..end, &name);
-        }
-        src.push_str(&std::mem::take(&mut inst.text));
+        super::templates::apply_edits(&mut src, edits, &std::mem::take(&mut inst.text), anchor);
     }
     decline(format!(
         "class templates nested deeper than {MAX_TYPE_ROUNDS} levels"
