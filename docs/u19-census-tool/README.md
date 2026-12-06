@@ -86,3 +86,15 @@ Same tool, flags and corpus as the section above (`9ce03020c`, `CENSUS_LAYOUTS=1
 With the change: 399 of 539 kernels in guess mode, ALL / MIXED / NONE 359 / 40 / 38, **1846 of 2043** real instantiations. The four instantiations
 are the `float` and `double` ones of `lp_pool1d_bw_kernel` and `lp_pool2d_bw_kernel` (2 of 4 each lift); the other two of each
 (`__half`, `__nv_bfloat16`) still decline on `T` in `baracuda_atomic.cuh:68`, as they must, since an explicit specialisation of `add` exists for those types.
+
+## Overloads picked by argument type (2026-12-06, on `d8876653`)
+
+Same tool, flags and corpus. Control: the section above (`77f5f5fd`: 359 / 40 / 38, 1846 of 2043). With the change: 399 of 539 kernels in guess mode,
+ALL / MIXED / NONE 358 / 41 / 38, **1845 of 2043**. A first version that told overloads apart by their pointer parameters only measured 1823 of 2043: it declined every
+scalar overload pair (`acc_fabs(float)`/`(double)`), which is why scalar parameters are now told apart by the exact argument type.
+
+The one-instantiation loss is a correction, not a regression. Before, the walker kept ONE definition per function name (the first in source order), so every
+instantiation of `lp_pool*_kernel` inlined `acc_pow(float, float)` (`__powf`), the `double` ones included: a double kernel was lifted as an approximate float power. The `double`
+instantiations now reach `acc_pow(double, double)` and decline on `pow` (a call the Baracuda frontend does not map). `reduce_prod_backward_group_kernel` goes from 1 of 4
+to 4 of 4 for the same reason (its `F16`/`Bf16`/`F64` instantiations had inlined the `F32` overload and declined on an implicit pointer conversion).
+The two numbers are the same tool and corpus at two heads, not a same-time pair.
