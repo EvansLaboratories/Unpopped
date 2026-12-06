@@ -15,7 +15,7 @@
 //!
 //! # Declined by name
 //!
-//! A `BitcastPacked` under a lane-wise operator or to a lane type other than the integers, `F32`, `F16`, `Bf16` and `I4`/`U4`, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, and a vector access of a laid-out allocation.
+//! A `BitcastPacked` to a lane type other than the integers, `F32`, `F16`, `Bf16` and `I4`/`U4`, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, and a vector access of a laid-out allocation.
 
 use unpopped::backend::LowerError;
 use unpopped::exec::MemorySpace;
@@ -177,11 +177,16 @@ pub(crate) fn scalarize(k: &KernelFn, e: &ScalarExpr) -> Result<ScalarExpr, Lowe
         ScalarExpr::Local(p) if k.locals.get(*p as usize).is_some_and(|d| d.lanes != 1) => {
             Ok(as_pack(k, *p))
         }
+        // the `Pack` of its lanes, each sliced from the operand's bits: a lane-wise operator over it takes lanes of it
+        ScalarExpr::BitcastPacked(y, elem, lanes) => {
+            let y = scalarize(k, y)?;
+            let lanes = (0..*lanes)
+                .map(|j| bits_lane(k, &y, (*elem, *lanes), j))
+                .collect::<Result<_, _>>()?;
+            Ok(ScalarExpr::Pack(lanes))
+        }
         ScalarExpr::Extract(x, j) => {
             let x = scalarize(k, x)?;
-            if let ScalarExpr::BitcastPacked(y, elem, lanes) = &x {
-                return bits_lane(k, y, (*elem, *lanes), *j);
-            }
             match lane_of(&x, *j) {
                 Ok(lane) => Ok(lane),
                 // no packed local is involved: the lowering spells or declines the node itself
@@ -221,11 +226,8 @@ impl Emitter<'_> {
         let t = ctype(elem, "a packed lane")?;
         (0..lanes)
             .map(|j| {
-                let lane = match &whole {
-                    ScalarExpr::BitcastPacked(y, e, n) => bits_lane(self.k, y, (*e, *n), j)?,
-                    _ => lane_of(&whole, j)
-                        .map_err(|err| refuse(format!("a packed expression: {err:?}")))?,
-                };
+                let lane = lane_of(&whole, j)
+                    .map_err(|err| refuse(format!("a packed expression: {err:?}")))?;
                 Ok(format!("({t})({})", self.value_expr(&lane)?))
             })
             .collect()

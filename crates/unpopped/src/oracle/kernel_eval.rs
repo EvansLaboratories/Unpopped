@@ -1732,7 +1732,13 @@ impl<'a> Machine<'a> {
                 Ty::Scalar(_) => e.clone(),
             }),
             // already a lane: its operand stays a packed local
-            ScalarExpr::Extract(..) | ScalarExpr::BitcastPacked(..) => Ok(e.clone()),
+            ScalarExpr::Extract(..) => Ok(e.clone()),
+            // a `BitcastPacked` under a lane-wise operator: the `Pack` of its lanes, each sliced from the operand's bits
+            ScalarExpr::BitcastPacked(_, _, lanes) => Ok(ScalarExpr::Pack(
+                (0..*lanes)
+                    .map(|j| ScalarExpr::Extract(Box::new(e.clone()), j))
+                    .collect(),
+            )),
             _ => map_children(e, &mut |c| self.expand_packed_locals(c)),
         }
     }

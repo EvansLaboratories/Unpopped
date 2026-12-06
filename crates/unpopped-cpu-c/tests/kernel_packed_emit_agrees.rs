@@ -590,6 +590,76 @@ fn a_bitcast_packed_value_agrees_lane_for_lane() {
     }
 }
 
+/// A lane-wise operator over two `BitcastPacked` values: bound to a packed local, stored whole, and one lane read from it.
+#[test]
+fn a_lane_wise_operator_over_bitcast_packed_values_agrees() {
+    let cases = [
+        (
+            "bcop_u32_i8x4",
+            ElementKind::I8,
+            4,
+            (0x7F01_FF80, 0x0102_0381),
+        ),
+        (
+            "bcop_u32_u16x2",
+            ElementKind::U16,
+            2,
+            (0xFFFF_0001, 0x0002_0001),
+        ),
+        (
+            "bcop_u64_f32x2",
+            F32,
+            2,
+            (0x4040_0000_BF80_0000, 0x3F80_0000_4000_0000),
+        ),
+    ];
+    for (tag, elem, lanes, (a, b)) in cases {
+        let int = |v: u64| match elem {
+            F32 => ScalarExpr::ConstInt(i128::from(v), ElementKind::U64),
+            _ => ScalarExpr::ConstInt(i128::from(v), U32),
+        };
+        let cast = |v: u64| ScalarExpr::BitcastPacked(Box::new(int(v)), elem, lanes);
+        for op in 0..2 {
+            let (x, y) = (Box::new(cast(a)), Box::new(cast(b)));
+            let value = if op == 0 {
+                ScalarExpr::Add(x, y)
+            } else {
+                ScalarExpr::Mul(x, y)
+            };
+            let body = vec![
+                Stmt::Let {
+                    local: 0,
+                    init: value.clone(),
+                },
+                store(at(1, 0), local(0)),
+                store(
+                    at(1, i64::from(lanes)),
+                    ScalarExpr::Extract(Box::new(value), lanes - 1),
+                ),
+            ];
+            let mut k = kernel(elem, lanes, MemorySpace::Shared, body);
+            k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
+            let width = if matches!(elem, ElementKind::I8) {
+                1
+            } else if elem == ElementKind::U16 {
+                2
+            } else {
+                4
+            };
+            let buf = || {
+                KernelArg::Buffer(TypedBuffer {
+                    bytes: vec![0; 32 * width],
+                    dtype: elem,
+                    shape: vec![32],
+                    strides: vec![1],
+                    base_offset: 0,
+                })
+            };
+            agree(&format!("{tag}_op{op}"), &k, vec![buf(), buf()]);
+        }
+    }
+}
+
 /// The two-lane `Add` on a pair, old value kept, in a buffer and in `Shared` memory.
 #[test]
 fn a_two_lane_atomic_add_agrees() {

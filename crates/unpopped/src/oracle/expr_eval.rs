@@ -286,9 +286,24 @@ pub(super) fn packed_lane(x: &ScalarExpr, i: u8, ev: &Eval<'_>) -> Val {
             *elem,
         );
     }
-    match crate::types::lane_of(x, i) {
+    match crate::types::lane_of(&slice_bitcasts(x), i) {
         Ok(lane) => eval(&lane, ev),
         Err(err) => panic!("oracle: ill-typed Extract: {err:?}"),
+    }
+}
+
+/// `e` with each `BitcastPacked` under a lane-wise operator written as the `Pack` of its own lanes (an `Extract` of the
+/// `BitcastPacked`), so [`crate::types::lane_of`] can take a lane of the operator.
+fn slice_bitcasts(e: &ScalarExpr) -> ScalarExpr {
+    match e {
+        ScalarExpr::BitcastPacked(_, _, lanes) => ScalarExpr::Pack(
+            (0..*lanes)
+                .map(|j| ScalarExpr::Extract(Box::new(e.clone()), j))
+                .collect(),
+        ),
+        ScalarExpr::Extract(..) => e.clone(),
+        _ => crate::types::map_children(e, &mut |c| Ok::<_, ()>(slice_bitcasts(c)))
+            .unwrap_or_else(|()| e.clone()),
     }
 }
 
