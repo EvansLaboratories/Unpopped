@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.75.4` — padded ldmatrix forms recorded as blocked (docs only)
+
+ROADMAP U8b and `docs/options-u8-copy-atoms.md`: `ldmatrix` `.b4x16_p64` and `.b6x16_p32` are marked blocked. The source side is stated (PTX ISA 9.5 5.5); where an element sits in the 8-bit result is not stated for `ldmatrix`, and there is no raw 6-bit `ElementKind`. Unblocks on a stated source or a measured run on hardware that executes these forms. No code change.
+
+---
+
 ## `0.75.3` — feat: lift a memory read or `i++` in the right operand of `&&`/`||`
 
 The C-family kernel-body walker lowers a right operand that reads memory or updates a local under an `If` on the left operand, so it runs only when C runs it (it declined before). Checked on the oracle, including an out-of-bounds read that a skipped operand must not perform.
