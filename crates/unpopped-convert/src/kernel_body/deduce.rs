@@ -6,6 +6,23 @@
 use super::{R, Walker, text};
 use tree_sitter::Node;
 
+/// The parameters of a function definition, comments left out (none when it has no parameter list).
+fn formals_of(def: Node<'_>) -> Vec<Node<'_>> {
+    let Some(plist) = super::inline::callee_params(def) else {
+        return Vec::new();
+    };
+    let mut cursor = plist.walk();
+    plist
+        .named_children(&mut cursor)
+        .filter(|p| p.kind() != "comment")
+        .collect()
+}
+
+fn is_pointer_param(p: Node<'_>) -> bool {
+    p.child_by_field_name("declarator")
+        .is_some_and(|d| d.kind() == "pointer_declarator")
+}
+
 impl<'s, 't> Walker<'s, 't> {
     /// The `(parameter, type spelling)` bindings of this call; empty when `func` is no template, or is not deducible here (the
     /// body then declines at its first use of the parameter, as before).
@@ -18,58 +35,59 @@ impl<'s, 't> Walker<'s, 't> {
         let Ok(Some((_, params))) = super::templates::params_of(func, self.src) else {
             return Ok(Vec::new());
         };
-        let Some(plist) = super::inline::callee_params(func) else {
-            return Ok(Vec::new());
-        };
-        let args = self.call_args(call);
-        let mut cursor = plist.walk();
-        let formals: Vec<_> = plist
-            .named_children(&mut cursor)
-            .filter(|p| p.kind() != "comment")
-            .collect();
+        let (formals, args) = (formals_of(func), self.call_args(call));
         let mut found = Vec::new();
         for t in &params {
             if !t.is_type {
                 return Ok(Vec::new());
             }
-            let mut spelled: Option<&'static str> = None;
-            for (p, &a) in formals.iter().zip(&args) {
-                let is_t_pointer = p
-                    .child_by_field_name("declarator")
-                    .is_some_and(|d| d.kind() == "pointer_declarator")
-                    && p.child_by_field_name("type")
-                        .is_some_and(|ty| text(ty, self.src) == t.name);
-                if !is_t_pointer {
-                    continue;
-                }
-                // reading the pointer only to learn its type: what it hoisted is dropped, the binding reads it again
-                let hoisted = self.hoisted.len();
-                let ptr = self.ptr_expr(a)?;
-                self.hoisted.truncate(hoisted);
-                let Some(ptr) = ptr.filter(|p| p.lanes == 1 && p.strukt.is_none()) else {
-                    return Ok(Vec::new());
-                };
-                let Some(s) = c_spelling(ptr.pointee) else {
-                    return Ok(Vec::new());
-                };
-                if spelled.is_some_and(|was| was != s) {
-                    return self.not_yet(call, format!("`{name}` with conflicting deductions"));
-                }
-                spelled = Some(s);
+            match self.deduce_one(call, name, &t.name, &formals, &args)? {
+                Some(s) => found.push((t.name.clone(), s.to_string())),
+                None => return Ok(Vec::new()),
             }
-            let Some(s) = spelled else {
-                return Ok(Vec::new());
-            };
-            found.push((t.name.clone(), s.to_string()));
         }
         if let Some(why) = self.deduction_hazard(func, name, &found) {
             return self.not_yet(call, format!("`{name}` deduced, with {why}"));
         }
         Ok(found)
     }
-}
 
-impl<'s, 't> Walker<'s, 't> {
+    /// The type one `typename` parameter is deduced to: the pointee of the argument for each `T*` parameter that names it
+    /// (`None` when no such parameter, or an argument that is not a plain scalar pointer); two different pointees decline.
+    fn deduce_one(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+        param: &str,
+        formals: &[Node<'_>],
+        args: &[Node<'_>],
+    ) -> R<Option<&'static str>> {
+        let mut spelled: Option<&'static str> = None;
+        for (p, &a) in formals.iter().zip(args) {
+            let names_it = is_pointer_param(*p)
+                && p.child_by_field_name("type")
+                    .is_some_and(|ty| text(ty, self.src) == param);
+            if !names_it {
+                continue;
+            }
+            // reading the pointer only to learn its type: what it hoisted is dropped, the binding reads it again
+            let hoisted = self.hoisted.len();
+            let ptr = self.ptr_expr(a)?;
+            self.hoisted.truncate(hoisted);
+            let s = ptr
+                .filter(|p| p.lanes == 1 && p.strukt.is_none())
+                .and_then(|p| c_spelling(p.pointee));
+            let Some(s) = s else {
+                return Ok(None);
+            };
+            if spelled.is_some_and(|was| was != s) {
+                return self.not_yet(call, format!("`{name}` with conflicting deductions"));
+            }
+            spelled = Some(s);
+        }
+        Ok(spelled)
+    }
+
     /// What would make binding the parameters differ from what C++ calls: another plain function of the name (preferred over
     /// the template), an explicit specialisation for the deduced types, or a body that names a template with the parameter
     /// (the specialisation of THAT template was not chosen for it).
@@ -82,17 +100,8 @@ impl<'s, 't> Walker<'s, 't> {
         if found.is_empty() {
             return None;
         }
-        let mut stack = vec![func];
-        while let Some(n) = stack.pop() {
-            if matches!(n.kind(), "template_argument_list")
-                && found
-                    .iter()
-                    .any(|(t, _)| words(text(n, self.src)).any(|w| w == t))
-            {
-                return Some("a template argument in its body naming the parameter");
-            }
-            let mut c = n.walk();
-            stack.extend(n.children(&mut c));
+        if self.body_names_parameter(func, found) {
+            return Some("a template argument in its body naming the parameter");
         }
         let mut stack = vec![self.root?];
         while let Some(n) = stack.pop() {
@@ -101,35 +110,57 @@ impl<'s, 't> Walker<'s, 't> {
             if n.kind() != "function_definition" || n == func {
                 continue;
             }
-            let Some(id) = n
+            let id = n
                 .child_by_field_name("declarator")
-                .and_then(|d| d.child_by_field_name("declarator"))
-            else {
-                continue;
-            };
-            if id.kind() == "identifier" && text(id, self.src) == name {
-                return Some("another function of that name");
-            }
-            if id.kind() != "template_function"
-                || id
-                    .child_by_field_name("name")
-                    .is_none_or(|i| text(i, self.src) != name)
-            {
-                continue;
-            }
-            let Some(args) = id.child_by_field_name("arguments") else {
-                continue;
-            };
-            let mut c = args.walk();
-            let same = args
-                .named_children(&mut c)
-                .zip(found)
-                .all(|(a, (_, s))| self.ctype(text(a, self.src).trim()).ok() == self.ctype(s).ok());
-            if same {
-                return Some("an explicit specialisation for the deduced types");
+                .and_then(|d| d.child_by_field_name("declarator"));
+            if let Some(why) = id.and_then(|id| self.competing_definition(id, name, found)) {
+                return Some(why);
             }
         }
         None
+    }
+
+    /// Whether a template argument list in `func` names one of the deduced parameters (`helper<T>(x)`).
+    fn body_names_parameter(&self, func: Node<'_>, found: &[(String, String)]) -> bool {
+        let mut stack = vec![func];
+        while let Some(n) = stack.pop() {
+            if n.kind() == "template_argument_list"
+                && found
+                    .iter()
+                    .any(|(t, _)| words(text(n, self.src)).any(|w| w == t))
+            {
+                return true;
+            }
+            let mut c = n.walk();
+            stack.extend(n.children(&mut c));
+        }
+        false
+    }
+
+    /// Whether the definition named by `id` is one C++ would call instead of the template: a plain function of `name`, or an
+    /// explicit specialisation of it for the deduced types.
+    fn competing_definition(
+        &self,
+        id: Node<'_>,
+        name: &str,
+        found: &[(String, String)],
+    ) -> Option<&'static str> {
+        if id.kind() == "identifier" && text(id, self.src) == name {
+            return Some("another function of that name");
+        }
+        let named = id
+            .child_by_field_name("name")
+            .is_some_and(|i| text(i, self.src) == name);
+        let args = id.child_by_field_name("arguments").filter(|_| named)?;
+        if id.kind() != "template_function" {
+            return None;
+        }
+        let mut c = args.walk();
+        let same = args
+            .named_children(&mut c)
+            .zip(found)
+            .all(|(a, (_, s))| self.ctype(text(a, self.src).trim()).ok() == self.ctype(s).ok());
+        same.then_some("an explicit specialisation for the deduced types")
     }
 }
 
@@ -152,35 +183,7 @@ impl<'s, 't> Walker<'s, 't> {
         let args = self.call_args(call);
         let mut fits = Vec::new();
         for def in set {
-            let Some(plist) = super::inline::callee_params(def) else {
-                continue;
-            };
-            let mut cursor = plist.walk();
-            let formals: Vec<_> = plist
-                .named_children(&mut cursor)
-                .filter(|p| p.kind() != "comment")
-                .collect();
-            if formals.len() != args.len() {
-                continue;
-            }
-            let mut ok = true;
-            for (p, &a) in formals.iter().zip(&args) {
-                let is_ptr = p
-                    .child_by_field_name("declarator")
-                    .is_some_and(|d| d.kind() == "pointer_declarator");
-                if !is_ptr {
-                    continue;
-                }
-                let hoisted = self.hoisted.len();
-                let ptr = self.ptr_expr(a)?;
-                self.hoisted.truncate(hoisted);
-                let formal = self.type_of(p.child_by_field_name("type"), *p).ok();
-                ok &= match (ptr, formal) {
-                    (Some(ptr), Some(f)) => ptr.pointee == f && ptr.lanes == 1,
-                    _ => false,
-                };
-            }
-            if ok {
+            if formals_of(def).len() == args.len() && self.fits_pointers(def, &args)? {
                 fits.push(def);
             }
         }
@@ -192,6 +195,25 @@ impl<'s, 't> Walker<'s, 't> {
             [] => self.not_yet(call, format!("`{name}`: no overload fits the arguments")),
             _ => self.not_yet(call, format!("`{name}`: more than one overload fits")),
         }
+    }
+
+    /// Whether every pointer parameter of `def` has the pointee type of its argument.
+    fn fits_pointers(&mut self, def: Node<'_>, args: &[Node<'_>]) -> R<bool> {
+        let mut ok = true;
+        for (p, &a) in formals_of(def).iter().zip(args) {
+            if !is_pointer_param(*p) {
+                continue;
+            }
+            let hoisted = self.hoisted.len();
+            let ptr = self.ptr_expr(a)?;
+            self.hoisted.truncate(hoisted);
+            let formal = self.type_of(p.child_by_field_name("type"), *p).ok();
+            ok &= match (ptr, formal) {
+                (Some(ptr), Some(f)) => ptr.pointee == f && ptr.lanes == 1,
+                _ => false,
+            };
+        }
+        Ok(ok)
     }
 
     /// Of the overloads that fit by their pointers, those whose scalar parameters have exactly the type of the argument given
@@ -211,15 +233,7 @@ impl<'s, 't> Walker<'s, 't> {
         }
         let mut out = Vec::new();
         for def in fits {
-            let Some(plist) = super::inline::callee_params(def) else {
-                continue;
-            };
-            let mut cursor = plist.walk();
-            let formals: Vec<_> = plist
-                .named_children(&mut cursor)
-                .filter(|p| p.kind() != "comment")
-                .collect();
-            let exact = formals.iter().zip(&types).all(|(p, at)| {
+            let exact = formals_of(def).iter().zip(&types).all(|(p, at)| {
                 let d = p.child_by_field_name("declarator");
                 if d.is_some_and(|d| d.kind() == "pointer_declarator") {
                     return true;
