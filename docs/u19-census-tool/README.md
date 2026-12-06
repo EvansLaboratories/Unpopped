@@ -98,3 +98,13 @@ instantiation of `lp_pool*_kernel` inlined `acc_pow(float, float)` (`__powf`), t
 instantiations now reach `acc_pow(double, double)` and decline on `pow` (a call the Baracuda frontend does not map). `reduce_prod_backward_group_kernel` goes from 1 of 4
 to 4 of 4 for the same reason (its `F16`/`Bf16`/`F64` instantiations had inlined the `F32` overload and declined on an implicit pointer conversion).
 The two numbers are the same tool and corpus at two heads, not a same-time pair.
+
+## Template instances added before the kernel (2026-12-06, on `28b4eec5`)
+
+Same tool, flags and corpus (`9ce03020c`, `CENSUS_LAYOUTS=1`, `--args --includes --real`). Control: the section above (main `9a218b68`, 358 / 41 / 38, 1845 of 2043; two
+runs at two heads, not a same-time pair). With the change: 400 of 539 kernels in guess mode, ALL / MIXED / NONE **371 / 29 / 37**, **1898 of 2043** real instantiations (+53).
+
+The class and function template instances the walker adds (`Trait<float>` to a plain struct, `helper<T>(..)` to a plain function) used to be appended at the END of the
+source. In a real `.cu` or `.cuh` an earlier region the parser cannot read (a trailing macro call with multi-line arguments, a host `<<<` launch) swallowed them, so a kernel that
+used one found no struct, no static member and no trait. They now go immediately before the kernel. 12 kernels left the MIXED list; `log_cumsum_exp_backward_kernel`
+(`typename DT::Compute`) is one, and the decline text appears 0 times in the run's raw declines. Each instantiation that was already lifting still lifts.
