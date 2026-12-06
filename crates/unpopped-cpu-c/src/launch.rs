@@ -315,11 +315,6 @@ impl Emitter<'_> {
         let body = &self.k.body;
         let segments = device_segments(&body.0);
         if segments.len() > 1 || reaches_peer(&body.0) || info.devices > 1 {
-            if self.k.locals.iter().any(|d| d.lanes != 1) {
-                return Err(refuse(
-                    "a packed local in a launch with a Device barrier, a peer place or several devices",
-                ));
-            }
             return self.device_body(info, &segments);
         }
         let nt = info.threads();
@@ -482,7 +477,15 @@ impl Emitter<'_> {
         let nb: u32 = info.grid.iter().product::<u32>() * info.devices;
         for (i, d) in self.k.locals.iter().enumerate() {
             let t = crate::pointer::decl_ctype(d, i)?;
-            self.line(&format!("{t} l{i}_all[{}];", nb * nt));
+            if d.lanes == 1 {
+                self.line(&format!("{t} l{i}_all[{}];", nb * nt));
+            } else {
+                self.line(&format!(
+                    "{t} l{i}_all[{}][{}] = {{{{0}}}};",
+                    nb * nt,
+                    d.lanes
+                ));
+            }
         }
         for (i, a) in self.k.allocs.iter().enumerate() {
             let t = ctype(a.elem, "an allocation")?;
@@ -527,7 +530,12 @@ impl Emitter<'_> {
         ));
         for (i, d) in self.k.locals.iter().enumerate() {
             let t = crate::pointer::decl_ctype(d, i)?;
-            self.line(&format!("{t} *l{i} = &l{i}_all[bl * {nt}];"));
+            if d.lanes == 1 {
+                self.line(&format!("{t} *l{i} = &l{i}_all[bl * {nt}];"));
+            } else {
+                let lanes = d.lanes;
+                self.line(&format!("{t} (*l{i})[{lanes}] = &l{i}_all[bl * {nt}];"));
+            }
         }
         self.view_shared_of_block()?;
         if first {
@@ -864,7 +872,7 @@ impl Emitter<'_> {
 
     /// The launch of `buffer`'s kernel, once it is known that a launch of several devices holds `buffer` as a byte-addressable
     /// buffer on each (`what` names the place in the refusals).
-    fn peer_info(&self, buffer: u32, what: &str) -> Result<LaunchInfo, LowerError> {
+    pub(crate) fn peer_info(&self, buffer: u32, what: &str) -> Result<LaunchInfo, LowerError> {
         let Some(info) = LaunchInfo::of(self.k) else {
             return Err(refuse(format!("{what} without a launch shape")));
         };
@@ -881,7 +889,7 @@ impl Emitter<'_> {
 
     /// The element at `coords` of the copy of `buffer` that the device named by the C expression `pd` holds, after the
     /// statements that bounds-check the coordinates against that copy's shape. `n` numbers the offset variable.
-    fn btab_address(
+    pub(crate) fn btab_address(
         &mut self,
         buffer: u32,
         pd: &str,
@@ -978,11 +986,11 @@ impl Emitter<'_> {
         if self.launch.is_none() {
             return Err(refuse("an AtomicRmw without a launch shape"));
         }
+        if self.is_packed_value(value) {
+            return self.atomic_pair(*op, place, value, *old);
+        }
         if matches!(place, Place::Multicast { .. }) {
             return self.multicast_red(*op, place, value);
-        }
-        if self.is_packed_value(value) {
-            return Err(refuse("a packed (two-lane) atomic"));
         }
         let elem = self.place_elem(place)?;
         let t = ctype(elem, "an atomic element")?;
@@ -1141,7 +1149,7 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    fn place_elem(&self, place: &Place) -> Result<ElementKind, LowerError> {
+    pub(crate) fn place_elem(&self, place: &Place) -> Result<ElementKind, LowerError> {
         match place {
             Place::Logical { buffer, .. }
             | Place::Peer { buffer, .. }
@@ -1158,7 +1166,12 @@ impl Emitter<'_> {
 }
 
 /// The new element value `old (op) v` in C, both operands already of the element type.
-fn atomic_new(op: AtomicOp, t: ElementKind, old: &str, v: &str) -> Result<String, LowerError> {
+pub(crate) fn atomic_new(
+    op: AtomicOp,
+    t: ElementKind,
+    old: &str,
+    v: &str,
+) -> Result<String, LowerError> {
     if let (Some(dec), Some(enc)) = (crate::narrow::load_fn(t), crate::narrow::store_fn(t)) {
         // a narrow float is its bit pattern: decode both, add in `float`, round once (the oracle adds exactly, rounds once)
         return match op {

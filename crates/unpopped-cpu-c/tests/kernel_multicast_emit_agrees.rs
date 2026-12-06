@@ -600,13 +600,11 @@ fn the_corpus_catches_seeded_mutants_of_the_emitted_multicast_code() {
     }
 }
 
-/// The two-lane `red` (ROADMAP U12b) has no C spelling here: declined by name, not emitted as a one-element combine.
-#[test]
-fn a_two_lane_red_is_declined() {
-    use unpopped::backend::Backend;
+/// One thread on each of two devices adds its `inp` pair of `dt` into the pair of every device's `acc`.
+fn pair_red_kernel(dt: ElementKind) -> KernelFn {
     use unpopped::exec::LaunchShape;
     use unpopped::ir::ScalarExpr;
-    use unpopped::kernel::{Block, BufferRole, LocalDecl, Param, Stmt, check_kernel};
+    use unpopped::kernel::{Block, BufferRole, LocalDecl, Param, Stmt};
 
     let place = || ScalarExpr::ConstInt(0, I32);
     let load = Stmt::Load {
@@ -624,18 +622,31 @@ fn a_two_lane_red_is_declined() {
         order: MemoryOrder::Release,
         scope: Scope::System,
     };
-    let k = KernelFn::new(
+    KernelFn::new(
         "pair_red",
         F32,
         vec![
-            Param::buffer("inp", ElementKind::F16, BufferRole::Read, Some(1)),
-            Param::buffer("acc", ElementKind::F16, BufferRole::ReadWrite, Some(1)),
+            Param::buffer("inp", dt, BufferRole::Read, Some(1)),
+            Param::buffer("acc", dt, BufferRole::ReadWrite, Some(1)),
         ],
-        vec![LocalDecl::packed(ElementKind::F16, 2)],
+        vec![LocalDecl::packed(dt, 2)],
         Block(vec![load, red]),
     )
-    .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]).with_devices(2));
-    assert_eq!(check_kernel(&k), Ok(()));
-    let said = format!("{:?}", unpopped_cpu_c::CpuC.lower_kernel(&k));
-    assert!(said.contains("packed with F16 lanes"), "{said}");
+    .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]).with_devices(2))
+}
+
+/// The two-lane `red` (ROADMAP U12b): each lane is added into the pair of every device's copy.
+#[test]
+fn a_two_lane_red_agrees_on_two_devices() {
+    use unpopped::kernel::check_kernel;
+
+    for dt in [ElementKind::F16, ElementKind::Bf16] {
+        let k = pair_red_kernel(dt);
+        assert_eq!(check_kernel(&k), Ok(()), "{dt:?}");
+        let tag = format!("mc_pair_red_{dt:?}");
+        let mut devices = narrow_devices(dt);
+        devices.truncate(2);
+        devices.iter_mut().for_each(|d| d.truncate(k.params.len()));
+        devices_run::agree_devices(&tag, &k, devices);
+    }
 }

@@ -12,29 +12,29 @@
 //!
 //! # Declined by name
 //!
-//! Narrow-float and sub-byte lanes, a `BitcastPacked`, a packed local in a module or in a launch that spans
-//! `Device` barriers or devices, and a vector access of a laid-out allocation.
+//! Sub-byte lanes, a `BitcastPacked` to narrow-float lanes or under a lane-wise operator, a packed function result, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, and a vector access of a laid-out allocation.
 
 use unpopped::backend::LowerError;
 use unpopped::exec::MemorySpace;
-use unpopped::ir::ScalarExpr;
-use unpopped::kernel::{KernelFn, LocalDecl, Place};
+use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
+use unpopped::kernel::{AtomicOp, KernelFn, LocalDecl, Place};
 use unpopped::types::{self, Ty, lane_of, map_children};
 use unpopped_vocab::ElementKind;
 
 use crate::base::{Emitter, ctype, refuse};
 
 /// The refusal for a packed local this emitter does not spell.
-pub(crate) fn admit_local(i: usize, d: &LocalDecl, in_module: bool) -> Result<(), LowerError> {
+pub(crate) fn admit_local(k: &KernelFn, i: usize, d: &LocalDecl) -> Result<(), LowerError> {
     if d.lanes == 1 {
         return Ok(());
     }
-    if in_module {
-        return Err(refuse(format!("local {i} is packed in a module")));
+    // a function's result crosses the C boundary as one scalar
+    if k.all_results().any(|r| r as usize == i) {
+        return Err(refuse(format!("local {i} is a packed function result")));
     }
-    if crate::narrow::is_narrow(d.elem) || types::is_subbyte_int(d.elem) {
+    if types::is_subbyte_int(d.elem) {
         return Err(refuse(format!(
-            "local {i} is packed with {:?} lanes, which have no byte-wide C element to compute on",
+            "local {i} is packed with {:?} lanes, which have no whole-byte C element",
             d.elem
         )));
     }
@@ -62,6 +62,84 @@ pub(crate) fn lane_of_id(k: &KernelFn, id: u32) -> Option<(u32, u8)> {
     lane_ids(k).nth(n)
 }
 
+/// Lane `j` of a `BitcastPacked` of `x`: the operand's bits as an unsigned word, shifted down (lane 0 least
+/// significant) and truncated to the lane. Integer and `F32` lanes of a 32- or 64-bit operand; anything else is declined.
+fn bits_lane(
+    k: &KernelFn,
+    x: &ScalarExpr,
+    (elem, lanes): (ElementKind, u8),
+    j: u8,
+) -> Result<ScalarExpr, LowerError> {
+    let declined = || {
+        refuse(format!(
+            "a packed BitcastPacked to {lanes} lanes of {elem:?}"
+        ))
+    };
+    let tys = local_types(k);
+    let Ok(Ty::Scalar(from)) = types::infer_ty_in(x, k.compute, &tys) else {
+        return Err(declined());
+    };
+    let word = match types::typed_bits(from) {
+        Some(32) => ElementKind::U32,
+        Some(64) => ElementKind::U64,
+        _ => return Err(declined()),
+    };
+    let width = types::typed_bits(elem).ok_or_else(declined)?;
+    if j >= lanes || !(types::is_cast_int(elem) || elem == ElementKind::F32) {
+        return Err(declined());
+    }
+    let bits = shifted_word(x, from, word, u32::from(j) * width);
+    Ok(cut_lane(bits, word, elem))
+}
+
+/// The bits of `x` (typed `from`) as the unsigned `word`, shifted down by `by` bits.
+fn shifted_word(x: &ScalarExpr, from: ElementKind, word: ElementKind, by: u32) -> ScalarExpr {
+    let bits = if from == word {
+        x.clone()
+    } else {
+        ScalarExpr::Bitcast(Box::new(x.clone()), word)
+    };
+    if by == 0 {
+        return bits;
+    }
+    let by = ScalarExpr::ConstInt(i128::from(by), word);
+    ScalarExpr::Binary(BinaryOp::Shr, Box::new(bits), Box::new(by))
+}
+
+/// The low bits of the shifted `word` as a lane of `elem`.
+fn cut_lane(mut bits: ScalarExpr, word: ElementKind, elem: ElementKind) -> ScalarExpr {
+    let to = if elem == ElementKind::F32 {
+        ElementKind::U32
+    } else {
+        elem
+    };
+    // there is no exact `U64` conversion helper: a wrapping cut of the same bits read as `I64` keeps the same low bits
+    if word == ElementKind::U64 {
+        bits = ScalarExpr::Bitcast(Box::new(bits), ElementKind::I64);
+    }
+    let cut = if to == ElementKind::U32 && word == ElementKind::U32 {
+        bits
+    } else {
+        let spec = CastSpec {
+            to,
+            round: RoundMode::NearestEven,
+            sat: Saturation::Wrap,
+        };
+        ScalarExpr::Cast(Box::new(bits), spec)
+    };
+    if elem == ElementKind::F32 {
+        ScalarExpr::Bitcast(Box::new(cut), elem)
+    } else {
+        cut
+    }
+}
+
+/// The element of local `id`: a real local's, or that of the packed local whose lane the pseudo-local names.
+pub(crate) fn elem_of(k: &KernelFn, id: u32) -> Option<ElementKind> {
+    let real = lane_of_id(k, id).map_or(id, |(p, _)| p);
+    k.locals.get(real as usize).map(|d| d.elem)
+}
+
 /// A packed local read whole, as the `Pack` of its lanes' pseudo-locals.
 fn as_pack(k: &KernelFn, p: u32) -> ScalarExpr {
     let lanes = (k.locals.len()..)
@@ -74,16 +152,23 @@ fn as_pack(k: &KernelFn, p: u32) -> ScalarExpr {
 
 /// `e` with every lane of a packed value spelled as scalar code over the pseudo-locals.
 pub(crate) fn scalarize(k: &KernelFn, e: &ScalarExpr) -> Result<ScalarExpr, LowerError> {
-    if k.locals.iter().all(|d| d.lanes == 1) {
-        return Ok(e.clone());
-    }
     match e {
         ScalarExpr::Local(p) if k.locals.get(*p as usize).is_some_and(|d| d.lanes != 1) => {
             Ok(as_pack(k, *p))
         }
         ScalarExpr::Extract(x, j) => {
             let x = scalarize(k, x)?;
-            lane_of(&x, *j).map_err(|err| refuse(format!("a lane of a packed value: {err:?}")))
+            if let ScalarExpr::BitcastPacked(y, elem, lanes) = &x {
+                return bits_lane(k, y, (*elem, *lanes), *j);
+            }
+            match lane_of(&x, *j) {
+                Ok(lane) => Ok(lane),
+                // no packed local is involved: the lowering spells or declines the node itself
+                Err(_) if k.locals.iter().all(|d| d.lanes == 1) => {
+                    Ok(ScalarExpr::Extract(Box::new(x), *j))
+                }
+                Err(err) => Err(refuse(format!("a lane of a packed value: {err:?}"))),
+            }
         }
         _ => map_children(e, &mut |c| scalarize(k, c)),
     }
@@ -115,8 +200,11 @@ impl Emitter<'_> {
         let t = ctype(elem, "a packed lane")?;
         (0..lanes)
             .map(|j| {
-                let lane = lane_of(&whole, j)
-                    .map_err(|err| refuse(format!("a packed expression: {err:?}")))?;
+                let lane = match &whole {
+                    ScalarExpr::BitcastPacked(y, e, n) => bits_lane(self.k, y, (*e, *n), j)?,
+                    _ => lane_of(&whole, j)
+                        .map_err(|err| refuse(format!("a packed expression: {err:?}")))?,
+                };
                 Ok(format!("({t})({})", self.value_expr(&lane)?))
             })
             .collect()
@@ -150,6 +238,87 @@ impl Emitter<'_> {
             shape.1,
             lanes.join(", ")
         ));
+        Ok(())
+    }
+
+    /// The two-lane `Add` on a pair of `F16` or `Bf16` elements (ROADMAP U12b): each lane decoded, added and encoded
+    /// once. The pair is aligned to two elements and lies inside the buffer; a `Place::Multicast` adds into the pair of
+    /// every device's copy. `old` receives the pair read.
+    pub(crate) fn atomic_pair(
+        &mut self,
+        op: AtomicOp,
+        place: &Place,
+        value: &ScalarExpr,
+        old: Option<u32>,
+    ) -> Result<(), LowerError> {
+        let elem = self.place_elem(place)?;
+        if op != AtomicOp::Add || !crate::narrow::is_narrow(elem) {
+            return Err(refuse(format!("a packed atomic {op:?} on {elem:?}")));
+        }
+        let t = ctype(elem, "an atomic element")?;
+        let parts = self.lanes_c(value, (elem, 2))?;
+        let m = self.fresh;
+        self.fresh += 1;
+        self.line("{");
+        self.depth += 1;
+        self.line(&format!("{t} av{m}[2] = {{{}}};", parts.join(", ")));
+        let sums = [0, 1].map(|j| {
+            crate::launch::atomic_new(op, elem, &format!("ap{m}[{j}]"), &format!("av{m}[{j}]"))
+        });
+        let [low, high] = sums;
+        let update = format!("ap{m}[0] = {}; ap{m}[1] = {};", low?, high?);
+        if let Place::Multicast { buffer, coords } = place {
+            if old.is_some() {
+                return Err(refuse("a multicast atomic that returns the old value"));
+            }
+            self.atomic_pair_devices(m, (*buffer, coords), (t, &update))?;
+        } else {
+            let at = self.vector_address(place, 2)?;
+            self.line(&format!("{t} *ap{m} = &{at};"));
+            self.line(&format!(
+                "{t} ao{m}[2] = {{ap{m}[0], ap{m}[1]}}; (void)ao{m};"
+            ));
+            self.line(&update);
+            if let Some(local) = old {
+                let r = self.local_ref(local);
+                self.line(&format!("memcpy({r}, ao{m}, sizeof ao{m});"));
+            }
+        }
+        self.depth -= 1;
+        self.line("}");
+        Ok(())
+    }
+
+    /// The loop of a multicast pair `Add`: the pair of each device's copy is checked, then updated.
+    fn atomic_pair_devices(
+        &mut self,
+        m: u32,
+        (buffer, coords): (u32, &[ScalarExpr]),
+        (t, update): (&str, &str),
+    ) -> Result<(), LowerError> {
+        let info = self.peer_info(buffer, "a Place::Multicast")?;
+        self.line(&format!(
+            "for (long long md{m} = 0; md{m} < {}; ++md{m}) {{",
+            info.devices
+        ));
+        self.depth += 1;
+        let pd = format!("md{m}");
+        let n = self.fresh;
+        self.fresh += 1;
+        let at = self.btab_address(buffer, &pd, (coords, n))?;
+        self.line(&format!("if (o{n} % 2 != 0) return 4;"));
+        let mut reach = format!("btab{buffer}_base[{pd}]");
+        for d in 0..coords.len() {
+            let (shape, stride) = (
+                format!("btab{buffer}_shape[{pd}][{d}]"),
+                format!("btab{buffer}_stride[{pd}][{d}]"),
+            );
+            reach.push_str(&format!(" + ({stride} > 0 ? ({shape} - 1) * {stride} : 0)"));
+        }
+        self.line(&format!("if (o{n} + 1 > {reach}) return 1;"));
+        self.line(&format!("{t} *ap{m} = &{at}; {update}"));
+        self.depth -= 1;
+        self.line("}");
         Ok(())
     }
 

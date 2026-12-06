@@ -239,3 +239,66 @@ fn assigning_a_packed_local_replaces_all_its_lanes() {
     };
     assert_eq!(f32::from_le_bytes(b.bytes[..4].try_into().unwrap()), 30.0);
 }
+
+/// Two scalar locals of `elem`, packed by the expression itself: a lane of that `Pack`, and a sum of two lanes.
+fn run_pack_of_locals(elem: ElementKind, values: [ScalarExpr; 2]) -> f32 {
+    let pick = |j| {
+        let pack = ScalarExpr::Pack(vec![ScalarExpr::Local(0), ScalarExpr::Local(1)]);
+        extract(pack, j)
+    };
+    let sum = ScalarExpr::Add(Box::new(pick(0)), Box::new(pick(1)));
+    let [a, b] = values;
+    let k = KernelFn::new(
+        "pack_of_locals",
+        F32,
+        vec![Param::buffer("out", F32, BufferRole::Write, Some(1))],
+        vec![
+            LocalDecl::scalar(elem),
+            LocalDecl::scalar(elem),
+            LocalDecl::scalar(F32),
+        ],
+        Block(vec![
+            Stmt::Let { local: 0, init: a },
+            Stmt::Let { local: 1, init: b },
+            Stmt::Let {
+                local: 2,
+                init: to_f32(sum),
+            },
+            Stmt::Store {
+                place: Place::Logical {
+                    buffer: 0,
+                    coords: vec![ScalarExpr::ConstInt(0, U32)],
+                },
+                value: ScalarExpr::Local(2),
+            },
+        ]),
+    )
+    .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    check_kernel(&k).expect("well formed");
+    let mut args = vec![KernelArg::Buffer(TypedBuffer::from_f32(&[1], &[-1.0]))];
+    run_launch(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(b) = &args[0] else {
+        unreachable!("a buffer")
+    };
+    f32::from_le_bytes(b.bytes[..4].try_into().unwrap())
+}
+
+#[test]
+fn a_lane_of_a_pack_evaluates_when_the_lanes_are_not_the_compute_dtype() {
+    let int = |v| ScalarExpr::ConstInt(v, U32);
+    assert_eq!(run_pack_of_locals(U32, [int(7), int(30)]), 37.0);
+    let f16 = |v| {
+        ScalarExpr::Cast(
+            Box::new(c(v)),
+            CastSpec {
+                to: ElementKind::F16,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            },
+        )
+    };
+    assert_eq!(
+        run_pack_of_locals(ElementKind::F16, [f16(1.5), f16(2.25)]),
+        3.75
+    );
+}
