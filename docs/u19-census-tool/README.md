@@ -56,3 +56,24 @@ flags and corpus, walker at this slice on main `ff5c8f78`:
 |---|---|---|---|
 | without layouts (control) | 320 of 539 | 306 | 1714 of 2043 |
 | with layouts | 395 of 539 | 380 | 1788 of 2043 |
+
+## Re-run after the b1 `mma.sync` lift (0.75.2, 2026-12-05)
+
+Corpus: `crates/baracuda-kernels-sys` of Baracuda `9ce03020c` (565 files, 539 kernels, 412 templates). `baracuda-cuda-parse` from the same archive,
+`fishstringer-slang-parse` from fishstringer `10a2fa634` (linked, no Slang census run). `CENSUS_LAYOUTS=1`, `census cuda <label> <dir> --args --includes [--real]`.
+Head is `9a43e8be`, whose tree equals main `99ad854e` (#625); the control is `4ee1f411`, the commit before it, with the same tool, flags and corpus.
+
+| walker at | guess mode: kernels lifted (of them templates) | real mode: kernels lifted (templates) | real mode: ALL / MIXED / NONE | real instantiations lifted | no instantiation found |
+|---|---|---|---|---|---|
+| `99ad854e` | 408 of 539 (304) | 393 of 539 (289) | 353 / 40 / 44 | 1827 of 2043 | 102 |
+| `d6d2fa18` (`&&`/`\|\|` conditional reads, on `99ad854e`) | 412 of 539 (307) | 397 of 539 (292) | 355 / 42 / 40 | 1838 of 2043 | 102 |
+| `4ee1f411` (control) | 406 of 539 (304) | 391 of 539 (289) | 351 / 40 / 46 | 1825 of 2043 | 102 |
+
+The decline class that disappears between the two is the b1 `mma.sync` asm template (2 kernels, first example `gemm_bin_rcr_sm89_kernel`). The corpus differs
+from the section above (`5611265f0`), so its figures are not comparable with these.
+
+## `(T)-x` and float classification (2026-12-05, on `1337ca32`)
+
+Same tool, flags and corpus as the section above, real mode. Control: `1337ca32` (397 of 539 kernels, ALL / MIXED / NONE 355 / 42 / 40,
+1838 of 2043 real instantiations). With the change: 397 of 539 kernels, 359 / 38 / 40, 1842 of 2043. The four instantiations are of the
+`lp_pool` backward kernels; their remaining first decline is `the type `T`` in `baracuda_atomic.cuh`.

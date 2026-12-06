@@ -224,10 +224,6 @@ fn constructs_outside_the_spine_decline_by_name() {
         };
         assert_eq!(o.to_f64_vec(), vec![want]);
     }
-    not_yet(
-        "void k(float* out, const float* x) { out[0] = x[0] > 0.0f && x[1] > 0.0f; }",
-        "&&",
-    );
     // a `continue` in a non-counted `for` lifts and still runs the update (tests/kernel_body_general_for.rs)
     let k = lift(
         "void k(float* out, int n) { for (int i = 0; i * 2 < n; i++) { if (i == 1) continue; out[i] = 1.0f; } }",

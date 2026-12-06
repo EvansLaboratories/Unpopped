@@ -29,7 +29,7 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// `x++`, `++x`, `x--`, `--x` as a value (`a[bi++]`): the update goes before the statement and the value is a copy of the local
     /// taken at the right moment (before the update for the postfix form, after it for the prefix form). In the right operand of `&&`
-    /// or `||` (which runs only sometimes) the hoisted statement makes the walker decline, as for a memory read there.
+    /// or `||` (which runs only sometimes) the hoisted update goes under an `If` on the left operand (`short_circuit`).
     fn update_value(&mut self, n: Node<'_>) -> R<(ScalarExpr, E)> {
         let (Some(arg), Some(op)) = (
             n.child_by_field_name("argument"),
@@ -200,6 +200,9 @@ impl<'s, 't> Walker<'s, 't> {
             return self.not_yet(n, "a binary expression of an unexpected shape");
         };
         let op = text(op, self.src);
+        if let Some(r) = self.parenthesised_type_sign(n, l, op, r) {
+            return r;
+        }
         if let Some(r) = self.null_comparison(l, r, op) {
             return Ok(r);
         }
@@ -221,20 +224,56 @@ impl<'s, 't> Walker<'s, 't> {
             let v = self.logical(op, lv.0, rv.0);
             return self.c_int(v, n);
         }
-        let before = self.hoisted.len();
-        let rv = if logical {
-            self.truth_expr(r)?
-        } else {
-            self.expr(r)?
-        };
         if logical {
-            if self.hoisted.len() != before {
-                return self.not_yet(r, "a memory read in the right operand of `&&`/`||` (it is conditionally evaluated)");
-            }
-            let v = self.logical(op, lv.0, rv.0);
+            return self.short_circuit(op, lv.0, r, n);
+        }
+        let rv = self.expr(r)?;
+        self.binary(op, lv, rv, n)
+    }
+
+    /// `lv && r` / `lv || r`. A right operand that hoists nothing is pure and stays a `Select`. One that hoists a statement (a
+    /// memory read, `i++`) may only run when the left operand lets it, as an arm of `?:`: the statements and the value go in an
+    /// `If` on the left operand, and a local holds the C `int` result (the short-circuit value until then).
+    fn short_circuit(
+        &mut self,
+        op: &str,
+        lv: ScalarExpr,
+        r: Node<'_>,
+        n: Node<'_>,
+    ) -> R<(ScalarExpr, E)> {
+        // taken apart for the reason `conditional` gives: an inlined call in the operand flushes `hoisted`
+        let outer = std::mem::take(&mut self.hoisted);
+        let rv = self.truth_expr(r)?;
+        let mut right = std::mem::replace(&mut self.hoisted, outer);
+        if right.is_empty() {
+            let v = self.logical(op, lv, rv.0);
             return self.c_int(v, n);
         }
-        self.binary(op, lv, rv, n)
+        let and = op == "&&";
+        // the value when the right operand runs is its truth: `1 && r`
+        let one = self.constant(1).0;
+        let v = self.logical("&&", one, rv.0);
+        let value = self.c_int(v, n)?.0;
+        let result = self.new_local(E::I32);
+        right.push(Stmt::Assign {
+            local: result,
+            value,
+        });
+        self.hoisted.push(Stmt::Let {
+            local: result,
+            init: ScalarExpr::ConstInt(i128::from(!and), E::I32),
+        });
+        let (then, els) = if and {
+            (right, Vec::new())
+        } else {
+            (Vec::new(), right)
+        };
+        self.hoisted.push(Stmt::If {
+            cond: lv,
+            then: Block(then),
+            els: Block(els),
+        });
+        Ok((ScalarExpr::Local(result), E::I32))
     }
 
     /// The value of a comparison, `&&`, `||` or `!` is C's `int` 0 or 1, where the IR types it as the compute type.
@@ -405,15 +444,7 @@ impl<'s, 't> Walker<'s, 't> {
         };
         match text(op, self.src) {
             "+" => Ok((v, t)),
-            "-" if int_range(t).is_some() => {
-                let wide = promote(t);
-                let v = self.convert(v, t, wide, arg)?;
-                Ok((
-                    ScalarExpr::Sub(Box::new(ScalarExpr::ConstInt(0, wide)), Box::new(v)),
-                    wide,
-                ))
-            }
-            "-" => Ok((ScalarExpr::Unary(UnaryOp::Neg, Box::new(v)), t)),
+            "-" => self.negated(v, t, arg),
             "!" => {
                 let (one, _) = self.constant(1);
                 let (zero, _) = self.constant(0);
@@ -435,6 +466,56 @@ impl<'s, 't> Walker<'s, 't> {
             }
             other => self.not_yet(n, format!("the unary operator `{other}`")),
         }
+    }
+
+    /// C's unary `-`: an integer is promoted and subtracted from zero, a float is negated.
+    fn negated(&self, v: ScalarExpr, t: E, at: Node<'_>) -> R<(ScalarExpr, E)> {
+        if int_range(t).is_none() {
+            return Ok((ScalarExpr::Unary(UnaryOp::Neg, Box::new(v)), t));
+        }
+        let wide = promote(t);
+        let v = self.convert(v, t, wide, at)?;
+        Ok((
+            ScalarExpr::Sub(Box::new(ScalarExpr::ConstInt(0, wide)), Box::new(v)),
+            wide,
+        ))
+    }
+
+    /// `(Acc)-x` / `(Acc)+x`, which the grammar reads as `(Acc) - x` because it does not know `Acc` is a type: when the name is a
+    /// type and no variable has it, it is the C cast of the signed operand. Only an operand that binds tighter than the sign is
+    /// taken, so a whole `(Acc) - (x * y)` shape is never cast as one value. `None` for any other binary expression.
+    fn parenthesised_type_sign(
+        &mut self,
+        n: Node<'_>,
+        l: Node<'_>,
+        op: &str,
+        r: Node<'_>,
+    ) -> Option<R<(ScalarExpr, E)>> {
+        let tight = matches!(
+            r.kind(),
+            "number_literal"
+                | "identifier"
+                | "call_expression"
+                | "subscript_expression"
+                | "field_expression"
+                | "parenthesized_expression"
+        );
+        if !tight || !matches!(op, "-" | "+") || l.kind() != "parenthesized_expression" {
+            return None;
+        }
+        let inner = l.named_child(0).filter(|i| i.kind() == "identifier")?;
+        let name = text(inner, self.src);
+        if self.lookup(name).is_some() {
+            return None;
+        }
+        let to = self.ctype(name).ok()?;
+        Some((|| {
+            let (mut v, mut t) = self.expr(r)?;
+            if op == "-" {
+                (v, t) = self.negated(v, t, r)?;
+            }
+            Ok((self.convert(v, t, to, n)?, to))
+        })())
     }
 
     pub(super) fn conditional(&mut self, n: Node<'_>) -> R<(ScalarExpr, E)> {

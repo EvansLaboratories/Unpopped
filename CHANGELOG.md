@@ -15,6 +15,26 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.75.5` — fix: lift `(T)-x` with `T` a type alias; `isfinite`/`isinf` of an operand that is not the compute type (U19)
+
+The C-family kernel-body walker reads `(Acc)-1` / `(Acc)+x` as the cast of the signed operand when `Acc` is a type and no variable has the name (the grammar hands it over as a subtraction; it declined by name). `isfinite` and `isinf` compare with a constant of the operand's type, so `isfinite((double)x)` in a `float` kernel lifts (it was a type mismatch). Census at this change (`docs/u19-census-tool/README.md`): 1842 of 2043 real instantiations lift (was 1838).
+
+---
+
+## `0.75.4` — padded ldmatrix forms recorded as blocked (docs only)
+
+ROADMAP U8b and `docs/options-u8-copy-atoms.md`: `ldmatrix` `.b4x16_p64` and `.b6x16_p32` are marked blocked. The source side is stated (PTX ISA 9.5 5.5); where an element sits in the 8-bit result is not stated for `ldmatrix`, and there is no raw 6-bit `ElementKind`. Unblocks on a stated source or a measured run on hardware that executes these forms. No code change.
+
+---
+
+## `0.75.3` — feat: lift a memory read or `i++` in the right operand of `&&`/`||`
+
+The C-family kernel-body walker lowers a right operand that reads memory or updates a local under an `If` on the left operand, so it runs only when C runs it (it declined before). Checked on the oracle, including an out-of-bounds read that a skipped operand must not perform.
+
+`docs/u19-census-tool/README.md` records the census at `99ad854e` with its control `4ee1f411`: real mode 393 of 539 kernels (was 391), 1827 of 2043 real instantiations (was 1825).
+
+---
+
 ## `0.75.2` — the C-family walker lifts the 1-bit `mma.sync` templates; `Stmt::Mma` takes a `B1` operand as `U32` words (U19)
 
 `unpopped-convert` lifts `asm volatile("mma.sync.aligned.{m8n8k128,m16n8k128,m16n8k256}.row.col.s32.b1.b1.s32.{and,xor}.popc ...")` to `Stmt::Mma` with the shipped `B1` atoms; other `mma` templates still decline with their text. In `unpopped`, a `B1` `A` or `B` fragment may be held as `U32` words (the PTX `.b32` registers), word `r` holding elements `32r..32r+31`, low to high: an emitter that reads `Stmt::Mma` fragment allocations has to accept that element type for `B1` atoms. Verified on the oracle against a triple loop over the logical matrices. Patent column: outside as read for the b1 mma atom; the packed/vector popc statement stays held; findings not advice.
