@@ -141,6 +141,17 @@ jobs:
       - run: cargo clippy --workspace --all-features --all-targets -- -D warnings
       - run: cargo test --workspace --all-features
 
+  # WINDOWS C COMPILER LEG (ROADMAP U78): `unpopped-cpu-c`'s pointer tests compile the emitted C with the host compiler
+  # and compare it with the interpreter. The Linux jobs run them under gcc; this one runs `kernel_ptr_emit_agrees`
+  # under whichever compiler `tests/support/cc.rs` finds on the Windows runner (cc, gcc, clang, or MSVC through vswhere).
+  # Under CI a missing compiler FAILS the test rather than skipping it, so this leg cannot go green without compiling.
+  windows-c:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup show active-toolchain
+      - run: cargo test -p unpopped-cpu-c --test kernel_ptr_emit_agrees
+
   # DEPENDENCY AUDIT: advisories, licences, bans, sources (`deny.toml`).
   #
   # The licence allow list is read from `cargo deny --all-features list`, so a new
