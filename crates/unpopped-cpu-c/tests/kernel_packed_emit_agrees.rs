@@ -436,11 +436,10 @@ fn a_lane_of_a_pack_of_narrow_scalars_is_computed_as_a_float() {
     agree("pack_lane_f16", &k, narrow_args(elem));
 }
 
-/// A `BitcastPacked` bound to a packed local and read a lane at a time: lane 0 is the least significant bits.
-#[test]
-fn a_bitcast_packed_value_agrees_lane_for_lane() {
+/// Tag, lane element, lane count and the scalar whose bits are the lanes.
+fn bitcast_cases() -> Vec<(&'static str, ElementKind, u8, ScalarExpr)> {
     let int = |v: i128, t| ScalarExpr::ConstInt(v, t);
-    let cases = [
+    vec![
         ("bc_u32_u8x4", U8, 4u8, int(0x8403_02FF, U32)),
         (
             "bc_u64_u8x8",
@@ -472,38 +471,47 @@ fn a_bitcast_packed_value_agrees_lane_for_lane() {
             2,
             int(0x4040_0000_BF80_0000, ElementKind::U64),
         ),
+    ]
+}
+
+fn agree_bitcast(tag: &str, elem: ElementKind, lanes: u8, word: ScalarExpr) {
+    let value = ScalarExpr::BitcastPacked(Box::new(word), elem, lanes);
+    let mut body = vec![
+        Stmt::Let {
+            local: 0,
+            init: value.clone(),
+        },
+        store(at(1, 0), local(0)),
     ];
-    for (tag, elem, lanes, word) in cases {
-        let value = ScalarExpr::BitcastPacked(Box::new(word), elem, lanes);
-        let mut body = vec![
-            Stmt::Let {
-                local: 0,
-                init: value.clone(),
-            },
-            store(at(1, 0), local(0)),
-        ];
-        // one lane read straight from the bitcast
-        body.push(store(
-            at(1, i64::from(lanes)),
-            ScalarExpr::Extract(Box::new(value), lanes - 1),
-        ));
-        let mut k = kernel(elem, lanes, MemorySpace::Shared, body);
-        k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
-        let width = match elem {
-            ElementKind::U16 => 2,
-            ElementKind::U32 | ElementKind::F32 => 4,
-            _ => 1,
-        };
-        let buf = || {
-            KernelArg::Buffer(TypedBuffer {
-                bytes: vec![0; 32 * width],
-                dtype: elem,
-                shape: vec![32],
-                strides: vec![1],
-                base_offset: 0,
-            })
-        };
-        agree(tag, &k, vec![buf(), buf()]);
+    // one lane read straight from the bitcast
+    body.push(store(
+        at(1, i64::from(lanes)),
+        ScalarExpr::Extract(Box::new(value), lanes - 1),
+    ));
+    let mut k = kernel(elem, lanes, MemorySpace::Shared, body);
+    k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
+    let width = match elem {
+        ElementKind::U16 => 2,
+        ElementKind::U32 | ElementKind::F32 => 4,
+        _ => 1,
+    };
+    let buf = || {
+        KernelArg::Buffer(TypedBuffer {
+            bytes: vec![0; 32 * width],
+            dtype: elem,
+            shape: vec![32],
+            strides: vec![1],
+            base_offset: 0,
+        })
+    };
+    agree(tag, &k, vec![buf(), buf()]);
+}
+
+/// A `BitcastPacked` bound to a packed local and read a lane at a time: lane 0 is the least significant bits.
+#[test]
+fn a_bitcast_packed_value_agrees_lane_for_lane() {
+    for (tag, elem, lanes, word) in bitcast_cases() {
+        agree_bitcast(tag, elem, lanes, word);
     }
 }
 

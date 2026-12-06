@@ -88,27 +88,30 @@ fn bits_lane(
     if j >= lanes || !(types::is_cast_int(elem) || elem == ElementKind::F32) {
         return Err(declined());
     }
-    let mut bits = if from == word {
+    let bits = shifted_word(x, from, word, u32::from(j) * width);
+    Ok(cut_lane(bits, word, elem))
+}
+
+/// The bits of `x` (typed `from`) as the unsigned `word`, shifted down by `by` bits.
+fn shifted_word(x: &ScalarExpr, from: ElementKind, word: ElementKind, by: u32) -> ScalarExpr {
+    let bits = if from == word {
         x.clone()
     } else {
         ScalarExpr::Bitcast(Box::new(x.clone()), word)
     };
-    if j > 0 {
-        let by = ScalarExpr::ConstInt(i128::from(u32::from(j) * width), word);
-        bits = ScalarExpr::Binary(BinaryOp::Shr, Box::new(bits), Box::new(by));
+    if by == 0 {
+        return bits;
     }
+    let by = ScalarExpr::ConstInt(i128::from(by), word);
+    ScalarExpr::Binary(BinaryOp::Shr, Box::new(bits), Box::new(by))
+}
+
+/// The low bits of the shifted `word` as a lane of `elem`.
+fn cut_lane(mut bits: ScalarExpr, word: ElementKind, elem: ElementKind) -> ScalarExpr {
     let to = if elem == ElementKind::F32 {
         ElementKind::U32
     } else {
         elem
-    };
-    let cast = |v, to| {
-        let spec = CastSpec {
-            to,
-            round: RoundMode::NearestEven,
-            sat: Saturation::Wrap,
-        };
-        ScalarExpr::Cast(Box::new(v), spec)
     };
     // there is no exact `U64` conversion helper: a wrapping cut of the same bits read as `I64` keeps the same low bits
     if word == ElementKind::U64 {
@@ -117,13 +120,18 @@ fn bits_lane(
     let cut = if to == ElementKind::U32 && word == ElementKind::U32 {
         bits
     } else {
-        cast(bits, to)
+        let spec = CastSpec {
+            to,
+            round: RoundMode::NearestEven,
+            sat: Saturation::Wrap,
+        };
+        ScalarExpr::Cast(Box::new(bits), spec)
     };
-    Ok(if elem == ElementKind::F32 {
+    if elem == ElementKind::F32 {
         ScalarExpr::Bitcast(Box::new(cut), elem)
     } else {
         cut
-    })
+    }
 }
 
 /// The element of local `id`: a real local's, or that of the packed local whose lane the pseudo-local names.
@@ -263,29 +271,7 @@ impl Emitter<'_> {
             if old.is_some() {
                 return Err(refuse("a multicast atomic that returns the old value"));
             }
-            let info = self.peer_info(*buffer, "a Place::Multicast")?;
-            self.line(&format!(
-                "for (long long md{m} = 0; md{m} < {}; ++md{m}) {{",
-                info.devices
-            ));
-            self.depth += 1;
-            let pd = format!("md{m}");
-            let n = self.fresh;
-            self.fresh += 1;
-            let at = self.btab_address(*buffer, &pd, (coords, n))?;
-            self.line(&format!("if (o{n} % 2 != 0) return 4;"));
-            let mut reach = format!("btab{buffer}_base[{pd}]");
-            for d in 0..coords.len() {
-                let (shape, stride) = (
-                    format!("btab{buffer}_shape[{pd}][{d}]"),
-                    format!("btab{buffer}_stride[{pd}][{d}]"),
-                );
-                reach.push_str(&format!(" + ({stride} > 0 ? ({shape} - 1) * {stride} : 0)"));
-            }
-            self.line(&format!("if (o{n} + 1 > {reach}) return 1;"));
-            self.line(&format!("{t} *ap{m} = &{at}; {update}"));
-            self.depth -= 1;
-            self.line("}");
+            self.atomic_pair_devices(m, (*buffer, coords), (t, &update))?;
         } else {
             let at = self.vector_address(place, 2)?;
             self.line(&format!("{t} *ap{m} = &{at};"));
@@ -298,6 +284,39 @@ impl Emitter<'_> {
                 self.line(&format!("memcpy({r}, ao{m}, sizeof ao{m});"));
             }
         }
+        self.depth -= 1;
+        self.line("}");
+        Ok(())
+    }
+
+    /// The loop of a multicast pair `Add`: the pair of each device's copy is checked, then updated.
+    fn atomic_pair_devices(
+        &mut self,
+        m: u32,
+        (buffer, coords): (u32, &[ScalarExpr]),
+        (t, update): (&str, &str),
+    ) -> Result<(), LowerError> {
+        let info = self.peer_info(buffer, "a Place::Multicast")?;
+        self.line(&format!(
+            "for (long long md{m} = 0; md{m} < {}; ++md{m}) {{",
+            info.devices
+        ));
+        self.depth += 1;
+        let pd = format!("md{m}");
+        let n = self.fresh;
+        self.fresh += 1;
+        let at = self.btab_address(buffer, &pd, (coords, n))?;
+        self.line(&format!("if (o{n} % 2 != 0) return 4;"));
+        let mut reach = format!("btab{buffer}_base[{pd}]");
+        for d in 0..coords.len() {
+            let (shape, stride) = (
+                format!("btab{buffer}_shape[{pd}][{d}]"),
+                format!("btab{buffer}_stride[{pd}][{d}]"),
+            );
+            reach.push_str(&format!(" + ({stride} > 0 ? ({shape} - 1) * {stride} : 0)"));
+        }
+        self.line(&format!("if (o{n} + 1 > {reach}) return 1;"));
+        self.line(&format!("{t} *ap{m} = &{at}; {update}"));
         self.depth -= 1;
         self.line("}");
         Ok(())
