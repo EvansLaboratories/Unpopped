@@ -256,4 +256,27 @@ impl Machine<'_> {
         tb.bytes[a.at..a.at + a.size].copy_from_slice(&tmp[..a.size]);
         Ok(())
     }
+
+    /// One indivisible read-modify-write at a raw byte position (an atomic through a pointer, ROADMAP U19): aligned and
+    /// bounds-checked like a raw access, logged as an atomic access over every buffer element the bytes touch. `step` maps
+    /// the raw value before (and the access type) to the value after; the value before comes back.
+    pub(super) fn raw_atomic(
+        &mut self,
+        place: &Place,
+        step: &dyn Fn(u128, ElementKind) -> Result<Val, KernelTrap>,
+    ) -> Result<Val, KernelTrap> {
+        let a = self.raw_at(place, AccessKind::Atomic, None)?;
+        let KernelArg::Buffer(tb) = &mut self.args[a.root] else {
+            unreachable!("raw_at returned a buffer");
+        };
+        let mut before = 0u128;
+        for (i, b) in tb.bytes[a.at..a.at + a.size].iter().enumerate() {
+            before |= u128::from(*b) << (8 * i);
+        }
+        let after = step(before, a.elem)?;
+        let mut tmp = [0u8; 16];
+        store_val(after, a.elem, &mut tmp, 0);
+        tb.bytes[a.at..a.at + a.size].copy_from_slice(&tmp[..a.size]);
+        Ok(Val::Raw(before, a.elem))
+    }
 }

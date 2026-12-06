@@ -1415,7 +1415,12 @@ fn check_atomic_site(
             what: "an atomic on an allocation outside Shared memory",
         });
     }
-    let (elem, role) = check_place(k, place, sc)?;
+    // a buffer `Raw` place takes an atomic (an atomic through a pointer, ROADMAP U19); `AllocRaw` still does not
+    let (elem, role) = if matches!(place, Place::Raw { .. }) {
+        check_place_raw_ok(k, place, sc)?
+    } else {
+        check_place(k, place, sc)?
+    };
     if !(role.reads() && role.writes()) {
         return Err(KernelError::AtomicUnsupported {
             what: "an atomic on a buffer that is not ReadWrite",
