@@ -539,12 +539,7 @@ fn bitcast_cases() -> Vec<(&'static str, ElementKind, u8, ScalarExpr)> {
             2,
             int(0x4040_0000_BF80_0000, ElementKind::U64),
         ),
-        (
-            "bc_u32_f16x2",
-            ElementKind::F16,
-            2,
-            int(0xC500_3C01, U32),
-        ),
+        ("bc_u32_f16x2", ElementKind::F16, 2, int(0xC500_3C01, U32)),
         (
             "bc_u64_bf16x4",
             ElementKind::Bf16,
@@ -728,7 +723,10 @@ fn a_bitcast_packed_value_of_four_bit_lanes_agrees() {
         (2u8, narrowed(0xA7, ElementKind::U8)),
         (4, narrowed(0x80F1, ElementKind::U16)),
         (8, ScalarExpr::ConstInt(0x8F07_1CA9, ElementKind::U32)),
-        (16, ScalarExpr::ConstInt(0xF807_0605_0403_02F8, ElementKind::U64)),
+        (
+            16,
+            ScalarExpr::ConstInt(0xF807_0605_0403_02F8, ElementKind::U64),
+        ),
     ];
     for elem in [ElementKind::I4, ElementKind::U4] {
         for (lanes, word) in &words {
@@ -746,11 +744,7 @@ fn a_bitcast_packed_value_of_four_bit_lanes_agrees() {
             }
             let mut k = kernel(elem, *lanes, MemorySpace::Private, body);
             k.params[1] = Param::buffer("out", ElementKind::I32, BufferRole::ReadWrite, Some(1));
-            agree(
-                &format!("bc_{elem:?}x{lanes}"),
-                &k,
-                nibble_args(elem),
-            );
+            agree(&format!("bc_{elem:?}x{lanes}"), &k, nibble_args(elem));
         }
     }
 }
