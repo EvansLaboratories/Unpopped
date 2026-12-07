@@ -373,10 +373,17 @@ impl Machine<'_> {
             CollectiveKind::ReduceWith { combine } => (Plan::ReduceWith(*combine), 0),
             CollectiveKind::ScanWith { combine } => (Plan::ScanWith(*combine), 0),
         };
+        // a vote's value is a predicate: tested as an `If` tests it, then contributed as `0` or `1`
+        let (ty, value) = if matches!(plan, Plan::Vote(_)) {
+            let flag = i128::from(self.value_taken(value)?);
+            (ElementKind::U32, int_val(flag, ElementKind::U32))
+        } else {
+            (ty, self.eval_expr(value)?)
+        };
         Ok(Contribution {
             plan,
             ty,
-            value: self.eval_expr(value)?,
+            value,
             operand,
             result,
         })
