@@ -200,7 +200,7 @@ pub(super) fn assert_valid_reduction_post(op: &OpDef) {
             | ScalarExpr::Qualified(x, _)
             | ScalarExpr::Extract(x, _)
             | ScalarExpr::BitcastPacked(x, ..) => walk(x, name),
-            ScalarExpr::Pack(xs) => {
+            ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
                 for x in xs {
                     walk(x, name);
                 }

@@ -22,6 +22,8 @@ use crate::kernel_extern::ExternSig;
 ///
 /// The first [`KernelError`], functions in index order.
 pub fn check_module(m: &Module, entry: u32) -> Result<(), KernelError> {
+    let hoisted = crate::kernel_extern_pure::hoist_extern_pure(m)?;
+    let m = hoisted.as_ref();
     if m.fns.get(entry as usize).is_none() {
         return Err(KernelError::BadCallee { callee: entry });
     }

@@ -209,7 +209,7 @@ pub(crate) fn check_row_reduce(
             | ScalarExpr::Extract(x, _) | ScalarExpr::BitcastPacked(x, ..) => {
                 check(x, n_inputs, max_reduced, in_stage, is_col)
             }
-            ScalarExpr::Pack(xs) => xs.iter().try_for_each(|x| check(x, n_inputs, max_reduced, in_stage, is_col)),
+            ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().try_for_each(|x| check(x, n_inputs, max_reduced, in_stage, is_col)),
             ScalarExpr::Add(a, b)
             | ScalarExpr::Sub(a, b)
             | ScalarExpr::Mul(a, b)
@@ -408,7 +408,7 @@ pub(super) fn validate_scan(
             | ScalarExpr::Qualified(x, _)
             | ScalarExpr::Extract(x, _)
             | ScalarExpr::BitcastPacked(x, ..) => check(x, n_inputs, allow_reduced, ctx, name),
-            ScalarExpr::Pack(xs) => {
+            ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
                 for x in xs {
                     check(x, n_inputs, allow_reduced, ctx, name);
                 }

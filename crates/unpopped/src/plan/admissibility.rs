@@ -23,7 +23,9 @@ pub(crate) fn expr_contains_coord(e: &ScalarExpr) -> bool {
         | ScalarExpr::Qualified(x, _)
         | ScalarExpr::Extract(x, _)
         | ScalarExpr::BitcastPacked(x, ..) => expr_contains_coord(x),
-        ScalarExpr::Pack(xs) => xs.iter().any(expr_contains_coord),
+        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
+            xs.iter().any(expr_contains_coord)
+        }
         ScalarExpr::Add(a, b)
         | ScalarExpr::Sub(a, b)
         | ScalarExpr::Mul(a, b)
@@ -136,7 +138,7 @@ pub(crate) fn check_coord_admissibility(op: &OpDef, key: &StructureKey) -> Resul
             | ScalarExpr::Qualified(x, _)
             | ScalarExpr::Extract(x, _)
             | ScalarExpr::BitcastPacked(x, ..) => walk(x, op_name, dtype, rank, elementwise),
-            ScalarExpr::Pack(xs) => xs
+            ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => xs
                 .iter()
                 .try_for_each(|x| walk(x, op_name, dtype, rank, elementwise)),
             ScalarExpr::Add(a, b)
@@ -322,7 +324,9 @@ pub(crate) fn check_typed_admissibility_for(
             | ScalarExpr::Qualified(x, _)
             | ScalarExpr::Extract(x, _)
             | ScalarExpr::BitcastPacked(x, ..) => walk(x, compute, true),
-            ScalarExpr::Pack(xs) => xs.iter().try_for_each(|x| walk(x, compute, true)),
+            ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
+                xs.iter().try_for_each(|x| walk(x, compute, true))
+            }
             ScalarExpr::Unary(_, x) => walk(x, compute, false),
             ScalarExpr::Add(a, b)
             | ScalarExpr::Sub(a, b)
@@ -484,7 +488,9 @@ pub(crate) fn check_fma_admissibility(op: &OpDef, dtype: ElementKind) -> Result<
             | ScalarExpr::Qualified(x, _)
             | ScalarExpr::Extract(x, _)
             | ScalarExpr::BitcastPacked(x, ..) => has_fma(x),
-            ScalarExpr::Pack(xs) => xs.iter().any(has_fma),
+            ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
+                xs.iter().any(has_fma)
+            }
             ScalarExpr::Add(a, b)
             | ScalarExpr::Sub(a, b)
             | ScalarExpr::Mul(a, b)

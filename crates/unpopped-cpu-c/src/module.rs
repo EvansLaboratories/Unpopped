@@ -40,6 +40,10 @@ use crate::kernel::{function_text, with_prelude};
 /// function uses something this emitter has not been taught.
 pub fn lower_module(m: &Module, entry: u32) -> Result<GeneratedKernel, LowerError> {
     check_module(m, entry).map_err(|e| refuse(format!("the module is ill-formed: {e:?}")))?;
+    let hoisted = m
+        .hoist_extern_pure()
+        .map_err(|e| refuse(format!("the module is ill-formed: {e:?}")))?;
+    let m = hoisted.as_ref();
     let k = &m.fns[entry as usize];
     for f in &m.fns {
         crate::kernel::admit_schedule(f)?;

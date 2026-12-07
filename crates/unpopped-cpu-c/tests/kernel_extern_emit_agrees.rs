@@ -339,3 +339,18 @@ fn a_tuple_result_agrees_with_the_oracle() {
     agree("x_tuple", &tuple_module(false), 2);
     agree("x_tuple_launch", &tuple_module(true), 8);
 }
+
+#[test]
+fn a_pure_extern_in_an_expression_agrees_with_the_oracle() {
+    let call = |x| ScalarExpr::ExternPure {
+        decl: 0,
+        ty: U32,
+        args: vec![x],
+    };
+    let m = Module::new(vec![
+        main_fn(0, true, vec![store(tid(), call(call(tid())))]),
+        plus_one(),
+    ])
+    .with_externs(vec![inc_decl().with_reference(1)]);
+    agree("x_pure_expr", &m, 4);
+}

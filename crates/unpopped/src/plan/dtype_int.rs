@@ -121,6 +121,7 @@ pub(crate) fn check_int_op_admissibility_for(
             | ScalarExpr::Extract(..)
             | ScalarExpr::BitcastPacked(..)
             | ScalarExpr::Local(_)
+            | ScalarExpr::ExternPure { .. }
             | ScalarExpr::Exec(_) => {
                 return Err(format!(
                     "op '{op_name}': Pack/Extract are not lowerable yet (packed values have no emitter seam)"

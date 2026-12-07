@@ -305,3 +305,42 @@ fn a_tuple_result_arrives_in_order_in_both_evaluators() {
         Ok(vec![11, 9, 12, 10, 13, 11, 14, 12])
     );
 }
+
+/// `a[0] = inc(inc(a[0])) + 0` through `ScalarExpr::ExternPure`, with `decl` as the declaration.
+fn pure_use(decl: ExternDecl, ty: unpopped_vocab::ElementKind) -> Module {
+    let call = |x| ScalarExpr::ExternPure {
+        decl: 0,
+        ty,
+        args: vec![x],
+    };
+    let body = vec![Stmt::Store {
+        place: Place::Logical {
+            buffer: 0,
+            coords: vec![cu(0)],
+        },
+        value: add(call(call(cu(5))), cu(0)),
+    }];
+    let mut m = Module::new(vec![main_fn(0, false, body), plus(1)]);
+    m.externs = vec![decl.with_reference(1)];
+    m
+}
+
+#[test]
+fn a_nested_pure_extern_in_an_expression_runs_its_reference() {
+    let mut args = [buffer(1)];
+    run_module(&pure_use(inc_decl(), U32), 0, &mut args).unwrap();
+    assert_eq!(words(&args[0]), [7]);
+}
+
+#[test]
+fn an_extern_pure_of_an_impure_declaration_or_another_type_is_refused() {
+    let mut impure = inc_decl();
+    impure.effects.pure = false;
+    for m in [
+        pure_use(impure, U32),
+        pure_use(inc_decl(), unpopped_vocab::ElementKind::I32),
+    ] {
+        let got = run_module(&m, 0, &mut [buffer(1)]);
+        assert!(format!("{got:?}").contains("ExternPure"), "{got:?}");
+    }
+}

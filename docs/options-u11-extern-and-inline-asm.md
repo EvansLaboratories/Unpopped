@@ -112,7 +112,7 @@ Built: the declaration, the checker, the oracle and cpu-c running the `reference
 | Pointer/descriptor operands, so that `reads`/`writes` mean something (section 2) | an operand design over U8's copy atoms; unblocked |
 | The PTX device leg (build order 3) | an emitter that spells `Asm`; this repository has none, so **every `Asm` body is unexercised** |
 | Link-time constants (section 5) | unblocked, ranked lower |
-| `ScalarExpr::ExternPure` (section 1) | additive; unblocked, ranked lower |
+| `ScalarExpr::ExternPure` outside a `Let`, `Assign`, `Store` or `MaskedStore` value or an `If` condition (built there, hoisted to an `ExternCall`) | loop conditions need the call repeated per iteration; unblocked, ranked lower |
 | Triton's `pack` (elements per asm instance) | no field says it yet; unblocked, ranked lower |
 
 ## Decisions for the PM
