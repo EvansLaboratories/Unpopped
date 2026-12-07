@@ -12,9 +12,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::exec::Scope;
+use crate::ir::ScalarExpr;
 use crate::kernel::{
     Block, CallArg, CollectiveKind, KernelFn, Module, Place, PtrBase, PtrExpr, Stmt,
 };
+use crate::types::map_children;
 
 /// A piece of storage a kernel can name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -246,6 +248,18 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// The `ExternPure` calls in `e`. Only the expressions a checked kernel may hold one in are
+    /// passed here (the values and conditions `hoist_extern_pure` rewrites).
+    fn pure_calls(&mut self, e: &ScalarExpr) {
+        if let ScalarExpr::ExternPure { decl, .. } = e {
+            self.out.externs.insert(*decl);
+        }
+        let _ = map_children::<std::convert::Infallible>(e, &mut |c| {
+            self.pure_calls(c);
+            Ok(c.clone())
+        });
+    }
+
     fn block(&mut self, b: &'a Block) {
         for st in &b.0 {
             self.stmt(st);
@@ -254,6 +268,14 @@ impl<'a> Walk<'a> {
 
     // No wildcard arm: a new statement must say here what it does.
     fn stmt(&mut self, st: &'a Stmt) {
+        if let Stmt::Let { init: value, .. }
+        | Stmt::Assign { value, .. }
+        | Stmt::Store { value, .. }
+        | Stmt::MaskedStore { value, .. }
+        | Stmt::If { cond: value, .. } = st
+        {
+            self.pure_calls(value);
+        }
         match st {
             Stmt::Let { .. }
             | Stmt::SetPtr { .. }

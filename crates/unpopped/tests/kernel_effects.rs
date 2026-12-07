@@ -185,3 +185,25 @@ fn an_extern_s_declared_sync_and_volatile_come_through_the_module() {
     assert_eq!(e.barriers, vec![Scope::Block]);
     assert_eq!(e.externs, BTreeSet::from([0]));
 }
+
+/// A pure extern used as a value is a call too, however deep it sits.
+#[test]
+fn an_extern_pure_inside_an_expression_is_listed() {
+    let call = |decl| ScalarExpr::ExternPure {
+        decl,
+        ty: U32,
+        args: vec![],
+    };
+    let k = func(
+        1,
+        vec![Stmt::If {
+            cond: call(0),
+            then: Block(vec![Stmt::Store {
+                place: at(0),
+                value: ScalarExpr::Pack(vec![ScalarExpr::Pack(vec![call(1)])]),
+            }]),
+            els: Block(vec![]),
+        }],
+    );
+    assert_eq!(effects(&k).externs, BTreeSet::from([0, 1]));
+}
