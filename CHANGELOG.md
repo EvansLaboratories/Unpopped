@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.76.1` — the fourth union re-score (coverage index 57% to 67%)
+
+`docs/ir-union-rescore.md` and `docs/ir-union-evidence/rescore-2026-12-07/`. Docs only.
+
+---
+
 ## `0.76.0` — **BREAKING**: the launch interpreter tests every kernel condition and vote predicate at its own type
 
 A float condition (`If`, `While`, `Select`, masks, pointer `Select`, `Assume`) and a vote predicate are tested at their own type,
