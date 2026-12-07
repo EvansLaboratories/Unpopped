@@ -313,7 +313,10 @@ pub(super) struct ThreadCtx<'a> {
 /// One `CopyAsync` copy waiting to land: where, and the values read from the source at issue.
 pub(super) struct PendingCopy {
     pub(super) alloc: u32,
-    pub(super) at: usize,
+    /// The first logical element of the destination.
+    pub(super) from: i128,
+    /// The physical element of each value (an allocation's layout may scatter them).
+    pub(super) at: Vec<usize>,
     pub(super) vals: Vec<Val>,
 }
 
@@ -335,7 +338,7 @@ impl AsyncQueue {
         self.open
             .iter()
             .chain(self.groups.iter().flatten())
-            .any(|c| c.alloc == alloc && (c.at..c.at + c.vals.len()).contains(&i))
+            .any(|c| c.alloc == alloc && c.at.contains(&i))
     }
 }
 

@@ -34,30 +34,25 @@ impl Machine<'_> {
                 "an async copy from an allocation-bound parameter",
             ));
         }
-        let at = self.alloc_index(*alloc, index)?;
+        let from = self.alloc_logical(index)?;
         let n = elems as usize;
-        let c = self
-            .ctx
-            .as_ref()
-            .ok_or(KernelTrap::Unsupported("an async copy outside run_launch"))?;
-        let len = c
-            .mem(*alloc, MemorySpace::Shared)
-            .map_or(0, |m| m.init.len());
-        if at + n > len {
-            return Err(KernelTrap::AllocOutOfBounds { alloc: *alloc });
-        }
-        if (at..at + n).any(|i| c.asyncq.covers(*alloc, i)) {
-            return Err(KernelTrap::AsyncRace { alloc: *alloc });
+        // each element is laid out on its own; `alloc_element` refuses one out of bounds or still in flight
+        let at = (0..n)
+            .map(|j| self.alloc_element(*alloc, from + j as i128))
+            .collect::<Result<Vec<_>, _>>()?;
+        if self.ctx.is_none() {
+            return Err(KernelTrap::Unsupported("an async copy outside run_launch"));
         }
         let vals = self.read_valid(src, n, valid)?;
         let c = self.ctx.as_mut().expect("checked above");
         // the hardware may write the destination at any time after issue, so the issue is already a logged write: a
         // thread still reading the stage this copy refills (no barrier between) races it. The landing logs again.
-        for j in 0..n {
-            c.log_shared(*alloc, at + j, MemorySpace::Shared, AccessKind::Write)?;
+        for &element in &at {
+            c.log_shared(*alloc, element, MemorySpace::Shared, AccessKind::Write)?;
         }
         c.asyncq.open.push(PendingCopy {
             alloc: *alloc,
+            from,
             at,
             vals,
         });
@@ -159,7 +154,7 @@ impl Machine<'_> {
             let group = c.asyncq.groups.pop_front().expect("longer than pending");
             for copy in group {
                 for (j, v) in copy.vals.into_iter().enumerate() {
-                    let index = ScalarExpr::ConstInt((copy.at + j) as i128, ElementKind::I64);
+                    let index = ScalarExpr::ConstInt(copy.from + j as i128, ElementKind::I64);
                     self.alloc_store(copy.alloc, &index, v)?;
                 }
             }
