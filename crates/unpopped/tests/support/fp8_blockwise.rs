@@ -5,10 +5,8 @@
 //! partial sum is then multiplied by the two scales and added to the running total (the promotion form):
 //! `out[m][n] = sum_kb sfa[m][kb] * sfb[n / 128][kb] * sum_{j < 128} a[m][128 kb + j] * b[n][128 kb + j]`.
 //!
-//! The operands are `F32` buffers holding FP8-representable values, not FP8 buffers: the oracle does not compute an FP8 dtype in the
-//! kernel layer (`check_kernel` answers `DtypeNotComputed { dtype: F8E3M4 }` for an `F8E3M4` buffer or local, and "a Cast endpoint
-//! outside {...} is not defined yet" for a `Cast` from `Fp8E4M3FN`). That is a finding for the primary; this file exercises the
-//! blockwise-scaling geometry (1x128 and 128x128, `F32` scales, promotion accumulation), which is what row 24 leaves open besides the dtype.
+//! The operands are `F32` buffers holding FP8-representable values (`fp8_blockwise_gemm`), or `Fp8E4M3FN` buffers the kernel
+//! casts to `F32` (`fp8_blockwise_gemm_of`). `E3M4` is not a kernel dtype.
 //!
 //! The geometry follows the DeepSeek-V3 report's fine-grained quantization (arXiv:2412.19437, section 3.3.2) and CUTLASS's
 //! blockwise-scaled GEMM example; UNVERIFIED against either's source. The hold on 4x-ratio matrix kernels does not apply (scalar
@@ -108,7 +106,20 @@ fn scale_loads(m: &ScalarExpr, n: &ScalarExpr, mutant: Mutant) -> Vec<Stmt> {
 }
 
 /// The unscaled FP8 dot of one K-block into local 3 (locals 4 and 5 hold the two operands).
-fn block_dot(m: &ScalarExpr, n: &ScalarExpr) -> Vec<Stmt> {
+fn block_dot(m: &ScalarExpr, n: &ScalarExpr, operand: ElementKind) -> Vec<Stmt> {
+    let wide = |local| {
+        if operand == F32 {
+            return l(local);
+        }
+        ScalarExpr::Cast(
+            Box::new(l(local)),
+            CastSpec {
+                to: F32,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            },
+        )
+    };
     let k_at = |row: &ScalarExpr| add(mul(row.clone(), ci(K)), add(mul(l(1), ci(BLK)), l(2)));
     vec![
         Stmt::Let {
@@ -123,7 +134,7 @@ fn block_dot(m: &ScalarExpr, n: &ScalarExpr) -> Vec<Stmt> {
                 load(5, 1, k_at(n)),
                 Stmt::Assign {
                     local: 3,
-                    value: add(l(3), mul(l(4), l(5))),
+                    value: add(l(3), mul(wide(4), wide(5))),
                 },
             ],
         ),
@@ -133,11 +144,16 @@ fn block_dot(m: &ScalarExpr, n: &ScalarExpr) -> Vec<Stmt> {
 /// Buffers: 0 `a` `[M*K]` and 1 `b` `[N*K]` (`F32`), 2 `sfa` `[M*KB]` and 3 `sfb` `[NB*KB]` (`F32`) (read), 4 `out` `[M*N]`
 /// (write). Thread `(x, y)` is output `(n, m)`. Locals: 0 `acc`, 1 `kb`, 2 `j`, 3 `inner`, 4 and 5 the FP8 operands, 6 `sfa`, 7 `sfb`.
 pub(crate) fn fp8_blockwise_gemm(mutant: Mutant) -> KernelFn {
+    fp8_blockwise_gemm_of(F32, mutant)
+}
+
+/// [`fp8_blockwise_gemm`] with `a` and `b` of element type `operand`: `F32`, or an FP8 format that the kernel casts to `F32`.
+pub(crate) fn fp8_blockwise_gemm_of(operand: ElementKind, mutant: Mutant) -> KernelFn {
     let (n, m) = (
         exec_i32(ExecId::ThreadIdx(0)),
         exec_i32(ExecId::ThreadIdx(1)),
     );
-    let mut block = block_dot(&m, &n);
+    let mut block = block_dot(&m, &n, operand);
     block.extend(scale_loads(&m, &n, mutant));
     block.push(Stmt::Assign {
         local: 0,
@@ -154,12 +170,18 @@ pub(crate) fn fp8_blockwise_gemm(mutant: Mutant) -> KernelFn {
             value: l(0),
         },
     ];
-    KernelFn::new("fp8_blockwise_gemm", F32, params(), locals(), Block(body))
-        .with_launch(LaunchShape::new([N as u32, M as u32, 1], [1, 1, 1]))
+    KernelFn::new(
+        "fp8_blockwise_gemm",
+        F32,
+        params(operand),
+        locals(operand),
+        Block(body),
+    )
+    .with_launch(LaunchShape::new([N as u32, M as u32, 1], [1, 1, 1]))
 }
 
-fn params() -> Vec<Param> {
-    let kinds = [F32; 5];
+fn params(operand: ElementKind) -> Vec<Param> {
+    let kinds = [operand, operand, F32, F32, F32];
     ["a", "b", "sfa", "sfb", "out"]
         .iter()
         .zip(kinds)
@@ -175,8 +197,8 @@ fn params() -> Vec<Param> {
         .collect()
 }
 
-fn locals() -> Vec<LocalDecl> {
-    [F32, I32, I32, F32, F32, F32, F32, F32]
+fn locals(operand: ElementKind) -> Vec<LocalDecl> {
+    [F32, I32, I32, F32, operand, operand, F32, F32]
         .map(LocalDecl::scalar)
         .to_vec()
 }
