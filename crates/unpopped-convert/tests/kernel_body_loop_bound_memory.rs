@@ -70,6 +70,20 @@ fn a_bound_naming_a_reference_to_an_element() {
 }
 
 #[test]
+fn a_bound_through_a_dereference_in_other_loop_forms() {
+    for (head, tail) in [
+        ("#pragma unroll\n for (int i = 0; i < *p; ++i) {", "}"),
+        ("#pragma unroll 4\n for (int i = 0; i < *p; ++i) {", "}"),
+        ("int i = 0; while (i < *p) {", "++i; }"),
+        ("int i = 0; do {", "++i; } while (i < *p);"),
+    ] {
+        one_pass(&format!(
+            "void k(float* out, const float* in) {{ int* p = (int*)out + 3; *p = 3; {head} *p = 1; BODY {tail} }}"
+        ));
+    }
+}
+
+#[test]
 fn a_step_naming_a_reference_to_an_element() {
     let src = "void f(float* out, int* p, const int& s) { for (int i = 0; i < 3; i += s) { out[i] = 7.0f; p[0] = 2; } }\n\
         void k(float* out, const float* in) { int* p = (int*)out + 3; p[0] = 1; f(out, p, p[0]); }";
