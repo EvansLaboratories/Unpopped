@@ -1760,6 +1760,9 @@ pub fn lower_expr(e: &ScalarExpr, lo: &Lowering<'_>) -> Result<Spelling, LowerEr
             let x = sp!(x);
             return (lo.bitcast)(x, from, *to);
         }
+        ScalarExpr::ExternPure { .. } => {
+            panic!("an ExternPure is hoisted out of a kernel before lowering")
+        }
         ScalarExpr::Pack(_) | ScalarExpr::Extract(..) | ScalarExpr::BitcastPacked(..) => {
             return Ok(packed_decline());
         }

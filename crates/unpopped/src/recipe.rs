@@ -427,6 +427,7 @@ fn expr_to_recipe(e: &ScalarExpr, reduced: &[String]) -> Option<String> {
         | E::Extract(..)
         | E::BitcastPacked(..)
         | E::Local(_)
+        | E::ExternPure { .. }
         | E::Exec(_) => {
             return None;
         }

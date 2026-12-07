@@ -1206,7 +1206,9 @@ pub fn params_used(e: &ScalarExpr) -> Vec<u8> {
             | ScalarExpr::Qualified(x, _)
             | ScalarExpr::Extract(x, _)
             | ScalarExpr::BitcastPacked(x, ..) => rec(x, out),
-            ScalarExpr::Pack(xs) => xs.iter().for_each(|x| rec(x, out)),
+            ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
+                xs.iter().for_each(|x| rec(x, out))
+            }
             ScalarExpr::Add(a, b)
             | ScalarExpr::Sub(a, b)
             | ScalarExpr::Mul(a, b)
@@ -1313,6 +1315,7 @@ pub fn assert_no_int_div_or_const(
         | ScalarExpr::Extract(..)
         | ScalarExpr::BitcastPacked(..)
         | ScalarExpr::Local(_)
+        | ScalarExpr::ExternPure { .. }
         | ScalarExpr::Exec(_) => panic!(
             "c-family lowering: Pack/Extract at an integer compute dtype ({dtype:?}) —              packed values have no c-family lowering yet; the plan gate rejects this"
         ),

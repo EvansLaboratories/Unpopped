@@ -287,3 +287,70 @@ fn a_body_for_cpu_c_itself_is_refused_not_ignored() {
     .with_externs(vec![inc_decl().with_reference(1).with_body(other)]);
     agree("x_other_target", &ok, 1);
 }
+
+/// `r(x: U32) -> (U32, U32) = (x + 1, x - 1)`.
+fn both() -> KernelFn {
+    let one = || Box::new(cu(1));
+    KernelFn::new(
+        "both",
+        U32,
+        vec![Param::scalar("x", U32, 0)],
+        (0..3).map(|_| LocalDecl::scalar(U32)).collect(),
+        Block(vec![
+            Stmt::Let {
+                local: 1,
+                init: ScalarExpr::Add(Box::new(local(0)), one()),
+            },
+            Stmt::Let {
+                local: 2,
+                init: ScalarExpr::Sub(Box::new(local(0)), one()),
+            },
+        ]),
+    )
+    .with_result(1)
+    .with_results([2])
+}
+
+/// Thread `t` stores `both(t + 10)` at slots `2t` and `2t + 1`.
+fn tuple_module(launched: bool) -> Module {
+    let t = || if launched { tid() } else { cu(0) };
+    let two_t = || ScalarExpr::Add(Box::new(t()), Box::new(t()));
+    let arg = ScalarExpr::Add(Box::new(t()), Box::new(cu(10)));
+    let next = ScalarExpr::Add(Box::new(two_t()), Box::new(cu(1)));
+    Module::new(vec![
+        main_fn(
+            2,
+            launched,
+            vec![
+                ecall(0, vec![arg], vec![0, 1]),
+                store(two_t(), local(0)),
+                store(next, local(1)),
+            ],
+        ),
+        both(),
+    ])
+    .with_externs(vec![
+        ExternDecl::new("both", vec![U32], vec![U32, U32], Effects::pure()).with_reference(1),
+    ])
+}
+
+#[test]
+fn a_tuple_result_agrees_with_the_oracle() {
+    agree("x_tuple", &tuple_module(false), 2);
+    agree("x_tuple_launch", &tuple_module(true), 8);
+}
+
+#[test]
+fn a_pure_extern_in_an_expression_agrees_with_the_oracle() {
+    let call = |x| ScalarExpr::ExternPure {
+        decl: 0,
+        ty: U32,
+        args: vec![x],
+    };
+    let m = Module::new(vec![
+        main_fn(0, true, vec![store(tid(), call(call(tid())))]),
+        plus_one(),
+    ])
+    .with_externs(vec![inc_decl().with_reference(1)]);
+    agree("x_pure_expr", &m, 4);
+}

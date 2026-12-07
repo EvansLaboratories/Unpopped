@@ -102,6 +102,7 @@ pub(crate) fn check_complex_op_admissibility(
             | ScalarExpr::Extract(..)
             | ScalarExpr::BitcastPacked(..)
             | ScalarExpr::Local(_)
+            | ScalarExpr::ExternPure { .. }
             | ScalarExpr::Exec(_) => reject("Pack/Extract", "packed values have no lowering yet"),
             ScalarExpr::Qualified(..) => reject(
                 "Qualified",
@@ -180,6 +181,7 @@ pub(crate) fn check_bool_op_admissibility(op: &OpDef, dtype: ElementKind) -> Res
             | ScalarExpr::Extract(..)
             | ScalarExpr::BitcastPacked(..)
             | ScalarExpr::Local(_)
+            | ScalarExpr::ExternPure { .. }
             | ScalarExpr::Exec(_) => reject("Pack/Extract", "packed values have no lowering yet"),
             ScalarExpr::Qualified(..) => reject(
                 "Qualified",
