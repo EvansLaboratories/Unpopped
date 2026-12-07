@@ -17,6 +17,7 @@ allow = [
     "BSD-2-Clause",
     "Unicode-3.0",
     "Unlicense",
+    "Zlib",
 ]
 
 [bans]

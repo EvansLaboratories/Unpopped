@@ -15,6 +15,17 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.75.10` — oracle row-sort index output is I32; newer serde_json
+
+The plan oracle tagged and sized the index output of `SortOut::Both` with the value dtype while writing `I32`
+positions into it. It is now an `I32` buffer of four bytes per element. `serde_json` is now at least 1.0.157.
+
+Also unrecorded in the `0.75.9` entry: the walker lifts `enum` and `enum class`, and an atomic or `atomicCAS` through a
+pointer into a buffer (a `Place::Raw` atomic, also in `check_kernel` and the oracle); the `f32` constants of
+`__expf`, `__exp10f`, `__logf` and `__log10f` no longer decline in a `double` kernel.
+
+---
+
 ## `0.75.9` — fix: add a class template or function template instance just before the kernel, not at the end of the text (U19)
 
 The instance text the walker adds for `Trait<float>` or `helper<T>(..)` went at the END of the source. When an earlier region of a real `.cu` or `.cuh` (a trailing macro call with multi-line arguments, a host `<<<` launch) left the parser, the appended struct was swallowed: it was no struct, so `typename DT::Compute` found no trait and `log_cumsum_exp_backward_kernel` declined (`the type typename DT::Compute`) in census real mode, while the same kernel text lifted in guess mode. The text now goes immediately before the kernel, which the edits before it move. Tests: `tests/kernel_body_instances_survive_errors.rs` (fails without the change). Census (`docs/u19-census-tool`, real mode): 1898 of 2043 real instantiations lift, from 1845; kernels whose every instantiation lifts 358 to 371.

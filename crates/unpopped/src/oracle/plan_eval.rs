@@ -244,8 +244,18 @@ pub(super) fn eval_row_sort(
     };
 
     let n_outputs = usize::from(matches!(out_kind, SortOut::Both)) + 1;
+    let is_index = |j| matches!((out_kind, j), (SortOut::Indices, 0) | (SortOut::Both, 1));
     let mut outs: Vec<TypedBuffer> = (0..n_outputs)
-        .map(|j| alloc_output(plan, operands, n_in, j))
+        .map(|j| {
+            let mut ob = alloc_output(plan, operands, n_in, j);
+            // `Both`'s index output is not carried by the plan's per-output
+            // dtypes (`validate_row_sort`), so size and tag it here.
+            if is_index(j) {
+                ob.dtype = ElementKind::I32;
+                ob.bytes = vec![0u8; packed_bytes(ob.dtype, prod(&ob.shape).max(0) as usize)];
+            }
+            ob
+        })
         .collect();
 
     for row in 0..n_rows {
@@ -272,8 +282,7 @@ pub(super) fn eval_row_sort(
             let k_out = operands[n_in + j].shape[rank - 1];
             let take = k_out.min(k_in).max(0) as usize;
             let obase = (row * k_out) as usize;
-            let writes_indices =
-                matches!((out_kind, j), (SortOut::Indices, 0) | (SortOut::Both, 1));
+            let writes_indices = is_index(j);
             for (t, &src) in perm.iter().take(take).enumerate() {
                 if writes_indices {
                     store_val(
