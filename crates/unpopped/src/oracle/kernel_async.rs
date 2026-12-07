@@ -34,12 +34,9 @@ impl Machine<'_> {
                 "an async copy from an allocation-bound parameter",
             ));
         }
-        let from = self.alloc_logical(index)?;
         let n = elems as usize;
-        // each element is laid out on its own; `alloc_element` refuses one out of bounds or still in flight
-        let at = (0..n)
-            .map(|j| self.alloc_element(*alloc, from + j as i128))
-            .collect::<Result<Vec<_>, _>>()?;
+        // each element is laid out on its own; one out of bounds or still in flight is refused
+        let (from, at) = self.alloc_run(*alloc, index, n)?;
         if self.ctx.is_none() {
             return Err(KernelTrap::Unsupported("an async copy outside run_launch"));
         }

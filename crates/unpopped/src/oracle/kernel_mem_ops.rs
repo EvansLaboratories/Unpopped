@@ -216,6 +216,20 @@ impl Machine<'_> {
         self.alloc_element(alloc, i)
     }
 
+    /// The `n` logical elements from `index`: the first one, and the checked physical element of each.
+    pub(super) fn alloc_run(
+        &self,
+        alloc: u32,
+        index: &ScalarExpr,
+        n: usize,
+    ) -> Result<(i128, Vec<usize>), KernelTrap> {
+        let from = self.alloc_logical(index)?;
+        let at = (0..n)
+            .map(|j| self.alloc_element(alloc, from + j as i128))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((from, at))
+    }
+
     /// The value of an allocation index: a logical element number, not yet checked or laid out.
     pub(super) fn alloc_logical(&self, index: &ScalarExpr) -> Result<i128, KernelTrap> {
         let Ty::Scalar(t) = types::infer_ty_in(index, self.k.compute, &self.local_tys)
