@@ -121,7 +121,7 @@ fn another_block_reads_what_one_wrote_after_a_device_barrier() {
 #[test]
 fn the_same_read_without_the_barrier_is_a_race() {
     let r = run(write_then_read(vec![]));
-    assert!(matches!(r, Err(KernelTrap::DataRace { .. })), "{r:?}");
+    assert!(matches!(r, Err(KernelTrap::DataRace)), "{r:?}");
 }
 
 #[test]
