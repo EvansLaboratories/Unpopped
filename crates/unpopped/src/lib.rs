@@ -72,6 +72,7 @@ mod cast_ref;
 pub mod cfamily;
 pub mod contract;
 pub mod dispatch_artifact;
+pub mod effects;
 pub mod exactness;
 pub mod exec;
 #[cfg(any(test, feature = "fixtures"))]
