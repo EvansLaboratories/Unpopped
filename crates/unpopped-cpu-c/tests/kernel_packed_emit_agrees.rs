@@ -590,10 +590,9 @@ fn a_bitcast_packed_value_agrees_lane_for_lane() {
     }
 }
 
-/// A lane-wise operator over two `BitcastPacked` values: bound to a packed local, stored whole, and one lane read from it.
-#[test]
-fn a_lane_wise_operator_over_bitcast_packed_values_agrees() {
-    let cases = [
+/// The three element shapes the lane-wise operator runs over: tag, element, lanes, and the two source words.
+fn lane_wise_cases() -> [(&'static str, ElementKind, u8, (u64, u64)); 3] {
+    [
         (
             "bcop_u32_i8x4",
             ElementKind::I8,
@@ -612,8 +611,47 @@ fn a_lane_wise_operator_over_bitcast_packed_values_agrees() {
             2,
             (0x4040_0000_BF80_0000, 0x3F80_0000_4000_0000),
         ),
+    ]
+}
+
+/// A kernel storing `value` whole and its last lane, over `elem` x `lanes`.
+fn lane_wise_kernel(elem: ElementKind, lanes: u8, value: ScalarExpr) -> KernelFn {
+    let body = vec![
+        Stmt::Let {
+            local: 0,
+            init: value.clone(),
+        },
+        store(at(1, 0), local(0)),
+        store(
+            at(1, i64::from(lanes)),
+            ScalarExpr::Extract(Box::new(value), lanes - 1),
+        ),
     ];
-    for (tag, elem, lanes, (a, b)) in cases {
+    let mut k = kernel(elem, lanes, MemorySpace::Shared, body);
+    k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
+    k
+}
+
+/// A zeroed 32-element buffer of `elem`.
+fn zeroed_buffer(elem: ElementKind) -> KernelArg {
+    let width = match elem {
+        ElementKind::I8 => 1,
+        ElementKind::U16 => 2,
+        _ => 4,
+    };
+    KernelArg::Buffer(TypedBuffer {
+        bytes: vec![0; 32 * width],
+        dtype: elem,
+        shape: vec![32],
+        strides: vec![1],
+        base_offset: 0,
+    })
+}
+
+/// A lane-wise operator over two `BitcastPacked` values: bound to a packed local, stored whole, and one lane read from it.
+#[test]
+fn a_lane_wise_operator_over_bitcast_packed_values_agrees() {
+    for (tag, elem, lanes, (a, b)) in lane_wise_cases() {
         let int = |v: u64| match elem {
             F32 => ScalarExpr::ConstInt(i128::from(v), ElementKind::U64),
             _ => ScalarExpr::ConstInt(i128::from(v), U32),
@@ -626,36 +664,12 @@ fn a_lane_wise_operator_over_bitcast_packed_values_agrees() {
             } else {
                 ScalarExpr::Mul(x, y)
             };
-            let body = vec![
-                Stmt::Let {
-                    local: 0,
-                    init: value.clone(),
-                },
-                store(at(1, 0), local(0)),
-                store(
-                    at(1, i64::from(lanes)),
-                    ScalarExpr::Extract(Box::new(value), lanes - 1),
-                ),
-            ];
-            let mut k = kernel(elem, lanes, MemorySpace::Shared, body);
-            k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
-            let width = if matches!(elem, ElementKind::I8) {
-                1
-            } else if elem == ElementKind::U16 {
-                2
-            } else {
-                4
-            };
-            let buf = || {
-                KernelArg::Buffer(TypedBuffer {
-                    bytes: vec![0; 32 * width],
-                    dtype: elem,
-                    shape: vec![32],
-                    strides: vec![1],
-                    base_offset: 0,
-                })
-            };
-            agree(&format!("{tag}_op{op}"), &k, vec![buf(), buf()]);
+            let k = lane_wise_kernel(elem, lanes, value);
+            agree(
+                &format!("{tag}_op{op}"),
+                &k,
+                vec![zeroed_buffer(elem), zeroed_buffer(elem)],
+            );
         }
     }
 }
