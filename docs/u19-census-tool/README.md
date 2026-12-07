@@ -123,3 +123,10 @@ Same tool, flags and corpus, run back to back with the section above (`d129f056`
 instantiations now decline one step later, on `the field tl.*  addresses[(4)][MAX_TENSORS_PER_LAUNCH] of a struct parameter` (a pointer-array field in a struct parameter: ruled, Baracuda flattens it,
 `docs/options-u19-slice5-decode-census.md`). The slice is the walker's missing enum support, tested on the oracle (`tests/kernel_body_enums.rs`), not a census gain.
 
+## Octal and suffixed macro literals (U77, 2026-12-07)
+
+Same tool, flags and corpus (`9ce03020c`, `CENSUS_LAYOUTS=1`, `CENSUS_RAW=1`, `--args --includes --real`), one run after the other: control `68131f94`,
+change `f5667470`. The two outputs differ only in the run label, and the raw declines are identical: 403 of 539 kernels lifted, 377 / 26 / 34
+ALL / MIXED / NONE, 1920 of 2043 real instantiations in both. On this corpus the new macro declines cost nothing. This says nothing about whether the
+corpus contains either construct.
+
