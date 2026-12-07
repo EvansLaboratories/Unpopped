@@ -223,7 +223,7 @@ pub(super) fn validate_window(
             | ScalarExpr::Qualified(x, _)
             | ScalarExpr::Extract(x, _)
             | ScalarExpr::BitcastPacked(x, ..) => check(x, n_inputs, allow_reduced, ctx, name),
-            ScalarExpr::Pack(xs) => {
+            ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
                 for x in xs {
                     check(x, n_inputs, allow_reduced, ctx, name);
                 }

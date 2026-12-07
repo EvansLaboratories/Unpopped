@@ -380,7 +380,7 @@ impl<'a> Machine<'a> {
         self.enter_call(
             stack,
             (reference, &m.fns[reference as usize]),
-            (&call_args, &results[..results.len().min(1)]),
+            (&call_args, results),
         )
     }
 

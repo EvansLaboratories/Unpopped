@@ -133,23 +133,27 @@ fn check_reference(m: &Module, d: &ExternDecl, index: u32) -> Result<(), KernelE
             "a reference whose parameters are not the declared scalar parameters",
         ));
     }
-    match (d.results.as_slice(), f.result) {
-        ([], None) => Ok(()),
-        ([want], Some(local)) => {
-            if reference_result(f, local) == Some(Ty::Scalar(*want)) {
-                Ok(())
-            } else {
-                Err(refuse(
-                    "a reference whose result type is not the declared result",
-                ))
-            }
-        }
-        ([_, _, ..], _) => Err(refuse(
-            "a reference for a tuple result (a kernel has one result; not run yet)",
-        )),
-        _ => Err(refuse(
-            "a reference whose result presence differs from the declaration",
-        )),
+    check_reference_results(d, f)
+}
+
+/// The reference returns exactly the declared results, in order: `result`, then `results` (a tuple).
+fn check_reference_results(d: &ExternDecl, f: &KernelFn) -> Result<(), KernelError> {
+    let returned: Vec<u32> = f.all_results().collect();
+    if returned.len() != d.results.len() || (f.result.is_none() && !f.results.is_empty()) {
+        return Err(refuse(
+            "a reference that does not return one value per declared result",
+        ));
+    }
+    let same = returned
+        .iter()
+        .zip(&d.results)
+        .all(|(local, want)| reference_result(f, *local) == Some(Ty::Scalar(*want)));
+    if same {
+        Ok(())
+    } else {
+        Err(refuse(
+            "a reference whose result type is not the declared result",
+        ))
     }
 }
 

@@ -480,6 +480,17 @@ pub enum ScalarExpr {
     /// cannot honour a qualifier DECLINES; it never lowers the bare operation.
     /// Never rewritten by the optimizer. See `docs/ir-numerics-qualifiers.md`.
     Qualified(Box<ScalarExpr>, Numerics),
+    /// A call to a **pure** extern declaration used as a value (ROADMAP U11): `decl` indexes `Module::externs`, `ty` is
+    /// its single result, which the checker holds to the declaration's. Valid only in a kernel of a module.
+    ExternPure {
+        /// Index into `Module::externs`.
+        decl: u32,
+        /// The declared result type.
+        #[serde(with = "crate::text::ek")]
+        ty: ElementKind,
+        /// The operands, in the order of the declared parameters.
+        args: Vec<ScalarExpr>,
+    },
 }
 
 /// A unary math / activation op. Variant names line up with the FKC §4.1
@@ -1730,6 +1741,9 @@ impl DagBuilder {
             ScalarExpr::ConstInt(v, t) => DagNode::ConstInt(*v, *t),
             ScalarExpr::Local(i) => DagNode::Local(*i),
             ScalarExpr::Exec(id) => DagNode::Exec(*id),
+            ScalarExpr::ExternPure { .. } => {
+                panic!("an ExternPure is hoisted out of a kernel before any DAG is built")
+            }
             ScalarExpr::Add(a, b) => {
                 let (a, b) = (self.intern(a), self.intern(b));
                 DagNode::Add(a, b)

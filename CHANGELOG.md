@@ -15,6 +15,44 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.77.0` — BREAKING: `ScalarExpr::ExternPure`, a pure extern call used as a value (U11)
+
+`ScalarExpr` gains the variant `ExternPure { decl, ty, args }`, so every exhaustive match on it must add an arm. `check_module`,
+the oracle's module runners and `unpopped-cpu-c`'s `lower_module` hoist it into a `Stmt::ExternCall` on a fresh local
+(`Module::hoist_extern_pure`). v1 covers the value of a `Let`, `Assign`, `Store` or `MaskedStore` and an `If` condition; elsewhere,
+and outside a module, it is refused.
+
+The checker accepts a reference that returns one value per declared result (`result`, then `results`), and the oracle (both
+evaluators) and `unpopped-cpu-c` pass every result back. Before, a reference for two or more results was refused. Tests: check, run,
+and a compiled-C differential, launched and unlaunched.
+
+---
+
+## `0.76.1` — the fourth union re-score (coverage index 57% to 67%)
+
+`docs/ir-union-rescore.md` and `docs/ir-union-evidence/rescore-2026-12-07/`. Docs only.
+
+---
+
+## `0.76.0` — **BREAKING**: the launch interpreter tests every kernel condition and vote predicate at its own type
+
+A float condition (`If`, `While`, `Select`, masks, pointer `Select`, `Assume`) and a vote predicate are tested at their own type,
+whatever the kernel compute type, so a branch can take a different arm than in earlier versions.
+Tests: `crates/unpopped-cpu-c/tests/kernel_condition_types_emit_agrees.rs` (interpreter value and agreement with the emitted C).
+
+---
+
+## `0.75.10` — oracle row-sort index output is I32; newer serde_json
+
+The plan oracle tagged and sized the index output of `SortOut::Both` with the value dtype while writing `I32`
+positions into it. It is now an `I32` buffer of four bytes per element. `serde_json` is now at least 1.0.157.
+
+Also unrecorded in the `0.75.9` entry: the walker lifts `enum` and `enum class`, and an atomic or `atomicCAS` through a
+pointer into a buffer (a `Place::Raw` atomic, also in `check_kernel` and the oracle); the `f32` constants of
+`__expf`, `__exp10f`, `__logf` and `__log10f` no longer decline in a `double` kernel.
+
+---
+
 ## `0.75.9` — fix: add a class template or function template instance just before the kernel, not at the end of the text (U19)
 
 The instance text the walker adds for `Trait<float>` or `helper<T>(..)` went at the END of the source. When an earlier region of a real `.cu` or `.cuh` (a trailing macro call with multi-line arguments, a host `<<<` launch) left the parser, the appended struct was swallowed: it was no struct, so `typename DT::Compute` found no trait and `log_cumsum_exp_backward_kernel` declined (`the type typename DT::Compute`) in census real mode, while the same kernel text lifted in guess mode. The text now goes immediately before the kernel, which the edits before it move. Tests: `tests/kernel_body_instances_survive_errors.rs` (fails without the change). Census (`docs/u19-census-tool`, real mode): 1898 of 2043 real instantiations lift, from 1845; kernels whose every instantiation lifts 358 to 371.

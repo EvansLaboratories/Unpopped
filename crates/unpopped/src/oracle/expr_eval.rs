@@ -51,6 +51,7 @@ pub(super) fn eval(e: &ScalarExpr, ev: &Eval<'_>) -> Val {
         ScalarExpr::Local(_) => panic!(
             "oracle: a kernel-layer Local outside a kernel (the plan gate rejects an OpDef body containing one)"
         ),
+        ScalarExpr::ExternPure { .. } => panic!("oracle: an ExternPure outside a module kernel"),
         ScalarExpr::Exec(_) => panic!(
             "oracle: a kernel-layer Exec outside a kernel (the plan gate rejects an OpDef body containing one)"
         ),

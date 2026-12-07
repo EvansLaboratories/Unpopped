@@ -638,6 +638,8 @@ fn infer_ty_mode(
             .copied()
             .ok_or(TypeError::LocalOutsideKernel),
         ScalarExpr::Pack(xs) => pack_ty(xs, compute, locals, mode),
+        // `crate::kernel_extern_pure` hoists every legal one before a kernel is typed
+        ScalarExpr::ExternPure { .. } => Err(TypeError::LocalOutsideKernel),
         ScalarExpr::BitcastPacked(x, elem, lanes) => {
             bitcast_packed_ty(x, *elem, *lanes, compute, locals, mode)
         }
@@ -892,7 +894,7 @@ pub(crate) fn operands(e: &ScalarExpr) -> Vec<&ScalarExpr> {
         | ScalarExpr::Extract(x, _)
         | ScalarExpr::BitcastPacked(x, ..) => vec![x],
         ScalarExpr::Fma(a, b, c) | ScalarExpr::Select(a, b, c) => vec![a, b, c],
-        ScalarExpr::Pack(xs) => xs.iter().collect(),
+        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().collect(),
     }
 }
 
@@ -901,6 +903,7 @@ pub(crate) const fn node_name(e: &ScalarExpr) -> &'static str {
     match e {
         ScalarExpr::Input(_) => "Input",
         ScalarExpr::Const(_) => "Const",
+        ScalarExpr::ExternPure { .. } => "ExternPure",
         ScalarExpr::Param(_) => "Param",
         ScalarExpr::Reduced(_) => "Reduced",
         ScalarExpr::Coord(_) => "Coord",
@@ -1158,7 +1161,8 @@ fn node_ty(
         ScalarExpr::Pack(_)
         | ScalarExpr::Extract(..)
         | ScalarExpr::BitcastPacked(..)
-        | ScalarExpr::Local(_) => Err(TypeError::NotPacked { node: node_name(e) }),
+        | ScalarExpr::Local(_)
+        | ScalarExpr::ExternPure { .. } => Err(TypeError::NotPacked { node: node_name(e) }),
     }
 }
 
@@ -1205,7 +1209,9 @@ pub fn has_qualified(e: &ScalarExpr) -> bool {
         | ScalarExpr::Bitcast(x, _)
         | ScalarExpr::Extract(x, _)
         | ScalarExpr::BitcastPacked(x, ..) => has_qualified(x),
-        ScalarExpr::Pack(xs) => xs.iter().any(has_qualified),
+        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
+            xs.iter().any(has_qualified)
+        }
         ScalarExpr::Add(a, b)
         | ScalarExpr::Sub(a, b)
         | ScalarExpr::Mul(a, b)
@@ -1238,6 +1244,7 @@ pub fn has_packed(e: &ScalarExpr) -> bool {
         | ScalarExpr::CoordInt(..)
         | ScalarExpr::ConstInt(..)
         | ScalarExpr::Local(_)
+        | ScalarExpr::ExternPure { .. }
         | ScalarExpr::Exec(_) => false,
         ScalarExpr::Unary(_, x) | ScalarExpr::Cast(x, _) | ScalarExpr::Bitcast(x, _) => {
             has_packed(x)
@@ -1271,7 +1278,10 @@ pub(crate) fn is_typed_beyond(e: &ScalarExpr, compute: Option<ElementKind>) -> b
     match e {
         ScalarExpr::Cast(..) | ScalarExpr::Bitcast(..) => true,
         // A packed value is never the compute dtype; `Extract` is typed because its operand is.
-        ScalarExpr::Pack(_) | ScalarExpr::Extract(..) | ScalarExpr::BitcastPacked(..) => true,
+        ScalarExpr::ExternPure { .. }
+        | ScalarExpr::Pack(_)
+        | ScalarExpr::Extract(..)
+        | ScalarExpr::BitcastPacked(..) => true,
         ScalarExpr::Input(_)
         | ScalarExpr::Const(_)
         | ScalarExpr::Param(_)
@@ -1354,6 +1364,11 @@ pub fn map_children<E>(
         S::Cast(x, s) => S::Cast(bx(f(x))?, *s),
         S::Bitcast(x, t) => S::Bitcast(bx(f(x))?, *t),
         S::Qualified(x, n) => S::Qualified(bx(f(x))?, *n),
+        S::ExternPure { decl, ty, args } => S::ExternPure {
+            decl: *decl,
+            ty: *ty,
+            args: args.iter().map(&mut *f).collect::<Result<_, E>>()?,
+        },
         S::Pack(xs) => S::Pack(xs.iter().map(&mut *f).collect::<Result<_, E>>()?),
         S::Extract(x, i) => S::Extract(bx(f(x))?, *i),
         S::BitcastPacked(x, t, n) => S::BitcastPacked(bx(f(x))?, *t, *n),

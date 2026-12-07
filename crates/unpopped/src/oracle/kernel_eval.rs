@@ -642,17 +642,13 @@ impl<'a> Machine<'a> {
         }
         Ok(match self.eval_expr(cond)? {
             Val::Raw(b, dt) if types::int_range(dt).is_some() => raw_to_i128(b, dt) != 0,
-            // rounded to the compute type, EXCEPT a condition wider than it (an `F64`, or an `F32` in a half kernel):
-            // that is tested as it is
+            // a float condition is rounded to its own type, whatever the compute type
             v => {
                 use ElementKind::{Bf16, F16, F32, F32Strict, F64};
-                let half = matches!(self.k.compute, F16 | Bf16);
-                let wider = match types::infer_ty_in(cond, self.k.compute, &self.local_tys) {
-                    Ok(Ty::Scalar(F64)) => true,
-                    Ok(Ty::Scalar(F32 | F32Strict)) => half,
-                    _ => false,
+                let at = match types::infer_ty_in(cond, self.k.compute, &self.local_tys) {
+                    Ok(Ty::Scalar(t @ (F16 | Bf16 | F32 | F32Strict | F64))) => t,
+                    _ => self.k.compute,
                 };
-                let at = if wider { F64 } else { self.k.compute };
                 super::round_to_compute(v.f64(), at) != 0.0
             }
         })

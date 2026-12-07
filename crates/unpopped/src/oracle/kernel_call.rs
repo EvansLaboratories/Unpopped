@@ -18,6 +18,8 @@ use crate::types::Ty;
 /// A [`KernelTrap`]: `Malformed` if [`check_module`] refuses the module.
 pub fn run_module(m: &Module, entry: u32, args: &mut [KernelArg]) -> Result<(), KernelTrap> {
     check_module(m, entry).map_err(KernelTrap::Malformed)?;
+    let hoisted = crate::kernel_extern_pure::hoist_extern_pure(m).map_err(KernelTrap::Malformed)?;
+    let m = hoisted.as_ref();
     let k = &m.fns[entry as usize];
     if k.launch.is_some() || !k.allocs.is_empty() {
         return Err(KernelTrap::Unsupported(
@@ -180,7 +182,7 @@ impl<'a> Machine<'a> {
         results: &[u32],
     ) -> Result<(), KernelTrap> {
         let (reference, call_args) = extern_reference(self.module, decl, args)?;
-        self.exec_call(reference, &call_args, &results[..results.len().min(1)])
+        self.exec_call(reference, &call_args, results)
     }
 
     /// Evaluate the arguments in the caller's frame.

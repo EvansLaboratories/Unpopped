@@ -412,6 +412,7 @@ fn canonicalize(e: &ScalarExpr) -> ScalarExpr {
         | ScalarExpr::CoordInt(..)
         | ScalarExpr::ConstInt(..)
         | ScalarExpr::Local(_)
+        | ScalarExpr::ExternPure { .. }
         | ScalarExpr::Exec(_) => e.clone(),
     }
 }
@@ -434,6 +435,10 @@ fn sig(e: &ScalarExpr) -> String {
         ScalarExpr::Div(a, b) => format!("0Div({},{})", sig(a), sig(b)),
         ScalarExpr::Binary(op, a, b) => format!("0B{op:?}({},{})", sig(a), sig(b)),
         ScalarExpr::Unary(op, x) => format!("0U{op:?}({})", sig(x)),
+        ScalarExpr::ExternPure { decl, ty, args } => format!(
+            "0Extern{decl}{ty:?}({})",
+            args.iter().map(sig).collect::<Vec<_>>().join(",")
+        ),
         ScalarExpr::Select(c, a, b) => format!("0Sel({},{},{})", sig(c), sig(a), sig(b)),
         ScalarExpr::Fma(a, b, c) => format!("0Fma({},{},{})", sig(a), sig(b), sig(c)),
         ScalarExpr::Cast(x, spec) => format!("0Cast{spec:?}({})", sig(x)),
@@ -502,6 +507,7 @@ fn walk(
         | ScalarExpr::Extract(..)
         | ScalarExpr::BitcastPacked(..)
         | ScalarExpr::Local(_)
+        | ScalarExpr::ExternPure { .. }
         | ScalarExpr::Exec(_) => Err(PatternError::TypedExprUnsupported),
         ScalarExpr::Qualified(..) => Err(PatternError::QualifiedUnsupported),
         ScalarExpr::Add(a, b) => scalar_binop("Add", "AddScalar", a, b, path, consumers, extracts),
