@@ -253,10 +253,18 @@ fn a_subgroup_range_is_accepted() {
 // ---- allocations ------------------------------------------------------------------------------
 
 #[test]
-fn a_global_allocation_is_refused() {
-    let mut k = baseline();
-    k.allocs[0] = AllocDecl::new("g", MemorySpace::Global, F32, Extent::Static(16));
+fn a_global_allocation_without_a_launch_is_refused() {
+    // launch-wide scratch (`kernel_global_scratch.rs`) needs a launch; control: the same kernel with one is accepted
+    let mut k =
+        KernelFn::new("g", F32, vec![], vec![], Block(vec![])).with_allocs(vec![AllocDecl::new(
+            "g",
+            MemorySpace::Global,
+            F32,
+            Extent::Static(16),
+        )]);
     assert_eq!(check_kernel(&k), Err(KernelError::AllocSpace { alloc: 0 }));
+    k.launch = Some(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    assert_eq!(check_kernel(&k), Ok(()));
 }
 
 #[test]

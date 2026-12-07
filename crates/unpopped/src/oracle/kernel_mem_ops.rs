@@ -189,23 +189,7 @@ impl Machine<'_> {
         same_value: bool,
     ) -> Result<(), KernelTrap> {
         match &mut self.ctx {
-            Some(c) => {
-                let now = c.stamp(kind);
-                let same_value = same_value && c.block.same_value_writes;
-                let key = (buffer as u32, off);
-                let me = Some((c.block_lin, c.thread_lin));
-                let was_unfenced = c.global.get(&key).is_some_and(|a| a.unfenced == me);
-                if kind == AccessKind::Write && c.global.get(&key).is_some_and(|a| a.inflight > 0) {
-                    return Err(KernelTrap::WriteToInFlightAsyncReadGlobal { buffer: key.0 });
-                }
-                touch(c.global, key, now, kind, c.sync, same_value)?;
-                if kind == AccessKind::Write && !was_unfenced {
-                    // a generic write: this thread's `.async.global` fence must follow before an async-proxy read of it
-                    c.unfenced_global.push(key);
-                }
-                c.after(now, kind, (0, 0, buffer as u32, off));
-                Ok(())
-            }
+            Some(c) => c.log_global((buffer as u32, off), kind, same_value),
             None => Ok(()),
         }
     }
@@ -312,10 +296,10 @@ impl Machine<'_> {
             .as_mut()
             .expect("alloc_index found a launch context");
         c.log_shared(alloc, i, space, AccessKind::Read)?;
-        let trap = if space != MemorySpace::Private {
-            KernelTrap::UninitializedShared { alloc }
-        } else {
-            KernelTrap::UninitializedPrivate { alloc }
+        let trap = match space {
+            MemorySpace::Private => KernelTrap::UninitializedPrivate { alloc },
+            MemorySpace::Global => KernelTrap::UninitializedScratch { alloc },
+            _ => KernelTrap::UninitializedShared { alloc },
         };
         let m = c.mem(alloc, space).expect("the space holds an instance");
         if !m.init[i] {

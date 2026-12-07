@@ -214,7 +214,8 @@ fn declare_param_local(
 fn check_allocs(k: &KernelFn) -> Result<(), KernelError> {
     for (i, a) in k.allocs.iter().enumerate() {
         let alloc = i as u32;
-        if a.space == MemorySpace::Global {
+        // a `Global` allocation is launch-wide scratch, so it needs a launch
+        if a.space == MemorySpace::Global && k.launch.is_none() {
             return Err(KernelError::AllocSpace { alloc });
         }
         let ok = match a.extent {
@@ -1702,6 +1703,11 @@ fn check_alloc_raw_place(
         MemorySpace::Constant => {
             return Err(KernelError::TypeMismatch {
                 what: "an AllocRaw place on a Constant allocation",
+            });
+        }
+        MemorySpace::Global => {
+            return Err(KernelError::TypeMismatch {
+                what: "an AllocRaw place on a Global (scratch) allocation",
             });
         }
         MemorySpace::Shared if k.launch.is_none() => {

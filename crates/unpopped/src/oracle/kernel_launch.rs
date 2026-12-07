@@ -387,6 +387,8 @@ struct Resident<'a, 'r> {
     clusters: Vec<u32>,
     per_device: usize,
     global: Log,
+    /// Each device's `Global` scratch allocations.
+    scratch: Vec<Vec<Option<AllocMem>>>,
     edges: Edges,
     watch: Watch,
 }
@@ -404,6 +406,9 @@ impl<'a, 'r> Resident<'a, 'r> {
             clusters: runs.iter().map(|b| b.place.cluster).collect(),
             per_device: (launch.grid[0] * launch.grid[1] * launch.grid[2]) as usize,
             global: Log::new(),
+            scratch: (0..launch.devices)
+                .map(|_| instances(runs[0].k, runs[0].lens, MemorySpace::Global))
+                .collect(),
             edges,
             watch: Watch::default(),
         }
@@ -451,7 +456,9 @@ impl<'a, 'r> Resident<'a, 'r> {
         let (own, after) = rest.split_first_mut().expect("block i has memory");
         let peers = Peers { before, after };
         let at = (st, own, peers);
-        self.stops[i] = match advance(b, at, args, &mut self.global, &mut self.edges) {
+        let scratch = &mut self.scratch[b.place.device as usize];
+        let wide = (&mut self.global, scratch.as_mut_slice());
+        self.stops[i] = match advance(b, at, args, wide, &mut self.edges) {
             // a runaway after an acquire, with blocks still to run, is a wait on one of them
             Err(KernelTrap::StepLimit)
                 if !interleaved && self.edges.acquired && i + 1 < self.runs.len() =>
@@ -472,10 +479,10 @@ impl<'a, 'r> Resident<'a, 'r> {
     /// Block `i` yielded: trap if the launch can no longer change.
     fn check_progress(&mut self, i: usize, args: &[KernelArg]) -> Result<(), KernelTrap> {
         let running: Vec<bool> = self.stops.iter().map(Option::is_none).collect();
-        let (states, mems) = (&self.states, &self.mems);
+        let (states, mems, scratch) = (&self.states, &self.mems, &self.scratch);
         if !self
             .watch
-            .stuck(i, &running, || snapshot(args, states, mems))
+            .stuck(i, &running, || snapshot(args, states, mems, scratch))
         {
             return Ok(());
         }
@@ -554,8 +561,16 @@ fn run_launched(
 
 /// Everything a thread can read, rendered for comparison: the arguments, every `Shared` and `Private` array, and each
 /// thread's locals and status. Step counts and access logs are left out, since they grow while nothing happens.
-fn snapshot(args: &[KernelArg], states: &[BlockState<'_>], mems: &[BlockMem]) -> String {
+fn snapshot(
+    args: &[KernelArg],
+    states: &[BlockState<'_>],
+    mems: &[BlockMem],
+    scratch: &[Vec<Option<AllocMem>>],
+) -> String {
     let mut out = format!("{args:?}");
+    for device in scratch {
+        push_arrays(&mut out, device);
+    }
     for mem in mems {
         push_arrays(&mut out, &mem.shared);
     }
@@ -1004,7 +1019,7 @@ fn advance<'a>(
     b: &BlockRun<'a>,
     (st, own, peers): (&mut BlockState<'a>, &mut BlockMem, Peers<'_>),
     args: &mut [KernelArg],
-    global: &mut Log,
+    (global, scratch): (&mut Log, &mut [Option<AllocMem>]),
     edges: &mut Edges,
 ) -> Result<BlockStop, KernelTrap> {
     loop {
@@ -1017,7 +1032,8 @@ fn advance<'a>(
                 before: &mut *peers.before,
                 after: &mut *peers.after,
             };
-            run_phase(b, t, ((&mut *own, peers), global, &mut *edges), args)?;
+            let wide = (&mut *global, &mut *scratch);
+            run_phase(b, t, ((&mut *own, peers), wide, &mut *edges), args)?;
         }
         // a yielded thread goes back to the scheduler before any barrier of the block is judged
         let mut yielded = false;
@@ -1117,7 +1133,11 @@ fn at_grid_barrier(threads: &[ThreadRun<'_>]) -> Option<(Scope, usize)> {
 fn run_phase<'a>(
     b: &BlockRun<'a>,
     t: &mut ThreadRun<'a>,
-    ((mem, peers), global, edges): ((&mut BlockMem, Peers<'_>), &mut Log, &mut Edges),
+    ((mem, peers), (global, scratch), edges): (
+        (&mut BlockMem, Peers<'_>),
+        (&mut Log, &mut [Option<AllocMem>]),
+        &mut Edges,
+    ),
     args: &mut [KernelArg],
 ) -> Result<(), KernelTrap> {
     let ctx = ThreadCtx {
@@ -1141,6 +1161,7 @@ fn run_phase<'a>(
         peers,
         peer: None,
         global,
+        scratch,
         sync: edges,
         site: (MemoryOrder::Relaxed, Scope::Device),
     };

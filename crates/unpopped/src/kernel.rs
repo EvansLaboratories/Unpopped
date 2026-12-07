@@ -2270,7 +2270,7 @@ pub enum KernelError {
     },
     /// `LaneId`, `SubgroupId` or `SubgroupSize` in a launch that names no subgroup size.
     SubgroupIdWithoutSubgroup,
-    /// An allocation declared in `MemorySpace::Global` (a global buffer is a buffer parameter).
+    /// An allocation declared in `MemorySpace::Global` (launch-wide scratch) by a kernel with no launch shape.
     AllocSpace {
         /// The allocation index.
         alloc: u32,

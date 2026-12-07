@@ -103,8 +103,9 @@ are not in this row. So: arrays by id now, pointer values when a consumer needs 
 
 - `Place::Logical` is untouched and keeps meaning "through the operand's view" (U2 section 8, item 1). This
   row cannot break the lifting differential because it adds beside it.
-- **`Global`** allocations are not declared here: global memory is the buffer *parameters*, as today. An
-  `AllocDecl` in `Global` is rejected (`AllocSpace`), so there is one way to name a global buffer.
+- **`Global`**: a caller's global buffer is a buffer *parameter*. An `AllocDecl` in `Global` was rejected here; since Triton union row 14
+  it is launch-wide scratch the program owns (one instance per device, uninitialized, race-checked), and `AllocSpace` refuses it only
+  in a kernel with no launch.
 - **`Shared`**: one instance per block. `Extent::Static(n)` is compile-time; `Extent::Param(local)` is a
   launch-time scalar (CUDA dynamic shared memory), whose local must be a scalar parameter local of an
   integer type (checker: `AllocExtent`).
