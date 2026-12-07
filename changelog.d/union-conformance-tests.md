@@ -1,3 +1,3 @@
 kind: Tests
 ---
-Conformance kernels for random-word to float conversions, complex f64 GEMM, blockwise-scaled GEMM over Fp8E4M3FN operands, and GEMM epilogues (amax with FP8 output scale, layer normalisation, dropout).
+Conformance kernels for random-word to float conversions, complex f64 GEMM, blockwise-scaled GEMM over Fp8E4M3FN operands, and GEMM epilogues (amax with FP8 output scale, layer normalisation, dropout), and a GEMM generated from a stated tile hierarchy and stage count.
