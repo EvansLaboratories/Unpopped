@@ -82,6 +82,29 @@ fn enum_value(n: Node<'_>, src: &str, seen: &[(String, i128)]) -> Option<i128> {
     }
 }
 
+/// The enumerators of an enum body in order, as (name, value); it stops at the first one whose value does not fold.
+fn enum_values(body: Node<'_>, src: &str) -> Vec<(String, i128)> {
+    let mut values: Vec<(String, i128)> = Vec::new();
+    let mut cursor = body.walk();
+    for m in body.named_children(&mut cursor) {
+        if m.kind() != "enumerator" {
+            continue;
+        }
+        let Some(ename) = m.child_by_field_name("name") else {
+            break;
+        };
+        let v = match m.child_by_field_name("value") {
+            Some(init) => enum_value(init, src, &values),
+            None => Some(values.last().map_or(0, |(_, p)| p + 1)),
+        };
+        match v {
+            Some(v) => values.push((text(ename, src).to_string(), v)),
+            None => break,
+        }
+    }
+    values
+}
+
 /// `enum [class|struct] Name [: T] { A [= v], ... }`, or `typedef enum [Tag] { ... } Name;`.
 fn enum_of(n: Node<'_>, src: &str) -> Option<EnumDecl> {
     let (spec, typedef_name) = match n.kind() {
@@ -115,24 +138,7 @@ fn enum_of(n: Node<'_>, src: &str) -> Option<EnumDecl> {
     let scoped = spec
         .children(&mut c)
         .any(|k| matches!(k.kind(), "class" | "struct"));
-    let mut values: Vec<(String, i128)> = Vec::new();
-    let mut cursor = body.walk();
-    for m in body.named_children(&mut cursor) {
-        if m.kind() != "enumerator" {
-            continue;
-        }
-        let Some(ename) = m.child_by_field_name("name") else {
-            break;
-        };
-        let v = match m.child_by_field_name("value") {
-            Some(init) => enum_value(init, src, &values),
-            None => Some(values.last().map_or(0, |(_, p)| p + 1)),
-        };
-        match v {
-            Some(v) => values.push((text(ename, src).to_string(), v)),
-            None => break,
-        }
-    }
+    let values = enum_values(body, src);
     Some(EnumDecl {
         name,
         underlying,
