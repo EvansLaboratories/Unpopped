@@ -15,6 +15,49 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.75.8` — docs, the versions affected by two defects fixed in 0.75.6
+
+Two defects fixed in 0.75.6 (#628), with the versions each affected. (1) In `unpopped-cpu-c`, the C for a lane of a
+`Pack` of narrow floats (`F16`/`Bf16`) computed on the bit patterns as integers, so a kernel with a packed local and
+such a lane-wise operator stored integers (3 and 2 for 1.0 + 2.0 and 1.0 * 2.0) with status 0. Affected: 0.69.3
+through 0.75.5; fixed in 0.75.6. Run at 12 git tags (0.68.3 and 0.69.1 refuse the kernel; 0.69.3 to 0.75.5 give the
+wrong bytes; 0.75.6 and 0.75.7 agree with the expected values); versions with no tag were not run. (2) The launch
+interpreter trapped `Unsupported` on an integer lane of a `BitcastPacked`: before 0.75.6. Run at v0.60.1, v0.66.14,
+v0.66.16, v0.69.4, v0.75.5 (trap) and v0.75.6 (correct); below v0.60.1 it is read, not run.
+
+`unpopped-cpu-c` declined a lane-wise operator (`Add`, `Mul`, ...) over a `BitcastPacked` value, and the oracle's
+`Extract` of such an operator panicked `ill-typed Extract: NotPacked`. A `BitcastPacked` under a lane-wise operator now
+reads as the `Pack` of its lanes, each sliced from the operand's bits (lane 0 least significant), in the oracle, the
+launch interpreter and cpu-c. Lane types are as for a bare `BitcastPacked` (integers, `F32`, `F16`, `Bf16`, `I4`/`U4`).
+Verified: the compiled C writes the interpreter's bytes for an `Add` and a `Mul` of two `BitcastPacked` values to `I8`x4,
+`U16`x2 and `F32`x2 lanes, bound to a packed local, stored whole, and read one lane at a time.
+
+`check_packed_bitcast` now takes `I4`/`U4` as a lane type (new `types::lane_bits`: 4 for the sub-byte integers,
+otherwise `typed_bits`), so a 2-, 4-, 8- or 16-lane nibble view of an 8- to 64-bit word type-checks and the oracle
+evaluates it (lane 0 the least significant nibble). `unpopped-cpu-c` spells a `BitcastPacked` to `I4`, `U4`, `F16` and
+`Bf16` lanes, from an operand of 8 to 64 bits, and a `Bitcast` between a 16-bit integer and `F16`/`Bf16` (the pattern
+itself). Verified: the compiled C writes the interpreter's bytes for every case; a lane-shift mutation turns both tests red.
+
+A packed local of `I4` or `U4` lanes passed `check_kernel` but trapped `Unsupported` in the launch interpreter, and
+`unpopped-cpu-c` declined it. Both now run it: a vector `Load` from a packed buffer (two elements to a byte, low nibble
+first), a vector `Store` into and `Load` from a `Private` allocation, and a lane read through a widening `Cast`. The
+checker is unchanged, so sub-byte lanes still take no `Pack` or arithmetic and no store outside `Private`. A
+`BitcastPacked` to `I4`/`U4` lanes is still declined. Verified: the compiled C writes the interpreter's bytes for 2, 4, 8
+and 16 lanes of both types.
+
+`unpopped-cpu-c` declined a module function whose result local is packed (`local N is a packed function result`). It now
+returns it through the same out-pointer as a scalar result, pointing to the array of lanes, copied whole at every
+`Return` and into the caller's packed local, for `Call` and `CallTuple`, serial and in a launched module. Verified: the
+compiled C writes the interpreter's bytes for a `Call` that returns 4 lanes, in a serial entry and with 2 threads; a
+halved copy at the `Return` fails that test.
+
+New CI job `windows-c` (`windows-latest`) runs `unpopped-cpu-c`'s `kernel_ptr_emit_agrees`, which compiles the emitted C
+with the host compiler and compares it with the interpreter. The Linux jobs run it under the Linux compiler; this one uses
+whatever `tests/support/cc.rs` finds on the Windows runner (including MSVC through vswhere). Under CI a missing compiler fails the test, so the leg cannot pass without compiling.
+The same test passes locally on Windows (4 passed); the runner itself is unproven until this PR's CI runs. Branch protection must name the new check (PM).
+
+---
+
 ## `0.75.7` — feat: lift a function template called without `<...>` when a pointer argument fixes its type (U19)
 
 A `typename` parameter that a `T*` argument names is bound to that pointee (`float`, `double`, `int`, `unsigned int`). It declines when C++ would call an explicit specialisation or another function of the name, or when the body names the parameter in a template argument list. Census (`docs/u19-census-tool`): 1846 of 2043 real instantiations lift, from 1842; the `float` and `double` instantiations of `lp_pool1d_bw_kernel` and `lp_pool2d_bw_kernel` now lift. Tests: `tests/kernel_body_deduced_template.rs`.
