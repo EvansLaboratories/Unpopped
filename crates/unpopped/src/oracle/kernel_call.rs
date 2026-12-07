@@ -180,7 +180,7 @@ impl<'a> Machine<'a> {
         results: &[u32],
     ) -> Result<(), KernelTrap> {
         let (reference, call_args) = extern_reference(self.module, decl, args)?;
-        self.exec_call(reference, &call_args, &results[..results.len().min(1)])
+        self.exec_call(reference, &call_args, results)
     }
 
     /// Evaluate the arguments in the caller's frame.

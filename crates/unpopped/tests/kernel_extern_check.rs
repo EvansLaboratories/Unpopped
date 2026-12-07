@@ -268,19 +268,33 @@ fn a_reference_must_have_the_declared_signature() {
     // no result at all
     let mut none = inc_reference();
     none.result = None;
-    refused(&at(vec![none], 1), "result presence differs");
+    refused(&at(vec![none], 1), "one value per declared result");
     // a reference that calls an extern is not allowed to reach itself
     let mut recursive = inc_reference();
     recursive.body.0.push(ecall(0, vec![cu(1)], vec![]));
     refused(&at(vec![recursive], 1), "itself calls an extern");
-    // a tuple result has no single-result reference yet
+    // two declared results need a reference that returns two
     let tuple = ExternDecl::new("t", vec![U32], vec![U32, U32], Effects::pure()).with_reference(1);
     let m = module(
         main_fn(2, vec![ecall(0, vec![cu(1)], vec![0, 1])]),
         vec![inc_reference()],
         vec![tuple],
     );
-    refused(&m, "tuple result");
+    refused(&m, "one value per declared result");
+}
+
+#[test]
+fn a_tuple_reference_matches_every_declared_result() {
+    let tuple = |second| {
+        let d = ExternDecl::new("t", vec![U32], vec![U32, second], Effects::pure());
+        module(
+            main_fn(2, vec![ecall(0, vec![cu(1)], vec![0, 1])]),
+            vec![inc_reference().with_results([0])],
+            vec![d.with_reference(1)],
+        )
+    };
+    assert_eq!(check_module(&tuple(U32), 0), Ok(()));
+    refused(&tuple(ElementKind::I32), "result type is not the declared");
 }
 
 #[test]

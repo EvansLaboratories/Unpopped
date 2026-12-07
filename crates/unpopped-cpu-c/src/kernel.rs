@@ -394,7 +394,7 @@ impl Emitter<'_> {
             )));
         };
         let call_args: Vec<CallArg> = args.iter().cloned().map(CallArg::Scalar).collect();
-        self.call_stmt(reference, &call_args, &results[..results.len().min(1)])
+        self.call_stmt(reference, &call_args, results)
     }
 
     /// `Break` or `Continue`. In a launch it must target a loop inside the current thread run: one that

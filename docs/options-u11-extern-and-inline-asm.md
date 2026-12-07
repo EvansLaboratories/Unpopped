@@ -1,6 +1,6 @@
 # Options note: typed `Extern` and inline asm, with declared effects and per-target bodies (ROADMAP U11, I11)
 
-Status: **proposal; typed `ExternDecl` and `Stmt::ExternCall` are built and checked (0.43.0, #288), the rest is not.** Docs first, as for U7. Read at `origin/main` `dcc3174` (0.42.30). U11 waits only on U3 (kernel
+Status: **proposal; typed `ExternDecl` and `Stmt::ExternCall` are built, checked and run through the reference; see "What remains".** Docs first, as for U7. Read at `origin/main` `dcc3174` (0.42.30). U11 waits only on U3 (kernel
 layer, `Module`, `Stmt::Call`), which is done. Closes gap row 3.19 of `docs/ir-union-design.md`; decision D2 there already says **yes,
 with declared effects and per-target bodies, opaque to the optimizer by construction**. This note settles the shape.
 
@@ -101,6 +101,19 @@ what its reference means, and the note says so in the docs of the type.
   that is fixed at link) and is not in I11; filed as a follow-up only if a consumer asks. **RE-DISPOSITIONED 2026-11-26 (PM via pm-kernels; CireSnave 2026-10-24, 2026-11-11, 2026-11-19): not a wait; unblocked work, ranked lower.**
 - **Not a way around the numeric contract.** The declared result types are `ElementKind`s, so every value that comes back is typed
   and the existing kernel checker types its uses.
+
+## What remains (read at `origin/main` `68131f94`, 2026-12-07)
+
+Built: the declaration, the checker, the oracle and cpu-c running the `reference`, including a **tuple** result (the reference returns
+`result` then `results`, as for `CallTuple`). Not built:
+
+| Item | Waits on |
+|---|---|
+| Pointer/descriptor operands, so that `reads`/`writes` mean something (section 2) | an operand design over U8's copy atoms; unblocked |
+| The PTX device leg (build order 3) | an emitter that spells `Asm`; this repository has none, so **every `Asm` body is unexercised** |
+| Link-time constants (section 5) | unblocked, ranked lower |
+| `ScalarExpr::ExternPure` (section 1) | additive; unblocked, ranked lower |
+| Triton's `pack` (elements per asm instance) | no field says it yet; unblocked, ranked lower |
 
 ## Decisions for the PM
 

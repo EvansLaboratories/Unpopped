@@ -250,3 +250,58 @@ fn a_call_outside_a_module_run_is_refused_before_it_runs() {
         Err(KernelTrap::Malformed(_))
     ));
 }
+
+/// `r(x: U32) -> (U32, U32) = (x + 1, x - 1)`.
+fn both() -> KernelFn {
+    let one = || Box::new(cu(1));
+    KernelFn::new(
+        "both",
+        U32,
+        vec![Param::scalar("x", U32, 0)],
+        (0..3).map(|_| LocalDecl::scalar(U32)).collect(),
+        Block(vec![
+            Stmt::Let {
+                local: 1,
+                init: ScalarExpr::Add(Box::new(local(0)), one()),
+            },
+            Stmt::Let {
+                local: 2,
+                init: ScalarExpr::Sub(Box::new(local(0)), one()),
+            },
+        ]),
+    )
+    .with_result(1)
+    .with_results([2])
+}
+
+/// Thread `t` stores `both(t + 10)` at slots `2t` and `2t + 1`.
+fn tuple_module(launched: bool) -> Module {
+    let t = || if launched { tid() } else { cu(0) };
+    let two_t = || ScalarExpr::Add(Box::new(t()), Box::new(t()));
+    let arg = ScalarExpr::Add(Box::new(t()), Box::new(cu(10)));
+    let next = ScalarExpr::Add(Box::new(two_t()), Box::new(cu(1)));
+    Module::new(vec![
+        main_fn(
+            2,
+            launched,
+            vec![
+                ecall(0, vec![arg], vec![0, 1]),
+                store(two_t(), local(0)),
+                store(next, local(1)),
+            ],
+        ),
+        both(),
+    ])
+    .with_externs(vec![
+        ExternDecl::new("both", vec![U32], vec![U32, U32], Effects::pure()).with_reference(1),
+    ])
+}
+
+#[test]
+fn a_tuple_result_arrives_in_order_in_both_evaluators() {
+    assert_eq!(run(&tuple_module(false), 2), Ok(vec![11, 9]));
+    assert_eq!(
+        run(&tuple_module(true), 8),
+        Ok(vec![11, 9, 12, 10, 13, 11, 14, 12])
+    );
+}
