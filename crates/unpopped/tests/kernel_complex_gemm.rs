@@ -138,3 +138,106 @@ fn the_mutants_fail_by_value() {
         }
     }
 }
+
+/// The same fixture at `F64`. The operands are chosen so the products need more than 24 bits of significand (an `f32` run
+/// would round them) and stay exact in `f64`; both forms are compared bit for bit with an independently written reference.
+mod at_f64 {
+    use super::fixture::{Form, K, M, Mutant, N, complex_gemm_of};
+    use unpopped::kernel::check_kernel;
+    use unpopped::oracle::TypedBuffer;
+    use unpopped::oracle::kernel_eval::KernelArg;
+    use unpopped::oracle::kernel_launch::run_launch;
+    use unpopped_vocab::ElementKind;
+
+    type Z = (f64, f64);
+
+    fn buf(v: &[f64]) -> KernelArg {
+        KernelArg::Buffer(TypedBuffer::new(
+            ElementKind::F64,
+            vec![v.len() as i64],
+            vec![1],
+            v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        ))
+    }
+
+    fn run(form: Form, mutant: Mutant, a: &[Z], b: &[Z]) -> Vec<f64> {
+        let k = complex_gemm_of(ElementKind::F64, form, mutant);
+        assert_eq!(check_kernel(&k), Ok(()));
+        let flat = |z: &[Z]| -> Vec<f64> { z.iter().flat_map(|&(re, im)| [re, im]).collect() };
+        let mut args = vec![buf(&flat(a)), buf(&flat(b)), buf(&[0.0; M * N * 2])];
+        run_launch(&k, &mut args).expect("the oracle runs it");
+        let KernelArg::Buffer(o) = &args[2] else {
+            unreachable!("a buffer")
+        };
+        o.bytes
+            .chunks(8)
+            .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+            .collect()
+    }
+
+    fn reference(a: &[Z], b: &[Z]) -> Vec<f64> {
+        let mut out = Vec::new();
+        for m in 0..M {
+            for n in 0..N {
+                let mut acc: Z = (0.0, 0.0);
+                for k in 0..K {
+                    let (x, y) = (a[m * K + k], b[k * N + n]);
+                    acc.0 += x.0 * y.0 - x.1 * y.1;
+                    acc.1 += x.0 * y.1 + x.1 * y.0;
+                }
+                out.extend([acc.0, acc.1]);
+            }
+        }
+        out
+    }
+
+    /// Parts are small integers plus a multiple of `2^-20`, so every product has up to 40 fraction bits.
+    fn corpus() -> (Vec<Z>, Vec<Z>) {
+        let part = |i: usize, step: usize, modulus: usize| {
+            ((i * step) % modulus) as f64 - 4.0 + (i % 3 + 1) as f64 / 1_048_576.0
+        };
+        let a = (0..M * K)
+            .map(|i| (part(i, 5, 11), part(i, 3, 7)))
+            .collect();
+        let b = (0..K * N)
+            .map(|i| (part(i, 7, 13), part(i, 2, 9)))
+            .collect();
+        (a, b)
+    }
+
+    fn bits(v: &[f64]) -> Vec<u64> {
+        v.iter().map(|x| x.to_bits()).collect()
+    }
+
+    #[test]
+    fn both_forms_match_the_reference_bit_for_bit() {
+        let (a, b) = corpus();
+        let want = reference(&a, &b);
+        assert!(
+            want.iter().any(|&x| f64::from(x as f32) != x),
+            "the corpus must need f64"
+        );
+        for form in [Form::Four, Form::Three] {
+            assert_eq!(
+                bits(&run(form, Mutant::None, &a, &b)),
+                bits(&want),
+                "{form:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_mutants_fail_by_value() {
+        let (a, b) = corpus();
+        let want = reference(&a, &b);
+        for form in [Form::Four, Form::Three] {
+            for mutant in [Mutant::ConjugateB, Mutant::ImagSign] {
+                assert_ne!(
+                    bits(&run(form, mutant, &a, &b)),
+                    bits(&want),
+                    "{form:?} {mutant:?}"
+                );
+            }
+        }
+    }
+}
