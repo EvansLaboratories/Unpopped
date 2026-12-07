@@ -1,5 +1,54 @@
 # The IR union, re-scored: where the seven surveys stand now
 
+## Fourth measurement (2026-12-07, `origin/main` `68131f94`)
+
+**A dated measurement; docs only, no code changed.** Same 519 rows (507 applicable) and method as the third measurement, which is kept below unedited with the earlier two.
+
+**Union coverage index (Yes + half Partial, over applicable rows): 35% (11-03) -> 50% (11-15) -> 57% (11-25) -> 67% (12-07)** (Yes 162 -> 236, Partial 251 -> 212, No 94 -> 59, n/a 12; 67.5%). Yes alone: 32.0% -> 46.5%. Strict reading of the judgement calls (ten rows counted Partial instead of Yes): 66.5%. No row went down.
+
+| Survey | Rows | Yes | Partial | No | n/a |
+|---|---|---|---|---|---|
+| CUDA C++ | 95 | 30 -> **47** | 51 -> **39** | 14 -> **9** | 0 |
+| CuTe / CuTe DSL | 66 | 11 -> **22** | 41 -> **36** | 13 -> **7** | 1 |
+| CUTLASS | 96 | 26 -> **43** | 44 -> **38** | 24 -> **13** | 2 |
+| Mojo / MAX | 73 | 30 -> **36** | 33 -> **30** | 7 -> **4** | 3 |
+| Slang | 61 | 22 -> **30** | 24 -> **18** | 12 -> **10** | 3 |
+| ThunderKittens | 58 | 19 -> **27** | 29 -> **23** | 8 -> **6** | 2 |
+| Triton | 70 | 24 -> **31** | 29 -> **28** | 16 -> **10** | 1 |
+| **All seven** | 519 | 162 -> **236** | 251 -> **212** | 94 -> **59** | 12 |
+
+Per-row evidence and the blocker of every open row: `docs/ir-union-evidence/rescore-2026-12-07/<survey>.md`.
+
+### The 271 applicable rows that are not a full Yes, by blocker
+
+| Blocker | 11-25 | 12-07 | Meaning |
+|---|---|---|---|
+| READY | 149 | **133** | an Unpopped lane can start it now |
+| REVIEW | 38 | **82** | needs an external review or an owner risk decision before it is built |
+| OUTSCOPE | 32 | **31** | host-side or frontend; needs a "not IR" ruling or a host layer |
+| LANE | 23 | **19** | another lane or repository |
+| TRIGGER | 44 | **4** | waits for a second source |
+| DECISION | 59 | **2** | waits for a ruling |
+
+The 11-25 column counted 345 open rows. DECISION fell because the owner ruled the tile value and the schedule vocabulary (board 500) and the scale formats (board 290). TRIGGER fell because "waits for a consumer" stopped being a blocker (2026-11-26). REVIEW more than doubled: rows those rulings released were then found to need review.
+
+### Pace
+
+193 pull requests merged from 2026-11-25 midday to 68131f94 (12 days, four lanes), 94 of them `feat`; 56 merged from 12-01 on. The index rose 10.8 points, 0.9 a day (0.68 a day over 11-15 to 11-25). 74 more rows are a full Yes, about 6 a day.
+
+### Dates (judgement, not measurement)
+
+| Scope | At the 12-day pace (6 rows a day) | At half that pace |
+|---|---|---|
+| READY and TRIGGER rows (137) | early January 2027 | late January 2027 |
+| All 271 open rows, if every blocker cleared today | late January 2027 | early March 2027 |
+
+**About March 2027: reachable only if the REVIEW rows are resolved by early January and the OUTSCOPE rows are ruled; not on track otherwise.** At 12-07, 138 open rows (REVIEW, LANE, OUTSCOPE, DECISION) cannot be finished by building alone. The half pace column is the safer reading, because the cheaper rows are taken first.
+
+### What this number does not mean
+
+Nothing was built or run. Tests were matched by name at the ref and mostly not re-read. Everything under "What this number does NOT mean" in the earlier measurements still applies. The blocker of each row is one reader's classification.
+
 ## Third measurement (2026-11-25, `origin/main` `b21af35c`, Unpopped 0.56.12)
 
 Asked by CireSnave via the PM on 2026-11-25 (is the full-union IR on schedule). **A dated measurement; docs only, no code changed.** His standard (2026-11-11): *"if Unpopped's IR does not support something one of those kernel languages is capable of then that IR is not yet complete to my standards"*. He set no deadline; his hope (2026-11-25): *"I would be happy if we can have it complete by new years day"*. The second measurement (2026-11-15, `78c7d38e`) and the first (2026-11-03, `a634b09`) are kept below, unedited.
