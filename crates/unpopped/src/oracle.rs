@@ -1006,7 +1006,10 @@ mod tests {
         let ops = [ind, ind, iout];
         let k = key(OpCategory::Sorting, &ops);
         let op = OpDef::row_sort_indices("i64v", ElementKind::F64, SortOrder::Asc);
-        let bytes = [3.0f64, 1.0, 2.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let bytes = [3.0f64, 1.0, 2.0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
         let input = TypedBuffer::new(ElementKind::F64, vec![1, 3], vec![3, 1], bytes);
         let out = evaluate(&build_plan(&op, &k), &ops, &[input], &[]);
         assert_eq!(out[0].dtype, ElementKind::F64);
