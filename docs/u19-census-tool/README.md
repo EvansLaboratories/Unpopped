@@ -98,3 +98,28 @@ instantiation of `lp_pool*_kernel` inlined `acc_pow(float, float)` (`__powf`), t
 instantiations now reach `acc_pow(double, double)` and decline on `pow` (a call the Baracuda frontend does not map). `reduce_prod_backward_group_kernel` goes from 1 of 4
 to 4 of 4 for the same reason (its `F16`/`Bf16`/`F64` instantiations had inlined the `F32` overload and declined on an implicit pointer conversion).
 The two numbers are the same tool and corpus at two heads, not a same-time pair.
+
+## Template instances added before the kernel (2026-12-06, on `28b4eec5`)
+
+Same tool, flags and corpus (`9ce03020c`, `CENSUS_LAYOUTS=1`, `--args --includes --real`). Control: the section above (main `9a218b68`, 358 / 41 / 38, 1845 of 2043; two
+runs at two heads, not a same-time pair). With the change: 400 of 539 kernels in guess mode, ALL / MIXED / NONE **371 / 29 / 37**, **1898 of 2043** real instantiations (+53).
+
+The class and function template instances the walker adds (`Trait<float>` to a plain struct, `helper<T>(..)` to a plain function) used to be appended at the END of the
+source. In a real `.cu` or `.cuh` an earlier region the parser cannot read (a trailing macro call with multi-line arguments, a host `<<<` launch) swallowed them, so a kernel that
+used one found no struct, no static member and no trait. They now go immediately before the kernel. 12 kernels left the MIXED list; `log_cumsum_exp_backward_kernel`
+(`typename DT::Compute`) is one, and the decline text appears 0 times in the run's raw declines. Each instantiation that was already lifting still lifts.
+
+## f32 constants of the fast-math intrinsics in a double kernel (2026-12-06, on `d129f056`)
+
+Same tool, flags and corpus (`9ce03020c`, `CENSUS_LAYOUTS=1`, `--args --includes --real`), run back to back at `1d5c1d45` (control) and `d129f056`. The tool's
+`ALL-vs-ANY` line (its own population, 2073 real instantiations on this run, not the 2043 of the sections above): ALL / MIXED / NONE 384 / 29 / 49 to **386 / 27 / 49**,
+instantiations lifted **1911 to 1917 (+6)**, `RAWINST` declines 162 to 156. The six are the `T = double` instantiations of `causal_conv1d_fwd_kernel` and
+`causal_conv1d_bwd_kernel` (`Mul(F32, F64)` at `__expf(-x)`); the decline text appears 0 times after, 6 before.
+
+## `enum` and `enum class` (2026-12-06, on `1084a862`)
+
+Same tool, flags and corpus, run back to back with the section above (`d129f056`, 1917 of 2073, 156 `RAWINST` declines). With the change: **1917 of 2073, 156**, ALL / MIXED / NONE
+386 / 27 / 49: **no instantiation count moves on this corpus.** The decline text `the type ba::adamMode_t` goes from 3 to 0, and the same three `adam_kernel_launch`
+instantiations now decline one step later, on `the field tl.*  addresses[(4)][MAX_TENSORS_PER_LAUNCH] of a struct parameter` (a pointer-array field in a struct parameter: ruled, Baracuda flattens it,
+`docs/options-u19-slice5-decode-census.md`). The slice is the walker's missing enum support, tested on the oracle (`tests/kernel_body_enums.rs`), not a census gain.
+

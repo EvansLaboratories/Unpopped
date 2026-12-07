@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.75.9` — fix: add a class template or function template instance just before the kernel, not at the end of the text (U19)
+
+The instance text the walker adds for `Trait<float>` or `helper<T>(..)` went at the END of the source. When an earlier region of a real `.cu` or `.cuh` (a trailing macro call with multi-line arguments, a host `<<<` launch) left the parser, the appended struct was swallowed: it was no struct, so `typename DT::Compute` found no trait and `log_cumsum_exp_backward_kernel` declined (`the type typename DT::Compute`) in census real mode, while the same kernel text lifted in guess mode. The text now goes immediately before the kernel, which the edits before it move. Tests: `tests/kernel_body_instances_survive_errors.rs` (fails without the change). Census (`docs/u19-census-tool`, real mode): 1898 of 2043 real instantiations lift, from 1845; kernels whose every instantiation lifts 358 to 371.
+
+---
+
 ## `0.75.8` — docs, the versions affected by two defects fixed in 0.75.6
 
 Two defects fixed in 0.75.6 (#628), with the versions each affected. (1) In `unpopped-cpu-c`, the C for a lane of a

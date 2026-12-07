@@ -318,10 +318,17 @@ fn the_checker_applies_the_buffers_role_and_refuses_what_has_no_raw_rules() {
         order: unpopped::kernel::MemoryOrder::Relaxed,
         scope: unpopped::exec::Scope::Device,
     };
-    assert!(matches!(
-        check_kernel(&with(BufferRole::ReadWrite, atomic)),
-        Err(KernelError::TypeMismatch { .. })
-    ));
+    // an atomic through a buffer `Raw` place is admitted on a ReadWrite buffer (ROADMAP U19), and only there
+    assert_eq!(
+        check_kernel(&with(BufferRole::ReadWrite, atomic.clone())),
+        Ok(())
+    );
+    assert_eq!(
+        check_kernel(&with(BufferRole::Read, atomic)),
+        Err(KernelError::AtomicUnsupported {
+            what: "an atomic on a buffer that is not ReadWrite"
+        })
+    );
 }
 
 #[test]

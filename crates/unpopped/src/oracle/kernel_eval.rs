@@ -910,6 +910,9 @@ impl<'a> Machine<'a> {
         if let Place::Alloc { alloc, index } = place {
             return self.alloc_atomic(*alloc, index, step);
         }
+        if matches!(place, Place::Raw { .. }) {
+            return self.raw_atomic(place, step);
+        }
         if let Place::ClusterPeer {
             alloc,
             block,

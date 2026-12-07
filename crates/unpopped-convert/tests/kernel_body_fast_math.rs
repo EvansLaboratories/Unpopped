@@ -129,3 +129,33 @@ fn each_intrinsic_names_itself_on_its_approx_node() {
     }
     assert!(none.is_empty(), "{none:?}");
 }
+
+#[test]
+fn a_double_kernel_lifts_the_float_intrinsics_with_f32_constants() {
+    // found by the U19 census: `__expf(-x)` in a `T = double` instantiation declined with `Mul(F32, F64)`, because the intrinsic's
+    // constant (log2 e) was typed at the kernel's compute type, `double`, against the `float` argument
+    let cases: [(&str, fn(f64) -> f64, f64); 4] = [
+        ("__expf(-(float)in[0])", |x| (-x).exp(), 0.75),
+        ("__exp10f((float)in[0])", |x| 10f64.powf(x), 0.75),
+        ("__logf((float)in[0])", f64::ln, 3.5),
+        ("__log10f((float)in[0])", f64::log10, 3.5),
+    ];
+    for (call, exact, x) in cases {
+        let src = format!("void k(double* out, const double* in) {{ out[0] = {call}; }}");
+        let k = lift(&src).unwrap_or_else(|e| panic!("{call}: {e:?}"));
+        let mut args = vec![
+            KernelArg::Buffer(TypedBuffer::from_f64(&[1], &[0.0])),
+            KernelArg::Buffer(TypedBuffer::from_f64(&[1], &[x])),
+        ];
+        run_launch(&k, &mut args).expect("runs");
+        let KernelArg::Buffer(o) = &args[0] else {
+            panic!()
+        };
+        let got = o.to_f64_vec()[0];
+        let want = exact(x);
+        assert!(
+            (got - want).abs() <= 1e-4 * want.abs().max(1.0),
+            "{call}: {got} vs {want}"
+        );
+    }
+}
