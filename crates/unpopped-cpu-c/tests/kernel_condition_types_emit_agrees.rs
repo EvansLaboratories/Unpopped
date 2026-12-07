@@ -3,9 +3,12 @@
 //! `Select`, an `If` and a `MaskedStore` over the smallest `F64` in an `F32` kernel, and a float `Select` in a half kernel.
 
 use unpopped::backend::Backend;
-use unpopped::exec::LaunchShape;
+use unpopped::exec::{LaunchShape, Scope};
 use unpopped::ir::ScalarExpr;
-use unpopped::kernel::{Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel};
+use unpopped::kernel::{
+    Block, BufferRole, CollectiveKind, KernelFn, LocalDecl, Param, Place, Stmt, VoteKind,
+    check_kernel,
+};
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
 use unpopped::oracle::kernel_launch::run_launch;
@@ -148,4 +151,91 @@ fn a_float_select_in_a_half_kernel_agrees() {
             assert_eq!(b.bytes, want.to_le_bytes(), "{tag}");
         }
     }
+}
+
+/// `cond` over locals loaded from `in`, run in a `compute` kernel: the interpreter takes it iff `taken`, and the C agrees.
+fn half_if(
+    tag: &str,
+    compute: ElementKind,
+    ty: ElementKind,
+    bytes: &[u8],
+    cond: ScalarExpr,
+    taken: bool,
+) {
+    let u = |v| ScalarExpr::ConstInt(v, U32);
+    let branch = Stmt::If {
+        cond,
+        then: Block(vec![store(u(1))]),
+        els: Block(vec![store(u(2))]),
+    };
+    let mut k = kernel("base", U32, branch);
+    k.compute = compute;
+    k.params[0] = Param::buffer("in", ty, BufferRole::Read, Some(1));
+    k.locals[0] = LocalDecl::scalar(ty);
+    assert_eq!(check_kernel(&k), Ok(()), "{tag}");
+    let buffer = |t, b| KernelArg::Buffer(TypedBuffer::new(t, vec![1], vec![1], b));
+    let args = || vec![buffer(ty, bytes.to_vec()), buffer(U32, vec![0; 4])];
+    let mut run = args();
+    run_launch(&k, &mut run).expect("runs");
+    let KernelArg::Buffer(b) = &run[1] else {
+        unreachable!("a buffer")
+    };
+    let want: u32 = if taken { 1 } else { 2 };
+    assert_eq!(b.bytes, want.to_le_bytes(), "{tag}: interpreter");
+    agree_launch(tag, &k, args());
+}
+
+/// 2^-100 as `Bf16` is below the range of `F16`; it is still not zero.
+#[test]
+fn a_bf16_condition_in_an_f16_kernel_is_not_rounded_to_f16() {
+    let local = || ScalarExpr::Local(0);
+    for (tag, bits, taken) in [("tiny", 0x0D80u16, true), ("negative_zero", 0x8000, false)] {
+        half_if(tag, F16, Bf16, &bits.to_le_bytes(), local(), taken);
+    }
+}
+
+/// A composed condition is rounded to its own type: 2^-100 squared is zero in `F32`, whatever the compute type.
+#[test]
+fn a_composed_f32_condition_is_rounded_to_f32() {
+    let local = || Box::new(ScalarExpr::Local(0));
+    let bytes = 2.0f32.powi(-100).to_le_bytes();
+    for compute in [F32, F16, Bf16] {
+        let square = ScalarExpr::Mul(local(), local());
+        half_if(
+            &format!("square_{compute:?}"),
+            compute,
+            F32,
+            &bytes,
+            square,
+            false,
+        );
+    }
+}
+
+/// A vote tests each lane's predicate as an `If` does: 2^-100 squared is zero in `F32`.
+#[test]
+fn a_composed_vote_predicate_is_rounded_to_its_own_type() {
+    let local = || Box::new(ScalarExpr::Local(0));
+    let vote = Stmt::Collective {
+        kind: CollectiveKind::Vote(VoteKind::Any),
+        value: ScalarExpr::Mul(local(), local()),
+        result: 1,
+        scope: Scope::Block,
+    };
+    let mut k = kernel("base", U32, store(ScalarExpr::ConstInt(0, U32)));
+    k.body.0[1] = vote;
+    k.params[0] = Param::buffer("in", F32, BufferRole::Read, Some(1));
+    k.locals = vec![LocalDecl::scalar(F32), LocalDecl::scalar(U32)];
+    k.body.0.push(store(ScalarExpr::Local(1)));
+    assert_eq!(check_kernel(&k), Ok(()));
+    let buffer = |t, b| KernelArg::Buffer(TypedBuffer::new(t, vec![1], vec![1], b));
+    let tiny = 2.0f32.powi(-100).to_le_bytes().to_vec();
+    let args = || vec![buffer(F32, tiny.clone()), buffer(U32, vec![0xFF; 4])];
+    let mut run = args();
+    run_launch(&k, &mut run).expect("runs");
+    let KernelArg::Buffer(b) = &run[1] else {
+        unreachable!("a buffer")
+    };
+    assert_eq!(b.bytes, [0; 4], "interpreter");
+    agree_launch("vote", &k, args());
 }
