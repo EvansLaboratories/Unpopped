@@ -95,7 +95,7 @@ fn admit(k: &KernelFn, in_module: bool) -> Result<(), LowerError> {
         };
     }
     for (i, d) in k.locals.iter().enumerate() {
-        crate::packed::admit_local(k, i, d)?;
+        crate::packed::admit_local(i, d)?;
         ctype(d.elem, &format!("local {i}"))?;
     }
     Ok(())
@@ -146,7 +146,7 @@ impl Emitter<'_> {
 
     /// `local = (T)(value);`, declaring it when the kernel is serial and assigning its array element
     /// when it is launched (the array is declared once, up front).
-    fn bind_local(&mut self, local: u32, value: &str) -> Result<(), LowerError> {
+    pub(crate) fn bind_local(&mut self, local: u32, value: &str) -> Result<(), LowerError> {
         if self.packed_local(local).is_some() {
             return Err(refuse(
                 "a statement that writes a packed local lane by lane",
@@ -428,7 +428,7 @@ impl Emitter<'_> {
         self.results
             .iter()
             .enumerate()
-            .map(|(i, r)| format!("*{} = l{r}; ", res_name(i)))
+            .map(|(i, r)| self.result_store(&res_name(i), *r))
             .collect()
     }
 
@@ -450,12 +450,13 @@ impl Emitter<'_> {
         self.fresh += 1;
         let rtypes = f
             .all_results()
-            .map(|r| ctype(f.locals[r as usize].elem, "a callee result"))
+            .map(|r| {
+                let d = &f.locals[r as usize];
+                ctype(d.elem, "a callee result").map(|t| (t, d.lanes))
+            })
             .collect::<Result<Vec<_>, _>>()?;
-        for (i, t) in rtypes.iter().enumerate() {
-            let r = ret_name(n, i);
-            self.line(&format!("{t} {r} = 0;"));
-            actuals.push(format!("&{r}"));
+        for (i, shape) in rtypes.iter().enumerate() {
+            actuals.push(self.declare_return(&ret_name(n, i), *shape));
         }
         self.line(&format!(
             "int st{n} = {}({});",
@@ -464,7 +465,7 @@ impl Emitter<'_> {
         ));
         self.line(&format!("if (st{n}) return st{n};"));
         for (i, dst) in results.iter().take(rtypes.len()).enumerate() {
-            self.bind_local(*dst, &ret_name(n, i))?;
+            self.bind_return(*dst, &ret_name(n, i))?;
         }
         Ok(())
     }
@@ -587,7 +588,7 @@ impl Emitter<'_> {
     }
 
     /// The element `cp_` places after the one `place` (spelled `at`) names, unpacked if its buffer is sub-byte.
-    fn nth_element(&self, place: &Place, at: &str) -> Result<String, LowerError> {
+    pub(crate) fn nth_element(&self, place: &Place, at: &str) -> Result<String, LowerError> {
         let plain = || Ok(format!("(&({at}))[cp_]"));
         let Place::Logical { buffer, .. } = place else {
             return plain();
@@ -825,7 +826,10 @@ fn emit(
     let mut res_types = Vec::new();
     for r in e.results.clone() {
         let t = e.local_ctype(r)?;
-        e.line(&format!("{t} l{r} = 0;"));
+        // a packed result is declared with the other packed locals
+        if e.packed_local(r).is_none() {
+            e.line(&format!("{t} l{r} = 0;"));
+        }
         res_types.push(t);
     }
     match e.launch {

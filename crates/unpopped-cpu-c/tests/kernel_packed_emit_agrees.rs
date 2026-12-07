@@ -4,7 +4,7 @@
 //! `Shared` and `Private` allocation places, and the unaligned and out-of-range traps.
 
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
-use unpopped::ir::{BinaryOp, ScalarExpr};
+use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
 use unpopped::kernel::{
     AtomicOp, BarrierKind, Block, BufferRole, CallArg, KernelFn, LocalDecl, MemoryOrder, Module,
     Param, Place, Stmt, check_kernel,
@@ -416,6 +416,74 @@ fn a_packed_local_in_a_module_function_agrees() {
     }
 }
 
+/// `(in, out)` as every kernel of the result test takes them.
+fn in_out() -> Vec<Param> {
+    vec![
+        Param::buffer("in", F32, BufferRole::Read, Some(1)),
+        Param::buffer("out", F32, BufferRole::ReadWrite, Some(1)),
+    ]
+}
+
+/// A function returning the 4 lanes at `first`, doubled, through an early `Return`.
+fn doubled_at(first: i64) -> KernelFn {
+    let double = ScalarExpr::Add(Box::new(local(0)), Box::new(local(0)));
+    let mut f = KernelFn::new(
+        "doubled",
+        F32,
+        in_out(),
+        vec![LocalDecl::packed(F32, 4)],
+        Block(vec![
+            load(0, at(0, first)),
+            Stmt::Assign {
+                local: 0,
+                value: double,
+            },
+            Stmt::Return,
+        ]),
+    );
+    f.result = Some(0);
+    f
+}
+
+/// A packed value returned by a callee, serial and in every thread of a launch.
+#[test]
+fn a_packed_function_result_agrees() {
+    for threads in [0u32, 2] {
+        let call = |callee, l| Stmt::Call {
+            callee,
+            args: vec![CallArg::Buffer(0), CallArg::Buffer(1)],
+            result: Some(l),
+        };
+        let first = if threads == 0 {
+            u(0)
+        } else {
+            let tid = ScalarExpr::Exec(ExecId::ThreadIdx(0));
+            ScalarExpr::Mul(Box::new(tid), Box::new(u(4)))
+        };
+        let out = |plus: i64| Place::Logical {
+            buffer: 1,
+            coords: vec![ScalarExpr::Add(Box::new(first.clone()), Box::new(u(plus)))],
+        };
+        let mut entry = KernelFn::new(
+            "entry",
+            F32,
+            in_out(),
+            vec![LocalDecl::packed(F32, 4); 2],
+            Block(vec![
+                call(1, 0),
+                call(2, 1),
+                store(out(0), local(0)),
+                store(out(8), local(1)),
+            ]),
+        );
+        if threads != 0 {
+            entry = entry.with_launch(LaunchShape::new([threads, 1, 1], [1, 1, 1]));
+        }
+        let m = Module::new(vec![entry, doubled_at(4), doubled_at(8)]);
+        module_agrees(&format!("packed_result_{threads}"), &m, f32_args(32));
+    }
+}
+
 /// A lane of a `Pack` of narrow values, in a kernel with no packed local, is computed on as a float, not as bits.
 #[test]
 fn a_lane_of_a_pack_of_narrow_scalars_is_computed_as_a_float() {
@@ -471,6 +539,13 @@ fn bitcast_cases() -> Vec<(&'static str, ElementKind, u8, ScalarExpr)> {
             2,
             int(0x4040_0000_BF80_0000, ElementKind::U64),
         ),
+        ("bc_u32_f16x2", ElementKind::F16, 2, int(0xC500_3C01, U32)),
+        (
+            "bc_u64_bf16x4",
+            ElementKind::Bf16,
+            4,
+            int(0x7F80_FFC0_BF80_3F81, ElementKind::U64),
+        ),
     ]
 }
 
@@ -491,7 +566,7 @@ fn agree_bitcast(tag: &str, elem: ElementKind, lanes: u8, word: ScalarExpr) {
     let mut k = kernel(elem, lanes, MemorySpace::Shared, body);
     k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
     let width = match elem {
-        ElementKind::U16 => 2,
+        ElementKind::U16 | ElementKind::F16 | ElementKind::Bf16 => 2,
         ElementKind::U32 | ElementKind::F32 => 4,
         _ => 1,
     };
@@ -512,6 +587,90 @@ fn agree_bitcast(tag: &str, elem: ElementKind, lanes: u8, word: ScalarExpr) {
 fn a_bitcast_packed_value_agrees_lane_for_lane() {
     for (tag, elem, lanes, word) in bitcast_cases() {
         agree_bitcast(tag, elem, lanes, word);
+    }
+}
+
+/// The three element shapes the lane-wise operator runs over: tag, element, lanes, and the two source words.
+fn lane_wise_cases() -> [(&'static str, ElementKind, u8, (u64, u64)); 3] {
+    [
+        (
+            "bcop_u32_i8x4",
+            ElementKind::I8,
+            4,
+            (0x7F01_FF80, 0x0102_0381),
+        ),
+        (
+            "bcop_u32_u16x2",
+            ElementKind::U16,
+            2,
+            (0xFFFF_0001, 0x0002_0001),
+        ),
+        (
+            "bcop_u64_f32x2",
+            F32,
+            2,
+            (0x4040_0000_BF80_0000, 0x3F80_0000_4000_0000),
+        ),
+    ]
+}
+
+/// A kernel storing `value` whole and its last lane, over `elem` x `lanes`.
+fn lane_wise_kernel(elem: ElementKind, lanes: u8, value: ScalarExpr) -> KernelFn {
+    let body = vec![
+        Stmt::Let {
+            local: 0,
+            init: value.clone(),
+        },
+        store(at(1, 0), local(0)),
+        store(
+            at(1, i64::from(lanes)),
+            ScalarExpr::Extract(Box::new(value), lanes - 1),
+        ),
+    ];
+    let mut k = kernel(elem, lanes, MemorySpace::Shared, body);
+    k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
+    k
+}
+
+/// A zeroed 32-element buffer of `elem`.
+fn zeroed_buffer(elem: ElementKind) -> KernelArg {
+    let width = match elem {
+        ElementKind::I8 => 1,
+        ElementKind::U16 => 2,
+        _ => 4,
+    };
+    KernelArg::Buffer(TypedBuffer {
+        bytes: vec![0; 32 * width],
+        dtype: elem,
+        shape: vec![32],
+        strides: vec![1],
+        base_offset: 0,
+    })
+}
+
+/// A lane-wise operator over two `BitcastPacked` values: bound to a packed local, stored whole, and one lane read from it.
+#[test]
+fn a_lane_wise_operator_over_bitcast_packed_values_agrees() {
+    for (tag, elem, lanes, (a, b)) in lane_wise_cases() {
+        let int = |v: u64| match elem {
+            F32 => ScalarExpr::ConstInt(i128::from(v), ElementKind::U64),
+            _ => ScalarExpr::ConstInt(i128::from(v), U32),
+        };
+        let cast = |v: u64| ScalarExpr::BitcastPacked(Box::new(int(v)), elem, lanes);
+        for op in 0..2 {
+            let (x, y) = (Box::new(cast(a)), Box::new(cast(b)));
+            let value = if op == 0 {
+                ScalarExpr::Add(x, y)
+            } else {
+                ScalarExpr::Mul(x, y)
+            };
+            let k = lane_wise_kernel(elem, lanes, value);
+            agree(
+                &format!("{tag}_op{op}"),
+                &k,
+                vec![zeroed_buffer(elem), zeroed_buffer(elem)],
+            );
+        }
     }
 }
 
@@ -571,4 +730,105 @@ fn a_misaligned_two_lane_atomic_traps() {
         return;
     };
     assert_eq!(c.status, 4);
+}
+
+/// 32 four-bit elements (16 bytes, every nibble value in both halves) and an `I32` buffer.
+fn nibble_args(elem: ElementKind) -> Vec<KernelArg> {
+    let buf = |bytes: Vec<u8>, dtype, n| {
+        KernelArg::Buffer(TypedBuffer {
+            bytes,
+            dtype,
+            shape: vec![n],
+            strides: vec![1],
+            base_offset: 0,
+        })
+    };
+    let packed = (0..16u8).map(|i| (i * 0x11).wrapping_add(0x10)).collect();
+    vec![
+        buf(packed, elem, 32),
+        buf(vec![0; 128], ElementKind::I32, 32),
+    ]
+}
+
+/// A vector `Load` of four-bit lanes, a round trip through a `Private` allocation, and each lane widened out.
+#[test]
+fn four_bit_packed_lanes_agree() {
+    for elem in [ElementKind::I4, ElementKind::U4] {
+        for (lanes, first) in [(2u8, 2i64), (4, 12), (8, 24), (16, 16)] {
+            let n = i64::from(lanes);
+            let mut body = vec![
+                load(0, at(0, first)),
+                store(tile(n), local(0)),
+                load(1, tile(n)),
+            ];
+            body.extend((0..lanes).map(|j| {
+                let wide = ScalarExpr::Cast(
+                    Box::new(lane(1, j)),
+                    CastSpec {
+                        to: ElementKind::I32,
+                        round: RoundMode::NearestEven,
+                        sat: Saturation::Wrap,
+                    },
+                );
+                store(at(1, i64::from(j)), wide)
+            }));
+            let mut k = kernel(elem, lanes, MemorySpace::Private, body);
+            k.params[1] = Param::buffer("out", ElementKind::I32, BufferRole::ReadWrite, Some(1));
+            agree(&format!("packed_{elem:?}x{lanes}"), &k, nibble_args(elem));
+        }
+    }
+}
+
+/// A `BitcastPacked` to four-bit lanes, each lane widened out: lane 0 is the least significant nibble.
+#[test]
+fn a_bitcast_packed_value_of_four_bit_lanes_agrees() {
+    let wide = |e: ScalarExpr| {
+        ScalarExpr::Cast(
+            Box::new(e),
+            CastSpec {
+                to: ElementKind::I32,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            },
+        )
+    };
+    // an integer leaf is 32 or 64 bits wide: the 8- and 16-bit words are a wrapping `Cast` of one
+    let narrowed = |v: i128, to| {
+        ScalarExpr::Cast(
+            Box::new(ScalarExpr::ConstInt(v, ElementKind::U32)),
+            CastSpec {
+                to,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            },
+        )
+    };
+    let words = [
+        (2u8, narrowed(0xA7, ElementKind::U8)),
+        (4, narrowed(0x80F1, ElementKind::U16)),
+        (8, ScalarExpr::ConstInt(0x8F07_1CA9, ElementKind::U32)),
+        (
+            16,
+            ScalarExpr::ConstInt(0xF807_0605_0403_02F8, ElementKind::U64),
+        ),
+    ];
+    for elem in [ElementKind::I4, ElementKind::U4] {
+        for (lanes, word) in &words {
+            let value = ScalarExpr::BitcastPacked(Box::new(word.clone()), elem, *lanes);
+            let mut body = vec![Stmt::Let {
+                local: 0,
+                init: value.clone(),
+            }];
+            for j in 0..*lanes {
+                body.push(store(at(1, i64::from(j)), wide(lane(0, j))));
+                body.push(store(
+                    at(1, 16 + i64::from(j)),
+                    wide(ScalarExpr::Extract(Box::new(value.clone()), j)),
+                ));
+            }
+            let mut k = kernel(elem, *lanes, MemorySpace::Private, body);
+            k.params[1] = Param::buffer("out", ElementKind::I32, BufferRole::ReadWrite, Some(1));
+            agree(&format!("bc_{elem:?}x{lanes}"), &k, nibble_args(elem));
+        }
+    }
 }

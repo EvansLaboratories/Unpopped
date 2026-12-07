@@ -10,33 +10,26 @@
 //! The C ABI carries no storage length, so the buffer bound is the highest element the view's shape and strides can
 //! name: a vector access the oracle allows only because the storage is longer than its view returns `1` here.
 //!
+//! A packed function result crosses a call through the same out-pointer as a scalar one, which then points to an
+//! array of the lanes, copied whole at each `Return` and again into the caller's local.
+//!
 //! # Declined by name
 //!
-//! Sub-byte lanes, a `BitcastPacked` to narrow-float lanes or under a lane-wise operator, a packed function result, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, and a vector access of a laid-out allocation.
+//! A `BitcastPacked` to a lane type other than the integers, `F32`, `F16`, `Bf16` and `I4`/`U4`, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, and a vector access of a laid-out allocation.
 
 use unpopped::backend::LowerError;
 use unpopped::exec::MemorySpace;
 use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
-use unpopped::kernel::{AtomicOp, KernelFn, LocalDecl, Place};
+use unpopped::kernel::{AtomicOp, KernelFn, LocalDecl, ParamKind, Place};
 use unpopped::types::{self, Ty, lane_of, map_children};
 use unpopped_vocab::ElementKind;
 
 use crate::base::{Emitter, ctype, refuse};
 
 /// The refusal for a packed local this emitter does not spell.
-pub(crate) fn admit_local(k: &KernelFn, i: usize, d: &LocalDecl) -> Result<(), LowerError> {
+pub(crate) fn admit_local(i: usize, d: &LocalDecl) -> Result<(), LowerError> {
     if d.lanes == 1 {
         return Ok(());
-    }
-    // a function's result crosses the C boundary as one scalar
-    if k.all_results().any(|r| r as usize == i) {
-        return Err(refuse(format!("local {i} is a packed function result")));
-    }
-    if types::is_subbyte_int(d.elem) {
-        return Err(refuse(format!(
-            "local {i} is packed with {:?} lanes, which have no whole-byte C element",
-            d.elem
-        )));
     }
     ctype(d.elem, &format!("local {i}")).map(|_| ())
 }
@@ -63,7 +56,7 @@ pub(crate) fn lane_of_id(k: &KernelFn, id: u32) -> Option<(u32, u8)> {
 }
 
 /// Lane `j` of a `BitcastPacked` of `x`: the operand's bits as an unsigned word, shifted down (lane 0 least
-/// significant) and truncated to the lane. Integer and `F32` lanes of a 32- or 64-bit operand; anything else is declined.
+/// significant) and truncated to the lane. Integer, `F32`, `F16`, `Bf16` and four-bit lanes of an operand of 8 to 64 bits; anything else is declined.
 fn bits_lane(
     k: &KernelFn,
     x: &ScalarExpr,
@@ -80,12 +73,18 @@ fn bits_lane(
         return Err(declined());
     };
     let word = match types::typed_bits(from) {
-        Some(32) => ElementKind::U32,
+        Some(8 | 16 | 32) => ElementKind::U32,
         Some(64) => ElementKind::U64,
         _ => return Err(declined()),
     };
-    let width = types::typed_bits(elem).ok_or_else(declined)?;
-    if j >= lanes || !(types::is_cast_int(elem) || elem == ElementKind::F32) {
+    let width = types::lane_bits(elem).ok_or_else(declined)?;
+    let spelled = types::is_cast_int(elem)
+        || types::is_subbyte_int(elem)
+        || matches!(
+            elem,
+            ElementKind::F32 | ElementKind::F16 | ElementKind::Bf16
+        );
+    if j >= lanes || !spelled {
         return Err(declined());
     }
     let bits = shifted_word(x, from, word, u32::from(j) * width);
@@ -94,10 +93,28 @@ fn bits_lane(
 
 /// The bits of `x` (typed `from`) as the unsigned `word`, shifted down by `by` bits.
 fn shifted_word(x: &ScalarExpr, from: ElementKind, word: ElementKind, by: u32) -> ScalarExpr {
-    let bits = if from == word {
-        x.clone()
-    } else {
-        ScalarExpr::Bitcast(Box::new(x.clone()), word)
+    let bits = match types::typed_bits(from) {
+        _ if from == word => x.clone(),
+        // an 8- or 16-bit operand: its own bits as the unsigned type of its width, zero-extended into the word
+        Some(w @ (8 | 16)) => {
+            let own = if w == 8 {
+                ElementKind::U8
+            } else {
+                ElementKind::U16
+            };
+            let same = if from == own {
+                x.clone()
+            } else {
+                ScalarExpr::Bitcast(Box::new(x.clone()), own)
+            };
+            let spec = CastSpec {
+                to: word,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            };
+            ScalarExpr::Cast(Box::new(same), spec)
+        }
+        _ => ScalarExpr::Bitcast(Box::new(x.clone()), word),
     };
     if by == 0 {
         return bits;
@@ -108,10 +125,11 @@ fn shifted_word(x: &ScalarExpr, from: ElementKind, word: ElementKind, by: u32) -
 
 /// The low bits of the shifted `word` as a lane of `elem`.
 fn cut_lane(mut bits: ScalarExpr, word: ElementKind, elem: ElementKind) -> ScalarExpr {
-    let to = if elem == ElementKind::F32 {
-        ElementKind::U32
-    } else {
-        elem
+    // a float lane is cut as the unsigned word of its own width, then reinterpreted
+    let to = match elem {
+        ElementKind::F32 => ElementKind::U32,
+        ElementKind::F16 | ElementKind::Bf16 => ElementKind::U16,
+        _ => elem,
     };
     // there is no exact `U64` conversion helper: a wrapping cut of the same bits read as `I64` keeps the same low bits
     if word == ElementKind::U64 {
@@ -127,7 +145,10 @@ fn cut_lane(mut bits: ScalarExpr, word: ElementKind, elem: ElementKind) -> Scala
         };
         ScalarExpr::Cast(Box::new(bits), spec)
     };
-    if elem == ElementKind::F32 {
+    if matches!(
+        elem,
+        ElementKind::F32 | ElementKind::F16 | ElementKind::Bf16
+    ) {
         ScalarExpr::Bitcast(Box::new(cut), elem)
     } else {
         cut
@@ -156,11 +177,16 @@ pub(crate) fn scalarize(k: &KernelFn, e: &ScalarExpr) -> Result<ScalarExpr, Lowe
         ScalarExpr::Local(p) if k.locals.get(*p as usize).is_some_and(|d| d.lanes != 1) => {
             Ok(as_pack(k, *p))
         }
+        // the `Pack` of its lanes, each sliced from the operand's bits: a lane-wise operator over it takes lanes of it
+        ScalarExpr::BitcastPacked(y, elem, lanes) => {
+            let y = scalarize(k, y)?;
+            let lanes = (0..*lanes)
+                .map(|j| bits_lane(k, &y, (*elem, *lanes), j))
+                .collect::<Result<_, _>>()?;
+            Ok(ScalarExpr::Pack(lanes))
+        }
         ScalarExpr::Extract(x, j) => {
             let x = scalarize(k, x)?;
-            if let ScalarExpr::BitcastPacked(y, elem, lanes) = &x {
-                return bits_lane(k, y, (*elem, *lanes), *j);
-            }
             match lane_of(&x, *j) {
                 Ok(lane) => Ok(lane),
                 // no packed local is involved: the lowering spells or declines the node itself
@@ -200,14 +226,40 @@ impl Emitter<'_> {
         let t = ctype(elem, "a packed lane")?;
         (0..lanes)
             .map(|j| {
-                let lane = match &whole {
-                    ScalarExpr::BitcastPacked(y, e, n) => bits_lane(self.k, y, (*e, *n), j)?,
-                    _ => lane_of(&whole, j)
-                        .map_err(|err| refuse(format!("a packed expression: {err:?}")))?,
-                };
+                let lane = lane_of(&whole, j)
+                    .map_err(|err| refuse(format!("a packed expression: {err:?}")))?;
                 Ok(format!("({t})({})", self.value_expr(&lane)?))
             })
             .collect()
+    }
+
+    /// The statement that hands result local `r` of this function to its out-pointer `to`.
+    pub(crate) fn result_store(&self, to: &str, r: u32) -> String {
+        match self.packed_local(r) {
+            Some(_) => format!("memcpy({to}, l{r}, sizeof l{r}); "),
+            None => format!("*{to} = l{r}; "),
+        }
+    }
+
+    /// Declare `name`, which receives a callee's result of type `t` and `lanes` lanes, and return the argument that
+    /// points the callee at it.
+    pub(crate) fn declare_return(&mut self, name: &str, (t, lanes): (&str, u8)) -> String {
+        if lanes == 1 {
+            self.line(&format!("{t} {name} = 0;"));
+            return format!("&{name}");
+        }
+        self.line(&format!("{t} {name}[{lanes}] = {{0}};"));
+        name.to_string()
+    }
+
+    /// Bind the value a callee left in `name` to the caller's local `dst`.
+    pub(crate) fn bind_return(&mut self, dst: u32, name: &str) -> Result<(), LowerError> {
+        if self.packed_local(dst).is_none() {
+            return self.bind_local(dst, name);
+        }
+        let r = self.local_ref(dst);
+        self.line(&format!("memcpy({r}, {name}, sizeof {name});"));
+        Ok(())
     }
 
     /// Declare the packed local `l<i>` of a serial kernel, zeroed.
@@ -357,6 +409,15 @@ impl Emitter<'_> {
         Ok(at)
     }
 
+    /// Whether `place` is an element of a packed `I4`/`U4` buffer.
+    fn is_subbyte_buffer(&self, place: &Place) -> bool {
+        let Place::Logical { buffer, .. } = place else {
+            return false;
+        };
+        matches!(&self.k.params[*buffer as usize].kind,
+            ParamKind::Buffer { elem, .. } if types::is_subbyte_int(*elem))
+    }
+
     /// A vector `Load` into the packed local `local`.
     pub(crate) fn vector_load(
         &mut self,
@@ -366,7 +427,15 @@ impl Emitter<'_> {
     ) -> Result<(), LowerError> {
         let at = self.vector_address(place, lanes)?;
         let r = self.local_ref(local);
-        self.line(&format!("memcpy({r}, &{at}, sizeof {r});"));
+        if self.is_subbyte_buffer(place) {
+            // two elements to a byte: each lane is unpacked on its own
+            let lane = self.nth_element(place, &at)?;
+            self.line(&format!(
+                "for (int cp_ = 0; cp_ < {lanes}; ++cp_) {r}[cp_] = {lane};"
+            ));
+        } else {
+            self.line(&format!("memcpy({r}, &{at}, sizeof {r});"));
+        }
         Ok(())
     }
 

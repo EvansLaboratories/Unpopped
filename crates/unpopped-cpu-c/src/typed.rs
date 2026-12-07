@@ -297,7 +297,12 @@ pub(crate) fn cpu_bitcast(
     from: ElementKind,
     to: ElementKind,
 ) -> Result<Spelling, LowerError> {
-    let (Some(from_c), Some(to_c)) = (c_type(from), c_type(to)) else {
+    // a narrow float is its 16-bit pattern in C (`base::ctype`), so a bitcast to or from one is the pattern itself
+    let c = |t| match t {
+        ElementKind::F16 | ElementKind::Bf16 => Some("unsigned short"),
+        t => c_type(t),
+    };
+    let (Some(from_c), Some(to_c)) = (c(from), c(to)) else {
         return decline(
             DeclinedOp::Bitcast,
             format!("cpu_c has no C type for the Bitcast {from:?} -> {to:?}"),

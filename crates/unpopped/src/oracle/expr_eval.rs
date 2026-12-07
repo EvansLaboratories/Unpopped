@@ -225,7 +225,7 @@ pub(super) fn eval(e: &ScalarExpr, ev: &Eval<'_>) -> Val {
             else {
                 unreachable!("matched as packed above")
             };
-            let width = crate::types::typed_bits(elem)
+            let width = crate::types::lane_bits(elem)
                 .expect("oracle: untyped packed lane (the plan gate rejects this)");
             let mut bits = 0u128;
             for i in 0..lanes {
@@ -279,16 +279,31 @@ pub(super) fn packed_lane(x: &ScalarExpr, i: u8, ev: &Eval<'_>) -> Val {
             Val::Raw(b, dt) if dt == from => b,
             other => crate::cast_ref::bits_of(val_to_num(other, from), from),
         };
-        let width = crate::types::typed_bits(*elem)
+        let width = crate::types::lane_bits(*elem)
             .expect("oracle: untyped packed lane (the plan gate rejects this)");
         return Val::Raw(
             (bits >> (u32::from(i) * width)) & ((1u128 << width) - 1),
             *elem,
         );
     }
-    match crate::types::lane_of(x, i) {
+    match crate::types::lane_of(&slice_bitcasts(x), i) {
         Ok(lane) => eval(&lane, ev),
         Err(err) => panic!("oracle: ill-typed Extract: {err:?}"),
+    }
+}
+
+/// `e` with each `BitcastPacked` under a lane-wise operator written as the `Pack` of its own lanes (an `Extract` of the
+/// `BitcastPacked`), so [`crate::types::lane_of`] can take a lane of the operator.
+fn slice_bitcasts(e: &ScalarExpr) -> ScalarExpr {
+    match e {
+        ScalarExpr::BitcastPacked(_, _, lanes) => ScalarExpr::Pack(
+            (0..*lanes)
+                .map(|j| ScalarExpr::Extract(Box::new(e.clone()), j))
+                .collect(),
+        ),
+        ScalarExpr::Extract(..) => e.clone(),
+        _ => crate::types::map_children(e, &mut |c| Ok::<_, ()>(slice_bitcasts(c)))
+            .unwrap_or_else(|()| e.clone()),
     }
 }
 

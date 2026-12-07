@@ -7,7 +7,7 @@ use unpopped::exec::LaunchShape;
 use unpopped::ir::{CastSpec, RoundMode, Saturation, ScalarExpr};
 use unpopped::kernel::{Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel};
 use unpopped::oracle::TypedBuffer;
-use unpopped::oracle::kernel_eval::KernelArg;
+use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
 use unpopped::oracle::kernel_launch::run_launch;
 use unpopped_vocab::ElementKind;
 
@@ -95,6 +95,42 @@ fn a_lane_of_a_bitcast_is_sliced_from_its_bits_lane_zero_least_significant() {
     assert_eq!(run_value(lane(0)), 1.0);
     assert_eq!(run_value(lane(2)), 3.0);
     assert_eq!(run_value(lane(3)), 4.0);
+}
+
+/// Four-bit lanes of a `BitcastPacked` (ROADMAP U15): lane 0 is the least significant nibble, `I4` sign-extends on widening.
+#[test]
+fn a_lane_of_a_four_bit_bitcast_is_a_nibble_of_its_bits() {
+    // 0x80F1 as four nibbles, lane 0 first: 1, F, 0, 8
+    let word = || ScalarExpr::ConstInt(0x80F1, U32);
+    let narrow = || {
+        ScalarExpr::Cast(
+            Box::new(word()),
+            CastSpec {
+                to: ElementKind::U16,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            },
+        )
+    };
+    let lane = |elem, i| {
+        to_f32(ScalarExpr::Cast(
+            Box::new(extract(
+                ScalarExpr::BitcastPacked(Box::new(narrow()), elem, 4),
+                i,
+            )),
+            CastSpec {
+                to: ElementKind::I32,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            },
+        ))
+    };
+    let u4 = ElementKind::U4;
+    let i4 = ElementKind::I4;
+    assert_eq!(run_value(lane(u4, 0)), 1.0);
+    assert_eq!(run_value(lane(u4, 1)), 15.0);
+    assert_eq!(run_value(lane(i4, 1)), -1.0);
+    assert_eq!(run_value(lane(i4, 3)), -8.0);
 }
 
 /// `let p: packed = <packed>; out[0] = <value over Local(0)>` (local 0 is the packed one, local 1 the F32 result).
@@ -300,5 +336,90 @@ fn a_lane_of_a_pack_evaluates_when_the_lanes_are_not_the_compute_dtype() {
     assert_eq!(
         run_pack_of_locals(ElementKind::F16, [f16(1.5), f16(2.25)]),
         3.75
+    );
+}
+
+/// A one-thread kernel that loads four `elem` lanes from element `first` and stores one lane, widened, to `out[0]`.
+fn nibble_kernel(elem: ElementKind, first: i64, lane: u8) -> KernelFn {
+    let at = |buffer, i: i64| Place::Logical {
+        buffer,
+        coords: vec![ScalarExpr::ConstInt(i128::from(i), U32)],
+    };
+    // a sub-byte Cast takes an integer on the other side
+    let int = ScalarExpr::Cast(
+        Box::new(extract(ScalarExpr::Local(0), lane)),
+        CastSpec {
+            to: ElementKind::I32,
+            round: RoundMode::NearestEven,
+            sat: Saturation::Wrap,
+        },
+    );
+    let wide = to_f32(int);
+    KernelFn::new(
+        "nibbles",
+        F32,
+        vec![
+            Param::buffer("in", elem, BufferRole::Read, Some(1)),
+            Param::buffer("out", F32, BufferRole::Write, Some(1)),
+        ],
+        vec![LocalDecl::packed(elem, 4)],
+        Block(vec![
+            Stmt::Load {
+                local: 0,
+                place: at(0, first),
+            },
+            Stmt::Store {
+                place: at(1, 0),
+                value: wide,
+            },
+        ]),
+    )
+    .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]))
+}
+
+/// Runs `nibble_kernel` over the bytes `21 43 E5 87` and returns the stored float.
+fn run_nibbles(elem: ElementKind, first: i64, lane: u8) -> Result<f32, KernelTrap> {
+    let k = nibble_kernel(elem, first, lane);
+    check_kernel(&k).expect("well formed");
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer {
+            bytes: vec![0x21, 0x43, 0xE5, 0x87],
+            dtype: elem,
+            shape: vec![8],
+            strides: vec![1],
+            base_offset: 0,
+        }),
+        KernelArg::Buffer(TypedBuffer::from_f32(&[1], &[-100.0])),
+    ];
+    run_launch(&k, &mut args).map(|_| {
+        let KernelArg::Buffer(b) = &args[1] else {
+            unreachable!("a buffer")
+        };
+        f32::from_le_bytes(b.bytes[..4].try_into().unwrap())
+    })
+}
+
+/// Four-bit lanes (ROADMAP U15): lane 0 is the low nibble of the first byte, `I4` sign-extends, and an unaligned vector
+/// load of them traps.
+#[test]
+fn a_vector_load_of_four_bit_lanes_reads_each_nibble() {
+    let run = run_nibbles;
+    // elements 4 to 7 are the nibbles 5, E, 7, 8
+    for (lane, unsigned, signed) in [
+        (0, 5.0, 5.0),
+        (1, 14.0, -2.0),
+        (2, 7.0, 7.0),
+        (3, 8.0, -8.0),
+    ] {
+        assert_eq!(
+            run(ElementKind::U4, 4, lane),
+            Ok(unsigned),
+            "U4 lane {lane}"
+        );
+        assert_eq!(run(ElementKind::I4, 4, lane), Ok(signed), "I4 lane {lane}");
+    }
+    assert_eq!(
+        run(ElementKind::U4, 2, 0),
+        Err(KernelTrap::UnalignedVectorAccess { lanes: 4 })
     );
 }
