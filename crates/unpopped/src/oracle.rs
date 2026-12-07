@@ -997,6 +997,24 @@ mod tests {
         );
     }
 
+    /// `Both`'s index output is `I32` whatever the value dtype is, in its tag
+    /// and its size: `F64` values would otherwise give it twice the bytes.
+    #[test]
+    fn row_sort_both_index_output_is_i32_for_a_wider_value_dtype() {
+        let ind = desc(&[1, 3], &[3, 1], ElementKind::F64);
+        let iout = desc(&[1, 3], &[3, 1], ElementKind::I32);
+        let ops = [ind, ind, iout];
+        let k = key(OpCategory::Sorting, &ops);
+        let op = OpDef::row_sort_indices("i64v", ElementKind::F64, SortOrder::Asc);
+        let bytes = [3.0f64, 1.0, 2.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let input = TypedBuffer::new(ElementKind::F64, vec![1, 3], vec![3, 1], bytes);
+        let out = evaluate(&build_plan(&op, &k), &ops, &[input], &[]);
+        assert_eq!(out[0].dtype, ElementKind::F64);
+        assert_eq!(out[1].dtype, ElementKind::I32);
+        assert_eq!(out[1].bytes.len(), 12);
+        assert_eq!(i32s(&out[1]), vec![1, 2, 0]);
+    }
+
     /// A narrower output is a TopK cap, read off the operand rather than a flag.
     #[test]
     fn row_sort_truncates_to_the_output_width() {
