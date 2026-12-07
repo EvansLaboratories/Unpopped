@@ -138,6 +138,10 @@ pub(crate) fn parse_literal(s: &str) -> Option<Lit> {
             ty,
         ));
     }
+    // a leading `0` makes an integer literal octal, typed as a hexadecimal one is
+    if lower.len() > 1 && lower.starts_with('0') && lower.as_bytes()[1].is_ascii_digit() {
+        return parse_radix(&lower[1..], 8);
+    }
     let digits = lower.trim_end_matches(['u', 'l']);
     let suffix = &lower[digits.len()..];
     let v: i128 = digits.parse().ok()?;
@@ -160,12 +164,16 @@ pub(crate) fn parse_literal(s: &str) -> Option<Lit> {
 /// A hexadecimal integer literal (the digits after `0x`), typed as C types it: the first of `int`, `unsigned int`, `long long`,
 /// `unsigned long long` that holds it (`u` skips the signed types, `l`/`ll` the 32-bit ones). A value above `u64::MAX` declines.
 pub(crate) fn parse_hex(hex: &str) -> Option<Lit> {
-    let digits = hex.trim_end_matches(['u', 'l']);
-    let suffix = &hex[digits.len()..];
+    parse_radix(hex, 16)
+}
+
+fn parse_radix(text: &str, radix: u32) -> Option<Lit> {
+    let digits = text.trim_end_matches(['u', 'l']);
+    let suffix = &text[digits.len()..];
     if digits.is_empty() {
         return None;
     }
-    let v = i128::from(u64::from_str_radix(digits, 16).ok()?);
+    let v = i128::from(u64::from_str_radix(digits, radix).ok()?);
     let fits32 = i32::try_from(v).is_ok();
     let fitsu32 = u32::try_from(v).is_ok();
     let fits64 = i64::try_from(v).is_ok();

@@ -117,3 +117,14 @@ fn an_array_size_wraps_at_its_width() {
     let got = run("int x[0xFFFFFFFFu + 3u]; x[1] = 7; out[0] = x[1];", 1);
     assert_eq!(got, vec![7.0]);
 }
+
+#[test]
+fn a_leading_zero_literal_in_code_is_octal() {
+    assert_eq!(
+        run(
+            "out[0] = 010; int s[010]; s[7] = 2; out[1] = s[7] + 0x10;",
+            2
+        ),
+        vec![8.0, 18.0]
+    );
+}

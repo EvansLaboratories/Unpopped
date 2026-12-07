@@ -94,3 +94,21 @@ fn a_macro_with_two_values_or_removed_or_ambiguous_declines() {
     let ok = "#define A 7\n#define A 7\n#define B (A * 2)\nextern \"C\" void k(float* out) { out[0] = (float)(A + B); }";
     assert_eq!(out(&lift(ok, None).unwrap(), 1), vec![21.0]);
 }
+
+#[test]
+fn a_leading_zero_literal_in_a_macro_is_octal() {
+    let src = "#define A 010\n#define B (010 + 1)\n#if 010 == 8\n#define C 1\n#else\n#define C 2\n#endif\n\
+        extern \"C\" void k(float* out) { out[0] = (float)A; out[1] = (float)B; out[2] = (float)C; }";
+    assert_eq!(out(&lift(src, None).unwrap(), 3), vec![8.0, 9.0, 1.0]);
+}
+
+#[test]
+fn a_macro_with_a_suffixed_literal_declines_in_code() {
+    // C computes these in the suffix's type (the first is 0), which an untyped integer cannot carry
+    for body in ["(4294967295u + 1u)", "(8u - 9u)", "(100000L * 100000)"] {
+        declines(lift(
+            &format!("#define N {body}\nextern \"C\" void k(float* out) {{ out[0] = (float)N; }}"),
+            None,
+        ));
+    }
+}
