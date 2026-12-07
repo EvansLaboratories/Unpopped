@@ -53,6 +53,12 @@ impl<'a> Walk<'a> {
                 let t = self
                     .text(n)
                     .trim_end_matches(['f', 'F', 'l', 'L', 'u', 'U']);
+                // an octal integer literal is not the decimal number its digits spell
+                let octal =
+                    t.len() > 1 && t.starts_with('0') && t.bytes().all(|b| b.is_ascii_digit());
+                if octal {
+                    return Err(LiftError::Unrecognized(format!("octal literal {t}")));
+                }
                 t.parse::<f64>()
                     .map(ScalarExpr::Const)
                     .map_err(|_| LiftError::Unrecognized(format!("literal {t}")))
