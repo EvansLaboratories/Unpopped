@@ -161,7 +161,7 @@ impl<'a> Expr<'a> {
             }
             return Ok(i64::from(self.defs.contains_key(&name)));
         }
-        if let Ok(n) = tok.trim_end_matches(['u', 'U', 'l', 'L']).parse::<i64>() {
+        if let Some(n) = decimal_or_octal(tok.trim_end_matches(['u', 'U', 'l', 'L'])) {
             return Ok(n);
         }
         if tok
@@ -172,5 +172,16 @@ impl<'a> Expr<'a> {
             return Ok(self.defs.get(&tok).copied().unwrap_or(0));
         }
         Err(format!("the token `{tok}` in a preprocessor condition"))
+    }
+}
+
+/// A decimal literal, or an octal one (a leading `0`, as C reads it), with an optional `-`.
+pub(super) fn decimal_or_octal(text: &str) -> Option<i64> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    if digits.len() > 1 && digits.starts_with('0') {
+        let v = i64::from_str_radix(digits, 8).ok()?;
+        Some(if digits.len() < text.len() { -v } else { v })
+    } else {
+        text.parse().ok()
     }
 }

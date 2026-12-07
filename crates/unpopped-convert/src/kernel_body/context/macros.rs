@@ -2,7 +2,7 @@
 //! The directive and macro text helpers of the preprocessor: continuation joining, function-like macro expansion, `#define` and
 //! `#if` handling (split out of `context.rs`, ROADMAP U39 slice C2).
 
-use super::expr::Expr;
+use super::expr::{Expr, decimal_or_octal};
 use super::{Defs, Frame, Unexpanded};
 use std::collections::HashMap;
 
@@ -216,9 +216,9 @@ pub(super) fn define(
     let v = after.trim();
     let value = if v.is_empty() {
         1
-    } else if let Ok(n) = v.parse::<i64>() {
+    } else if let Some(n) = decimal_or_octal(v) {
         n
-    } else if let Some(n) = constant_body(v, defs) {
+    } else if let Some(n) = constant_body(v, defs).filter(|_| !has_suffixed_literal(v)) {
         n
     } else {
         unexpanded.push((
@@ -231,6 +231,12 @@ pub(super) fn define(
     unexpanded.retain(|(n, _)| *n != name);
     defs.insert(name, value);
     Ok(())
+}
+
+/// A literal with a `u` or `l` suffix: C computes with it in that type, which a macro's untyped value cannot carry.
+fn has_suffixed_literal(body: &str) -> bool {
+    body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|w| w.starts_with(|c: char| c.is_ascii_digit()) && w.ends_with(['u', 'U', 'l', 'L']))
 }
 
 /// The value of a macro body that is an integer expression over macros already defined (`(QK4_0 / (4 * QR4_0))`), or `None`.
