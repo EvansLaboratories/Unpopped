@@ -42,15 +42,8 @@ fn at(buffer: u32, i: ScalarExpr) -> Place {
     }
 }
 
-/// `out[b] = ` the sum of `part` over the cluster of block `b`, one thread per block. `assumed` replaces the cluster size
-/// the kernel reads (the mutant). Locals: 0 the size, 1 the cluster's first block, 2 the loop index, 3 a partial, 4 the sum.
-fn cluster_sum(shape: LaunchShape, assumed: Option<i64>) -> KernelFn {
-    let block = exec(ExecId::BlockIdx(0));
-    let size = assumed.map_or_else(|| exec(ExecId::ClusterDim(0)), c);
-    let first = ScalarExpr::Mul(
-        Box::new(ScalarExpr::Div(Box::new(block.clone()), Box::new(l(0)))),
-        Box::new(l(0)),
-    );
+/// Add the partials of the blocks `local 1 .. local 1 + local 0` into local 4.
+fn sum_cluster() -> Stmt {
     let step = vec![
         Stmt::Load {
             local: 3,
@@ -61,6 +54,25 @@ fn cluster_sum(shape: LaunchShape, assumed: Option<i64>) -> KernelFn {
             value: add(l(4), l(3)),
         },
     ];
+    Stmt::For {
+        unroll: Unroll::None,
+        local: 2,
+        start: c(0),
+        end: l(0),
+        step: c(1),
+        body: Block(step),
+    }
+}
+
+/// `out[b] = ` the sum of `part` over the cluster of block `b`, one thread per block. `assumed` replaces the cluster size
+/// the kernel reads (the mutant). Locals: 0 the size, 1 the cluster's first block, 2 the loop index, 3 a partial, 4 the sum.
+fn cluster_sum(shape: LaunchShape, assumed: Option<i64>) -> KernelFn {
+    let block = exec(ExecId::BlockIdx(0));
+    let size = assumed.map_or_else(|| exec(ExecId::ClusterDim(0)), c);
+    let first = ScalarExpr::Mul(
+        Box::new(ScalarExpr::Div(Box::new(block.clone()), Box::new(l(0)))),
+        Box::new(l(0)),
+    );
     let body = vec![
         Stmt::Store {
             place: at(0, block.clone()),
@@ -79,14 +91,7 @@ fn cluster_sum(shape: LaunchShape, assumed: Option<i64>) -> KernelFn {
             local: 4,
             init: c(0),
         },
-        Stmt::For {
-            unroll: Unroll::None,
-            local: 2,
-            start: c(0),
-            end: l(0),
-            step: c(1),
-            body: Block(step),
-        },
+        sum_cluster(),
         Stmt::Store {
             place: at(1, block),
             value: l(4),
