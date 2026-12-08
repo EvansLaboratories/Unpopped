@@ -1971,6 +1971,56 @@ pub enum GroupKind {
         /// The variant names, by tag value.
         variant_names: Vec<String>,
     },
+    /// A struct with at least one field that is itself an aggregate (a struct, an optional, an enum or another nested
+    /// struct). The group's [`LocalGroup::locals`] stay the **leaf** locals, flattened in field order, so
+    /// [`CallArg::Group`] passes them as for any group.
+    Nested {
+        /// The fields in order; names are distinct and non-empty.
+        fields: Vec<GroupField>,
+    },
+}
+
+/// One field of a [`GroupKind::Nested`] struct: a single local, or an aggregate over several consecutive ones.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct GroupField {
+    /// The field's name.
+    pub name: String,
+    /// `None` for a scalar field (one local); `Some` for an aggregate field.
+    pub inner: Option<InnerGroup>,
+}
+
+/// The shape of an aggregate field: its kind and how many of the group's locals it covers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct InnerGroup {
+    /// What the field is.
+    pub kind: Box<GroupKind>,
+    /// How many consecutive leaf locals it covers.
+    pub locals: u32,
+}
+
+impl GroupField {
+    /// A field of one local.
+    #[must_use]
+    pub fn scalar(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            inner: None,
+        }
+    }
+
+    /// A field that is an aggregate of `kind` over the next `locals` leaf locals.
+    #[must_use]
+    pub fn aggregate(name: impl Into<String>, kind: GroupKind, locals: u32) -> Self {
+        Self {
+            name: name.into(),
+            inner: Some(InnerGroup {
+                kind: Box::new(kind),
+                locals,
+            }),
+        }
+    }
 }
 
 /// A set of a kernel's scalar locals that form one aggregate value (ROADMAP U52, shape A2). See [`KernelFn::groups`].

@@ -19,8 +19,8 @@ use unpopped_vocab::ElementKind;
 use crate::exec::{Extent, GridDim, MemorySpace, Scope as ExecScope};
 use crate::ir::{BinaryOp, ScalarExpr};
 use crate::kernel::{
-    AtomicOp, BarrierKind, Block, BufferRole, CallArg, GroupKind, KernelError, KernelFn,
-    LocalGroup, MemoryOrder, Param, ParamKind, Place, PrintPart, SpecValue, Stmt,
+    AtomicOp, BarrierKind, Block, BufferRole, CallArg, GroupField, GroupKind, KernelError,
+    KernelFn, LocalGroup, MemoryOrder, Param, ParamKind, Place, PrintPart, SpecValue, Stmt,
 };
 use crate::kernel_extern::ExternSig;
 use crate::types::{self, Ty};
@@ -471,16 +471,30 @@ fn group_shape_error(k: &KernelFn, grp: &LocalGroup) -> Option<&'static str> {
     if grp.locals.iter().any(|&l| elem(l).is_none()) {
         return Some("a packed local in a group (the members are scalars)");
     }
-    let first = grp.locals.first().and_then(|&l| elem(l));
-    match &grp.kind {
-        GroupKind::Struct { .. } if grp.locals.is_empty() => Some("a struct group with no fields"),
-        GroupKind::Struct { field_names } if field_names.len() != grp.locals.len() => {
+    let types: Vec<Option<ElementKind>> = grp.locals.iter().map(|&l| elem(l)).collect();
+    kind_shape_error(&grp.kind, &types, 0)
+}
+
+/// How deep [`GroupKind::Nested`] may go.
+const MAX_GROUP_DEPTH: u32 = 16;
+
+/// Why the leaf types `types` do not form `kind`.
+fn kind_shape_error(
+    kind: &GroupKind,
+    types: &[Option<ElementKind>],
+    depth: u32,
+) -> Option<&'static str> {
+    let first = types.first().copied().flatten();
+    match kind {
+        GroupKind::Nested { fields } => nested_shape_error(fields, types, depth),
+        GroupKind::Struct { .. } if types.is_empty() => Some("a struct group with no fields"),
+        GroupKind::Struct { field_names } if field_names.len() != types.len() => {
             Some("a struct group with a different number of field names than locals")
         }
         GroupKind::Struct { field_names } if names_bad(field_names) => {
             Some("a struct group with an empty or repeated field name")
         }
-        GroupKind::Optional if grp.locals.len() != 2 => {
+        GroupKind::Optional if types.len() != 2 => {
             Some("an optional group must have exactly two locals: a flag then the value")
         }
         GroupKind::Optional if first != Some(ElementKind::U8) => {
@@ -491,7 +505,7 @@ fn group_shape_error(k: &KernelFn, grp: &LocalGroup) -> Option<&'static str> {
         {
             Some("an enum group with no variant, or an empty or repeated variant name")
         }
-        GroupKind::Enum { .. } if grp.locals.len() < 2 => {
+        GroupKind::Enum { .. } if types.len() < 2 => {
             Some("an enum group needs a tag local and at least one payload slot")
         }
         GroupKind::Enum { .. } if first != Some(ElementKind::U32) => {
@@ -499,6 +513,34 @@ fn group_shape_error(k: &KernelFn, grp: &LocalGroup) -> Option<&'static str> {
         }
         _ => None,
     }
+}
+
+/// The fields of a nested struct cover `types` exactly, in order, and each aggregate field has its own kind's shape.
+fn nested_shape_error(
+    fields: &[GroupField],
+    types: &[Option<ElementKind>],
+    depth: u32,
+) -> Option<&'static str> {
+    if depth >= MAX_GROUP_DEPTH {
+        return Some("a nested group deeper than 16");
+    }
+    let names: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
+    if fields.is_empty() || names_bad(&names) {
+        return Some("a nested group with no field, or an empty or repeated field name");
+    }
+    let mut rest = types;
+    for f in fields {
+        let n = f.inner.as_ref().map_or(1, |i| i.locals as usize);
+        let Some((mine, after)) = rest.split_at_checked(n) else {
+            return Some("a nested group whose fields cover more locals than it has");
+        };
+        let inner = f.inner.as_ref();
+        if let Some(why) = inner.and_then(|i| kind_shape_error(&i.kind, mine, depth + 1)) {
+            return Some(why);
+        }
+        rest = after;
+    }
+    (!rest.is_empty()).then_some("a nested group with locals no field covers")
 }
 
 fn check_spec_consts(k: &KernelFn) -> Result<(), KernelError> {
