@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::exec::Scope;
 use crate::ir::ScalarExpr;
 use crate::kernel::{
-    Block, CallArg, CollectiveKind, KernelFn, Module, Place, PtrBase, PtrExpr, Stmt,
+    Block, CallArg, CollectiveKind, KernelFn, Module, Place, PrintPart, PtrBase, PtrExpr, Stmt,
 };
 use crate::types::map_children;
 
@@ -52,6 +52,10 @@ pub struct KernelEffects {
     pub externs: BTreeSet<u32>,
     /// An extern declared `volatile` is called. Only [`module_effects`] can know this.
     pub volatile: bool,
+    /// A `Stmt::Trap` may end the launch.
+    pub traps: bool,
+    /// A `Stmt::Print` may write to the output channel.
+    pub prints: bool,
 }
 
 /// A call or launch site, kept to map the callee's storage onto the caller's.
@@ -137,6 +141,8 @@ fn absorb(into: &mut KernelEffects, callee: &KernelEffects, args: &[CallArg]) {
         add_scope(&mut into.collectives, *s);
     }
     into.ordering |= callee.ordering;
+    into.traps |= callee.traps;
+    into.prints |= callee.prints;
     into.volatile |= callee.volatile;
     into.calls.extend(&callee.calls);
     into.launches.extend(&callee.launches);
@@ -277,6 +283,15 @@ impl<'a> Walk<'a> {
             self.pure_calls(value);
         }
         match st {
+            Stmt::Trap => self.out.traps = true,
+            Stmt::Print { parts } => {
+                self.out.prints = true;
+                for part in parts {
+                    if let PrintPart::Value(v) = part {
+                        self.pure_calls(v);
+                    }
+                }
+            }
             Stmt::Let { .. }
             | Stmt::SetPtr { .. }
             | Stmt::Assign { .. }

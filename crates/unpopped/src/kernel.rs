@@ -559,6 +559,15 @@ const fn default_tcgen05_m() -> u32 {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct Block(pub Vec<Stmt>);
 
+/// One part of a [`Stmt::Print`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum PrintPart {
+    /// Literal text, with no format directives: a `%` is a `%`.
+    Text(String),
+    /// A scalar value (a packed value is printed lane by lane).
+    Value(ScalarExpr),
+}
+
 /// A statement. Exhaustive on purpose: a new statement breaks every consumer at compile time,
 /// as a new `ScalarExpr` node does.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -748,6 +757,17 @@ pub enum Stmt {
     /// once every block of this grid has executed it or exited. It is a scheduling hint: it orders nothing, and a
     /// dependent still [`Stmt::GridDepWait`]s before it reads this grid's results. The oracles and the serial C ignore it.
     GridDepLaunchDependents,
+    /// A device trap (PTX `trap`, a failed `device_assert`; ROADMAP U48(c)): the launch ends in failure in every thread, and
+    /// nothing is promised about the memory it leaves. The oracle stops with `KernelTrap::DeviceTrap`; the serial C returns
+    /// status `3`. An assert is `If { cond, then: [], els: [Print, Trap] }`.
+    Trap,
+    /// Device print (`printf`, `tl.device_print`; ROADMAP U48(d)). The parts are literal text and scalar values; how a value
+    /// is formatted belongs to the emitter. It orders nothing, and records from different threads come in no specified
+    /// order. `oracle::capture_prints` collects them.
+    Print {
+        /// The parts, in order.
+        parts: Vec<PrintPart>,
+    },
     /// `tl.assume(cond)` (ROADMAP U50, PM ruling Q10 A): a **value fact**. Each thread that reaches it states that `cond` holds (taken as
     /// an `If` condition is: a nonzero value, a NaN counts as true, `-0.0` as false); a thread for which it does not has undefined
     /// behaviour on a device. The oracle makes that **testable**: a false `cond` is `KernelTrap::AssumptionViolated`, so a front end that

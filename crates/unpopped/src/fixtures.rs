@@ -26,7 +26,7 @@ use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg, CollectiveKind, Effects, ExternDecl,
     KernelError, KernelFn, LaunchStream, LocalDecl, MemoryOrder, Module, OperandLayout, Param,
-    ParamKind, Place, PtrBase, PtrExpr, Stmt, TargetBody, Unroll, check_kernel,
+    ParamKind, Place, PrintPart, PtrBase, PtrExpr, Stmt, TargetBody, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -118,6 +118,8 @@ variants! {
     MulticastLoadReduce { .. },
     GridDepWait,
     GridDepLaunchDependents,
+    Trap,
+    Print { .. },
     Assume { .. },
     ScheduleHint { .. },
     Fence { .. },
@@ -525,6 +527,32 @@ fn grid_dep_launch_dependents() -> KernelFn {
         "grid_dep_launch_dependents",
         &[],
         vec![Stmt::GridDepLaunchDependents],
+    )
+    .with_launch(block32())
+}
+
+/// `Trap`: under a condition no thread meets, so the oracle does not trap.
+fn trap() -> KernelFn {
+    f32_kernel(
+        "trap",
+        &[],
+        vec![Stmt::If {
+            cond: u(0),
+            then: Block(vec![Stmt::Trap]),
+            els: Block(vec![]),
+        }],
+    )
+    .with_launch(block32())
+}
+
+/// `Print`: literal text and the thread index.
+fn print() -> KernelFn {
+    f32_kernel(
+        "print",
+        &[],
+        vec![Stmt::Print {
+            parts: vec![PrintPart::Text("tid=".into()), PrintPart::Value(tid())],
+        }],
     )
     .with_launch(block32())
 }
@@ -1219,6 +1247,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("MulticastLoadReduce", k(multicast_load_reduce())),
         ("GridDepWait", k(grid_dep_wait())),
         ("GridDepLaunchDependents", k(grid_dep_launch_dependents())),
+        ("Trap", k(trap())),
+        ("Print", k(print())),
         ("Assume", k(assume())),
         ("ScheduleHint", k(schedule_hint())),
         ("Fence", k(fence())),
@@ -1564,8 +1594,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 55 variants on this base
-        assert_eq!(ALL.len(), 55, "the Stmt variants this list was written for");
+        // the positive control: the enum has 57 variants on this base
+        assert_eq!(ALL.len(), 57, "the Stmt variants this list was written for");
     }
 
     #[test]

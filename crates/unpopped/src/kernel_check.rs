@@ -20,7 +20,7 @@ use crate::exec::{Extent, GridDim, MemorySpace, Scope as ExecScope};
 use crate::ir::{BinaryOp, ScalarExpr};
 use crate::kernel::{
     AtomicOp, BarrierKind, Block, BufferRole, CallArg, GroupKind, KernelError, KernelFn,
-    LocalGroup, MemoryOrder, Param, ParamKind, Place, SpecValue, Stmt,
+    LocalGroup, MemoryOrder, Param, ParamKind, Place, PrintPart, SpecValue, Stmt,
 };
 use crate::kernel_extern::ExternSig;
 use crate::types::{self, Ty};
@@ -971,6 +971,8 @@ fn check_stmt(
             pointer::check_set_ptr(k, *local, value, sc, declared_here)?;
         }
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
+        Stmt::Trap => {}
+        Stmt::Print { parts } => check_print(k, parts, sc)?,
         // a hint has no operands and no meaning; only a group of no instructions is malformed
         Stmt::ScheduleHint { hint } => {
             if matches!(
@@ -1544,6 +1546,29 @@ fn scalar_cond(k: &KernelFn, cond: &ScalarExpr, sc: &Scope) -> Result<(), Kernel
             what: "condition (a packed value has no truth value)",
         }),
     }
+}
+
+fn check_print(k: &KernelFn, parts: &[PrintPart], sc: &Scope) -> Result<(), KernelError> {
+    for part in parts {
+        let PrintPart::Value(v) = part else { continue };
+        // a record holds an `i128` or an `f64`: a type neither holds exactly is refused, not rounded
+        let printable = match check_expr(k, v, sc)? {
+            Ty::Scalar(t) => {
+                t != ElementKind::F128
+                    && crate::wide_int::wide_int_bits(t).is_none()
+                    && (t == ElementKind::Bool
+                        || types::int_range(t).is_some()
+                        || types::is_cast_float_endpoint(t))
+            }
+            Ty::Packed(..) => false,
+        };
+        if !printable {
+            return Err(KernelError::TypeMismatch {
+                what: "a Print value (a bool, an integer up to 64 bits or a float up to f64; a packed value lane by lane)",
+            });
+        }
+    }
+    Ok(())
 }
 
 /// The place of a statement other than a plain `Load`/`Store` (and their masked forms): a [`Place::Raw`] is refused here by

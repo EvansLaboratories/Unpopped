@@ -174,4 +174,6 @@ pub enum KernelTrap {
     /// A `Stmt::Assume` whose condition was false in a thread that reached it (ROADMAP U50: undefined behaviour on a device, a
     /// typed trap in the oracle).
     AssumptionViolated,
+    /// A thread executed `Stmt::Trap` (ROADMAP U48(c)).
+    DeviceTrap,
 }

@@ -7,7 +7,7 @@
 //! unpopped_cpu_fn_<index>_<name>(...)` in dependency order (callees first), taking the same arguments as
 //! a lone kernel (a buffer is four, a scalar one) plus `T* res` when it has a result; the entry is
 //! `int unpopped_cpu_kernel_<name>(...)` exactly as [`crate::CpuC`] spells a lone kernel. Every function
-//! returns the same status (`0`, `1` out of bounds, `2` zero step) and a caller returns a callee's
+//! returns the same status (`0`, `1` out of bounds, `2` zero step, `3` a `Trap`) and a caller returns a callee's
 //! nonzero status at once. A buffer passed by alias is the caller's four arguments, forwarded; a scalar is
 //! passed by value; the result local is declared up front and stored through `res` on every exit.
 //!

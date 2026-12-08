@@ -29,8 +29,10 @@
 //! unfused `f32`) is therefore NOT discriminated by value, only by the shape of the IR (`tests/kernel_body_complex.rs` pins
 //! the shape). A per-operation mode for bit-exact device tests is ROADMAP U45.
 
+use super::expr_eval::val_to_num;
 use super::kernel_f128::scalar_float;
 use super::kernel_mem::{AccessKind, ThreadCtx};
+use super::kernel_print::Printed;
 pub use super::kernel_trap::KernelTrap;
 use super::wide_ops::{
     as_wide, wide_add, wide_binary, wide_cast, wide_compare, wide_div, wide_mul, wide_sub,
@@ -39,8 +41,11 @@ use super::{
     Eval, TypedBuffer, Val, eval, int_val, load_val, panic_reduced, raw_to_i128, read_elem,
     store_val,
 };
+use crate::cast_ref::Num;
 use crate::ir::{BinaryOp, CastSpec, Saturation, ScalarExpr, UnaryOp};
-use crate::kernel::{AtomicOp, Block, KernelFn, ParamKind, Place, SpecValue, Stmt, check_kernel};
+use crate::kernel::{
+    AtomicOp, Block, KernelFn, ParamKind, Place, PrintPart, SpecValue, Stmt, check_kernel,
+};
 use crate::types::{self, Ty, map_children};
 use crate::wide_int::W256;
 use unpopped_vocab::ElementKind;
@@ -359,6 +364,8 @@ impl<'a> Machine<'a> {
             | Stmt::GridDepLaunchDependents
             | Stmt::ProxyFence { .. }
             | Stmt::Assume { .. }
+            | Stmt::Trap
+            | Stmt::Print { .. }
             | Stmt::ScheduleHint { .. }
             | Stmt::Fence { .. } => {
                 self.exec_simple(st)?;
@@ -516,6 +523,8 @@ impl<'a> Machine<'a> {
                     return Err(KernelTrap::AssumptionViolated);
                 }
             }
+            Stmt::Trap => return Err(KernelTrap::DeviceTrap),
+            Stmt::Print { parts } => self.print(parts)?,
             Stmt::Fence { scope, order } => self.fence(*order, *scope),
             Stmt::ProxyFence { space } => self.proxy_fence(*space),
             Stmt::GridDepWait => self.grid_dep_wait(),
@@ -559,6 +568,28 @@ impl<'a> Machine<'a> {
     }
 
     /// An atomic statement: its operands, then the step at the statement's order and scope; the old value, if wanted.
+    /// Evaluate a `Print`'s operands and hand the record to the capture, if there is one.
+    fn print(&mut self, parts: &[PrintPart]) -> Result<(), KernelTrap> {
+        let record = parts
+            .iter()
+            .map(|part| match part {
+                PrintPart::Text(t) => Ok(Printed::Text(t.clone())),
+                PrintPart::Value(v) => {
+                    let Ok(Ty::Scalar(t)) = types::infer_ty_in(v, self.k.compute, &self.local_tys)
+                    else {
+                        return Err(KernelTrap::Unsupported("a Print value's type"));
+                    };
+                    Ok(match val_to_num(self.eval_expr(v)?, t) {
+                        Num::I(x) => Printed::Int(x),
+                        Num::F(x) => Printed::Float(x),
+                    })
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        super::kernel_print::record(record);
+        Ok(())
+    }
+
     fn exec_atomic(&mut self, st: &Stmt) -> Result<(), KernelTrap> {
         let (prev, old) = match st {
             Stmt::AtomicRmw {

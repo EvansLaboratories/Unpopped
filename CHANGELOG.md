@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.81.0` — **BREAKING**: `Stmt::Trap` and `Stmt::Print` (ROADMAP U48 c, d)
+
+`Stmt::Trap` ends the launch in failure; the oracle returns `KernelTrap::DeviceTrap` and `unpopped-cpu-c` returns status `3`.
+`Stmt::Print { parts }` takes literal text and scalar values; `oracle::capture_prints` collects the values (not formatted
+text) for any `run_*` call. `unpopped-cpu-c` refuses `Print`. `KernelEffects` gains `traps` and `prints`. Covers Slang
+union rows 45 (the `printf` and abort parts) and 61, and Triton row 67. Breaking: `Stmt` is exhaustive.
+
+---
+
 ## `0.80.2` — an NVFP4 block-scaled GEMM kernel test
 
 `tests/kernel_mx_gemm.rs` also runs the NVFP4 form (ROADMAP U47): `F4E2M1` operands, one `F8UE4M3` scale per 16 elements,
