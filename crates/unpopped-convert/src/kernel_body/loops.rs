@@ -87,13 +87,13 @@ impl<'s, 't> Walker<'s, 't> {
         }
         self.pending_unroll = match (words.next(), words.next()) {
             (None, _) => Unroll::Full,
-            (Some(c), None) => match c.parse::<u32>() {
-                Ok(0) | Err(_) => {
+            (Some(c), None) => match super::scalars::plain_count(c) {
+                Some(0) | None => {
                     return self
                         .not_yet(n, "a `#pragma unroll` count that is not a positive literal");
                 }
-                Ok(1) => Unroll::None,
-                Ok(k) => Unroll::Count(k),
+                Some(1) => Unroll::None,
+                Some(k) => Unroll::Count(k),
             },
             _ => return self.not_yet(n, "a `#pragma unroll` with trailing text"),
         };

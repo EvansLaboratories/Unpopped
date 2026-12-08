@@ -148,14 +148,14 @@ fn parse_tile_declaration(t: &str) -> Option<(u32, String, String)> {
             .strip_prefix("cg::thread_block_tile<")
             .or_else(|| ty.strip_prefix("cooperative_groups::thread_block_tile<"))?
             .strip_suffix('>')?;
-        Some(inner.trim().parse::<u32>().ok()?)
+        Some(super::scalars::plain_count(inner.trim())?)
     };
     let rhs = rhs.trim();
     let rest = rhs
         .strip_prefix("cg::tiled_partition<")
         .or_else(|| rhs.strip_prefix("cooperative_groups::tiled_partition<"))?;
     let (w, call) = rest.split_once('>')?;
-    let width = w.trim().parse::<u32>().ok()?;
+    let width = super::scalars::plain_count(w.trim())?;
     if ty_width.is_some_and(|tw| tw != width) {
         return None;
     }

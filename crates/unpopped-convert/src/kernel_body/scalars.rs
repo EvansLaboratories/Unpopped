@@ -165,6 +165,16 @@ pub(crate) fn parse_literal(s: &str) -> Option<Lit> {
     Some(Lit::Int(v, ty))
 }
 
+/// An unsuffixed integer literal used as a count, read as C reads it (a leading `0` is octal).
+pub(crate) fn plain_count(t: &str) -> Option<u32> {
+    let radix = if t.len() > 1 && t.starts_with('0') {
+        8
+    } else {
+        10
+    };
+    u32::from_str_radix(t, radix).ok()
+}
+
 /// `v` modulo the width of the integer type `t`.
 pub(crate) fn wrapped(v: i128, t: E) -> i128 {
     match super::int_range(t) {
