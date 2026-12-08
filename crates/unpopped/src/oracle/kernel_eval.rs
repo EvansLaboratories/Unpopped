@@ -581,22 +581,8 @@ impl<'a> Machine<'a> {
                 rows,
                 cols,
             } => {
-                let (rows, cols) = (*rows as usize, *cols as usize);
-                let m = self.f32_run(matrix, rows * cols)?;
-                let x = self.f32_run(input, cols)?;
-                let mut y = match bias {
-                    Some(b) => self.f32_run(b, rows)?,
-                    None => vec![0.0; rows],
-                };
-                for (yi, row) in y.iter_mut().zip(m.chunks(cols)) {
-                    for (a, b) in row.iter().zip(&x) {
-                        *yi += a * b;
-                    }
-                }
-                for (i, v) in y.into_iter().enumerate() {
-                    let at = self.run_element(out, i)?;
-                    self.store(&at, Val::Float(f64::from(v)))?;
-                }
+                let shape = (*rows as usize, *cols as usize);
+                self.mat_vec(out, matrix, input, bias.as_ref(), shape)
             }
             Stmt::OuterAccumulate {
                 matrix,
@@ -604,22 +590,56 @@ impl<'a> Machine<'a> {
                 col,
                 rows,
                 cols,
-            } => {
-                let a = self.f32_run(row, *rows as usize)?;
-                let b = self.f32_run(col, *cols as usize)?;
-                for (i, x) in a.iter().enumerate() {
-                    for (j, y) in b.iter().enumerate() {
-                        let at = self.run_element(matrix, i * b.len() + j)?;
-                        let bits = u128::from((x * y).to_bits());
-                        self.set_site(
-                            crate::kernel::MemoryOrder::Relaxed,
-                            crate::exec::Scope::Device,
-                        );
-                        self.atomic_rmw(AtomicOp::Add, &at, Val::Raw(bits, ElementKind::F32))?;
-                    }
-                }
-            }
+            } => self.outer_accumulate(matrix, row, col, (*rows as usize, *cols as usize)),
             _ => unreachable!("matvec is called for its two statements only"),
+        }
+    }
+
+    fn mat_vec(
+        &mut self,
+        out: &Place,
+        matrix: &Place,
+        input: &Place,
+        bias: Option<&Place>,
+        (rows, cols): (usize, usize),
+    ) -> Result<(), KernelTrap> {
+        let m = self.f32_run(matrix, rows * cols)?;
+        let x = self.f32_run(input, cols)?;
+        let mut y = match bias {
+            Some(b) => self.f32_run(b, rows)?,
+            None => vec![0.0; rows],
+        };
+        for (yi, row) in y.iter_mut().zip(m.chunks(cols)) {
+            for (a, b) in row.iter().zip(&x) {
+                *yi += a * b;
+            }
+        }
+        for (i, v) in y.into_iter().enumerate() {
+            let at = self.run_element(out, i)?;
+            self.store(&at, Val::Float(f64::from(v)))?;
+        }
+        Ok(())
+    }
+
+    fn outer_accumulate(
+        &mut self,
+        matrix: &Place,
+        row: &Place,
+        col: &Place,
+        (rows, cols): (usize, usize),
+    ) -> Result<(), KernelTrap> {
+        let a = self.f32_run(row, rows)?;
+        let b = self.f32_run(col, cols)?;
+        for (i, x) in a.iter().enumerate() {
+            for (j, y) in b.iter().enumerate() {
+                let at = self.run_element(matrix, i * b.len() + j)?;
+                let bits = u128::from((x * y).to_bits());
+                self.set_site(
+                    crate::kernel::MemoryOrder::Relaxed,
+                    crate::exec::Scope::Device,
+                );
+                self.atomic_rmw(AtomicOp::Add, &at, Val::Raw(bits, ElementKind::F32))?;
+            }
         }
         Ok(())
     }
