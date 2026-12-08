@@ -434,6 +434,178 @@ mod tests {
         }
     }
 
+    /// ROADMAP U80, the native seam: every form reaches it with the lane type, the lane count and the
+    /// operands in order, and the oracle's lane of the form is the scalar operator on those operands.
+    #[test]
+    fn every_native_vector_form_reaches_the_seam_with_the_operands_the_oracle_uses() {
+        use crate::backend::{
+            Decline, DeclinedOp, LowerError, Lowering, Spelling, VectorOp, lower_dag, lower_expr,
+        };
+        use crate::ir::{BinaryOp as B, ExprDag, ScalarExpr as E, UnaryOp};
+        fn said(s: String) -> Result<Spelling, LowerError> {
+            Ok(Spelling::Spelled(s))
+        }
+        let in_ = |i: u8| said(format!("in{i}"));
+        let un = |o: UnaryOp, a: String| said(format!("{o:?}({a})"));
+        let bin = |o: B, a: String, b: String| said(format!("{o:?}({a},{b})"));
+        let konst = |v: f64| said(format!("{v:?}"));
+        let const_int = |v: i128, _| said(format!("{v}"));
+        let vec_ = |o: VectorOp, t: ElementKind, n: u8, v: Vec<String>| {
+            said(format!("{o:?}.{t:?}x{n}({})", v.join(",")))
+        };
+        let lo = Lowering::builder(&in_, &un, &bin)
+            .constant(&konst)
+            .const_int(&const_int)
+            .vector(&vec_)
+            .compute_dtype(ElementKind::F32)
+            .build();
+
+        let bx = Box::new;
+        let k = E::Const;
+        let pack = |v: [f64; 2]| E::Pack(vec![k(v[0]), k(v[1])]);
+        let near = 1.0 + f64::from(2.0_f32.powi(-12));
+        let (a, b, c) = ([2.0, near], [3.0, near], [0.5, -1.0]);
+        let text = |v: [f64; 2]| format!("Pack.F32x2({:?},{:?})", v[0], v[1]);
+        let (ta, tb, tc) = (text(a), text(b), text(c));
+        let two = |f: fn(Box<E>, Box<E>) -> E, name: &str| {
+            (
+                f(bx(pack(a)), bx(pack(b))),
+                [0, 1].map(|i| f(bx(k(a[i])), bx(k(b[i])))),
+                format!("{name}.F32x2({ta},{tb})"),
+            )
+        };
+        let cases = [
+            (pack(a), a.map(k), ta.clone()),
+            two(E::Add, "Add"),
+            two(E::Sub, "Sub"),
+            two(E::Mul, "Mul"),
+            two(|x, y| E::Binary(B::Min, x, y), "Min"),
+            two(|x, y| E::Binary(B::Max, x, y), "Max"),
+            (
+                E::Fma(bx(pack(a)), bx(pack(b)), bx(pack(c))),
+                [0, 1].map(|i| E::Fma(bx(k(a[i])), bx(k(b[i])), bx(k(c[i])))),
+                format!("Fma.F32x2({ta},{tb},{tc})"),
+            ),
+        ];
+        let none = |_: u8| -> Val { unreachable!() };
+        let ev = Eval {
+            dtype: ElementKind::F32,
+            params: &[],
+            leaf: &none,
+            reduced: &none,
+            coord: &none,
+        };
+        let bits = |v: Val| match v {
+            Val::Float(f) => f.to_bits(),
+            _ => panic!("unexpected value class"),
+        };
+        for (packed, lanes, want) in cases {
+            assert_eq!(
+                lower_expr(&packed, &lo).unwrap(),
+                Spelling::Spelled(want.clone())
+            );
+            for (i, scalar) in lanes.iter().enumerate() {
+                let lane = E::Extract(bx(packed.clone()), i as u8);
+                assert_eq!(
+                    lower_expr(&lane, &lo).unwrap(),
+                    Spelling::Spelled(format!("Extract({i}).F32x2({want})"))
+                );
+                assert_eq!(bits(eval(&lane, &ev)), bits(eval(scalar, &ev)), "{lane:?}");
+            }
+            // The DAG path spells the same text and holds no vector in a scalar temporary.
+            let twice = E::Add(bx(packed.clone()), bx(packed));
+            let (prelude, root) = lower_dag(&ExprDag::from_expr(&twice), "float", &lo).unwrap();
+            assert!(prelude.is_empty(), "{prelude:?}");
+            assert_eq!(root, format!("Add.F32x2({want},{want})"));
+        }
+
+        // A shared vector is declared once, with its vector type name, when the emitter has one.
+        let vname = |t: ElementKind, n: u8| Some(format!("{t:?}x{n}"));
+        let named = Lowering::builder(&in_, &un, &bin)
+            .constant(&konst)
+            .vector(&vec_)
+            .vector_type(&vname)
+            .compute_dtype(ElementKind::F32)
+            .build();
+        let sum = E::Add(bx(pack(a)), bx(pack(b)));
+        let squared = E::Mul(bx(sum.clone()), bx(sum.clone()));
+        let (prelude, root) = lower_dag(&ExprDag::from_expr(&squared), "float", &named).unwrap();
+        assert_eq!(prelude, [format!("F32x2 tmp0 = Add.F32x2({ta},{tb});")]);
+        assert_eq!(root, "Mul.F32x2(tmp0,tmp0)");
+        // A declined native `Extract` leaves no vector temporary behind.
+        let no_extract = |o: VectorOp, t: ElementKind, n: u8, v: Vec<String>| match o {
+            VectorOp::Extract(_) => Ok(Spelling::Declined(Decline::UnsupportedOp {
+                op: DeclinedOp::Packed,
+                why: "no lane read".into(),
+            })),
+            _ => vec_(o, t, n, v),
+        };
+        let arith = |_, x: String, y: String| said(format!("({x}?{y})"));
+        let falls_back = Lowering::builder(&in_, &un, &bin)
+            .constant(&konst)
+            .arith(&arith)
+            .vector(&no_extract)
+            .vector_type(&vname)
+            .compute_dtype(ElementKind::F32)
+            .build();
+        let lane = E::Extract(bx(squared), 0);
+        let (prelude, _) = lower_dag(&ExprDag::from_expr(&lane), "float", &falls_back).unwrap();
+        assert!(
+            prelude.iter().all(|l| !l.starts_with("F32x2")),
+            "{prelude:?}"
+        );
+
+        // A form with no native spelling declines whole, and its lane falls back to scalar code.
+        let select = E::Select(bx(k(1.0)), bx(pack(a)), bx(pack(b)));
+        let got = lower_expr(&select, &lo).unwrap();
+        assert!(matches!(got, Spelling::Declined(_)), "{got:?}");
+        let sel = |c: String, a: String, b: String| said(format!("sel({c},{a},{b})"));
+        let scalar_select = Lowering::builder(&in_, &un, &bin)
+            .constant(&konst)
+            .select(&sel)
+            .vector(&vec_)
+            .compute_dtype(ElementKind::F32)
+            .build();
+        assert_eq!(
+            lower_expr(&E::Extract(bx(select), 0), &scalar_select).unwrap(),
+            Spelling::Spelled("sel(1.0,2.0,3.0)".into())
+        );
+
+        // Integer lanes: the seam is told the lane type; without it the vector operation declines
+        // and does not reach the float `arith`, with packed locals as operands.
+        let locals = [crate::types::Ty::Packed(ElementKind::I32, 2)];
+        let local = |i: u32| said(format!("v{i}"));
+        let sum = E::Add(bx(E::Local(0)), bx(E::Local(0)));
+        let native = Lowering::builder(&in_, &un, &bin)
+            .local(&local)
+            .local_types(&locals)
+            .vector(&vec_)
+            .compute_dtype(ElementKind::F32)
+            .build();
+        assert_eq!(
+            lower_expr(&sum, &native).unwrap(),
+            Spelling::Spelled("Add.I32x2(v0,v0)".into())
+        );
+        let plain = Lowering::builder(&in_, &un, &bin)
+            .local(&local)
+            .local_types(&locals)
+            .compute_dtype(ElementKind::F32)
+            .build();
+        let got = lower_expr(&sum, &plain).unwrap();
+        assert!(
+            matches!(
+                got,
+                Spelling::Declined(Decline::UnsupportedOp {
+                    op: DeclinedOp::Packed,
+                    ..
+                })
+            ),
+            "{got:?}"
+        );
+        let dag = ExprDag::from_expr(&sum);
+        assert!(lower_dag(&dag, "float", &plain).is_err());
+    }
+
     /// `Extract(BitcastPacked(x, elem, n), i)` is lane `i` of `x`'s bits, lane 0 least
     /// significant, and `Bitcast(BitcastPacked(..))` reassembles the same bits. The plan gate
     /// declines packed bodies, so the public API cannot reach this arm; evaluate directly.
