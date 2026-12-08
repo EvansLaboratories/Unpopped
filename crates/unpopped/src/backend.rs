@@ -1506,6 +1506,33 @@ fn packed_decline() -> Spelling {
     })
 }
 
+/// The scalar expression an `Extract` stands for ([`crate::types::lane_of`], the reference meaning the
+/// oracle evaluates), so that an emitter with no packed form spells it lane by lane. `None`, and the
+/// caller declines, unless the emitter declared a compute dtype, the node types, and the lane has a
+/// scalar form (a packed local has none here).
+fn scalar_lane(e: &ScalarExpr, lo: &Lowering<'_>) -> Option<ScalarExpr> {
+    let ScalarExpr::Extract(x, i) = e else {
+        return None;
+    };
+    let compute = lo.compute?;
+    infer_lo(e, compute, lo).ok()?;
+    crate::types::lane_of(&unbitcast(x, compute, lo)?, *i).ok()
+}
+
+/// `e` with every `BitcastPacked` written as the `Pack` of its lanes ([`crate::types::bitcast_lane`]), so that
+/// [`crate::types::lane_of`] can take a lane of it. `None` when a lane has no scalar form.
+fn unbitcast(e: &ScalarExpr, compute: ElementKind, lo: &Lowering<'_>) -> Option<ScalarExpr> {
+    let ScalarExpr::BitcastPacked(y, elem, lanes) = e else {
+        return crate::types::map_children(e, &mut |c| unbitcast(c, compute, lo).ok_or(())).ok();
+    };
+    let y = unbitcast(y, compute, lo)?;
+    let from = infer_lo(&y, compute, lo).ok()?;
+    (0..*lanes)
+        .map(|j| crate::types::bitcast_lane(&y, from, (*elem, *lanes), j))
+        .collect::<Option<_>>()
+        .map(ScalarExpr::Pack)
+}
+
 /// The decline for a `Qualified` node wrapping something that is not a qualifiable
 /// operation (the plan gate rejects this before any lowering, so reaching it means a
 /// hand-built body skipped the gate).
@@ -1763,9 +1790,11 @@ pub fn lower_expr(e: &ScalarExpr, lo: &Lowering<'_>) -> Result<Spelling, LowerEr
         ScalarExpr::ExternPure { .. } => {
             panic!("an ExternPure is hoisted out of a kernel before lowering")
         }
-        ScalarExpr::Pack(_) | ScalarExpr::Extract(..) | ScalarExpr::BitcastPacked(..) => {
-            return Ok(packed_decline());
-        }
+        ScalarExpr::Extract(..) => match scalar_lane(e, lo) {
+            Some(lane) => return lower_expr(&lane, lo),
+            None => return Ok(packed_decline()),
+        },
+        ScalarExpr::Pack(_) | ScalarExpr::BitcastPacked(..) => return Ok(packed_decline()),
         ScalarExpr::Local(i) => return (lo.local)(*i),
         ScalarExpr::Exec(id) => return (lo.exec)(*id),
         ScalarExpr::Qualified(x, n) => {
@@ -2031,9 +2060,11 @@ fn lower_node(
         }
         // The wrapped operation's node is never lowered itself: its OPERANDS are,
         // and the qualified spelling replaces the whole operation.
-        DagNode::Pack(_) | DagNode::Extract(..) | DagNode::BitcastPacked(..) => {
-            return Ok(packed_decline());
-        }
+        DagNode::Extract(..) => match scalar_lane(&dag.node_expr(id), lo) {
+            Some(lane) => spelled_or_return_decline!(lower_expr(&lane, lo)),
+            None => return Ok(packed_decline()),
+        },
+        DagNode::Pack(_) | DagNode::BitcastPacked(..) => return Ok(packed_decline()),
         DagNode::Local(i) => return (lo.local)(i),
         DagNode::Exec(id) => return (lo.exec)(id),
         DagNode::Qualified(x, n) => {
@@ -2086,6 +2117,13 @@ fn lower_node(
         let temp_type = match node {
             DagNode::Cast(_, spec) => (lo.type_name)(spec.to),
             DagNode::Bitcast(_, to) => (lo.type_name)(to),
+            // A lane has its own element type, which may not be the compute type.
+            DagNode::Extract(..) => {
+                match lo.compute.map(|c| (c, infer_lo(&dag.node_expr(id), c, lo))) {
+                    Some((c, Ok(t))) if t != c => (lo.type_name)(t),
+                    _ => Some(ctype.to_string()),
+                }
+            }
             // An integer-typed operation's temporary is of its integer type (a
             // comparison's result is the compute type, so it falls through).
             _ => match int_form_type {

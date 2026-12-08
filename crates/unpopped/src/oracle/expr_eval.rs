@@ -35,6 +35,18 @@ pub(super) fn panic_coord(d: u8) -> Val {
     panic!("oracle: Coord({d}) is Elementwise-only")
 }
 
+/// The scalar type of an operand, by the KERNEL typing rules: this evaluator also computes kernel-body expressions, where
+/// integer division, bitwise and shift operators are legal. It is not a gate, so admitting them here loosens nothing.
+fn operand_scalar(
+    x: &ScalarExpr,
+    compute: ElementKind,
+) -> Result<ElementKind, crate::types::TypeError> {
+    match crate::types::infer_ty_in(x, compute, &[])? {
+        crate::types::Ty::Scalar(t) => Ok(t),
+        crate::types::Ty::Packed(_, lanes) => Err(crate::types::TypeError::PackedResult { lanes }),
+    }
+}
+
 /// Evaluate a `ScalarExpr` TREE (hash-consing / `ExprDag` is an emission concern,
 /// ignored). Every node is computed from its DEFINITION.
 pub(super) fn eval(e: &ScalarExpr, ev: &Eval<'_>) -> Val {
@@ -159,7 +171,7 @@ pub(super) fn eval(e: &ScalarExpr, ev: &Eval<'_>) -> Val {
         // (float to int, saturation), so deciding on the oracle's unrounded f64 would
         // flip where the device, holding a rounded f32, does not.
         ScalarExpr::Cast(x, spec) => {
-            let from = crate::types::infer(x, ev.dtype)
+            let from = operand_scalar(x, ev.dtype)
                 .expect("oracle: ill-typed Cast operand (the plan gate rejects this)");
             let n = val_to_num(eval(x, ev), from);
             Val::Raw(crate::cast_ref::cast_bits(n, from, *spec), spec.to)
@@ -218,11 +230,12 @@ pub(super) fn eval(e: &ScalarExpr, ev: &Eval<'_>) -> Val {
         // A packed operand is its lanes' bits, lane 0 least significant.
         ScalarExpr::Bitcast(x, to)
             if matches!(
-                crate::types::infer_ty(x, ev.dtype),
+                crate::types::infer_ty_in(x, ev.dtype, &[]),
                 Ok(crate::types::Ty::Packed(..))
             ) =>
         {
-            let Ok(crate::types::Ty::Packed(elem, lanes)) = crate::types::infer_ty(x, ev.dtype)
+            let Ok(crate::types::Ty::Packed(elem, lanes)) =
+                crate::types::infer_ty_in(x, ev.dtype, &[])
             else {
                 unreachable!("matched as packed above")
             };
@@ -244,7 +257,7 @@ pub(super) fn eval(e: &ScalarExpr, ev: &Eval<'_>) -> Val {
             Val::Raw(bits, *to)
         }
         ScalarExpr::Bitcast(x, to) => {
-            let from = crate::types::infer(x, ev.dtype)
+            let from = operand_scalar(x, ev.dtype)
                 .expect("oracle: ill-typed Bitcast operand (the plan gate rejects this)");
             let bits = match eval(x, ev) {
                 // A value already carrying its own bits moves verbatim (NaN payloads,
@@ -279,7 +292,7 @@ pub(super) fn packed_lane(x: &ScalarExpr, i: u8, ev: &Eval<'_>) -> Val {
             i < *lanes,
             "oracle: Extract lane out of range (the plan gate rejects this)"
         );
-        let from = crate::types::infer(y, ev.dtype)
+        let from = operand_scalar(y, ev.dtype)
             .expect("oracle: ill-typed BitcastPacked operand (the plan gate rejects this)");
         let bits = match eval(y, ev) {
             Val::Raw(b, dt) if dt == from => b,
