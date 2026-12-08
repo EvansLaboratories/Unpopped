@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.81.4` — converter: `for` initializer lowering
+
+Updated lowering of a `for` initializer in the constant and general loop forms (ROADMAP U77).
+
+---
+
 ## `0.81.3` — converter: local array sizes from constant locals
 
 Updated typing of `const` locals in a local array's size expression (ROADMAP U77).
