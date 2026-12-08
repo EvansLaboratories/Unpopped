@@ -1284,8 +1284,6 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("GridDepLaunchDependents", k(grid_dep_launch_dependents())),
         ("Trap", k(trap())),
         ("Print", k(print())),
-        ("MatVec", k(mat_vec())),
-        ("OuterAccumulate", k(outer_accumulate())),
         ("Assume", k(assume())),
         ("ScheduleHint", k(schedule_hint())),
         ("Fence", k(fence())),
@@ -1302,6 +1300,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("TileMma", k(tile_mma())),
         ("TileFill", k(tile_fill())),
         ("TileStore", k(tile_store())),
+        ("MatVec", k(mat_vec())),
+        ("OuterAccumulate", k(outer_accumulate())),
         ("ProxyFence", k(proxy_fence())),
         ("Wgmma", k(wgmma())),
         ("WgmmaFence", k(wgmma_fence())),
@@ -1631,8 +1631,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 57 variants on this base
-        assert_eq!(ALL.len(), 57, "the Stmt variants this list was written for");
+        // the positive control: the enum has 59 variants on this base
+        assert_eq!(ALL.len(), 59, "the Stmt variants this list was written for");
     }
 
     #[test]
