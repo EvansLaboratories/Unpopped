@@ -23,7 +23,9 @@ fn run(src: &str) -> Result<f32, String> {
     let KernelArg::Buffer(b) = &args[0] else {
         return Err("not a buffer".into());
     };
-    Ok(f32::from_le_bytes([b.bytes[0], b.bytes[1], b.bytes[2], b.bytes[3]]))
+    Ok(f32::from_le_bytes([
+        b.bytes[0], b.bytes[1], b.bytes[2], b.bytes[3],
+    ]))
 }
 
 fn check(cases: &[(String, f32)]) {

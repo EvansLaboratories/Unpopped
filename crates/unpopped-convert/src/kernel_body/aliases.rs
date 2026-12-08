@@ -403,9 +403,10 @@ impl<'s, 't> Walker<'s, 't> {
             }
         };
         match self.ctype(ty).map(super::scalars::promote) {
-            Ok(e) if super::int_range(e).is_some() => {
-                Ok((ScalarExpr::ConstInt(super::scalars::wrapped(value, e), e), e))
-            }
+            Ok(e) if super::int_range(e).is_some() => Ok((
+                ScalarExpr::ConstInt(super::scalars::wrapped(value, e), e),
+                e,
+            )),
             _ => self.not_yet(n, format!("the member `{}` of type `{ty}`", t.trim())),
         }
     }
