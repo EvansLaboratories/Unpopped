@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.81.2` — `ScheduleHint::Loop` carries per-loop compiler attributes
+
+`ScheduleHint::Loop { stages, flatten, disallow_acc_multi_buffer, disable_licm }` states attributes of the innermost
+enclosing loop. It changes no result: the oracle and `unpopped-cpu-c` ignore it. `check_kernel` refuses it outside a loop
+or with 0 stages. Covers part of Triton union row 43 (`warp_specialize` is not carried). Additive: `ScheduleHint` is
+`non_exhaustive`.
+
+---
+
 ## `0.81.1` — union idiom kernels (CUTLASS 61 and 81, Mojo 52 and 55)
 
 Test-only; no library code changed. `tests/kernel_pdl_matmul_chain.rs`: two matrix multiplies as dependent launches
