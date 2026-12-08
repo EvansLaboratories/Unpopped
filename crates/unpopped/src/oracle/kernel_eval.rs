@@ -1088,6 +1088,14 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The lane type and count of `e`, when it is a packed value.
+    fn packed_ty_of(&self, e: &ScalarExpr) -> Option<(ElementKind, u8)> {
+        match types::infer_ty_in(e, self.k.compute, &self.local_tys) {
+            Ok(Ty::Packed(elem, lanes)) => Some((elem, lanes)),
+            _ => None,
+        }
+    }
+
     /// Whether `e` is a `Bitcast` whose operand is a float (the integer evaluator cannot read one).
     fn is_float_bitcast(&self, e: &ScalarExpr) -> bool {
         let ScalarExpr::Bitcast(x, _) = e else {
@@ -1162,6 +1170,11 @@ impl<'a> Machine<'a> {
                 Val::Int(i) => wrap(t, i),
                 _ => Err(KernelTrap::Unsupported("a float bitcast that is not bits"))?,
             },
+            // a packed value read as one integer (`float4e2m1x2` as a byte): its lanes, lane 0 least significant
+            ScalarExpr::Bitcast(x, _) if self.packed_ty_of(x).is_some() => {
+                let packed = self.packed_ty_of(x).expect("guarded");
+                wrap(t, self.packed_word(x, packed)? as i128)
+            }
             ScalarExpr::Add(a, b) => {
                 let (x, y) = two(a, b)?;
                 wrap(t, x + y)
@@ -1991,9 +2004,9 @@ pub(super) fn int_bit_op(op: UnaryOp, t: ElementKind, v: i128) -> i128 {
     wrap(t, out)
 }
 
-/// The bits one lane of a packed value takes: 4 for the sub-byte integers, otherwise the type's own width.
+/// The bits one lane of a packed value takes: 4 for the sub-byte integers and `F4E2M1`, otherwise the type's own width.
 fn lane_width(elem: ElementKind) -> Option<u32> {
-    if types::is_subbyte_int(elem) {
+    if types::is_subbyte_int(elem) || elem == ElementKind::F4E2M1 {
         Some(4)
     } else {
         types::typed_bits(elem)
