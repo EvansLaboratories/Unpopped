@@ -226,8 +226,13 @@ pub(super) fn eval(e: &ScalarExpr, ev: &Eval<'_>) -> Val {
             else {
                 unreachable!("matched as packed above")
             };
-            let width = crate::types::lane_bits(elem)
-                .expect("oracle: untyped packed lane (the plan gate rejects this)");
+            // an FP4 lane has no `lane_bits`; the plan gate admits it only as the low and high nibble of a `U8`
+            let width = if elem == ElementKind::F4E2M1 {
+                4
+            } else {
+                crate::types::lane_bits(elem)
+                    .expect("oracle: untyped packed lane (the plan gate rejects this)")
+            };
             let mut bits = 0u128;
             for i in 0..lanes {
                 let b = match packed_lane(x, i, ev) {

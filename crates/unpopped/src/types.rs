@@ -740,6 +740,10 @@ fn operator_ty(
     // A `Bitcast` of a packed value to a scalar of the same total bits; the inverse
     // (scalar to packed) is `BitcastPacked`.
     if let ScalarExpr::Bitcast(_, to) = e {
+        // an FP4 pair is one byte (`float4e2m1x2`): admitted in this direction only, so it can be stored whole
+        if (elems[0], lanes, *to) == (ElementKind::F4E2M1, 2, ElementKind::U8) {
+            return Ok(Ty::Scalar(*to));
+        }
         return check_packed_bitcast(elems[0], lanes, *to).map(|()| Ty::Scalar(*to));
     }
     if !lane_wise(e) {
