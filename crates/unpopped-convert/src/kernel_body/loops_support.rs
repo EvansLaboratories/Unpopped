@@ -72,13 +72,39 @@ impl<'s, 't> Walker<'s, 't> {
     /// to a reference or pointer parameter of a source-defined function it calls (the callee can assign through it). A call
     /// that cannot be matched to its definition counts every name the function assigns anywhere. A bound naming a variable
     /// assigned only *outside* the loop (an enclosing loop's counter, a value set before it) is the same on every iteration.
-    pub(super) fn loop_assigned(&self, n: Node<'_>) -> HashSet<String> {
+    pub(super) fn loop_assigned(&mut self, n: Node<'_>) -> HashSet<String> {
         let mut out = HashSet::new();
         collect_assigned(n, self.src, &mut out);
         if !self.add_escaping_args(n, &mut out) {
-            return self.assigned.clone();
+            out.clone_from(&self.assigned);
         }
+        let mut members = Vec::new();
+        member_targets(n, &mut members);
+        out.extend(members.iter().map(|&m| unspaced(m, self.src)));
+        self.add_aliases(&members, &mut out);
         out
+    }
+
+    /// Adds the other names of what `out` and `members` assign: two reference parameters can name one object.
+    fn add_aliases(&mut self, members: &[Node<'_>], out: &mut HashSet<String>) {
+        let mut targets: Vec<Sym> = out.iter().filter_map(|name| self.lookup(name)).collect();
+        for &m in members {
+            targets.extend(self.named_symbol(m));
+        }
+        let names: HashSet<String> = self.scopes.iter().flat_map(|s| s.keys().cloned()).collect();
+        for name in &names {
+            if let Some(sym) = self.lookup(name)
+                && targets.iter().any(|t| same_object(t, &sym))
+            {
+                out.insert(name.clone());
+            }
+        }
+        // a member is the same scalar local however it is reached (`b.p.n`, or `a.n` where `a` is `b.p`)
+        for t in &targets {
+            if let Sym::Scalar(local, ..) = t {
+                out.insert(format!("#{local}"));
+            }
+        }
     }
 
     /// Adds the names a defined function called inside `n` can assign through its arguments; `false` if a call has no usable
@@ -118,11 +144,19 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// A `For` bound is read once by the IR and every iteration by C: they agree only if nothing it names is assigned while the
     /// loop runs (`assigned`, from `loop_assigned`) and nothing is loaded from memory.
-    pub(super) fn require_invariant(&self, n: Node<'_>, assigned: &HashSet<String>) -> R<()> {
+    pub(super) fn require_invariant(&mut self, n: Node<'_>, assigned: &HashSet<String>) -> R<()> {
         if n.kind() == "subscript_expression" || n.kind() == "call_expression" {
             return self.not_yet(n, "a loop bound that reads memory or calls a function");
         }
-        if n.kind() == "identifier" && assigned.contains(text(n, self.src)) {
+        let named = match n.kind() {
+            "identifier" => assigned.contains(text(n, self.src)),
+            "field_expression" => assigned.contains(&unspaced(n, self.src)),
+            _ => false,
+        } || matches!(
+            self.named_symbol(n),
+            Some(Sym::Scalar(local, ..)) if assigned.contains(&format!("#{local}"))
+        );
+        if named {
             return self.not_yet(
                 n,
                 "a loop bound or step that names a variable the function assigns",
@@ -132,6 +166,36 @@ impl<'s, 't> Walker<'s, 't> {
         n.named_children(&mut c)
             .try_for_each(|k| self.require_invariant(k, assigned))
     }
+}
+
+/// Whether two symbols are the same storage.
+fn same_object(a: &Sym, b: &Sym) -> bool {
+    match (a, b) {
+        (Sym::Scalar(x, ..), Sym::Scalar(y, ..)) => x == y,
+        (Sym::Vector(x, ..), Sym::Vector(y, ..)) => x == y,
+        (Sym::Struct(x), Sym::Struct(y)) => std::rc::Rc::ptr_eq(x, y),
+        _ => false,
+    }
+}
+
+/// Adds each member assigned inside `n` (`v.s = x`, `v.a.b++`), as written without spaces.
+fn member_targets<'t>(n: Node<'t>, out: &mut Vec<Node<'t>>) {
+    let target = match n.kind() {
+        "assignment_expression" => n.child_by_field_name("left"),
+        "update_expression" => n.child_by_field_name("argument"),
+        _ => None,
+    };
+    if let Some(t) = target.filter(|t| t.kind() == "field_expression") {
+        out.push(t);
+    }
+    let mut c = n.walk();
+    for k in n.named_children(&mut c) {
+        member_targets(k, out);
+    }
+}
+
+fn unspaced(n: Node<'_>, src: &str) -> String {
+    text(n, src).split_whitespace().collect()
 }
 
 pub(crate) fn collect_identifiers(n: Node<'_>, src: &str, out: &mut HashSet<String>) {
