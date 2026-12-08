@@ -555,15 +555,57 @@ mod tests {
             "{prelude:?}"
         );
 
-        // A form with no native spelling declines whole, and its lane falls back to scalar code.
+        // `Select`, `Cast` and `BitcastPacked`: the seam is told how the condition and the operand
+        // are typed, and a form the seam declines still gives its lane as scalar code.
         let select = E::Select(bx(k(1.0)), bx(pack(a)), bx(pack(b)));
-        let got = lower_expr(&select, &lo).unwrap();
-        assert!(matches!(got, Spelling::Declined(_)), "{got:?}");
+        let masked = E::Select(bx(pack(c)), bx(pack(a)), bx(pack(b)));
+        let spec = crate::ir::CastSpec {
+            to: ElementKind::I32,
+            round: crate::ir::RoundMode::TowardZero,
+            sat: crate::ir::Saturation::Clamp,
+        };
+        let cast = E::Cast(bx(pack(a)), spec);
+        let word = E::BitcastPacked(
+            bx(E::ConstInt(0x0002_0001, ElementKind::U32)),
+            ElementKind::U16,
+            2,
+        );
+        let tc = text(c);
+        for (e, want) in [
+            (
+                &select,
+                format!("Select {{ mask: None }}.F32x2(1.0,{ta},{tb})"),
+            ),
+            (
+                &masked,
+                format!("Select {{ mask: Some(F32) }}.F32x2({tc},{ta},{tb})"),
+            ),
+            (
+                &cast,
+                format!("Cast {{ from: F32, spec: {spec:?} }}.I32x2({ta})"),
+            ),
+            (
+                &word,
+                "BitcastPacked { from: U32 }.U16x2(131073)".to_string(),
+            ),
+        ] {
+            assert_eq!(lower_expr(e, &lo).unwrap(), Spelling::Spelled(want.clone()));
+            let (prelude, root) = lower_dag(&ExprDag::from_expr(e), "float", &lo).unwrap();
+            assert!(prelude.is_empty(), "{prelude:?}");
+            assert_eq!(root, want);
+        }
+        let only_extract = |o: VectorOp, t: ElementKind, n: u8, v: Vec<String>| match o {
+            VectorOp::Pack => vec_(o, t, n, v),
+            _ => Ok(Spelling::Declined(Decline::UnsupportedOp {
+                op: DeclinedOp::Packed,
+                why: "not native".into(),
+            })),
+        };
         let sel = |c: String, a: String, b: String| said(format!("sel({c},{a},{b})"));
         let scalar_select = Lowering::builder(&in_, &un, &bin)
             .constant(&konst)
             .select(&sel)
-            .vector(&vec_)
+            .vector(&only_extract)
             .compute_dtype(ElementKind::F32)
             .build();
         assert_eq!(
@@ -604,6 +646,18 @@ mod tests {
         );
         let dag = ExprDag::from_expr(&sum);
         assert!(lower_dag(&dag, "float", &plain).is_err());
+        // Nor does a `Select` of integer vectors reach the scalar `select`.
+        let sel = |c: String, a: String, b: String| said(format!("sel({c},{a},{b})"));
+        let plain_select = Lowering::builder(&in_, &un, &bin)
+            .constant(&konst)
+            .select(&sel)
+            .local(&local)
+            .local_types(&locals)
+            .compute_dtype(ElementKind::F32)
+            .build();
+        let pick = E::Select(bx(k(1.0)), bx(E::Local(0)), bx(E::Local(0)));
+        let got = lower_expr(&pick, &plain_select).unwrap();
+        assert!(matches!(got, Spelling::Declined(_)), "{got:?}");
     }
 
     /// `Extract(BitcastPacked(x, elem, n), i)` is lane `i` of `x`'s bits, lane 0 least

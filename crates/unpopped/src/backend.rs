@@ -1538,8 +1538,8 @@ fn packed_decline() -> Spelling {
 pub type VectorSeam<'a> =
     &'a dyn Fn(VectorOp, ElementKind, u8, Vec<String>) -> Result<Spelling, LowerError>;
 
-/// A native vector form the [`Lowering::vector`] seam spells. `Select`, `Cast` and `BitcastPacked`
-/// have none: an `Extract` of one is lowered lane by lane.
+/// A native vector form the [`Lowering::vector`] seam spells. The lane type and count the seam is
+/// given are those of the result (for [`VectorOp::Extract`], of the vector operand).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum VectorOp {
@@ -1559,6 +1559,26 @@ pub enum VectorOp {
     Max,
     /// Lane-wise `a * b + c`, rounded once.
     Fma,
+    /// `(cond, a, b)`: the lane of `a` where the condition is not zero, else the lane of `b`, as the
+    /// scalar `select` seam decides it.
+    Select {
+        /// `None`: one scalar condition selects the whole vector. `Some(t)`: the condition is a
+        /// vector of the same lane count with lanes of `t`, and each lane selects for itself.
+        mask: Option<ElementKind>,
+    },
+    /// Lane-wise conversion of the one vector operand, as the scalar `cast` seam converts a lane.
+    Cast {
+        /// Lane type of the operand.
+        from: ElementKind,
+        /// Destination lane type, rounding and saturation.
+        spec: CastSpec,
+    },
+    /// The bits of the one scalar operand as a vector, lane 0 least significant
+    /// ([`crate::types::bitcast_lane`]).
+    BitcastPacked {
+        /// Type of the scalar operand.
+        from: ElementKind,
+    },
 }
 
 /// An `Extract` through the native seam. `None`: no seam, or it declines, so the lane is lowered
@@ -1602,15 +1622,31 @@ fn packed_node(
     if let ScalarExpr::Extract(x, i) = e {
         return native_extract(e, x, *i, lo, child);
     }
-    let (op, kids): (Option<VectorOp>, Vec<&ScalarExpr>) = match e {
-        ScalarExpr::Pack(xs) => (Some(VectorOp::Pack), xs.iter().collect()),
-        ScalarExpr::Add(a, b) => (Some(VectorOp::Add), vec![a, b]),
-        ScalarExpr::Sub(a, b) => (Some(VectorOp::Sub), vec![a, b]),
-        ScalarExpr::Mul(a, b) => (Some(VectorOp::Mul), vec![a, b]),
-        ScalarExpr::Binary(BinaryOp::Min, a, b) => (Some(VectorOp::Min), vec![a, b]),
-        ScalarExpr::Binary(BinaryOp::Max, a, b) => (Some(VectorOp::Max), vec![a, b]),
-        ScalarExpr::Fma(a, b, c) => (Some(VectorOp::Fma), vec![a, b, c]),
-        ScalarExpr::Select(..) | ScalarExpr::Cast(..) => (None, Vec::new()),
+    let (op, kids): (VectorOp, Vec<&ScalarExpr>) = match e {
+        ScalarExpr::Pack(xs) => (VectorOp::Pack, xs.iter().collect()),
+        ScalarExpr::Add(a, b) => (VectorOp::Add, vec![a, b]),
+        ScalarExpr::Sub(a, b) => (VectorOp::Sub, vec![a, b]),
+        ScalarExpr::Mul(a, b) => (VectorOp::Mul, vec![a, b]),
+        ScalarExpr::Binary(BinaryOp::Min, a, b) => (VectorOp::Min, vec![a, b]),
+        ScalarExpr::Binary(BinaryOp::Max, a, b) => (VectorOp::Max, vec![a, b]),
+        ScalarExpr::Fma(a, b, c) => (VectorOp::Fma, vec![a, b, c]),
+        ScalarExpr::Select(c, a, b) => {
+            let mask = match crate::types::infer_ty_in(c, compute, lo.locals) {
+                Ok(Ty::Packed(t, _)) => Some(t),
+                _ => None,
+            };
+            (VectorOp::Select { mask }, vec![c, a, b])
+        }
+        ScalarExpr::Cast(x, spec) => {
+            let Ok(Ty::Packed(from, _)) = crate::types::infer_ty_in(x, compute, lo.locals) else {
+                return None;
+            };
+            (VectorOp::Cast { from, spec: *spec }, vec![x])
+        }
+        ScalarExpr::BitcastPacked(x, ..) => {
+            let from = infer_lo(x, compute, lo).ok()?;
+            (VectorOp::BitcastPacked { from }, vec![x])
+        }
         _ => return None,
     };
     let Ok(Ty::Packed(elem, lanes)) = crate::types::infer_ty_in(e, compute, lo.locals) else {
@@ -1618,11 +1654,8 @@ fn packed_node(
     };
     let Some(seam) = lo.vector else {
         let int = elem != compute && crate::types::is_cast_int(elem);
-        let arithmetic = !matches!(op, None | Some(VectorOp::Pack));
+        let arithmetic = !matches!(op, VectorOp::Pack | VectorOp::BitcastPacked { .. });
         return (int && arithmetic).then(|| Ok(packed_decline()));
-    };
-    let Some(op) = op else {
-        return Some(Ok(packed_decline()));
     };
     let mut operands = Vec::with_capacity(kids.len());
     for (n, k) in kids.into_iter().enumerate() {
@@ -2145,6 +2178,7 @@ fn lower_node(
             | DagNode::Fma(..)
             | DagNode::Select(..)
             | DagNode::Cast(..)
+            | DagNode::BitcastPacked(..)
     ) && lo.compute.is_some()
     {
         let kids = crate::ir::node_children(&node);
