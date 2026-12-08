@@ -6,7 +6,7 @@
 use unpopped::exec::{ExecId, LaunchShape};
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{
-    Block, BufferRole, KernelError, KernelFn, LocalDecl, Param, Place, ScheduleHint, Stmt,
+    Block, BufferRole, KernelError, KernelFn, LocalDecl, Param, Place, ScheduleHint, Stmt, Unroll,
     check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
@@ -132,4 +132,53 @@ fn a_hint_round_trips_through_serde() {
     let text = serde_json::to_string(&k).unwrap();
     assert!(text.contains("ScheduleHint"), "{text}");
     assert_eq!(serde_json::from_str::<KernelFn>(&text).unwrap(), k);
+}
+
+fn loop_hint(stages: Option<u32>) -> Stmt {
+    hint(ScheduleHint::Loop {
+        stages,
+        flatten: true,
+        disallow_acc_multi_buffer: true,
+        disable_licm: true,
+    })
+}
+
+/// `out[t] = in[t] + 1` stored by the one iteration of a loop that carries `hints`.
+fn looped(hints: Vec<Stmt>) -> KernelFn {
+    let mut k = kernel(vec![]);
+    let mut body = hints;
+    body.append(&mut k.body.0);
+    k.locals.push(LocalDecl::scalar(U32));
+    k.body = Block(vec![Stmt::For {
+        local: 1,
+        start: ScalarExpr::ConstInt(0, U32),
+        end: ScalarExpr::ConstInt(1, U32),
+        step: ScalarExpr::ConstInt(1, U32),
+        body: Block(body),
+        unroll: Unroll::None,
+    }]);
+    k
+}
+
+#[test]
+fn a_loop_hint_changes_no_result_and_round_trips() {
+    let hinted = looped(vec![loop_hint(Some(3)), loop_hint(None)]);
+    assert_eq!(run(&hinted), run(&looped(vec![])));
+    let json = serde_json::to_string(&hinted).expect("serializes");
+    let back: KernelFn = serde_json::from_str(&json).expect("loads");
+    assert_eq!(back, hinted);
+}
+
+#[test]
+fn a_loop_hint_outside_a_loop_or_with_no_stage_is_refused() {
+    for k in [
+        kernel(vec![loop_hint(None)]),
+        looped(vec![loop_hint(Some(0))]),
+    ] {
+        assert!(
+            matches!(check_kernel(&k), Err(KernelError::ScheduleHint { .. })),
+            "{:?}",
+            check_kernel(&k)
+        );
+    }
 }
