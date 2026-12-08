@@ -97,6 +97,47 @@ fn a_lane_of_a_bitcast_is_sliced_from_its_bits_lane_zero_least_significant() {
     assert_eq!(run_value(lane(3)), 4.0);
 }
 
+/// ROADMAP U80: the scalar code a lowering spells for a lane (`types::bitcast_lane`) has the interpreter's bits for the
+/// `Extract` it replaces, for each lane type, over a word whose every byte has its top bit set or clear in turn.
+#[test]
+fn the_sliced_scalar_code_of_a_bitcast_lane_agrees_with_the_extract() {
+    let word = ScalarExpr::ConstInt(0x84C3_7281, U32);
+    let wide = |x| {
+        to_f32(ScalarExpr::Cast(
+            Box::new(x),
+            CastSpec {
+                to: ElementKind::I32,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
+            },
+        ))
+    };
+    for (elem, n) in [
+        (U8, 4u8),
+        (ElementKind::I8, 4),
+        (ElementKind::U16, 2),
+        (ElementKind::I16, 2),
+        (ElementKind::F16, 2),
+        (ElementKind::Bf16, 2),
+    ] {
+        for j in 0..n {
+            let lane = extract(
+                ScalarExpr::BitcastPacked(Box::new(word.clone()), elem, n),
+                j,
+            );
+            let sliced = unpopped::types::bitcast_lane(&word, U32, (elem, n), j)
+                .expect("a spelled lane type");
+            let float = matches!(elem, ElementKind::F16 | ElementKind::Bf16);
+            let read = |x| run_value(if float { to_f32(x) } else { wide(x) });
+            assert_eq!(
+                read(lane).to_bits(),
+                read(sliced).to_bits(),
+                "{elem:?} lane {j}"
+            );
+        }
+    }
+}
+
 /// Four-bit lanes of a `BitcastPacked` (ROADMAP U15): lane 0 is the least significant nibble, `I4` sign-extends on widening.
 #[test]
 fn a_lane_of_a_four_bit_bitcast_is_a_nibble_of_its_bits() {
@@ -422,4 +463,23 @@ fn a_vector_load_of_four_bit_lanes_reads_each_nibble() {
         run(ElementKind::U4, 2, 0),
         Err(KernelTrap::UnalignedVectorAccess { lanes: 4 })
     );
+}
+
+/// A kernel-layer integer operator (bitwise, shift) under a `Bitcast`, a `Cast` or a `BitcastPacked` is typed by the
+/// kernel rules, so a checked kernel runs (it panicked "ill-typed Bitcast operand").
+#[test]
+fn a_kernel_integer_operator_under_a_reinterpretation_runs() {
+    use unpopped::ir::BinaryOp;
+    let and = || {
+        ScalarExpr::Binary(
+            BinaryOp::BitAnd,
+            Box::new(ScalarExpr::ConstInt(0x3FC0_00FF, U32)),
+            Box::new(ScalarExpr::ConstInt(0xFFFF_FF00, U32)),
+        )
+    };
+    let bits = ScalarExpr::Bitcast(Box::new(and()), F32);
+    assert_eq!(run_value(bits), 1.5);
+    assert_eq!(run_value(to_f32(and())), 0x3FC0_0000_u32 as f32);
+    let lane = extract(ScalarExpr::BitcastPacked(Box::new(and()), U8, 4), 3);
+    assert_eq!(run_value(to_f32(lane)), 63.0);
 }

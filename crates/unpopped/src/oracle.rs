@@ -297,6 +297,142 @@ mod complex_arithmetic_tests {
 #[cfg(test)]
 mod tests {
 
+    /// ROADMAP U80: for every lane-wise form, `Extract` lowers to the text of the scalar lane an
+    /// emitter would write by hand, and the oracle gives that lane the same bits as the `Extract`.
+    #[test]
+    fn an_extract_lowers_to_the_scalar_lane_the_oracle_computes() {
+        use crate::backend::{LowerError, Lowering, Spelling, lower_expr};
+        use crate::ir::{BinaryOp as B, CastSpec, RoundMode, Saturation, ScalarExpr as E, UnaryOp};
+        fn said(s: String) -> Result<Spelling, LowerError> {
+            Ok(Spelling::Spelled(s))
+        }
+        let in_ = |i: u8| said(format!("in{i}"));
+        let un = |o: UnaryOp, a: String| said(format!("{o:?}({a})"));
+        let bin = |o: B, a: String, b: String| said(format!("{o:?}({a},{b})"));
+        let arith = |o, a: String, b: String| said(format!("{o:?}({a},{b})"));
+        let sel = |c: String, a: String, b: String| said(format!("sel({c},{a},{b})"));
+        let fma = |a: String, b: String, c: String| said(format!("fma({a},{b},{c})"));
+        let cast = |a: String, from, spec: CastSpec| said(format!("cast({a},{from:?},{spec:?})"));
+        let konst = |v: f64| said(format!("{v:?}"));
+        let lo = Lowering::builder(&in_, &un, &bin)
+            .arith(&arith)
+            .select(&sel)
+            .fma(&fma)
+            .cast(&cast)
+            .constant(&konst)
+            .compute_dtype(ElementKind::F32)
+            .build();
+
+        let bx = Box::new;
+        let k = E::Const;
+        // 1 + 2^-12 squared, minus 1: a fused and an unfused multiply-add give different bits.
+        let near = 1.0 + f64::from(2.0_f32.powi(-12));
+        let pa = E::Pack(vec![E::Input(0), k(near)]);
+        let pb = E::Pack(vec![k(3.0), k(near)]);
+        let pc = E::Pack(vec![k(0.5), k(-1.0)]);
+        let a = [E::Input(0), k(near)];
+        let b = [k(3.0), k(near)];
+        let c = [k(0.5), k(-1.0)];
+        let spec = CastSpec {
+            to: ElementKind::F16,
+            round: RoundMode::NearestEven,
+            sat: Saturation::Wrap,
+        };
+        let leaf = |_: u8| Val::Float(-2.25);
+        let none = |_: u8| -> Val { unreachable!() };
+        let ev = Eval {
+            dtype: ElementKind::F32,
+            params: &[],
+            leaf: &leaf,
+            reduced: &none,
+            coord: &none,
+        };
+        for i in 0..2usize {
+            let (a, b, c) = (a[i].clone(), b[i].clone(), c[i].clone());
+            let two = |f: fn(Box<E>, Box<E>) -> E| {
+                (
+                    f(bx(pa.clone()), bx(pb.clone())),
+                    f(bx(a.clone()), bx(b.clone())),
+                )
+            };
+            let cases = [
+                (pa.clone(), a.clone()),
+                two(E::Add),
+                two(E::Sub),
+                two(E::Mul),
+                two(|x, y| E::Binary(B::Min, x, y)),
+                two(|x, y| E::Binary(B::Max, x, y)),
+                (
+                    E::Fma(bx(pa.clone()), bx(pb.clone()), bx(pc.clone())),
+                    E::Fma(bx(a.clone()), bx(b.clone()), bx(c.clone())),
+                ),
+                (
+                    E::Select(bx(k(0.0)), bx(pa.clone()), bx(pb.clone())),
+                    E::Select(bx(k(0.0)), bx(a.clone()), bx(b.clone())),
+                ),
+                (
+                    E::Select(bx(pc.clone()), bx(pa.clone()), bx(pb.clone())),
+                    E::Select(bx(c.clone()), bx(a.clone()), bx(b.clone())),
+                ),
+                (E::Cast(bx(pa.clone()), spec), E::Cast(bx(a.clone()), spec)),
+            ];
+            for (packed, scalar) in cases {
+                let lane = E::Extract(bx(packed), i as u8);
+                let got = lower_expr(&lane, &lo).unwrap();
+                assert!(matches!(got, Spelling::Spelled(_)), "{lane:?}: {got:?}");
+                assert_eq!(got, lower_expr(&scalar, &lo).unwrap(), "{lane:?}");
+                let bits = |v: Val| match v {
+                    Val::Float(f) => f.to_bits() as u128,
+                    Val::Raw(b, _) => b,
+                    _ => panic!("{lane:?}: unexpected value class"),
+                };
+                assert_eq!(bits(eval(&lane, &ev)), bits(eval(&scalar, &ev)), "{lane:?}");
+            }
+        }
+        // The DAG path: a shared integer lane is held in a temporary of its own element type.
+        let int_op = |o, t, v: Vec<String>| said(format!("{o:?}<{t:?}>({})", v.join(",")));
+        let const_int = |v: i128, _| said(format!("{v}"));
+        let type_name = |t: ElementKind| Some(format!("{t:?}"));
+        let temp = |t: &str, n: &str, r: &str| format!("{t} {n} = {r};");
+        let typed = Lowering::builder(&in_, &un, &bin)
+            .arith(&arith)
+            .int_op(&int_op)
+            .const_int(&const_int)
+            .type_name(&type_name)
+            .temp(&temp)
+            .compute_dtype(ElementKind::F32)
+            .build();
+        let ints = E::Pack(vec![E::ConstInt(1, ElementKind::I32); 2]);
+        let lane = E::Extract(bx(E::Add(bx(ints.clone()), bx(ints))), 1);
+        let dag = crate::ir::ExprDag::from_expr(&E::Add(bx(lane.clone()), bx(lane)));
+        let (prelude, _) = crate::backend::lower_dag(&dag, "float", &typed).unwrap();
+        assert_eq!(prelude, ["I32 tmp0 = Add<I32>(1,1);"]);
+
+        // A `BitcastPacked` lane is spelled: a shift of the word, then the cut to the lane type.
+        let cut = |a: String, _, spec: CastSpec| said(format!("{:?}({a})", spec.to));
+        let sliced = Lowering::builder(&in_, &un, &bin)
+            .int_op(&int_op)
+            .const_int(&const_int)
+            .cast(&cut)
+            .compute_dtype(ElementKind::F32)
+            .build();
+        let word = E::ConstInt(7, ElementKind::U32);
+        let lane = E::Extract(bx(E::BitcastPacked(bx(word), ElementKind::I8, 4)), 2);
+        assert_eq!(
+            lower_expr(&lane, &sliced).unwrap(),
+            Spelling::Spelled("I8(Shr<U32>(7,16))".into())
+        );
+
+        // Controls: no scalar form, or an ill-typed vector, still declines.
+        for e in [
+            pa.clone(),
+            E::Extract(bx(E::Add(bx(pa), bx(E::Pack(vec![k(1.0); 4])))), 0),
+        ] {
+            let got = lower_expr(&e, &lo).unwrap();
+            assert!(matches!(got, Spelling::Declined(_)), "{e:?}: {got:?}");
+        }
+    }
+
     /// `Extract(BitcastPacked(x, elem, n), i)` is lane `i` of `x`'s bits, lane 0 least
     /// significant, and `Bitcast(BitcastPacked(..))` reassembles the same bits. The plan gate
     /// declines packed bodies, so the public API cannot reach this arm; evaluate directly.

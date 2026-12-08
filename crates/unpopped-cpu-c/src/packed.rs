@@ -19,7 +19,7 @@
 
 use unpopped::backend::LowerError;
 use unpopped::exec::MemorySpace;
-use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
+use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{AtomicOp, KernelFn, LocalDecl, ParamKind, Place};
 use unpopped::types::{self, Ty, lane_of, map_children};
 use unpopped_vocab::ElementKind;
@@ -72,87 +72,7 @@ fn bits_lane(
     let Ok(Ty::Scalar(from)) = types::infer_ty_in(x, k.compute, &tys) else {
         return Err(declined());
     };
-    let word = match types::typed_bits(from) {
-        Some(8 | 16 | 32) => ElementKind::U32,
-        Some(64) => ElementKind::U64,
-        _ => return Err(declined()),
-    };
-    let width = types::lane_bits(elem).ok_or_else(declined)?;
-    let spelled = types::is_cast_int(elem)
-        || types::is_subbyte_int(elem)
-        || matches!(
-            elem,
-            ElementKind::F32 | ElementKind::F16 | ElementKind::Bf16
-        );
-    if j >= lanes || !spelled {
-        return Err(declined());
-    }
-    let bits = shifted_word(x, from, word, u32::from(j) * width);
-    Ok(cut_lane(bits, word, elem))
-}
-
-/// The bits of `x` (typed `from`) as the unsigned `word`, shifted down by `by` bits.
-fn shifted_word(x: &ScalarExpr, from: ElementKind, word: ElementKind, by: u32) -> ScalarExpr {
-    let bits = match types::typed_bits(from) {
-        _ if from == word => x.clone(),
-        // an 8- or 16-bit operand: its own bits as the unsigned type of its width, zero-extended into the word
-        Some(w @ (8 | 16)) => {
-            let own = if w == 8 {
-                ElementKind::U8
-            } else {
-                ElementKind::U16
-            };
-            let same = if from == own {
-                x.clone()
-            } else {
-                ScalarExpr::Bitcast(Box::new(x.clone()), own)
-            };
-            let spec = CastSpec {
-                to: word,
-                round: RoundMode::NearestEven,
-                sat: Saturation::Wrap,
-            };
-            ScalarExpr::Cast(Box::new(same), spec)
-        }
-        _ => ScalarExpr::Bitcast(Box::new(x.clone()), word),
-    };
-    if by == 0 {
-        return bits;
-    }
-    let by = ScalarExpr::ConstInt(i128::from(by), word);
-    ScalarExpr::Binary(BinaryOp::Shr, Box::new(bits), Box::new(by))
-}
-
-/// The low bits of the shifted `word` as a lane of `elem`.
-fn cut_lane(mut bits: ScalarExpr, word: ElementKind, elem: ElementKind) -> ScalarExpr {
-    // a float lane is cut as the unsigned word of its own width, then reinterpreted
-    let to = match elem {
-        ElementKind::F32 => ElementKind::U32,
-        ElementKind::F16 | ElementKind::Bf16 => ElementKind::U16,
-        _ => elem,
-    };
-    // there is no exact `U64` conversion helper: a wrapping cut of the same bits read as `I64` keeps the same low bits
-    if word == ElementKind::U64 {
-        bits = ScalarExpr::Bitcast(Box::new(bits), ElementKind::I64);
-    }
-    let cut = if to == ElementKind::U32 && word == ElementKind::U32 {
-        bits
-    } else {
-        let spec = CastSpec {
-            to,
-            round: RoundMode::NearestEven,
-            sat: Saturation::Wrap,
-        };
-        ScalarExpr::Cast(Box::new(bits), spec)
-    };
-    if matches!(
-        elem,
-        ElementKind::F32 | ElementKind::F16 | ElementKind::Bf16
-    ) {
-        ScalarExpr::Bitcast(Box::new(cut), elem)
-    } else {
-        cut
-    }
+    types::bitcast_lane(x, from, (elem, lanes), j).ok_or_else(declined)
 }
 
 /// The element of local `id`: a real local's, or that of the packed local whose lane the pseudo-local names.

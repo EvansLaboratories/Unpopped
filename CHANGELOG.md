@@ -15,6 +15,19 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.78.2` — the interpreter runs an integer operator under a `Cast` or `Bitcast`
+
+- The kernel interpreter no longer panics ("ill-typed Bitcast operand") on a checked kernel that puts an integer bitwise,
+  shift or division operator directly under a `Cast`, `Bitcast` or `BitcastPacked`.
+
+- `lower_expr` and `lower_dag` now spell an `Extract` of a `Pack`, or of `Add`, `Sub`, `Mul`,
+  `Fma`, `Min`, `Max`, `Select` or `Cast` over packed values, or of a `BitcastPacked`, as scalar code for that lane
+  (ROADMAP U80). These declined before. A whole packed value and a packed
+  local still decline, as does an emitter that declares no compute dtype.
+- New `unpopped::types::bitcast_lane`: the lane slicing moved from `unpopped-cpu-c` into the core.
+
+---
+
 ## `0.78.1` — Added
 
 `check_cast` admits `Cast` from `F8E8M0` to `f32`, `f32s` and `f64`. A conformance test pins that a written `Barrier` of `Warpgroup` scope is refused by name.
