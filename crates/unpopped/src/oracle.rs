@@ -519,6 +519,42 @@ mod tests {
             assert_eq!(root, format!("Add.F32x2({want},{want})"));
         }
 
+        // A shared vector is declared once, with its vector type name, when the emitter has one.
+        let vname = |t: ElementKind, n: u8| Some(format!("{t:?}x{n}"));
+        let named = Lowering::builder(&in_, &un, &bin)
+            .constant(&konst)
+            .vector(&vec_)
+            .vector_type(&vname)
+            .compute_dtype(ElementKind::F32)
+            .build();
+        let sum = E::Add(bx(pack(a)), bx(pack(b)));
+        let squared = E::Mul(bx(sum.clone()), bx(sum.clone()));
+        let (prelude, root) = lower_dag(&ExprDag::from_expr(&squared), "float", &named).unwrap();
+        assert_eq!(prelude, [format!("F32x2 tmp0 = Add.F32x2({ta},{tb});")]);
+        assert_eq!(root, "Mul.F32x2(tmp0,tmp0)");
+        // A declined native `Extract` leaves no vector temporary behind.
+        let no_extract = |o: VectorOp, t: ElementKind, n: u8, v: Vec<String>| match o {
+            VectorOp::Extract(_) => Ok(Spelling::Declined(Decline::UnsupportedOp {
+                op: DeclinedOp::Packed,
+                why: "no lane read".into(),
+            })),
+            _ => vec_(o, t, n, v),
+        };
+        let arith = |_, x: String, y: String| said(format!("({x}?{y})"));
+        let falls_back = Lowering::builder(&in_, &un, &bin)
+            .constant(&konst)
+            .arith(&arith)
+            .vector(&no_extract)
+            .vector_type(&vname)
+            .compute_dtype(ElementKind::F32)
+            .build();
+        let lane = E::Extract(bx(squared), 0);
+        let (prelude, _) = lower_dag(&ExprDag::from_expr(&lane), "float", &falls_back).unwrap();
+        assert!(
+            prelude.iter().all(|l| !l.starts_with("F32x2")),
+            "{prelude:?}"
+        );
+
         // A form with no native spelling declines whole, and its lane falls back to scalar code.
         let select = E::Select(bx(k(1.0)), bx(pack(a)), bx(pack(b)));
         let got = lower_expr(&select, &lo).unwrap();

@@ -1014,6 +1014,9 @@ pub struct Lowering<'a> {
     /// do. An emitter that cannot do that for a form declines it; a declined `Extract`
     /// falls back to the scalar lane.
     pub vector: Option<VectorSeam<'a>>,
+    /// C-family type name of a vector of `(lane type, lane count)`, used to declare a hoisted
+    /// packed temporary. `None` (the default) inlines a shared packed value at each use.
+    pub vector_type: &'a dyn Fn(ElementKind, u8) -> Option<String>,
     /// Constant-literal spelling ([`ScalarExpr::Const`]).
     ///
     /// A seam rather than a fixed call to [`const_lit`] because the correct
@@ -1153,6 +1156,7 @@ mod default_seam {
         }))
     };
     pub(super) static TYPE_NAME: fn(ElementKind) -> Option<String> = |_| None;
+    pub(super) static VECTOR_TYPE: fn(ElementKind, u8) -> Option<String> = |_, _| None;
 
     pub(super) static COORD_INT: fn(u8, ElementKind) -> Result<Spelling, LowerError> = |d, t| {
         Ok(Spelling::Declined(Decline::UnsupportedOp {
@@ -1260,6 +1264,7 @@ impl<'a> Lowering<'a> {
                 const_int: &default_seam::CONST_INT,
                 int_op: &default_seam::INT_OP,
                 vector: None,
+                vector_type: &default_seam::VECTOR_TYPE,
                 compute: None,
                 type_name: &default_seam::TYPE_NAME,
                 constant: &default_seam::CONSTANT,
@@ -1315,6 +1320,12 @@ impl<'a> LoweringBuilder<'a> {
     #[must_use]
     pub fn vector(mut self, f: VectorSeam<'a>) -> Self {
         self.inner.vector = Some(f);
+        self
+    }
+    /// Vector type names for hoisted packed temporaries; see [`Lowering::vector_type`].
+    #[must_use]
+    pub fn vector_type(mut self, f: &'a dyn Fn(ElementKind, u8) -> Option<String>) -> Self {
+        self.inner.vector_type = f;
         self
     }
     /// Ternary select spelling ([`ScalarExpr::Select`]).
@@ -1553,7 +1564,12 @@ pub enum VectorOp {
 /// The lowering of a packed-valued node, or of an `Extract` through the native seam. `None`: the
 /// caller lowers `e` as it would any other node. A packed integer operation with no seam declines
 /// here, because `int_node` does not type packed operands and `arith` is not the wrapping form.
-fn packed_node(e: &ScalarExpr, lo: &Lowering<'_>) -> Option<Result<Spelling, LowerError>> {
+/// `child` lowers the operand at an index of `e`'s children, so each walker keeps its own sharing.
+fn packed_node(
+    e: &ScalarExpr,
+    lo: &Lowering<'_>,
+    child: &mut dyn FnMut(usize, &ScalarExpr) -> Result<Spelling, LowerError>,
+) -> Option<Result<Spelling, LowerError>> {
     use crate::types::Ty;
     let compute = lo.compute?;
     if let ScalarExpr::Extract(x, i) = e {
@@ -1562,7 +1578,7 @@ fn packed_node(e: &ScalarExpr, lo: &Lowering<'_>) -> Option<Result<Spelling, Low
         let Ok(Ty::Packed(elem, lanes)) = crate::types::infer_ty_in(x, compute, lo.locals) else {
             return None;
         };
-        return match lower_expr(x, lo) {
+        return match child(0, x) {
             Ok(Spelling::Spelled(v)) => match seam(VectorOp::Extract(*i), elem, lanes, vec![v]) {
                 Ok(Spelling::Declined(_)) => None,
                 done => Some(done),
@@ -1594,8 +1610,8 @@ fn packed_node(e: &ScalarExpr, lo: &Lowering<'_>) -> Option<Result<Spelling, Low
         return Some(Ok(packed_decline()));
     };
     let mut operands = Vec::with_capacity(kids.len());
-    for k in kids {
-        match lower_expr(k, lo) {
+    for (n, k) in kids.into_iter().enumerate() {
+        match child(n, k) {
             Ok(Spelling::Spelled(s)) => operands.push(s),
             declined_or_failed => return Some(declined_or_failed),
         }
@@ -1833,7 +1849,7 @@ pub fn lower_expr(e: &ScalarExpr, lo: &Lowering<'_>) -> Result<Spelling, LowerEr
             spelled_or_return_decline!(lower_expr($x, lo))
         };
     }
-    if let Some(done) = packed_node(e, lo) {
+    if let Some(done) = packed_node(e, lo, &mut |_, k| lower_expr(k, lo)) {
         return done;
     }
     if let Some(form) = int_node(e, lo) {
@@ -2102,8 +2118,7 @@ fn lower_node(
             spelled_or_return_decline!(lower_node(dag, $n, ctype, lo, refs, prelude, policy))
         };
     }
-    // A packed node (and a native `Extract`) is inlined, never hoisted: a temporary is declared
-    // with a scalar type name.
+    let mut native = None;
     if matches!(
         node,
         DagNode::Pack(_)
@@ -2117,11 +2132,26 @@ fn lower_node(
             | DagNode::Cast(..)
     ) && lo.compute.is_some()
     {
-        if let Some(done) = packed_node(&dag.node_expr(id), lo) {
-            return done;
+        let kids = crate::ir::node_children(&node);
+        // A declined native `Extract` falls back to the scalar lane, so what lowering its
+        // operand declared is taken back.
+        let before = matches!(node, DagNode::Extract(..)).then(|| (refs.clone(), prelude.len()));
+        let done = packed_node(&dag.node_expr(id), lo, &mut |n, _| {
+            lower_node(dag, kids[n], ctype, lo, refs, prelude, policy)
+        });
+        match done {
+            Some(Ok(Spelling::Spelled(s))) => native = Some(s),
+            Some(other) => return other,
+            None => {
+                if let Some((old_refs, len)) = before {
+                    *refs = old_refs;
+                    prelude.truncate(len);
+                }
+            }
         }
     }
     let int_form = match int_node_of_dag(dag, &node, lo) {
+        _ if native.is_some() => None,
         Some(Err(why)) => return Ok(mixed_int_decline(why)),
         Some(Ok(f)) => Some(f),
         None => None,
@@ -2130,6 +2160,7 @@ fn lower_node(
         .as_ref()
         .and_then(|(op, t, _)| (!matches!(op, IntOp::Cmp(_))).then_some(*t));
     let rhs = match node {
+        _ if native.is_some() => native.expect("checked by the guard"),
         _ if int_form.is_some() => {
             let (op, t, kids) = int_form.expect("checked by the guard");
             let mut operands = Vec::with_capacity(kids.len());
@@ -2229,11 +2260,21 @@ fn lower_node(
     } else {
         policy.hoist_all || shared
     };
+    // A packed value's temporary is of its vector type; with no name for it, it is inlined.
+    let packed = match lo.compute {
+        Some(c) if hoist => match crate::types::infer_ty_in(&dag.node_expr(id), c, lo.locals) {
+            Ok(crate::types::Ty::Packed(elem, lanes)) => Some((lo.vector_type)(elem, lanes)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let hoist = hoist && !matches!(packed, Some(None));
     let r = if hoist {
         let name = format!("tmp{}", prelude.len());
         // A Cast/Bitcast result is NOT the compute type, so its temporary needs its
         // own declaration type; an emitter that cannot name it declines.
         let temp_type = match node {
+            _ if packed.is_some() => packed.flatten(),
             DagNode::Cast(_, spec) => (lo.type_name)(spec.to),
             DagNode::Bitcast(_, to) => (lo.type_name)(to),
             // A lane has its own element type, which may not be the compute type.

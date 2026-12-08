@@ -1823,7 +1823,7 @@ impl DagBuilder {
 }
 
 /// The child ids a node references, with multiplicity (`Mul(a, a)` → `[a, a]`).
-fn node_children(n: &DagNode) -> Vec<NodeId> {
+pub(crate) fn node_children(n: &DagNode) -> Vec<NodeId> {
     match *n {
         DagNode::Input(_)
         | DagNode::Const(_)
