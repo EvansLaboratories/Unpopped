@@ -2572,6 +2572,12 @@ pub enum AccumSpec {
         /// Contracted elements per accumulator rounding (at least 1).
         k_step: u32,
     },
+    /// bf16x6: each input is split into three bf16 parts (`x0 = bf16(x)`, `x1 = bf16(x - x0)`, `x2 = bf16(x - x0 - x1)`) and
+    /// the product is the six terms `xi*yj` with `i + j <= 2`, accumulated as for [`Self::Tf32`]. `F32` operands only.
+    Bf16x6 {
+        /// Contracted elements per accumulator rounding (at least 1).
+        k_step: u32,
+    },
     /// An `f16` accumulator: products are exact and the accumulator is rounded to `f16` (nearest even) after every
     /// `k_step` contracted elements. `F16` operands only.
     F16Accum {
@@ -4715,6 +4721,7 @@ mod reduction_axes_tests {
                 | AccumSpec::Tf32 { .. }
                 | AccumSpec::Tf32x3 { .. }
                 | AccumSpec::Bf16x3 { .. }
+                | AccumSpec::Bf16x6 { .. }
                 | AccumSpec::F16Accum { .. }
                 | AccumSpec::Fp8FastAccum { .. }
                 | AccumSpec::Int32

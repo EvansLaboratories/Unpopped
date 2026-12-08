@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The checker for `Stmt::Wgmma` (ROADMAP U7 S4, option A): the launch is whole warpgroups of 32-lane subgroups (a block
-//! `[x, 1, 1]` with `x` a multiple of 128), `n` is a multiple of 8 up to 256, the inputs are 16-bit floats, one 8-bit float type for
-//! `A` and `B` alike, or `tf32` (`ab: F32`), and the accumulator `F32`, both tiles are places of `Shared` allocations of the input type, the fragment is a `Private`
-//! allocation of exactly `n / 2` accumulator elements, and `scale_d` is an integer.
+//! `[x, 1, 1]` with `x` a multiple of 128), `n` is a multiple of 8 up to 256 (the integer forms: 8 to 32, then multiples of
+//! 16 up to 224), the inputs are 16-bit floats, one 8-bit float type for `A` and `B` alike, `tf32` (`ab: F32`), or `I8` or
+//! `U8` alike, the accumulator `F32` (`F16` too for `F16` and 8-bit float inputs; `I32`, wrapping, for the integers), both
+//! tiles are places of `Shared` allocations of the input type, the fragment is a `Private` allocation of exactly `n / 2`
+//! accumulator elements, and `scale_d` is an integer.
 
 use super::{Scope, check_expr, check_place};
 use crate::exec::{Extent, MemorySpace};
@@ -173,23 +175,44 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
     // has `imm-trans-a/b` in its syntax
     let fp8 = matches!(ab, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
     let tf32 = *ab == ElementKind::F32;
-    if !(fp8 || tf32 || matches!(ab, ElementKind::F16 | ElementKind::Bf16)) {
+    // `.s8` / `.u8`, `m64nNk32` (PTX ISA 9.5 9.7.17.5.2, p. 679-682): one-byte elements, an `.s32` accumulator
+    let int8 = matches!(ab, ElementKind::I8 | ElementKind::U8);
+    if !(fp8 || tf32 || int8 || matches!(ab, ElementKind::F16 | ElementKind::Bf16)) {
         return Err(refuse(
-            "an input type other than f16, bf16, an 8-bit float (e4m3, e5m2) or tf32 (F32)",
+            "an input type other than f16, bf16, an 8-bit float (e4m3, e5m2), tf32 (F32), s8 or u8",
         ));
     }
-    if (fp8 || tf32) && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
+    if (fp8 || tf32 || int8) && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
         return Err(refuse("a transposed (MN-major) 8-bit or tf32 operand"));
     }
-    let (elem_bytes, frag_len) = if fp8 {
+    if *acc == ElementKind::F16 && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
+        return Err(refuse(
+            "a transposed (MN-major) operand with an f16 accumulator",
+        ));
+    }
+    if int8 && !(*n <= 32 || (*n % 16 == 0 && *n <= 224)) {
+        return Err(refuse(
+            "an integer n that is not 8, 16, 24, 32 or a multiple of 16 from 48 to 224",
+        ));
+    }
+    let (elem_bytes, frag_len) = if fp8 || int8 {
         (1, 16)
     } else if tf32 {
         (4, 4)
     } else {
         (2, 8)
     };
-    if *acc != ElementKind::F32 {
-        return Err(refuse("an accumulator type other than f32"));
+    // `.dtype` per input type (the same section's syntax)
+    let acc_ok = match ab {
+        _ if int8 => *acc == ElementKind::I32,
+        ElementKind::F16 => matches!(acc, ElementKind::F16 | ElementKind::F32),
+        _ if fp8 => matches!(acc, ElementKind::F16 | ElementKind::F32),
+        _ => *acc == ElementKind::F32,
+    };
+    if !acc_ok {
+        return Err(refuse(
+            "an accumulator type the input type does not take (f32; f16 for f16 and 8-bit float inputs; i32 for s8 and u8)",
+        ));
     }
     match a_regs {
         Some(f) => {
