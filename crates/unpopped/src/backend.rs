@@ -1561,6 +1561,33 @@ pub enum VectorOp {
     Fma,
 }
 
+/// An `Extract` through the native seam. `None`: no seam, or it declines, so the lane is lowered
+/// as a scalar.
+fn native_extract(
+    e: &ScalarExpr,
+    x: &ScalarExpr,
+    i: u8,
+    lo: &Lowering<'_>,
+    child: &mut dyn FnMut(usize, &ScalarExpr) -> Result<Spelling, LowerError>,
+) -> Option<Result<Spelling, LowerError>> {
+    let compute = lo.compute?;
+    let seam = lo.vector?;
+    infer_lo(e, compute, lo).ok()?;
+    let Ok(crate::types::Ty::Packed(elem, lanes)) =
+        crate::types::infer_ty_in(x, compute, lo.locals)
+    else {
+        return None;
+    };
+    match child(0, x) {
+        Ok(Spelling::Spelled(v)) => match seam(VectorOp::Extract(i), elem, lanes, vec![v]) {
+            Ok(Spelling::Declined(_)) => None,
+            done => Some(done),
+        },
+        Ok(Spelling::Declined(_)) => None,
+        Err(err) => Some(Err(err)),
+    }
+}
+
 /// The lowering of a packed-valued node, or of an `Extract` through the native seam. `None`: the
 /// caller lowers `e` as it would any other node. A packed integer operation with no seam declines
 /// here, because `int_node` does not type packed operands and `arith` is not the wrapping form.
@@ -1573,19 +1600,7 @@ fn packed_node(
     use crate::types::Ty;
     let compute = lo.compute?;
     if let ScalarExpr::Extract(x, i) = e {
-        let seam = lo.vector?;
-        infer_lo(e, compute, lo).ok()?;
-        let Ok(Ty::Packed(elem, lanes)) = crate::types::infer_ty_in(x, compute, lo.locals) else {
-            return None;
-        };
-        return match child(0, x) {
-            Ok(Spelling::Spelled(v)) => match seam(VectorOp::Extract(*i), elem, lanes, vec![v]) {
-                Ok(Spelling::Declined(_)) => None,
-                done => Some(done),
-            },
-            Ok(Spelling::Declined(_)) => None,
-            Err(err) => Some(Err(err)),
-        };
+        return native_extract(e, x, *i, lo, child);
     }
     let (op, kids): (Option<VectorOp>, Vec<&ScalarExpr>) = match e {
         ScalarExpr::Pack(xs) => (Some(VectorOp::Pack), xs.iter().collect()),

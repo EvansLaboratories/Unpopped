@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.80.0` — **BREAKING**: `check_kernel` refuses `F8E8M0` as a compute type and in arithmetic
+
+- `F8E8M0` is stored, copied, selected and cast from. Cast it before computing with it. Tests: `kernel_e8m0_storage.rs`.
+
+- `Pack`, lane-wise `Add`/`Sub`/`Mul`/`Min`/`Max`/`Fma` and `Extract` reach `Lowering::vector` (`VectorOp`) when an emitter sets it; without it nothing changes except below. Test: `every_native_vector_form_reaches_the_seam_with_the_operands_the_oracle_uses`.
+- Without the seam, lane-wise arithmetic on packed integer locals now declines instead of reaching the float `arith`/`binary`/`fma` seams.
+- `Lowering::vector_type` names a vector type so a shared packed value is declared once; without it a shared packed value is inlined, no longer declared with the scalar compute type.
+
+---
+
 ## `0.79.1` — `run_dependent_launch`, a two-launch oracle for `GridDepWait` (additive)
 
 `oracle::kernel_pdl::run_dependent_launch` runs a prerequisite grid and then a dependent grid that shares some of its
