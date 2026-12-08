@@ -15,6 +15,19 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.79.1` — `run_dependent_launch`, a two-launch oracle for `GridDepWait` (additive)
+
+`oracle::kernel_pdl::run_dependent_launch` runs a prerequisite grid and then a dependent grid that shares some of its
+buffers. A dependent thread's access that conflicts with one of the prerequisite grid is a `DataRace` unless the thread
+executed `GridDepWait` first, or passed a barrier or acquired a release from a thread that had. Atomics of the two grids
+at a scope that covers both need no wait. `run_launch` is unchanged. Tests: `tests/kernel_dependent_launch.rs`.
+
+`tests/kernel_union_idioms.rs` runs on the oracle: two `F16` lanes packed into a `U32` (Slang 33), count-trailing-zeros
+and bitfield extract and insert (Slang 38), a block view advanced as `Place` arithmetic in row and column order
+(Triton 10), and uniform and Box-Muller normal floats from random words (Triton 39). No library change.
+
+---
+
 ## `0.79.0` — **BREAKING**: `Stmt::WgmmaFence`, mixed and saturating `Wgmma`, `Tcgen05Mma::disable_output_lane`
 
 `Stmt::WgmmaFence` (`wgmma.fence`, IR and oracle; serial C refuses). A `Stmt::Wgmma` now needs one before it and after any load or
