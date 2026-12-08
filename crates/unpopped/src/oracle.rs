@@ -117,6 +117,7 @@ pub mod kernel_launch;
 mod kernel_mem;
 mod kernel_mem_ops;
 mod kernel_named;
+pub mod kernel_pdl;
 mod kernel_ptr;
 mod kernel_raw;
 mod kernel_resume;

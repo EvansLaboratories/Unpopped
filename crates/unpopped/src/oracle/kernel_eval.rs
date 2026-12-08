@@ -518,7 +518,8 @@ impl<'a> Machine<'a> {
             }
             Stmt::Fence { scope, order } => self.fence(*order, *scope),
             Stmt::ProxyFence { space } => self.proxy_fence(*space),
-            Stmt::GridDepWait | Stmt::GridDepLaunchDependents => {}
+            Stmt::GridDepWait => self.grid_dep_wait(),
+            Stmt::GridDepLaunchDependents => {}
             // a scheduling hint has no meaning: nothing to do (ROADMAP U55)
             Stmt::ScheduleHint { .. } => {}
             Stmt::CopyAsync {

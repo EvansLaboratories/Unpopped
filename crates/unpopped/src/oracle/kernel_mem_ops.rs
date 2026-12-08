@@ -4,6 +4,7 @@
 
 use super::kernel_eval::Machine;
 use super::kernel_mem::*;
+use super::kernel_sync::tid;
 use super::kernel_trap::KernelTrap;
 use super::{Val, load_val, read_elem, store_val};
 use crate::exec::{ExecId, MemorySpace, Scope};
@@ -58,6 +59,14 @@ impl Machine<'_> {
         if let Some(c) = &mut self.ctx {
             let now = c.stamp(AccessKind::Read);
             c.sync.fence(now, (order, scope));
+        }
+    }
+
+    /// `griddepcontrol.wait` by this thread (a no-op outside `run_launch`, and with no prerequisite grid).
+    pub(super) fn grid_dep_wait(&mut self) {
+        if let Some(c) = &mut self.ctx {
+            let now = c.stamp(AccessKind::Read);
+            c.sync.learn_prior(tid(now));
         }
     }
 
