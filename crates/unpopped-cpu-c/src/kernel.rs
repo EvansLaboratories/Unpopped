@@ -253,6 +253,10 @@ impl Emitter<'_> {
             Stmt::SetPtr { local, value } => self.set_ptr(*local, value)?,
             Stmt::Break | Stmt::Continue => self.escape(matches!(s, Stmt::Break))?,
             Stmt::Return => self.ret()?,
+            Stmt::Trap => self.line("return 3;"),
+            Stmt::Print { .. } => {
+                return Err(refuse("a Print: the serial C has no output channel (U48)"));
+            }
             Stmt::Barrier { .. } => return Err(refuse("a Barrier needs a launch (U3 row 4)")),
             Stmt::AtomicRmw { .. } => self.atomic_rmw(s)?,
             Stmt::AtomicCas { .. } => self.atomic_cas(s)?,

@@ -423,6 +423,8 @@ impl Walk<'_> {
             | Stmt::LaunchGrid { .. }
             | Stmt::MaskedStore { .. }
             | Stmt::Assume { .. }
+            | Stmt::Trap
+            | Stmt::Print { .. }
             | Stmt::ScheduleHint { .. }
             | Stmt::Fence { .. }
             | Stmt::ProxyFence { .. }

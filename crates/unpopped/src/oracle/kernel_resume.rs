@@ -215,6 +215,8 @@ impl<'a> Machine<'a> {
             | Stmt::GridDepLaunchDependents
             | Stmt::ProxyFence { .. }
             | Stmt::Assume { .. }
+            | Stmt::Trap
+            | Stmt::Print { .. }
             | Stmt::ScheduleHint { .. } => {
                 self.exec_simple(st)?;
             }
