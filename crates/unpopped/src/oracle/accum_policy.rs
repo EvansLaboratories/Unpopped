@@ -64,6 +64,15 @@ fn product(policy: &AccumSpec, a: f64, b: f64) -> f64 {
         AccumSpec::Tf32 { .. } => tf32(a) * tf32(b),
         AccumSpec::Tf32x3 { .. } => split(tf32, a, b),
         AccumSpec::Bf16x3 { .. } => split(to_bf16, a, b),
+        AccumSpec::Bf16x6 { .. } => {
+            let thirds = |x: f64| {
+                let head = to_bf16(x);
+                let mid = to_bf16(x - head);
+                [head, mid, to_bf16(x - head - mid)]
+            };
+            let (x, y) = (thirds(a), thirds(b));
+            x[0] * y[0] + x[0] * y[1] + x[1] * y[0] + x[0] * y[2] + x[1] * y[1] + x[2] * y[0]
+        }
         _ => a * b,
     }
 }
@@ -92,7 +101,8 @@ pub(super) fn contract(
     let (step, round): (u32, fn(f64) -> f64) = match *policy {
         AccumSpec::Tf32 { k_step }
         | AccumSpec::Tf32x3 { k_step }
-        | AccumSpec::Bf16x3 { k_step } => (k_step, to_f32),
+        | AccumSpec::Bf16x3 { k_step }
+        | AccumSpec::Bf16x6 { k_step } => (k_step, to_f32),
         AccumSpec::F16Accum { k_step } => (k_step, to_f16),
         _ => return None,
     };

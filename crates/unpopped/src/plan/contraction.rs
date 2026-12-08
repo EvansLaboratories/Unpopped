@@ -204,7 +204,8 @@ pub(super) fn accum_policy_fit(accum: &AccumSpec) -> Option<(&'static [ElementKi
     match *accum {
         AccumSpec::Tf32 { k_step }
         | AccumSpec::Tf32x3 { k_step }
-        | AccumSpec::Bf16x3 { k_step } => Some((&[ElementKind::F32], k_step)),
+        | AccumSpec::Bf16x3 { k_step }
+        | AccumSpec::Bf16x6 { k_step } => Some((&[ElementKind::F32], k_step)),
         AccumSpec::F16Accum { k_step } => Some((&[ElementKind::F16], k_step)),
         AccumSpec::Fp8FastAccum {
             k_step,

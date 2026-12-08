@@ -13,7 +13,7 @@
 //! `2 * (l % 4) + v % 2` within the block.
 
 use super::Val;
-use super::accum_policy::tf32;
+use super::accum_policy::{tf32, to_f16};
 use super::kernel_eval::{KernelTrap, Machine};
 use crate::exec::ExecId;
 use crate::ir::ScalarExpr;
@@ -195,11 +195,12 @@ pub(super) fn compute(lanes: &[WgmmaContribution]) -> Result<Vec<Vec<Val>>, Kern
             .iter()
             .zip(b[col])
             .fold(c[row * n + col], |s, (x, y)| s + operand(*x) * operand(*y));
-        Val::Float(if acc == ElementKind::F32 {
-            f64::from(sum as f32)
-        } else {
-            sum
-        })
+        match acc {
+            // every integer sum here is far inside `f64`'s exact range; the `.s32` accumulator wraps (no `.satfinite`)
+            ElementKind::I32 => Val::Int(i128::from(sum as i64 as i32)),
+            ElementKind::F16 => Val::Float(to_f16(sum)),
+            _ => Val::Float(f64::from(sum as f32)),
+        }
     };
     Ok((0..WARPGROUP)
         .map(|t| {
@@ -238,7 +239,9 @@ impl Machine<'_> {
         let t = self.exec_val(ExecId::ThreadIdx(0))? as usize % WARPGROUP;
         let n = *n as usize;
         let k = match ab {
-            ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2 => K_FP8,
+            ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2 | ElementKind::I8 | ElementKind::U8 => {
+                K_FP8
+            }
             ElementKind::F32 => K_TF32,
             _ => K,
         };

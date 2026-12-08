@@ -131,3 +131,45 @@ fn a_half_accumulator_over_a_wider_operand_is_refused() {
         assert!(check_kernel(&dot(2, F32, acc)).is_err(), "F32 into {acc:?}");
     }
 }
+
+/// FP8 operands into an `F32` accumulator (the cooperative-matrix FP8 product).
+#[test]
+fn fp8_operands_sum_into_f32() {
+    use unpopped_vocab::{Fp8E4M3FN, Fp8E5M2};
+    let fp8 = |ty: ElementKind, xs: &[f32]| {
+        let bytes = xs
+            .iter()
+            .map(|&x| match ty {
+                ElementKind::Fp8E4M3FN => Fp8E4M3FN::from_f32(x).0,
+                _ => Fp8E5M2::from_f32(x).0,
+            })
+            .collect();
+        KernelArg::Buffer(TypedBuffer::new(ty, vec![xs.len() as i64], vec![1], bytes))
+    };
+    let word = |x: f32| {
+        KernelArg::Buffer(TypedBuffer::new(
+            F32,
+            vec![1],
+            vec![1],
+            x.to_le_bytes().to_vec(),
+        ))
+    };
+    for elem in [ElementKind::Fp8E4M3FN, ElementKind::Fp8E5M2] {
+        let kernel = dot(2, elem, F32);
+        assert_eq!(check_kernel(&kernel), Ok(()), "{elem:?}");
+        let mut args = vec![
+            fp8(elem, &[3.0, -2.0]),
+            fp8(elem, &[1.5, 4.0]),
+            word(0.25),
+            word(0.0),
+        ];
+        run_launch(&kernel, &mut args).unwrap();
+        let KernelArg::Buffer(out) = &args[3] else {
+            unreachable!("d is a buffer")
+        };
+        // 3 * 1.5 + -2 * 4 + 0.25
+        assert_eq!(out.bytes, (-3.25f32).to_le_bytes(), "{elem:?}");
+        // no half accumulator over an 8-bit float
+        assert!(check_kernel(&dot(2, elem, F16)).is_err(), "{elem:?}");
+    }
+}

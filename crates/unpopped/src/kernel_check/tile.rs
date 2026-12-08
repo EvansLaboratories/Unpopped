@@ -8,7 +8,9 @@ use crate::exec::{AllocDecl, Extent, MemorySpace};
 use crate::ir::ScalarExpr;
 use crate::kernel::{BufferRole, KernelError, KernelFn, Place, Stmt};
 use crate::types::Ty;
-use unpopped_vocab::ElementKind::{self, B1, Bf16, F16, F32, F64, I4, I8, I32, U4, U8};
+use unpopped_vocab::ElementKind::{
+    self, B1, Bf16, F16, F32, F64, Fp8E4M3FN, Fp8E5M2, I4, I8, I32, U4, U8,
+};
 
 fn refuse(alloc: u32, why: &'static str) -> KernelError {
     KernelError::Tile { alloc, why }
@@ -39,11 +41,11 @@ pub(super) fn check_tile_alloc(a: &AllocDecl, alloc: u32) -> Result<(), KernelEr
             }
             if !matches!(
                 a.elem,
-                F16 | Bf16 | F32 | F64 | I32 | I8 | U8 | I4 | U4 | B1
+                F16 | Bf16 | F32 | F64 | I32 | I8 | U8 | I4 | U4 | B1 | Fp8E4M3FN | Fp8E5M2
             ) {
                 return Err(refuse(
                     alloc,
-                    "a tile of an element type other than F16, BF16, F32, F64, S32, S8, U8, S4, U4 or B1",
+                    "a tile of an element type other than F16, BF16, F32, F64, S32, S8, U8, S4, U4, B1, E4M3 or E5M2",
                 ));
             }
             if t.tf32 && a.elem != F32 {
@@ -248,7 +250,7 @@ fn tile_move(k: &KernelFn, sc: &Scope, mv: &Move<'_>, load: bool) -> Result<(), 
 }
 
 /// A `TileMma` over `[d, a, b, c]`: `a` is `m x k`, `b` is `k x n`, `c` and `d` are `m x n`; `a` and `b` share an element type, `c`
-/// and `d` share the accumulator type (`F32` over any float, `F64` over `F64`, `F16` or `BF16` over `F16`/`BF16`, `S32` over
+/// and `d` share the accumulator type (`F32` over any float, the 8-bit floats included, `F64` over `F64`, `F16` or `BF16` over `F16`/`BF16`, `S32` over
 /// `S8`/`U8`/`S4`/`U4`/`B1` operands; `B1` operands share one bit operation).
 fn check_tile_mma(k: &KernelFn, [d, a, b, c]: [u32; 4]) -> Result<(), KernelError> {
     let (da, db, dc, dd) = (
@@ -285,7 +287,8 @@ fn check_tile_mma(k: &KernelFn, [d, a, b, c]: [u32; 4]) -> Result<(), KernelErro
     }
     let half = |t| matches!(t, F16 | Bf16);
     let float = |t| half(t) || matches!(t, F32 | F64);
-    let acc_ok = (dc.2 == F32 && float(da.2))
+    let fp8 = matches!(da.2, Fp8E4M3FN | Fp8E5M2);
+    let acc_ok = (dc.2 == F32 && (float(da.2) || fp8))
         || (dc.2 == F64 && da.2 == F64)
         || (half(dc.2) && half(da.2))
         || (dc.2 == I32 && matches!(da.2, I8 | U8 | I4 | U4 | B1));

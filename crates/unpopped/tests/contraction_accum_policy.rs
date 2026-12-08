@@ -95,6 +95,26 @@ fn ref_f16(x: f64) -> f64 {
     f16::from_f32(x as f32).to_f64()
 }
 
+/// Three bf16 parts of each input; the product keeps the terms of order up to two.
+fn ref_six(x: f64, y: f64) -> f64 {
+    let parts = |mut v: f64| {
+        let mut out = [0.0; 3];
+        for p in &mut out {
+            *p = ref_bf16(v);
+            v -= *p;
+        }
+        out
+    };
+    let (x, y) = (parts(x), parts(y));
+    let mut sum = 0.0;
+    for (i, xi) in x.iter().enumerate() {
+        for yj in y.iter().take(3 - i) {
+            sum += xi * yj;
+        }
+    }
+    sum
+}
+
 fn reference(accum: AccumSpec, a: &[f64], b: &[f64]) -> f64 {
     let (step, acc_round, prod): (usize, fn(f64) -> f64, Box<dyn Fn(f64, f64) -> f64>) = match accum
     {
@@ -113,6 +133,7 @@ fn reference(accum: AccumSpec, a: &[f64], b: &[f64]) -> f64 {
             ref_f32,
             Box::new(|x, y| ref_split(ref_bf16, x, y)),
         ),
+        AccumSpec::Bf16x6 { k_step } => (k_step as usize, ref_f32, Box::new(ref_six)),
         AccumSpec::F16Accum { k_step } => (k_step as usize, ref_f16, Box::new(|x, y| x * y)),
         _ => unreachable!("a policy"),
     };
@@ -161,10 +182,11 @@ fn big_corpus() -> (Vec<f64>, Vec<f64>) {
     (a, vec![1.0; K])
 }
 
-const POLICIES: [fn(u32) -> AccumSpec; 3] = [
+const POLICIES: [fn(u32) -> AccumSpec; 4] = [
     |k_step| AccumSpec::Tf32 { k_step },
     |k_step| AccumSpec::Tf32x3 { k_step },
     |k_step| AccumSpec::Bf16x3 { k_step },
+    |k_step| AccumSpec::Bf16x6 { k_step },
 ];
 
 #[test]
@@ -208,6 +230,7 @@ fn each_policy_is_a_real_departure_from_the_plain_sum_and_k_step_matters() {
         .collect();
     // plain TF32 and bf16x3 depart from the f64 sum on this corpus
     assert_ne!(r[0], wide, "TF32 must differ from the f64 sum");
+    assert_ne!(r[3], r[2], "the three extra terms of bf16x6 must show");
     assert_ne!(r[2], wide, "bf16x3 must differ from the f64 sum");
     // 3xTF32 exists to recover what TF32 loses: it lands much closer to the sum than TF32 does
     assert!(
@@ -262,7 +285,7 @@ fn non_finite_inputs_follow_the_arithmetic_of_each_form() {
         f64::INFINITY
     );
     // the x3 forms take a remainder `a - head`, which is `inf - inf = NaN`: the algorithm's own result, stated here
-    for make in [POLICIES[1], POLICIES[2]] {
+    for make in [POLICIES[1], POLICIES[2], POLICIES[3]] {
         assert!(run(F32, make(1), &a, &b).unwrap().is_nan());
     }
     let nan = run(F32, AccumSpec::Tf32 { k_step: 1 }, &[f64::NAN, 1.0], &b).unwrap();

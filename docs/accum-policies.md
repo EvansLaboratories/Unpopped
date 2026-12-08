@@ -1,6 +1,6 @@
 # Accumulation policies for a contraction (ROADMAP U7 S1a)
 
-Status: **built in the oracle** (0.42.23): `AccumSpec::{Tf32, Tf32x3, Bf16x3, F16Accum}`, each with a `k_step`; and the integer pair `Int32` / `Int32Sat { k_step }` (U7 S1b, PM 2026-11-09). Rulings: PM, 2026-11-03
+Status: **built in the oracle** (0.42.23): `AccumSpec::{Tf32, Tf32x3, Bf16x3, Bf16x6, F16Accum}` (`Bf16x6` added later), each with a `k_step`; and the integer pair `Int32` / `Int32Sat { k_step }` (U7 S1b, PM 2026-11-09). Rulings: PM, 2026-11-03
 (`docs/options-u7-mma-atoms.md`, all six as recommended). **Unpopped extension, not KISS**: KISS pins no accumulator width
 (KISS-OPS-6.0-0004 makes a float contraction order-invariant, compared under a tolerance) and has no policy beyond the two-valued
 `MathFidelity`. To be proposed upstream, as KISS#768/#769 were.
@@ -21,6 +21,7 @@ in `ir.rs` pins that). A policy states how a tensor core differs from an `f64` s
 | `Tf32 { k_step }` | `F32` | each input to TF32: 10 explicit mantissa bits, ties away from zero (`cvt.rna.tf32.f32`) | `tf32(a) * tf32(b)` | `f32` (`2^-24`) |
 | `Tf32x3 { k_step }` | `F32` | head `h = tf32(x)`, remainder `l = tf32(x - h)` | `ah*bh + ah*bl + al*bh` (the `al*bl` term is dropped) | `f32` |
 | `Bf16x3 { k_step }` | `F32` | as `Tf32x3` with `bf16` (nearest even) for head and remainder | same | `f32` |
+| `Bf16x6 { k_step }` | `F32` | three `bf16` parts: `x0 = bf16(x)`, `x1 = bf16(x - x0)`, `x2 = bf16(x - x0 - x1)` | the six `xi*yj` with `i + j <= 2` | `f32` |
 | `F16Accum { k_step }` | `F16` | none (the operands are `f16`) | `a * b` | `f16` (`2^-11`), nearest even, overflow beyond 65520 is infinite |
 | `Fp8FastAccum { k_step, promote_every, mantissa_bits }` | `Fp8E4M3FN` or `Fp8E5M2` | none | `a * b`, exact | an imprecise accumulator of `mantissa_bits` explicit mantissa bits (1 to 23, nearest even), rounded after every `k_step` elements; every `promote_every` steps and at the end it is added into an `f32` accumulator (rounded to `f32`) and cleared |
 | `Int32` | `I8` or `U8` (each operand its own signedness) | none | `a * b`, exact | `i32`, wrapping: the exact sum modulo `2^32`, in any order |
@@ -52,14 +53,14 @@ An emitter's result `r_E` is compared with the oracle's model result `r_O` under
 
 where `K` is the contracted length, `s = ceil(K / k_step)` the number of steps, `u` the accumulator's unit roundoff (table above),
 `S = sum |ã_i b̃_i|` over the *converted* inputs, and `d(P)` the term the model drops: `0` for `Tf32`, `F16Accum` and `Fp8FastAccum`, `2^-22` for `Tf32x3`
-(`al*bl <= (2^-11)^2 |a||b|`), `2^-18` for `Bf16x3`. The reasoning: the oracle rounds `s` times, so it is within `gamma_s S` of the exact
+(`al*bl <= (2^-11)^2 |a||b|`), `2^-18` for `Bf16x3`, `2^-22` for `Bf16x6` (the dropped `x1*y2 + x2*y1 + x2*y2`, each part at most `2^-8` of the one before). The reasoning: the oracle rounds `s` times, so it is within `gamma_s S` of the exact
 sum of converted products; an emitter may associate inside a step in any order and in the accumulator type, so up to `K` roundings,
 `gamma_K S`; the two bounds add; the `x3` forms add what the model drops. For `Fp8FastAccum` the bound is `B = 2 ( gamma_n(u_m) + gamma_P(2^-24) ) * S` with `n = promote_every * k_step` elements per promotion, `u_m = 2^-(mantissa_bits+1)` and `P = ceil(K / n)` promotions: each of the emitter and the oracle is within `gamma_n(u_m) S` of the exact sum inside the promoted segments (the segments partition `S`) plus `gamma_P(2^-24) S` across promotions, so the two differ by at most twice that (the triangle inequality). The bound is a **ceiling**, not a promise that any chip is that
 bad. Non-finite results must agree in kind: a NaN where the oracle has NaN, the same infinity where it has an infinity.
 
 | Emitter | Policies it may claim | Bound it states today | Evidence required to claim |
 |---|---|---|---|
-| The oracle (`oracle/accum_policy.rs`) | all four | `0` (it is the definition) | `tests/contraction_accum_policy.rs`: a reference written independently of the oracle |
+| The oracle (`oracle/accum_policy.rs`) | all of them | `0` (it is the definition) | `tests/contraction_accum_policy.rs`: a reference written independently of the oracle |
 | `unpopped-cpu-c`, via the kernel lift | none yet (the lift declines policies) | none | when the lift models a policy it reproduces the arithmetic, so `B = 0`, byte for byte, and the claim needs a compiled-C differential against the oracle |
 | A device emitter (Baracuda, Fuel, Vulkane, Bonefish) | none today | none | a test, in that emitter's repo, showing results within `B(P)` of the oracle on the corpus of `tests/contraction_accum_policy.rs` and on its own shapes, naming the K range and the chip; a policy it does not run is not claimed |
 
