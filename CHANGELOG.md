@@ -15,6 +15,25 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.80.1` — `block_layout`, std140 / std430 / scalar member offsets
+
+`block_layout::{BlockType, member_offsets, derive_params}` derives block offsets under a `LayoutRule` for scalar,
+vector, array and struct members (union row Slang 12). Additive. `tests/block_layout.rs` checks hand-worked offsets for
+all three rules and the refusals.
+
+`tests/kernel_append_consume.rs` runs `AppendStructuredBuffer` and `ConsumeStructuredBuffer` on the oracle as a buffer
+plus a fetch-add counter (union row Slang 5). No library change.
+
+`tests/kernel_union_math.rs` runs on the oracle: `saturate`, `lerp`, `modf` and `frexp` (Slang 40), and `modf`, `frexp`
+and `sincos` as two results of one operand (Slang 41). No library change.
+
+`Pack` now takes three scalar lanes, typed `Ty::Packed(elem, 3)` (Slang union row 35); it was refused with `BadLanes`.
+`BitcastPacked` still refuses three lanes. An emitter that matches on a packed lane count can now see 3.
+`tests/kernel_vector_idioms.rs` runs a three-lane sum, `dot`, `cross` and a 3x3 matrix product from existing nodes on
+the oracle.
+
+---
+
 ## `0.80.0` — **BREAKING**: `check_kernel` refuses `F8E8M0` as a compute type and in arithmetic
 
 - `F8E8M0` is stored, copied, selected and cast from. Cast it before computing with it. Tests: `kernel_e8m0_storage.rs`.
