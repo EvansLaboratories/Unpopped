@@ -291,6 +291,9 @@ fn launch_scheduled(
     launch_logged(k, module, args, options, (sched, &mut Log::new()))
 }
 
+/// How the blocks are ordered (`None`: by index) and the global access log of a [`launch_logged`].
+pub(super) type Interleaving<'a> = (&'a mut Option<Seeded>, &'a mut Log);
+
 /// [`launch_scheduled`] with the launch's global access log in `log`: what it holds on entry is what a prerequisite grid
 /// did (`kernel_pdl`), and on a completed run it holds this grid's accesses too.
 pub(super) fn launch_logged(
@@ -298,8 +301,9 @@ pub(super) fn launch_logged(
     module: Option<(&Module, u32)>,
     args: &mut [KernelArg],
     options: (Option<u32>, u64, Leniency),
-    (sched, log): (&mut Option<Seeded>, &mut Log),
+    io: Interleaving<'_>,
 ) -> Result<(), KernelTrap> {
+    let (sched, log) = io;
     let (subgroup, limit, lenient) = options;
     let (launch, np) = launch_of(k, args.len())?;
     // a `dyn_layout` is bound here, from the first device's arguments, to the static layout the rest of the run uses
@@ -335,15 +339,9 @@ pub(super) fn launch_logged(
         .collect();
     let mut grid = Resident::new(&runs, &launch);
     grid.global = std::mem::take(log);
-    loop {
-        grid.round(args, sched)?;
-        let Some(go) = release_devices(&grid.stops, &grid.clusters, grid.per_device)? else {
-            *log = std::mem::take(&mut grid.global);
-            let launched = std::mem::take(&mut grid.edges.launched);
-            return run_launched(module, args, launched, (limit, lenient));
-        };
-        grid.wake(&go);
-    }
+    let launched = grid.finish(args, sched)?;
+    *log = std::mem::take(&mut grid.global);
+    run_launched(module, args, launched, (limit, lenient))
 }
 
 /// The launch shape of a launched kernel given `given` arguments, and the number of its parameters. A multi-device launch
@@ -425,6 +423,21 @@ impl<'a, 'r> Resident<'a, 'r> {
                 .collect(),
             edges,
             watch: Watch::default(),
+        }
+    }
+
+    /// Run every block to its end, passing the grid-wide barriers, and return the grids the threads launched.
+    fn finish(
+        &mut self,
+        args: &mut [KernelArg],
+        sched: &mut Option<Seeded>,
+    ) -> Result<Vec<Launched>, KernelTrap> {
+        loop {
+            self.round(args, sched)?;
+            let Some(go) = release_devices(&self.stops, &self.clusters, self.per_device)? else {
+                return Ok(std::mem::take(&mut self.edges.launched));
+            };
+            self.wake(&go);
         }
     }
 
