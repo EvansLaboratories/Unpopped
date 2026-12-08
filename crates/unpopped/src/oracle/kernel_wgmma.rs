@@ -50,6 +50,8 @@ pub(super) struct WgmmaContribution {
     /// Elements along `k`: 16, 32 for the 8-bit float inputs, or 8 for `tf32` (whose elements are rounded to tf32
     /// before their products).
     pub(super) k: usize,
+    /// Limit the integer sum to the `i32` range instead of wrapping.
+    pub(super) satfinite: bool,
     /// Row `t` of `A`, for `t < 64` (from `Shared`).
     pub(super) a_row: Option<Vec<Val>>,
     /// This thread's `A` fragment (8 values, 16 for 8-bit floats, 4 for `tf32`) when `A` comes from registers.
@@ -196,7 +198,8 @@ pub(super) fn compute(lanes: &[WgmmaContribution]) -> Result<Vec<Vec<Val>>, Kern
             .zip(b[col])
             .fold(c[row * n + col], |s, (x, y)| s + operand(*x) * operand(*y));
         match acc {
-            // every integer sum here is far inside `f64`'s exact range; the `.s32` accumulator wraps (no `.satfinite`)
+            // every integer sum here is far inside `f64`'s exact range; the `.s32` accumulator wraps, or saturates with `.satfinite` (`as` clamps)
+            ElementKind::I32 if lanes[0].satfinite => Val::Int(i128::from(sum as i32)),
             ElementKind::I32 => Val::Int(i128::from(sum as i64 as i32)),
             ElementKind::F16 => Val::Float(to_f16(sum)),
             _ => Val::Float(f64::from(sum as f32)),
@@ -231,6 +234,7 @@ impl Machine<'_> {
             a_layout,
             b_layout,
             a_regs,
+            satfinite,
             ..
         } = st
         else {
@@ -245,6 +249,7 @@ impl Machine<'_> {
             ElementKind::F32 => K_TF32,
             _ => K,
         };
+        self.require_wgmma_fence(*d, *a_regs, (n as u32, k))?;
         let a_frag = match a_regs {
             Some(f) => Some(self.private_all(*f)?),
             None => None,
@@ -270,6 +275,7 @@ impl Machine<'_> {
             n,
             acc: *acc,
             k,
+            satfinite: *satfinite,
             a_row,
             a_frag,
             b_rows,

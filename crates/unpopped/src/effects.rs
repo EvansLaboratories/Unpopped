@@ -303,6 +303,7 @@ impl<'a> Walk<'a> {
             | Stmt::GridDepLaunchDependents
             | Stmt::Fence { .. }
             | Stmt::ProxyFence { .. }
+            | Stmt::WgmmaFence
             | Stmt::WgmmaCommit
             | Stmt::WgmmaWait { .. }
             | Stmt::AsyncCommit

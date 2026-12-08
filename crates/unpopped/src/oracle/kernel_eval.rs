@@ -379,7 +379,7 @@ impl<'a> Machine<'a> {
             | Stmt::Tcgen05RelinquishPermit => {
                 return Err(KernelTrap::Unsupported("a tcgen05 statement"));
             }
-            Stmt::Wgmma { .. } | Stmt::WgmmaCommit | Stmt::WgmmaWait { .. } => {
+            Stmt::Wgmma { .. } | Stmt::WgmmaFence | Stmt::WgmmaCommit | Stmt::WgmmaWait { .. } => {
                 return Err(KernelTrap::Unsupported("a wgmma statement"));
             }
             Stmt::MatrixLoad { .. } => return Err(KernelTrap::Unsupported("MatrixLoad")),

@@ -304,6 +304,8 @@ pub(super) struct ThreadCtx<'a> {
     /// oldest first (ROADMAP U51): each is counted in the element's `inflight` until a `WgmmaWait` retires its group.
     pub(super) wg_reads_open: Vec<(u32, usize)>,
     pub(super) wg_reads: std::collections::VecDeque<Vec<(u32, usize)>>,
+    /// This thread's `wgmma.fence` bookkeeping.
+    pub(super) wg_fence: WgFence,
     /// The `Shared` elements this thread's `Tcgen05Mma` operations read and its `Tcgen05Commit` has not yet covered (ROADMAP U51): each is
     /// counted in the element's `inflight` until the commit, the completion signal of those operations.
     pub(super) tc_reads: Vec<(u32, usize)>,
@@ -425,6 +427,27 @@ impl ThreadCtx<'_> {
                 a.unfenced = None;
             }
         }
+    }
+
+    /// A `Wgmma` of shape `shape` is about to use fragment `d` and, if `Some`, the `A` fragment `a`.
+    pub(super) fn wg_require_fence(
+        &mut self,
+        d: u32,
+        a: Option<u32>,
+        shape: (u32, usize),
+    ) -> Result<(), KernelTrap> {
+        let f = &mut self.wg_fence;
+        let stale = |alloc: u32| !f.fenced || f.touched.contains(&alloc);
+        if stale(d) || f.acc.get(&d).is_some_and(|s| *s != shape) {
+            return Err(KernelTrap::MissingWgmmaFence { alloc: d });
+        }
+        if let Some(a) = a {
+            if stale(a) || f.acc.contains_key(&a) {
+                return Err(KernelTrap::MissingWgmmaFence { alloc: a });
+            }
+        }
+        f.acc.insert(d, shape);
+        Ok(())
     }
 
     /// A `wgmma` of this thread read element `i` of `alloc` through the async proxy: it stays in flight until the `WgmmaWait` that
@@ -635,4 +658,15 @@ impl ThreadCtx<'_> {
         }
         Ok(())
     }
+}
+
+/// What `wgmma.fence` ordering needs to know about one thread.
+#[derive(Default)]
+pub(super) struct WgFence {
+    /// A fence has executed.
+    pub(super) fenced: bool,
+    /// `Private` allocations this thread loaded or stored since the last fence.
+    pub(super) touched: std::collections::HashSet<u32>,
+    /// `D` fragments a `Wgmma` used since the last fence, with its `(n, k)`.
+    pub(super) acc: std::collections::HashMap<u32, (u32, usize)>,
 }

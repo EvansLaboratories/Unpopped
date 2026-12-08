@@ -169,6 +169,7 @@ impl Machine<'_> {
             negate_a,
             negate_b,
             b_ty,
+            disable_output_lane,
             ..
         } = st
         else {
@@ -218,6 +219,9 @@ impl Machine<'_> {
                 } else {
                     m
                 };
+                if disable_output_lane[lane / 32] >> (lane % 32) & 1 != 0 {
+                    continue;
+                }
                 let at = cell(lane * cols + col0 + j);
                 let c = if !accumulate {
                     0.0
@@ -235,7 +239,7 @@ impl Machine<'_> {
                     .zip(brow)
                     .fold(c, |s, (x, y)| s + sign * (operand(x) * operand(y)));
                 let out = if *acc == unpopped_vocab::ElementKind::I32 {
-                    // exact in `f64`; the `.s32` accumulator wraps (the saturate bit is not expressible)
+                    // exact in `f64`; the `.s32` accumulator wraps (this statement carries no saturate bit)
                     Val::Int(i128::from(sum as i64 as i32))
                 } else if half_acc {
                     let h = to_f16(sum) as f32;

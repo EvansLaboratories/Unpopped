@@ -119,6 +119,13 @@ pub enum KernelTrap {
         /// The allocation index.
         alloc: u32,
     },
+    /// A [`Stmt::Wgmma`](crate::kernel::Stmt::Wgmma) used a register fragment that no
+    /// [`Stmt::WgmmaFence`](crate::kernel::Stmt::WgmmaFence) ordered after its earlier accesses (PTX ISA 9.5, 9.7.17.7.1:
+    /// "Otherwise, the behavior is undefined").
+    MissingWgmmaFence {
+        /// The fragment's allocation index.
+        alloc: u32,
+    },
     /// An async-proxy read of a **global** buffer element (the source of a [`Stmt::CopyBulk`](crate::kernel::Stmt::CopyBulk) or
     /// `CopyUnpack`, a `cp.async.bulk`) whose last write was a generic-proxy store that no [`Stmt::ProxyFence`](crate::kernel::Stmt::ProxyFence) over `Global` of the
     /// writer's own has followed (ROADMAP U51; PTX ISA 9.5, 9.7.10.28.2: "Accessing the same memory location across multiple proxies

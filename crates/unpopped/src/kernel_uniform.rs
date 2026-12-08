@@ -429,6 +429,7 @@ impl Walk<'_> {
             | Stmt::CopyAsync { .. }
             | Stmt::CopyBulk { .. }
             | Stmt::CopyUnpack { .. }
+            | Stmt::WgmmaFence
             | Stmt::WgmmaCommit
             | Stmt::WgmmaWait { .. }
             | Stmt::GridDepWait

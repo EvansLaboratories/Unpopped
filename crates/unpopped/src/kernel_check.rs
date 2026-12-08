@@ -635,7 +635,7 @@ fn check_sync_stmt(
         | Stmt::TileFill { .. }
         | Stmt::TileStore { .. } => tile::check_tile(k, st, sc)?,
         Stmt::Wgmma { .. } => wgmma::check_wgmma(k, st, sc)?,
-        Stmt::WgmmaCommit | Stmt::WgmmaWait { .. } => {}
+        Stmt::WgmmaFence | Stmt::WgmmaCommit | Stmt::WgmmaWait { .. } => {}
         Stmt::GridDepWait | Stmt::GridDepLaunchDependents => {}
         Stmt::Tcgen05Mma { .. }
         | Stmt::Tcgen05Ld { .. }
@@ -935,6 +935,7 @@ fn check_stmt(
         | Stmt::CollectiveTuple { .. }
         | Stmt::Mma { .. }
         | Stmt::Wgmma { .. }
+        | Stmt::WgmmaFence
         | Stmt::WgmmaCommit
         | Stmt::WgmmaWait { .. }
         | Stmt::GridDepWait

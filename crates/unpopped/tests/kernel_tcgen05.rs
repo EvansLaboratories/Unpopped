@@ -240,6 +240,7 @@ fn mma(o: Opt, scale_d: i64) -> Stmt {
         b_ty: (o.b_ty != o.a_ty).then_some(o.b_ty),
         negate_a: o.neg_a,
         negate_b: o.neg_b,
+        disable_output_lane: [0; 4],
     }
 }
 
@@ -1528,4 +1529,50 @@ fn the_checker_applies_the_i8_rules() {
         ..i(8)
     }));
     assert!(refused(Opt { b_ty: BF16, ..i(8) }));
+}
+
+#[test]
+fn a_disabled_output_lane_keeps_its_old_value() {
+    let o = Opt {
+        products: 2,
+        ..Opt::plain(8)
+    };
+    // lanes 16..31, 64 and 127 sit out the second (accumulating) product
+    let mask = [0xFFFF_0000u32, 0, 1, 0x8000_0000];
+    let mut k = kernel(o);
+    let mut seen = 0;
+    fn each(stmts: &mut [Stmt], seen: &mut u32, mask: [u32; 4]) {
+        for s in stmts {
+            match s {
+                Stmt::Tcgen05Mma {
+                    disable_output_lane,
+                    ..
+                } => {
+                    *seen += 1;
+                    if *seen == 2 {
+                        *disable_output_lane = mask;
+                    }
+                }
+                Stmt::If { then, .. } => each(&mut then.0, seen, mask),
+                _ => {}
+            }
+        }
+    }
+    each(&mut k.body.0, &mut seen, mask);
+    assert_eq!(seen, 2, "both products were found");
+    let want: Vec<f32> = expected(o)
+        .into_iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let t = i / o.n as usize;
+            let lane = 32 * ((t / 32) % 4) + t % 32;
+            if mask[lane / 32] >> (lane % 32) & 1 != 0 {
+                v / 2.0
+            } else {
+                v
+            }
+        })
+        .collect();
+    assert_ne!(want, expected(o));
+    assert_eq!(run(&k, o), Ok(want));
 }

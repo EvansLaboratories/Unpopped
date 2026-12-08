@@ -125,6 +125,29 @@ impl Machine<'_> {
         }
     }
 
+    /// `wgmma.fence` (a no-op outside `run_launch`).
+    pub(super) fn wg_fence(&mut self) {
+        if let Some(c) = &mut self.ctx {
+            c.wg_fence = super::kernel_mem::WgFence {
+                fenced: true,
+                ..Default::default()
+            };
+        }
+    }
+
+    /// The fence a `Wgmma` needs before it (a no-op outside `run_launch`).
+    pub(super) fn require_wgmma_fence(
+        &mut self,
+        d: u32,
+        a: Option<u32>,
+        shape: (u32, usize),
+    ) -> Result<(), KernelTrap> {
+        match &mut self.ctx {
+            Some(c) => c.wg_require_fence(d, a, shape),
+            None => Ok(()),
+        }
+    }
+
     /// A `Tcgen05Mma` read element `i` of `alloc` (a no-op outside `run_launch`).
     pub(super) fn mark_tcgen05_read(&mut self, alloc: u32, i: usize) {
         if let Some(c) = &mut self.ctx {
@@ -320,6 +343,9 @@ impl Machine<'_> {
             .as_mut()
             .expect("alloc_index found a launch context");
         c.log_shared(alloc, i, space, AccessKind::Read)?;
+        if space == MemorySpace::Private {
+            c.wg_fence.touched.insert(alloc);
+        }
         let trap = match space {
             MemorySpace::Private => KernelTrap::UninitializedPrivate { alloc },
             MemorySpace::Global => KernelTrap::UninitializedScratch { alloc },
@@ -373,6 +399,9 @@ impl Machine<'_> {
             .ctx
             .as_mut()
             .expect("alloc_index found a launch context");
+        if space == MemorySpace::Private {
+            c.wg_fence.touched.insert(alloc);
+        }
         // whether this store writes the value the element already holds (a benign race when `Leniency` allows it)
         let same = c.mem(alloc, space).is_some_and(|m| {
             let (esz, bits) = (types::elem_size(m.dtype), types::elem_bits(m.dtype));
