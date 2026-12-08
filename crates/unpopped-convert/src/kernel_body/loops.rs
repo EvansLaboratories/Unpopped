@@ -106,10 +106,14 @@ impl<'s, 't> Walker<'s, 't> {
         out: &mut Vec<Stmt>,
         unroll: Unroll,
     ) -> R<()> {
+        // each form lifts the initializer itself: what a rejected attempt queued is dropped, or it would run again
+        let mark = (self.hoisted.len(), self.locals.len());
         let Some(shape) = self.counted_for(n)? else {
+            self.rewind(mark);
             if self.constant_for(n, out)? {
                 return Ok(());
             }
+            self.rewind(mark);
             if self.general_for(n, out)? {
                 return Ok(());
             }
@@ -138,6 +142,12 @@ impl<'s, 't> Walker<'s, 't> {
             body: body?,
         });
         Ok(())
+    }
+
+    /// Drops the statements and locals queued since `mark`.
+    fn rewind(&mut self, (hoisted, locals): (usize, usize)) {
+        self.hoisted.truncate(hoisted);
+        self.locals.truncate(locals);
     }
 
     /// The condition, the loads it hoists, the body and the update of a general `for`, lifted in that order.
@@ -329,7 +339,6 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return Ok(None);
         };
-        let (hoisted, locals) = (self.hoisted.len(), self.locals.len());
         let Some((name, ty, a)) = self.for_init(init)? else {
             return Ok(None);
         };
@@ -359,8 +368,6 @@ impl<'s, 't> Walker<'s, 't> {
         let (be, bt) = self.expr(b)?;
         // a bound or step that reads memory is read again on every iteration, which a `For` does not do: the general path does
         if self.hoisted.len() > after_start {
-            self.hoisted.truncate(hoisted);
-            self.locals.truncate(locals);
             return Ok(None);
         }
         // C compares a signed counter with an unsigned bound as unsigned: a count down, or a known negative start, is left to

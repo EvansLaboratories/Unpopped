@@ -89,3 +89,18 @@ fn a_step_naming_a_reference_to_an_element() {
         void k(float* out, const float* in) { int* p = (int*)out + 3; p[0] = 1; f(out, p, p[0]); }";
     assert_eq!(run(src)[..3], [7.0, 9.0, 7.0]);
 }
+
+/// The initializer of a `for` runs once, whichever loop form it lifts to.
+#[test]
+fn a_loop_initializer_with_an_atomic_runs_once() {
+    for head in [
+        "for (int i = atomicAdd(p, 1); i < 2; ++i)",
+        "for (int i = atomicAdd(p, 1) + 1; i < 3; i <<= 1)",
+        "for (int i = atomicAdd(p, 1); i < *p; ++i)",
+    ] {
+        let src = format!(
+            "void k(float* out, const float* in) {{ int* p = (int*)out + 3; *p = 0; {head} {{ }} out[0] = (float)*p; }}"
+        );
+        assert_eq!(run(&src)[0], 1.0, "{head}");
+    }
+}
