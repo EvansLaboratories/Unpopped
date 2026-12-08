@@ -483,7 +483,7 @@ impl std::fmt::Display for ContractionDecline {
             ),
             Self::AccumPolicyMismatch { dtype, k_step } => write!(
                 f,
-                "contraction: the accumulation policy needs F32 operands (TF32, 3xTF32, bf16x3) or F16 (an f16                  accumulator) and a k_step of at least 1; got operands {dtype:?}, k_step {k_step}"
+                "contraction: the accumulation policy needs F32 operands (TF32, 3xTF32, bf16x3, bf16x6) or F16 (an f16                  accumulator) and a k_step of at least 1; got operands {dtype:?}, k_step {k_step}"
             ),
             Self::IntegerPolicyMismatch { detail } => {
                 write!(
