@@ -461,6 +461,7 @@ fn check_f128_cast(from: ElementKind, spec: CastSpec) -> Result<(), TypeError> {
 /// version defines.
 ///
 /// The table covers `{f4e2m1, f6e2m3, f6e3m2, f16, bf16, f32, f32s, f64}` and `{i8, i16, i32, i64, u8, u16, u32}`.
+/// `f8e8m0` is also a source, into `f32`, `f32s` and `f64` only.
 /// Fp8 and sub-byte endpoints are not in it yet (their codecs exist in
 /// `unpopped-vocab`; wiring them is the next slice) and are rejected here by name,
 /// never lowered by guesswork.
@@ -472,6 +473,13 @@ pub fn check_cast(from: ElementKind, spec: CastSpec) -> Result<(), TypeError> {
     let bad = |why: &'static str| Err(TypeError::IllegalCast { from, spec, why });
     let to = spec.to;
     let known = |t| is_cast_float_endpoint(t) || is_cast_int(t);
+    // The MX block scale is a source only, into a type that holds every one of its powers of two exactly.
+    if from == ElementKind::F8E8M0 {
+        return match (is_cast_float(to), spec.sat) {
+            (true, Saturation::Wrap | Saturation::ClampFinite) => Ok(()),
+            _ => bad("an f8e8m0 Cast goes to f32, f32s or f64 only, with Wrap or ClampFinite"),
+        };
+    }
     if from == ElementKind::F128 || to == ElementKind::F128 {
         return check_f128_cast(from, spec);
     }
