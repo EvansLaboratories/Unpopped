@@ -1077,6 +1077,17 @@ fn node_ty(
             })
         }
     };
+    // `F8E8M0` (the MX block scale) is stored, selected and cast, never computed with: its grid holds powers of two only.
+    if k.contains(&ElementKind::F8E8M0)
+        && !matches!(
+            e,
+            ScalarExpr::Cast(..) | ScalarExpr::Select(..) | ScalarExpr::Bitcast(..)
+        )
+    {
+        return Err(TypeError::OpNotComputed {
+            op: "arithmetic on an f8e8m0 scale (cast it first)",
+        });
+    }
     // The operators with no integer form refuse an integer-typed operand. Integer-typed
     // values can only differ from the compute dtype here (the typed-expression gate
     // admits them under float compute), so an integer COMPUTE dtype is untouched.

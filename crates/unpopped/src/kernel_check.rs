@@ -125,7 +125,8 @@ fn check_declared_dtypes(k: &KernelFn) -> Result<(), KernelError> {
     };
     // `F8UE4M3` (ROADMAP U47, the NVFP4 scale) is declared as a stored element, held in one byte and read through a `Cast`;
     // nothing computes IN it, so it stays declined as the compute type
-    if declined(k.compute) || k.compute == ElementKind::F8UE4M3 {
+    // `F8E8M0` (the MX block scale) is the same: stored, copied and a `Cast` source
+    if declined(k.compute) || matches!(k.compute, ElementKind::F8UE4M3 | ElementKind::F8E8M0) {
         return refuse(k.compute);
     }
     for p in &k.params {
