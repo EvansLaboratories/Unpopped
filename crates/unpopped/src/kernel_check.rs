@@ -7,6 +7,7 @@ mod collective;
 mod extern_call;
 mod launch_grid;
 mod matrix;
+mod matvec;
 mod mbar;
 mod mma;
 mod pointer;
@@ -1014,6 +1015,7 @@ fn check_stmt(
         }
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
         Stmt::Trap => {}
+        Stmt::MatVec { .. } | Stmt::OuterAccumulate { .. } => matvec::check_matvec(k, st, sc)?,
         Stmt::Print { parts } => check_print(k, parts, sc)?,
         Stmt::ScheduleHint { hint } => check_schedule_hint(*hint, sc)?,
         Stmt::If { cond, then, els } => {

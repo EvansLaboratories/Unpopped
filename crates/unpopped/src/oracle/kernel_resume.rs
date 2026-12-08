@@ -217,6 +217,8 @@ impl<'a> Machine<'a> {
             | Stmt::Assume { .. }
             | Stmt::Trap
             | Stmt::Print { .. }
+            | Stmt::MatVec { .. }
+            | Stmt::OuterAccumulate { .. }
             | Stmt::ScheduleHint { .. } => {
                 self.exec_simple(st)?;
             }

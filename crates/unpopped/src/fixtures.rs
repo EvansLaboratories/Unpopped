@@ -136,6 +136,8 @@ variants! {
     TileMma { .. },
     TileFill { .. },
     TileStore { .. },
+    MatVec { .. },
+    OuterAccumulate { .. },
     ProxyFence { .. },
     Wgmma { .. },
     WgmmaFence,
@@ -540,6 +542,39 @@ fn trap() -> KernelFn {
             cond: u(0),
             then: Block(vec![Stmt::Trap]),
             els: Block(vec![]),
+        }],
+    )
+    .with_launch(block32())
+}
+
+/// `MatVec`: a 1x1 product into the thread's own element.
+fn mat_vec() -> KernelFn {
+    f32_kernel(
+        "mat_vec",
+        &[],
+        vec![Stmt::MatVec {
+            out: buf_at(tid()),
+            matrix: buf_at(tid()),
+            input: buf_at(tid()),
+            bias: None,
+            rows: 1,
+            cols: 1,
+        }],
+    )
+    .with_launch(block32())
+}
+
+/// `OuterAccumulate`: every thread adds a 1x1 product into element 0, atomically.
+fn outer_accumulate() -> KernelFn {
+    f32_kernel(
+        "outer_accumulate",
+        &[],
+        vec![Stmt::OuterAccumulate {
+            matrix: buf0(),
+            row: buf_at(u(1)),
+            col: buf_at(u(1)),
+            rows: 1,
+            cols: 1,
         }],
     )
     .with_launch(block32())
@@ -1249,6 +1284,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("GridDepLaunchDependents", k(grid_dep_launch_dependents())),
         ("Trap", k(trap())),
         ("Print", k(print())),
+        ("MatVec", k(mat_vec())),
+        ("OuterAccumulate", k(outer_accumulate())),
         ("Assume", k(assume())),
         ("ScheduleHint", k(schedule_hint())),
         ("Fence", k(fence())),

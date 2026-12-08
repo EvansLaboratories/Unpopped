@@ -1057,6 +1057,41 @@ pub enum Stmt {
         /// The row and the column of the destination the tile starts at.
         origin: [ScalarExpr; 2],
     },
+    /// A matrix-vector product by one thread: `out[i] = bias[i] + sum_j matrix[i * cols + j] * input[j]` for `i < rows`
+    /// and `j < cols` (no `bias` adds nothing). Each place names the **first** element of a run of consecutive elements:
+    /// an allocation element or a rank-1 buffer element; the matrix is row-major. All `F32`. Everything is read before
+    /// `out` is written. The oracle adds the terms in `j` order, rounding each product and each sum; a hardware unit may
+    /// order or round them differently.
+    MatVec {
+        /// The first of `rows` results.
+        out: Place,
+        /// The first of `rows * cols` matrix elements.
+        matrix: Place,
+        /// The first of `cols` vector elements.
+        input: Place,
+        /// The first of `rows` addends, if any.
+        bias: Option<Place>,
+        /// 1 to 1024.
+        rows: u32,
+        /// 1 to 1024.
+        cols: u32,
+    },
+    /// Accumulate an outer product into a matrix by one thread: `matrix[i * cols + j] += row[i] * col[j]`. Places and
+    /// shape are as on [`Stmt::MatVec`]; `matrix` is a `ReadWrite` buffer or `Shared` run. Each element's addition is a
+    /// `Relaxed` `Device`-scope atomic add, so threads may accumulate into one matrix; the elements are not updated
+    /// together, and the order of the additions is unspecified. Both vectors are read before the first addition.
+    OuterAccumulate {
+        /// The first of `rows * cols` accumulator elements.
+        matrix: Place,
+        /// The first of `rows` elements.
+        row: Place,
+        /// The first of `cols` elements.
+        col: Place,
+        /// 1 to 1024.
+        rows: u32,
+        /// 1 to 1024.
+        cols: u32,
+    },
     /// `fence.proxy.async.shared::cta` (ROADMAP U8c, slice 0): order this thread's earlier **generic-proxy** writes to
     /// `Shared` memory before later **async-proxy** reads of the same memory by [`Stmt::Wgmma`], [`Stmt::Tcgen05Mma`]
     /// and the like. PTX ISA 9.5: "Accessing the same memory location across multiple proxies needs a cross-proxy

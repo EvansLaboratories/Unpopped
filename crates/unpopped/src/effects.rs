@@ -307,6 +307,28 @@ impl<'a> Walk<'a> {
             | Stmt::MaskedLoad { place, .. }
             | Stmt::MulticastLoadReduce { place, .. } => self.read(place),
             Stmt::Store { place, .. } | Stmt::MaskedStore { place, .. } => self.write(place),
+            Stmt::MatVec {
+                out,
+                matrix,
+                input,
+                bias,
+                ..
+            } => {
+                for p in [Some(matrix), Some(input), bias.as_ref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    self.read(p);
+                }
+                self.write(out);
+            }
+            Stmt::OuterAccumulate {
+                matrix, row, col, ..
+            } => {
+                self.read(row);
+                self.read(col);
+                self.rmw(matrix);
+            }
             Stmt::If { then, els, .. } => {
                 self.block(then);
                 self.block(els);

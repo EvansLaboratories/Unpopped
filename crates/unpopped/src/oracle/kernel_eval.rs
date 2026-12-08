@@ -366,6 +366,8 @@ impl<'a> Machine<'a> {
             | Stmt::Assume { .. }
             | Stmt::Trap
             | Stmt::Print { .. }
+            | Stmt::MatVec { .. }
+            | Stmt::OuterAccumulate { .. }
             | Stmt::ScheduleHint { .. }
             | Stmt::Fence { .. } => {
                 self.exec_simple(st)?;
@@ -525,6 +527,7 @@ impl<'a> Machine<'a> {
             }
             Stmt::Trap => return Err(KernelTrap::DeviceTrap),
             Stmt::Print { parts } => self.print(parts)?,
+            Stmt::MatVec { .. } | Stmt::OuterAccumulate { .. } => self.matvec(st)?,
             Stmt::Fence { scope, order } => self.fence(*order, *scope),
             Stmt::ProxyFence { space } => self.proxy_fence(*space),
             Stmt::GridDepWait => self.grid_dep_wait(),
@@ -565,6 +568,88 @@ impl<'a> Machine<'a> {
             _ => unreachable!("exec_simple is called for straight-line statements only"),
         }
         Ok(())
+    }
+
+    /// `MatVec` and `OuterAccumulate`: the operands are read whole before anything is written.
+    fn matvec(&mut self, st: &Stmt) -> Result<(), KernelTrap> {
+        match st {
+            Stmt::MatVec {
+                out,
+                matrix,
+                input,
+                bias,
+                rows,
+                cols,
+            } => {
+                let (rows, cols) = (*rows as usize, *cols as usize);
+                let m = self.f32_run(matrix, rows * cols)?;
+                let x = self.f32_run(input, cols)?;
+                let mut y = match bias {
+                    Some(b) => self.f32_run(b, rows)?,
+                    None => vec![0.0; rows],
+                };
+                for (yi, row) in y.iter_mut().zip(m.chunks(cols)) {
+                    for (a, b) in row.iter().zip(&x) {
+                        *yi += a * b;
+                    }
+                }
+                for (i, v) in y.into_iter().enumerate() {
+                    let at = self.run_element(out, i)?;
+                    self.store(&at, Val::Float(f64::from(v)))?;
+                }
+            }
+            Stmt::OuterAccumulate {
+                matrix,
+                row,
+                col,
+                rows,
+                cols,
+            } => {
+                let a = self.f32_run(row, *rows as usize)?;
+                let b = self.f32_run(col, *cols as usize)?;
+                for (i, x) in a.iter().enumerate() {
+                    for (j, y) in b.iter().enumerate() {
+                        let at = self.run_element(matrix, i * b.len() + j)?;
+                        let bits = u128::from((x * y).to_bits());
+                        self.set_site(
+                            crate::kernel::MemoryOrder::Relaxed,
+                            crate::exec::Scope::Device,
+                        );
+                        self.atomic_rmw(AtomicOp::Add, &at, Val::Raw(bits, ElementKind::F32))?;
+                    }
+                }
+            }
+            _ => unreachable!("matvec is called for its two statements only"),
+        }
+        Ok(())
+    }
+
+    /// The place `k` elements after `base` (an allocation or rank-1 buffer element).
+    fn run_element(&self, base: &Place, k: usize) -> Result<Place, KernelTrap> {
+        let at = |e: &ScalarExpr| {
+            let first = self.eval_operand_int(e)?;
+            Ok::<_, KernelTrap>(ScalarExpr::ConstInt(first + k as i128, ElementKind::I64))
+        };
+        match base {
+            Place::Alloc { alloc, index } => Ok(Place::Alloc {
+                alloc: *alloc,
+                index: at(index)?,
+            }),
+            Place::Logical { buffer, coords } if coords.len() == 1 => Ok(Place::Logical {
+                buffer: *buffer,
+                coords: vec![at(&coords[0])?],
+            }),
+            _ => Err(KernelTrap::Unsupported("a matrix-vector place")),
+        }
+    }
+
+    fn f32_run(&mut self, base: &Place, n: usize) -> Result<Vec<f32>, KernelTrap> {
+        (0..n)
+            .map(|k| {
+                let at = self.run_element(base, k)?;
+                Ok(self.load(&at)?.f64() as f32)
+            })
+            .collect()
     }
 
     /// An atomic statement: its operands, then the step at the statement's order and scope; the old value, if wanted.

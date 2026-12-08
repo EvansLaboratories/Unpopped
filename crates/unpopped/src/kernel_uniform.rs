@@ -425,6 +425,8 @@ impl Walk<'_> {
             | Stmt::Assume { .. }
             | Stmt::Trap
             | Stmt::Print { .. }
+            | Stmt::MatVec { .. }
+            | Stmt::OuterAccumulate { .. }
             | Stmt::ScheduleHint { .. }
             | Stmt::Fence { .. }
             | Stmt::ProxyFence { .. }
