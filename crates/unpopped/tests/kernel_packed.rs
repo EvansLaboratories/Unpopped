@@ -464,3 +464,22 @@ fn a_vector_load_of_four_bit_lanes_reads_each_nibble() {
         Err(KernelTrap::UnalignedVectorAccess { lanes: 4 })
     );
 }
+
+/// A kernel-layer integer operator (bitwise, shift) under a `Bitcast`, a `Cast` or a `BitcastPacked` is typed by the
+/// kernel rules, so a checked kernel runs (it panicked "ill-typed Bitcast operand").
+#[test]
+fn a_kernel_integer_operator_under_a_reinterpretation_runs() {
+    use unpopped::ir::BinaryOp;
+    let and = || {
+        ScalarExpr::Binary(
+            BinaryOp::BitAnd,
+            Box::new(ScalarExpr::ConstInt(0x3FC0_00FF, U32)),
+            Box::new(ScalarExpr::ConstInt(0xFFFF_FF00, U32)),
+        )
+    };
+    let bits = ScalarExpr::Bitcast(Box::new(and()), F32);
+    assert_eq!(run_value(bits), 1.5);
+    assert_eq!(run_value(to_f32(and())), 0x3FC0_0000_u32 as f32);
+    let lane = extract(ScalarExpr::BitcastPacked(Box::new(and()), U8, 4), 3);
+    assert_eq!(run_value(to_f32(lane)), 63.0);
+}
