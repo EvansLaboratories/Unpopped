@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Mixed-input GEMM with floating-point scales** (CUTLASS survey rows 16 and 17; the kernel is `support/mixed_input.rs`).
-//! `I8` and packed `I4` weights against `F16`, `Bf16` and `F32` activations, with `F16`, `Bf16` and `F32` scales, in the
+//! `I8` and packed `I4` weights against `F16`, `Bf16`, `F32`, `Fp8E4M3FN` and `Fp8E5M2` activations, with `F16`, `Bf16` and `F32` scales, in the
 //! scale-only and scale-plus-zero-point modes, group size 4. The reference dequantizes the WHOLE weight matrix first and then
-//! multiplies (the kernel dequantizes inside the loop), decoding the narrow types with the `half` crate, a codec independent of the
-//! oracle's. The corpora include the `I8` extremes (-128, 127), a NaN activation, and an all-negative weight block. Mutants
+//! multiplies (the kernel dequantizes inside the loop), decoding the 16-bit types with the `half` crate and writing the FP8
+//! activation codes from a table here, both independent of the oracle's codecs. The corpora include the `I8` extremes (-128, 127), a NaN activation, and an all-negative weight block. Mutants
 //! (scale per row, zero after the scale, zero sign) fail by value.
 
 use half::{bf16, f16};
@@ -22,8 +22,27 @@ fn enc(kind: ElementKind, v: f32) -> Vec<u8> {
         ElementKind::F16 => f16::from_f32(v).to_le_bytes().to_vec(),
         ElementKind::Bf16 => bf16::from_f32(v).to_le_bytes().to_vec(),
         ElementKind::F32 => v.to_le_bytes().to_vec(),
+        ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2 => vec![fp8_code(kind, v)],
         other => panic!("{other:?}"),
     }
+}
+
+/// The FP8 byte of an activation value, worked by hand: the corpus holds only NaN, 0 and the magnitudes 0.5 to 2 in steps
+/// of 0.5. E4M3FN has exponent bias 7 and 3 mantissa bits, E5M2 bias 15 and 2.
+fn fp8_code(kind: ElementKind, v: f32) -> u8 {
+    let e4m3 = kind == ElementKind::Fp8E4M3FN;
+    if v.is_nan() {
+        return if e4m3 { 0x7f } else { 0x7e };
+    }
+    let magnitude = match (v.abs() * 2.0) as u32 {
+        0 => 0,
+        1 => [0x38, 0x30][usize::from(e4m3)],
+        2 => [0x3c, 0x38][usize::from(e4m3)],
+        3 => [0x3e, 0x3c][usize::from(e4m3)],
+        4 => 0x40,
+        _ => panic!("{v} is outside the corpus"),
+    };
+    magnitude | if v < 0.0 { 0x80 } else { 0 }
 }
 
 /// The value a narrow float holds after rounding `v` to it.
@@ -120,8 +139,6 @@ fn run(
     mode: Mode,
     mutant: Mutant,
 ) -> Vec<f32> {
-    let k = mixed_input_gemm(wk, sk, ak, mode, mutant);
-    assert_eq!(check_kernel(&k), Ok(()), "{wk:?} {sk:?} {ak:?} {mode:?}");
     let mut args = vec![
         weights(wk, &c.w),
         floats(sk, &c.scale),
@@ -131,7 +148,18 @@ fn run(
     if mode == Mode::ScaleZero {
         args.push(floats(sk, &c.zero));
     }
-    run_launch(&k, &mut args).expect("the oracle runs it");
+    launch((wk, sk, ak), mode, mutant, &mut args)
+}
+
+fn launch(
+    (wk, sk, ak): (ElementKind, ElementKind, ElementKind),
+    mode: Mode,
+    mutant: Mutant,
+    args: &mut [KernelArg],
+) -> Vec<f32> {
+    let k = mixed_input_gemm(wk, sk, ak, mode, mutant);
+    assert_eq!(check_kernel(&k), Ok(()), "{wk:?} {sk:?} {ak:?} {mode:?}");
+    run_launch(&k, args).expect("the oracle runs it");
     let KernelArg::Buffer(b) = &args[3] else {
         unreachable!("a buffer")
     };
@@ -149,12 +177,16 @@ fn same(got: &[f32], want: &[f32]) -> bool {
             .all(|(g, w)| (g.is_nan() && w.is_nan()) || (g - w).abs() <= 1e-5 * w.abs().max(1.0))
 }
 
-const COMBOS: [(ElementKind, ElementKind, ElementKind); 5] = [
+const COMBOS: [(ElementKind, ElementKind, ElementKind); 9] = [
     (ElementKind::I8, ElementKind::F16, ElementKind::F16),
     (ElementKind::I8, ElementKind::Bf16, ElementKind::F32),
     (ElementKind::I8, ElementKind::F32, ElementKind::Bf16),
     (ElementKind::I4, ElementKind::F32, ElementKind::F16),
     (ElementKind::I4, ElementKind::F16, ElementKind::Bf16),
+    (ElementKind::I8, ElementKind::F32, ElementKind::Fp8E4M3FN),
+    (ElementKind::I8, ElementKind::Bf16, ElementKind::Fp8E5M2),
+    (ElementKind::I4, ElementKind::F16, ElementKind::Fp8E4M3FN),
+    (ElementKind::I4, ElementKind::F32, ElementKind::Fp8E5M2),
 ];
 
 #[test]
@@ -216,4 +248,31 @@ fn the_scale_and_zero_mutants_fail_by_value() {
         !same(&run(&c, combo, Mode::Scale, Mutant::ScalePerRow), &want),
         "per-row scale, scale-only"
     );
+}
+
+/// The activation bytes of one FP8 format read as the other give other numbers: the kernel decodes by the buffer's type.
+#[test]
+fn fp8_activations_of_the_wrong_format_fail_by_value() {
+    let (e4m3, e5m2) = (ElementKind::Fp8E4M3FN, ElementKind::Fp8E5M2);
+    let c = case(ElementKind::I8, false, false);
+    for (built, read) in [(e4m3, e5m2), (e5m2, e4m3)] {
+        let combo = (ElementKind::I8, ElementKind::F32, read);
+        let mut args = vec![
+            weights(combo.0, &c.w),
+            floats(combo.1, &c.scale),
+            relabelled(floats(built, &c.x), read),
+            floats(F32, &[0.0; R * C]),
+        ];
+        let got = launch(combo, Mode::Scale, Mutant::None, &mut args);
+        let want = reference(&c, combo.1, combo.2, Mode::Scale);
+        assert!(!same(&got, &want), "{built:?} read as {read:?}");
+    }
+}
+
+fn relabelled(arg: KernelArg, kind: ElementKind) -> KernelArg {
+    let KernelArg::Buffer(b) = arg else {
+        unreachable!("a buffer")
+    };
+    let n = b.bytes.len() as i64;
+    KernelArg::Buffer(TypedBuffer::new(kind, vec![n], vec![1], b.bytes))
 }
