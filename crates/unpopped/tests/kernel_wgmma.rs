@@ -1616,4 +1616,22 @@ fn the_checker_pairs_input_and_accumulator_types_and_limits_integer_n() {
         assert!(refused(check(U8, I32, n)), "n = {n}");
         assert_eq!(check(BF16, F32, n), Ok(()), "the float control, n = {n}");
     }
+    // an f16 accumulator takes K-major operands only
+    for (a_layout, b_layout) in [(Some(dense_mn(64)), None), (None, Some(dense_mn(8)))] {
+        let with = |acc| {
+            let plain = Opt::plain(8);
+            check_kernel(&kernel(Opt {
+                ty: F16,
+                acc,
+                a_layout: a_layout.unwrap_or(plain.a_layout),
+                b_layout: b_layout.unwrap_or(plain.b_layout),
+                ..plain
+            }))
+        };
+        assert_eq!(with(F32), Ok(()), "the f32 control");
+        assert!(matches!(
+            with(F16),
+            Err(KernelError::WgmmaUnsupported { what }) if what.contains("f16 accumulator")
+        ));
+    }
 }

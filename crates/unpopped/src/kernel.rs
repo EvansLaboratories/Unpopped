@@ -1085,7 +1085,7 @@ pub enum Stmt {
         /// column `l % 4 + 4 * (i / 2)`. Neither has an MN-major layout (the PTX syntax has no `imm-trans`).
         #[serde(with = "crate::text::ek")]
         ab: ElementKind,
-        /// The accumulator element type: `F32`; also `F16` for `F16` and 8-bit float inputs; `I32` for the integer inputs
+        /// The accumulator element type: `F32`; also `F16` for `F16` and 8-bit float inputs (K-major operands); `I32` for the integer inputs
         /// (it wraps: `.satfinite` is not expressible). The oracle sums exactly and rounds once to this type; the ISA leaves
         /// accumulation order and rounding unspecified.
         #[serde(with = "crate::text::ek")]

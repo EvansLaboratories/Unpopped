@@ -185,6 +185,11 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
     if (fp8 || tf32 || int8) && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
         return Err(refuse("a transposed (MN-major) 8-bit or tf32 operand"));
     }
+    if *acc == ElementKind::F16 && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
+        return Err(refuse(
+            "a transposed (MN-major) operand with an f16 accumulator",
+        ));
+    }
     if int8 && !(*n <= 32 || (*n % 16 == 0 && *n <= 224)) {
         return Err(refuse(
             "an integer n that is not 8, 16, 24, 32 or a multiple of 16 from 48 to 224",
