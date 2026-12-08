@@ -31,57 +31,58 @@ fn run(src: &str) -> Vec<f64> {
     o.to_f64_vec()
 }
 
+/// (parameters, the caller's local, the arguments, the bound, the write)
+const CASES: &[(&str, &str, &str, &str, &str)] = &[
+    ("int& a, int& b", "int n = 3;", "n, n", "a", "b = 1;"),
+    ("const int& a, int& b", "int n = 3;", "n, n", "a", "b = 1;"),
+    ("P& a, P& b", "P v; v.n = 3;", "v, v", "a.n", "b.n = 1;"),
+    (
+        "const P& a, P& b",
+        "P v; v.n = 3;",
+        "v, v",
+        "a.n",
+        "b.n = 1;",
+    ),
+    (
+        "const int& a, P& b",
+        "P v; v.n = 3;",
+        "v.n, v",
+        "a",
+        "b.n = 1;",
+    ),
+    (
+        "const int& a, int* b",
+        "int n = 3;",
+        "n, &n",
+        "a",
+        "*b = 1;",
+    ),
+    (
+        "P& a, Q& b",
+        "Q w; w.p.n = 3;",
+        "w.p, w",
+        "a.n",
+        "b.p.n = 1;",
+    ),
+    (
+        "Q& a, P& b",
+        "Q w; w.p.n = 3;",
+        "w, w.p",
+        "a.p.n",
+        "b.n = 1;",
+    ),
+    (
+        "const int& a, int2& b",
+        "int2 v; v.x = 3;",
+        "v.x, v",
+        "a",
+        "b.x = 1;",
+    ),
+];
+
 #[test]
 fn a_bound_through_another_name_in_every_loop_form() {
-    // (parameters, the caller's local, the arguments, the bound, the write)
-    let cases = [
-        ("int& a, int& b", "int n = 3;", "n, n", "a", "b = 1;"),
-        ("const int& a, int& b", "int n = 3;", "n, n", "a", "b = 1;"),
-        ("P& a, P& b", "P v; v.n = 3;", "v, v", "a.n", "b.n = 1;"),
-        (
-            "const P& a, P& b",
-            "P v; v.n = 3;",
-            "v, v",
-            "a.n",
-            "b.n = 1;",
-        ),
-        (
-            "const int& a, P& b",
-            "P v; v.n = 3;",
-            "v.n, v",
-            "a",
-            "b.n = 1;",
-        ),
-        (
-            "const int& a, int* b",
-            "int n = 3;",
-            "n, &n",
-            "a",
-            "*b = 1;",
-        ),
-        (
-            "P& a, Q& b",
-            "Q w; w.p.n = 3;",
-            "w.p, w",
-            "a.n",
-            "b.p.n = 1;",
-        ),
-        (
-            "Q& a, P& b",
-            "Q w; w.p.n = 3;",
-            "w, w.p",
-            "a.p.n",
-            "b.n = 1;",
-        ),
-        (
-            "const int& a, int2& b",
-            "int2 v; v.x = 3;",
-            "v.x, v",
-            "a",
-            "b.x = 1;",
-        ),
-    ];
-    for (params, local, args, bound, write) in cases {
+    for &(params, local, args, bound, write) in CASES {
         for (head, tail) in [
             ("for (int i = 0; i < B; ++i) {", "}"),
             ("#pragma unroll\n for (int i = 0; i < B; ++i) {", "}"),
