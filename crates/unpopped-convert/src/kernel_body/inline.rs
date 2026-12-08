@@ -359,6 +359,17 @@ impl<'s, 't> Walker<'s, 't> {
             };
             inner = i;
         }
+        // a scalar local whose address is taken lives in memory: the reference is that cell, not a copy of it
+        if inner.kind() == "identifier"
+            && let Some(Sym::VecAlloc(alloc, at, 1)) = self.lookup(text(inner, self.src))
+        {
+            let place = Place::AllocRaw {
+                alloc,
+                byte_offset: ScalarExpr::ConstInt(0, E::I64),
+                elem: at,
+            };
+            return Ok((at == t).then(|| Sym::Element(Rc::new(place), t)));
+        }
         if !self.is_memory_element(inner) {
             return Ok(None);
         }
