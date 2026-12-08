@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.78.1` — Added
+
+`check_cast` admits `Cast` from `F8E8M0` to `f32`, `f32s` and `f64`. A conformance test pins that a written `Barrier` of `Warpgroup` scope is refused by name.
+
+---
+
 ## `0.78.0` — **BREAKING**: wgmma int8 inputs and an f16 accumulator; `AccumSpec::Bf16x6`
 
 `Stmt::Wgmma` accepts `I8`/`U8` inputs (one type for both) with a wrapping `I32` accumulator, and an `F16` accumulator for `F16` and 8-bit float inputs (K-major operands); the oracle runs both against references written in the tests. `AccumSpec::Bf16x6 { k_step }` splits each `F32` input into three bf16 parts and sums the six leading products. Breaking: kernels the checker refused before are now accepted, and `AccumSpec` has a new variant.
