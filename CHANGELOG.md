@@ -15,6 +15,17 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.78.3` — tests for Triton union row 24
+
+No IR change. Row 24: the lifted row sort run through permuted views sorts an axis other than last, byte-equal to a hand
+sort on every axis of a rank 3 tensor (`kernel_row_sort_other_axis.rs`).
+
+`Bitcast` of a packed pair of `F4E2M1` to `U8` is admitted (lane 0 is the low nibble), so a kernel can store the pair as one
+whole byte (`kernel_fp4_pair_store.rs`, all 256 pairs). The sub-byte `Store` refusal is unchanged. The kernel oracle also
+evaluates a packed-to-integer `Bitcast` of other lane types, which it declined before as outside its integer subset.
+
+---
+
 ## `0.78.2` — the interpreter runs an integer operator under a `Cast` or `Bitcast`
 
 - The kernel interpreter no longer panics ("ill-typed Bitcast operand") on a checked kernel that puts an integer bitwise,
