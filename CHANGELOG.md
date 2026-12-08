@@ -15,6 +15,17 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.77.5` — Tests
+
+Conformance kernels, each compared with an independent reference: a complex 3xTF32 GEMM, FP8 activations in the
+mixed-input GEMM, an MX block-scaled GEMM with E8M0 scales, one kernel run under several cluster shapes, a vectorised GEMM under its alignment rule, and SIMD lane
+shuffles and reductions.
+
+Affected versions of the two layout fixes released in 0.77.4: both the `CopyAsync` fix and the `CopyBulk` / `CopyUnpack`
+fix concern copies into an allocation that carries a layout, in 0.62.0 through 0.77.2. Both were reproduced at 0.62.0.
+
+---
+
 ## `0.77.4` — Fixed
 
 The kernel oracle now maps every element of a `CopyBulk` or `CopyUnpack` destination through the allocation layout. A copy into a laid-out `Shared` array that did not start at element 0 left the named elements unwritten.
