@@ -78,38 +78,33 @@ fn typed_enum_value(n: Node<'_>, src: &str, seen: &[(String, i128)]) -> Option<(
             }
         }
         "binary_expression" => {
-            let (l, lt) = of(n.child_by_field_name("left")?)?;
-            let (r, rt) = of(n.child_by_field_name("right")?)?;
-            let common = [E::U64, E::I64, E::U32]
-                .into_iter()
-                .find(|t| lt == *t || rt == *t)
-                .unwrap_or(E::I32);
-            let both = || {
-                (
-                    super::scalars::wrapped(l, common),
-                    super::scalars::wrapped(r, common),
-                )
-            };
-            match text(n.child_by_field_name("operator")?, src) {
-                "<<" => u32::try_from(r)
-                    .ok()
-                    .filter(|s| *s < 64)
-                    .map(|s| at(l << s, lt)),
-                "|" => {
-                    let (l, r) = both();
-                    Some(at(l | r, common))
-                }
-                "+" => {
-                    let (l, r) = both();
-                    Some(at(l + r, common))
-                }
-                "-" => {
-                    let (l, r) = both();
-                    Some(at(l - r, common))
-                }
-                _ => None,
-            }
+            let l = of(n.child_by_field_name("left")?)?;
+            let r = of(n.child_by_field_name("right")?)?;
+            typed_enum_binary(text(n.child_by_field_name("operator")?, src), l, r)
         }
+        _ => None,
+    }
+}
+
+/// A binary operator of [`typed_enum_value`] over two typed values: `<<` keeps the left type, the others use the common type.
+fn typed_enum_binary(op: &str, (l, lt): (i128, E), (r, rt): (i128, E)) -> Option<(i128, E)> {
+    let at = |v: i128, t: E| (super::scalars::wrapped(v, t), t);
+    if op == "<<" {
+        let shift = u32::try_from(r).ok().filter(|s| *s < 64)?;
+        return Some(at(l << shift, lt));
+    }
+    let common = [E::U64, E::I64, E::U32]
+        .into_iter()
+        .find(|t| lt == *t || rt == *t)
+        .unwrap_or(E::I32);
+    let (l, r) = (
+        super::scalars::wrapped(l, common),
+        super::scalars::wrapped(r, common),
+    );
+    match op {
+        "|" => Some(at(l | r, common)),
+        "+" => Some(at(l + r, common)),
+        "-" => Some(at(l - r, common)),
         _ => None,
     }
 }
