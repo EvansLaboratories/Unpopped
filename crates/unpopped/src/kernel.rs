@@ -740,13 +740,13 @@ pub enum Stmt {
         order: MemoryOrder,
     },
     /// `griddepcontrol.wait` (programmatic dependent launch, ROADMAP U17): block this thread until every prerequisite
-    /// grid of the launch has completed and its memory writes are visible. With no prerequisite grid (the only case the
-    /// oracle and the serial C can see: one launch) it does nothing. Which grids are prerequisites is a launch-time
+    /// grid of the launch has completed and its memory writes are visible. With no prerequisite grid (one launch, which
+    /// is all `run_launch` and the serial C see) it does nothing; `oracle::kernel_pdl` runs two and checks the order. Which grids are prerequisites is a launch-time
     /// property of the host API (a stream attribute or a graph edge), not of the kernel, so the IR does not carry it.
     GridDepWait,
     /// `griddepcontrol.launch_dependents`: tell the hardware that the grids that depend on this one may begin to launch
     /// once every block of this grid has executed it or exited. It is a scheduling hint: it orders nothing, and a
-    /// dependent still [`Stmt::GridDepWait`]s before it reads this grid's results. The oracle and the serial C ignore it.
+    /// dependent still [`Stmt::GridDepWait`]s before it reads this grid's results. The oracles and the serial C ignore it.
     GridDepLaunchDependents,
     /// `tl.assume(cond)` (ROADMAP U50, PM ruling Q10 A): a **value fact**. Each thread that reaches it states that `cond` holds (taken as
     /// an `If` condition is: a nonzero value, a NaN counts as true, `-0.0` as false); a thread for which it does not has undefined

@@ -55,6 +55,31 @@ struct Record {
     clock: Clock,
 }
 
+/// The block (and cluster) number that stands for a prerequisite grid in a [`Stamp`]: no running block has it.
+pub(super) const PRIOR_GRID: u32 = u32::MAX;
+
+/// The one stand-in thread of a prerequisite grid.
+const PRIOR_TID: Tid = (PRIOR_GRID, 0, 0, PRIOR_GRID, 0);
+
+/// An access of a prerequisite grid at `scope`: no barrier of this grid orders it (every epoch is the largest), so only
+/// knowing the stand-in thread does.
+pub(super) fn prior_stamp(scope: Scope) -> Stamp {
+    Stamp {
+        block: PRIOR_GRID,
+        thread: 0,
+        sub: 0,
+        block_epoch: u32::MAX,
+        sub_epoch: u32::MAX,
+        seq: 1,
+        scope,
+        dev_epoch: u32::MAX,
+        cluster: PRIOR_GRID,
+        cluster_epoch: u32::MAX,
+        device: 0,
+        sys_epoch: u32::MAX,
+    }
+}
+
 /// An element: kind (0 global buffer, 1 `Shared`), block (shared only), buffer or allocation id, element offset.
 pub(super) type ElemKey = (u8, u32, u32, usize);
 
@@ -149,6 +174,21 @@ impl Edges {
             .get(&now)
             .and_then(|c| c.get(&tid(prev)))
             .is_some_and(|s| *s >= prev.seq)
+    }
+
+    /// `me` has seen every prerequisite grid complete (`griddepcontrol.wait`).
+    pub(super) fn learn_prior(&mut self, me: Tid) {
+        self.know.entry(me).or_default().insert(PRIOR_TID, 1);
+    }
+
+    /// A barrier all of `members` passed: if one had seen the prerequisite grids complete, all have.
+    pub(super) fn share_prior(&mut self, members: Vec<Tid>) {
+        let knows = |t: &Tid| self.know.get(t).is_some_and(|c| c.contains_key(&PRIOR_TID));
+        if members.iter().any(knows) {
+            for t in members {
+                self.learn_prior(t);
+            }
+        }
     }
 
     /// Join the records whose (narrower) scope contains the releaser and `me` into `me`'s knowledge.

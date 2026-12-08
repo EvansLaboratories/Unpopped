@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use unpopped_vocab::ElementKind;
 
-use super::kernel_sync::{Edges, ElemKey, Stamp, contains, tid};
+use super::kernel_sync::{Edges, ElemKey, PRIOR_GRID, Stamp, contains, prior_stamp, tid};
 use super::kernel_trap::KernelTrap;
 use super::{Val, elem_bits, store_val};
 use crate::exec::{LaunchShape, MemorySpace, Scope};
@@ -98,7 +98,12 @@ pub(super) fn touch(
     if kind != AccessKind::Atomic && a.atomics.iter().any(|t| unordered(*t, now, sync)) {
         return Err(KernelTrap::DataRace);
     }
-    if kind == AccessKind::Atomic && a.atomics.iter().any(|t| out_of_scope(*t, now)) {
+    if kind == AccessKind::Atomic
+        && a.atomics
+            .iter()
+            // a prerequisite grid's atomic the thread has waited for is over, whatever its scope was
+            .any(|t| out_of_scope(*t, now) && !(t.block == PRIOR_GRID && !unordered(*t, now, sync)))
+    {
         return Err(KernelTrap::DataRace);
     }
     if kind != AccessKind::Read && a.readers.iter().any(|r| unordered(*r, now, sync)) {
@@ -122,6 +127,34 @@ pub(super) fn touch(
         AccessKind::Read => note_reader(a, now),
     }
     Ok(())
+}
+
+impl Access {
+    /// What a later grid sees of this element's history: the same kinds of access, all by the prerequisite grid.
+    fn as_prior(&self) -> Self {
+        let prior = |s: &Stamp| prior_stamp(s.scope);
+        Self {
+            writer: self.writer.as_ref().map(prior),
+            // the narrowest scope stands for all of them
+            atomics: self
+                .atomics
+                .iter()
+                .min_by_key(|s| super::kernel_sync::width(s.scope))
+                .map(prior)
+                .into_iter()
+                .collect(),
+            readers: self.readers.first().map(prior).into_iter().collect(),
+            ..Self::default()
+        }
+    }
+}
+
+/// The log a dependent grid starts with: `log`'s elements under the buffer numbers `rename` gives them (an element of a
+/// buffer it names none for is dropped).
+pub(super) fn prior_log(log: &Log, rename: impl Fn(u32) -> Option<u32>) -> Log {
+    log.iter()
+        .filter_map(|(&(buffer, off), a)| Some(((rename(buffer)?, off), a.as_prior())))
+        .collect()
 }
 
 fn note_reader(a: &mut Access, now: Stamp) {

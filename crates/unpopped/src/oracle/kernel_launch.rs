@@ -288,6 +288,18 @@ fn launch_scheduled(
     options: (Option<u32>, u64, Leniency),
     sched: &mut Option<Seeded>,
 ) -> Result<(), KernelTrap> {
+    launch_logged(k, module, args, options, (sched, &mut Log::new()))
+}
+
+/// [`launch_scheduled`] with the launch's global access log in `log`: what it holds on entry is what a prerequisite grid
+/// did (`kernel_pdl`), and on a completed run it holds this grid's accesses too.
+pub(super) fn launch_logged(
+    k: &KernelFn,
+    module: Option<(&Module, u32)>,
+    args: &mut [KernelArg],
+    options: (Option<u32>, u64, Leniency),
+    (sched, log): (&mut Option<Seeded>, &mut Log),
+) -> Result<(), KernelTrap> {
     let (subgroup, limit, lenient) = options;
     let (launch, np) = launch_of(k, args.len())?;
     // a `dyn_layout` is bound here, from the first device's arguments, to the static layout the rest of the run uses
@@ -322,9 +334,11 @@ fn launch_scheduled(
         })
         .collect();
     let mut grid = Resident::new(&runs, &launch);
+    grid.global = std::mem::take(log);
     loop {
         grid.round(args, sched)?;
         let Some(go) = release_devices(&grid.stops, &grid.clusters, grid.per_device)? else {
+            *log = std::mem::take(&mut grid.global);
             let launched = std::mem::take(&mut grid.edges.launched);
             return run_launched(module, args, launched, (limit, lenient));
         };
@@ -501,6 +515,7 @@ impl<'a, 'r> Resident<'a, 'r> {
         for id in &go.clusters {
             self.edges.cluster_epoch[*id as usize] += 1;
         }
+        let mut passed = Vec::new();
         let blocks = self.states.iter_mut().zip(self.stops.iter_mut());
         for (i, ((st, stop), cluster)) in blocks.zip(&self.clusters).enumerate() {
             let device = (i / self.per_device) as u32;
@@ -510,8 +525,10 @@ impl<'a, 'r> Resident<'a, 'r> {
             *stop = None;
             for t in &mut st.threads {
                 t.status = Status::Runnable;
+                passed.push(thread_id(&self.runs[i], t.lin));
             }
         }
+        self.edges.share_prior(passed);
     }
 }
 
@@ -1068,12 +1085,42 @@ fn advance<'a>(
             .threads
             .iter()
             .any(|t| matches!(t.status, Status::MbarWait { .. } | Status::NamedWait { .. }));
+        let before = (own.block_epoch, own.sub_epoch.clone());
         match release(b, &mut st.threads, own) {
             Err(KernelTrap::BarrierMismatch) if blocked => {
                 return Err(KernelTrap::MbarrierDeadlock);
             }
             r => r?,
         }
+        share_grid_dep(b, st.threads.len() as u32, before, own, edges);
+    }
+}
+
+/// The identity `kernel_sync` knows thread `lin` of block `b` by.
+fn thread_id(b: &BlockRun<'_>, lin: u32) -> (u32, u32, u32, u32, u32) {
+    (b.lin, lin, lin / b.sg, b.place.cluster, b.place.device)
+}
+
+/// After the block or subgroup barriers that raised an epoch of `own` past `before`: if one member of a released group
+/// has seen the prerequisite grid complete, every member has.
+fn share_grid_dep(
+    b: &BlockRun<'_>,
+    total: u32,
+    (block, subs): (u32, Vec<u32>),
+    own: &BlockMem,
+    edges: &mut Edges,
+) {
+    let groups: Vec<Range<u32>> = if own.block_epoch != block {
+        std::iter::once(0..total).collect()
+    } else {
+        let raised = subs.iter().zip(&own.sub_epoch).enumerate();
+        raised
+            .filter(|(_, (was, now))| was != now)
+            .map(|(s, _)| group_of(b, Scope::Subgroup, s as u32 * b.sg, total))
+            .collect()
+    };
+    for group in groups {
+        edges.share_prior(group.map(|lin| thread_id(b, lin)).collect());
     }
 }
 
