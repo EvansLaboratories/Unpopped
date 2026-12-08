@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.77.4` — Fixed
+
+The kernel oracle now maps every element of a `CopyBulk` or `CopyUnpack` destination through the allocation layout. A copy into a laid-out `Shared` array that did not start at element 0 left the named elements unwritten.
+
+The kernel oracle now maps every element of a `CopyAsync` destination through the allocation layout. Before, it mapped only the first element, wrote the rest contiguously and applied the layout again when the copy landed, so a valid copy into a laid-out `Shared` array trapped or put values in the wrong elements.
+
+The kernel oracle evaluates a `Bitcast` or an integer `Cast` of an `F16` or other narrow float, including inside integer arithmetic, so a kernel packing two `F16` values into one `U32` runs.
+
+Conformance kernels for random-word to float conversions, complex f64 GEMM, blockwise-scaled GEMM over Fp8E4M3FN operands, and GEMM epilogues (amax with FP8 output scale, layer normalisation, dropout), and a GEMM generated from a stated tile hierarchy and stage count, and an epilogue under a stated epilogue tiling in both store modes, and an NVFP4 GEMM chaining the block-scaled atom over two k steps, and a GEMM split over three devices, cooperative and ping-pong warp schedules, swizzled block rasterization, and an interpreter kernel.
+
+---
+
 ## `0.77.3` — a block pointer and `advance` run as a C-recipe (Triton union row 10)
 
 Test only: `kernel_c_recipes_triton.rs::triton_10_block_pointer_advance` runs a `tl.make_block_ptr` view with `tl.advance` as
