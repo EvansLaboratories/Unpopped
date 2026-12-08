@@ -102,9 +102,13 @@ impl<'a> Expr<'a> {
         let mut v = self.prod()?;
         loop {
             if self.eat("+") {
-                v += self.prod()?;
+                v = v
+                    .checked_add(self.prod()?)
+                    .ok_or("an overflow in a preprocessor expression")?;
             } else if self.eat("-") {
-                v -= self.prod()?;
+                v = v
+                    .checked_sub(self.prod()?)
+                    .ok_or("an overflow in a preprocessor expression")?;
             } else {
                 return Ok(v);
             }
@@ -140,7 +144,10 @@ impl<'a> Expr<'a> {
             return Ok(i64::from(self.unary()? == 0));
         }
         if self.eat("-") {
-            return Ok(-self.unary()?);
+            return self
+                .unary()?
+                .checked_neg()
+                .ok_or_else(|| "an overflow in a preprocessor expression".to_string());
         }
         if self.eat("(") {
             let v = self.or()?;

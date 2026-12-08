@@ -76,8 +76,9 @@ impl<'s, 't> Walker<'s, 't> {
         let mut out = HashSet::new();
         collect_assigned(n, self.src, &mut out);
         if !self.add_escaping_args(n, &mut out) {
-            return self.assigned.clone();
+            out.clone_from(&self.assigned);
         }
+        member_targets(n, self.src, &mut out);
         out
     }
 
@@ -122,7 +123,12 @@ impl<'s, 't> Walker<'s, 't> {
         if n.kind() == "subscript_expression" || n.kind() == "call_expression" {
             return self.not_yet(n, "a loop bound that reads memory or calls a function");
         }
-        if n.kind() == "identifier" && assigned.contains(text(n, self.src)) {
+        let named = match n.kind() {
+            "identifier" => assigned.contains(text(n, self.src)),
+            "field_expression" => assigned.contains(&unspaced(n, self.src)),
+            _ => false,
+        };
+        if named {
             return self.not_yet(
                 n,
                 "a loop bound or step that names a variable the function assigns",
@@ -132,6 +138,26 @@ impl<'s, 't> Walker<'s, 't> {
         n.named_children(&mut c)
             .try_for_each(|k| self.require_invariant(k, assigned))
     }
+}
+
+/// Adds each member assigned inside `n` (`v.s = x`, `v.a.b++`), as written without spaces.
+fn member_targets(n: Node<'_>, src: &str, out: &mut HashSet<String>) {
+    let target = match n.kind() {
+        "assignment_expression" => n.child_by_field_name("left"),
+        "update_expression" => n.child_by_field_name("argument"),
+        _ => None,
+    };
+    if let Some(t) = target.filter(|t| t.kind() == "field_expression") {
+        out.insert(unspaced(t, src));
+    }
+    let mut c = n.walk();
+    for k in n.named_children(&mut c) {
+        member_targets(k, src, out);
+    }
+}
+
+fn unspaced(n: Node<'_>, src: &str) -> String {
+    text(n, src).split_whitespace().collect()
 }
 
 pub(crate) fn collect_identifiers(n: Node<'_>, src: &str, out: &mut HashSet<String>) {
