@@ -408,11 +408,24 @@ mod tests {
         let (prelude, _) = crate::backend::lower_dag(&dag, "float", &typed).unwrap();
         assert_eq!(prelude, ["I32 tmp0 = Add<I32>(1,1);"]);
 
-        // Controls: no scalar form, or an ill-typed vector, still declines.
+        // A `BitcastPacked` lane is spelled: a shift of the word, then the cut to the lane type.
+        let cut = |a: String, _, spec: CastSpec| said(format!("{:?}({a})", spec.to));
+        let sliced = Lowering::builder(&in_, &un, &bin)
+            .int_op(&int_op)
+            .const_int(&const_int)
+            .cast(&cut)
+            .compute_dtype(ElementKind::F32)
+            .build();
         let word = E::ConstInt(7, ElementKind::U32);
+        let lane = E::Extract(bx(E::BitcastPacked(bx(word), ElementKind::I8, 4)), 2);
+        assert_eq!(
+            lower_expr(&lane, &sliced).unwrap(),
+            Spelling::Spelled("I8(Shr<U32>(7,16))".into())
+        );
+
+        // Controls: no scalar form, or an ill-typed vector, still declines.
         for e in [
             pa.clone(),
-            E::Extract(bx(E::BitcastPacked(bx(word), ElementKind::I8, 4)), 0),
             E::Extract(bx(E::Add(bx(pa), bx(E::Pack(vec![k(1.0); 4])))), 0),
         ] {
             let got = lower_expr(&e, &lo).unwrap();

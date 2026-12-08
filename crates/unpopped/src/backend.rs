@@ -1509,13 +1509,28 @@ fn packed_decline() -> Spelling {
 /// The scalar expression an `Extract` stands for ([`crate::types::lane_of`], the reference meaning the
 /// oracle evaluates), so that an emitter with no packed form spells it lane by lane. `None`, and the
 /// caller declines, unless the emitter declared a compute dtype, the node types, and the lane has a
-/// scalar form (a packed local or a `BitcastPacked` has none here).
+/// scalar form (a packed local has none here).
 fn scalar_lane(e: &ScalarExpr, lo: &Lowering<'_>) -> Option<ScalarExpr> {
     let ScalarExpr::Extract(x, i) = e else {
         return None;
     };
-    infer_lo(e, lo.compute?, lo).ok()?;
-    crate::types::lane_of(x, *i).ok()
+    let compute = lo.compute?;
+    infer_lo(e, compute, lo).ok()?;
+    crate::types::lane_of(&unbitcast(x, compute, lo)?, *i).ok()
+}
+
+/// `e` with every `BitcastPacked` written as the `Pack` of its lanes ([`crate::types::bitcast_lane`]), so that
+/// [`crate::types::lane_of`] can take a lane of it. `None` when a lane has no scalar form.
+fn unbitcast(e: &ScalarExpr, compute: ElementKind, lo: &Lowering<'_>) -> Option<ScalarExpr> {
+    let ScalarExpr::BitcastPacked(y, elem, lanes) = e else {
+        return crate::types::map_children(e, &mut |c| unbitcast(c, compute, lo).ok_or(())).ok();
+    };
+    let y = unbitcast(y, compute, lo)?;
+    let from = infer_lo(&y, compute, lo).ok()?;
+    (0..*lanes)
+        .map(|j| crate::types::bitcast_lane(&y, from, (*elem, *lanes), j))
+        .collect::<Option<_>>()
+        .map(ScalarExpr::Pack)
 }
 
 /// The decline for a `Qualified` node wrapping something that is not a qualifiable
