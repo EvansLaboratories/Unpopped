@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.81.3` — converter: local array sizes from constant locals
+
+Updated typing of `const` locals in a local array's size expression (ROADMAP U77).
+
+Updated oracle evaluation of constant integer expressions in float kernels, and converter typing of signed literals and enumerator initialisers (ROADMAP U77).
+
+Updated the converter's reading of struct array field sizes, `memcpy` byte counts, `#pragma unroll` counts and tile widths written with a leading `0` (ROADMAP U77).
+
+---
+
 ## `0.81.2` — `ScheduleHint::Loop` carries per-loop compiler attributes
 
 `ScheduleHint::Loop { stages, flatten, disallow_acc_multi_buffer, disable_licm }` states attributes of the innermost

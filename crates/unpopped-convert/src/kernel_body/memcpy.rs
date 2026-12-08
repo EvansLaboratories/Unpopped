@@ -84,7 +84,7 @@ impl<'s, 't> Walker<'s, 't> {
                         self.src
                     )
                 )
-            || stated.parse::<i64>().ok() == Some(bytes)
+            || super::scalars::plain_count(stated).map(i64::from) == Some(bytes)
     }
 
     /// Validates `memcpy(&x, src, n)`: returns the scalar local `x` (name, local, type) and its byte size.

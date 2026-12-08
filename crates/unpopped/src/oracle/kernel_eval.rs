@@ -1453,16 +1453,18 @@ impl<'a> Machine<'a> {
             // An execution id is a U32, never a compute-dtype local; its parent runs node by node.
             ScalarExpr::Exec(_) => false,
             // an integer value made inside a float kernel (a `Cast` to an integer) is computed by the integer rules
-            ScalarExpr::Cast(_, spec)
-                if types::int_range(spec.to).is_some()
-                    && types::int_range(self.k.compute).is_none() =>
-            {
-                false
-            }
+            _ if types::int_range(self.k.compute).is_none() && self.is_int_valued(e) => false,
             _ => types::operands(e)
                 .into_iter()
                 .all(|c| self.reads_only_compute_locals(c)),
         }
+    }
+
+    fn is_int_valued(&self, e: &ScalarExpr) -> bool {
+        matches!(
+            types::infer_ty_in(e, self.k.compute, &self.local_tys),
+            Ok(Ty::Scalar(t)) if types::int_range(t).is_some()
+        )
     }
 
     fn run_oracle(&self, e: &ScalarExpr, dtype: ElementKind, leaf: &dyn Fn(u8) -> Val) -> Val {

@@ -67,9 +67,9 @@ impl<'s, 't> Walker<'s, 't> {
         let block = self.launch.as_ref().map(|l| l.block);
         fold_with(e, &|x| match x {
             ScalarExpr::Exec(unpopped::exec::ExecId::BlockDim(a)) => {
-                block.map(|b| i128::from(b[usize::from(*a).min(2)]))
+                block.map(|b| (i128::from(b[usize::from(*a).min(2)]), None))
             }
-            ScalarExpr::Local(l) => self.known.get(l).copied(),
+            ScalarExpr::Local(l) => self.known_local(*l),
             _ => None,
         })
     }

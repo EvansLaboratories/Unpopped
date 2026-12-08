@@ -48,36 +48,63 @@ struct EnumDecl {
 /// The value of an enumerator initialiser: integer literals, unary `-`/`+`/`~`, parentheses, `<<`, `|`, `+`, `-`, and the earlier
 /// enumerators of the same enum; `None` for anything else.
 fn enum_value(n: Node<'_>, src: &str, seen: &[(String, i128)]) -> Option<i128> {
+    typed_enum_value(n, src, seen).map(|(v, _)| v)
+}
+
+/// [`enum_value`] with the C type of the value, at whose width each operator wraps.
+fn typed_enum_value(n: Node<'_>, src: &str, seen: &[(String, i128)]) -> Option<(i128, E)> {
+    let of = |n: Node<'_>| typed_enum_value(n, src, seen);
+    let at = |v: i128, t: E| (super::scalars::wrapped(v, t), t);
     match n.kind() {
         "number_literal" => match super::parse_literal(text(n, src)) {
-            Some(super::Lit::Int(v, _)) => Some(v),
+            Some(super::Lit::Int(v, t)) => Some((v, t)),
             _ => None,
         },
-        "identifier" => seen
-            .iter()
-            .find(|(k, _)| k == text(n, src))
-            .map(|(_, v)| *v),
-        "parenthesized_expression" => enum_value(n.named_child(0)?, src, seen),
+        "identifier" => {
+            let (_, v) = seen.iter().find(|(k, _)| k == text(n, src))?;
+            let t = [E::I32, E::U32, E::I64, E::U64]
+                .into_iter()
+                .find(|t| super::scalars::wrapped(*v, *t) == *v)?;
+            Some((*v, t))
+        }
+        "parenthesized_expression" => of(n.named_child(0)?),
         "unary_expression" => {
-            let v = enum_value(n.child_by_field_name("argument")?, src, seen)?;
+            let (v, t) = of(n.child_by_field_name("argument")?)?;
             match text(n.child_by_field_name("operator")?, src) {
-                "-" => Some(-v),
-                "+" => Some(v),
-                "~" => Some(!v),
+                "-" => Some(at(-v, t)),
+                "+" => Some((v, t)),
+                "~" => Some(at(!v, t)),
                 _ => None,
             }
         }
         "binary_expression" => {
-            let l = enum_value(n.child_by_field_name("left")?, src, seen)?;
-            let r = enum_value(n.child_by_field_name("right")?, src, seen)?;
-            match text(n.child_by_field_name("operator")?, src) {
-                "<<" => u32::try_from(r).ok().filter(|s| *s < 64).map(|s| l << s),
-                "|" => Some(l | r),
-                "+" => Some(l + r),
-                "-" => Some(l - r),
-                _ => None,
-            }
+            let l = of(n.child_by_field_name("left")?)?;
+            let r = of(n.child_by_field_name("right")?)?;
+            typed_enum_binary(text(n.child_by_field_name("operator")?, src), l, r)
         }
+        _ => None,
+    }
+}
+
+/// A binary operator of [`typed_enum_value`] over two typed values: `<<` keeps the left type, the others use the common type.
+fn typed_enum_binary(op: &str, (l, lt): (i128, E), (r, rt): (i128, E)) -> Option<(i128, E)> {
+    let at = |v: i128, t: E| (super::scalars::wrapped(v, t), t);
+    if op == "<<" {
+        let shift = u32::try_from(r).ok().filter(|s| *s < 64)?;
+        return Some(at(l << shift, lt));
+    }
+    let common = [E::U64, E::I64, E::U32]
+        .into_iter()
+        .find(|t| lt == *t || rt == *t)
+        .unwrap_or(E::I32);
+    let (l, r) = (
+        super::scalars::wrapped(l, common),
+        super::scalars::wrapped(r, common),
+    );
+    match op {
+        "|" => Some(at(l | r, common)),
+        "+" => Some(at(l + r, common)),
+        "-" => Some(at(l - r, common)),
         _ => None,
     }
 }
@@ -358,8 +385,7 @@ impl<'s, 't> Walker<'s, 't> {
                 format!("a `qualified_identifier` expression `{}`", t.trim()),
             );
         };
-        let value = match super::parse_literal(init.strip_prefix('-').unwrap_or(init)) {
-            Some(super::Lit::Int(v, _)) if init.starts_with('-') => -v,
+        let value = match super::parse_literal(init) {
             Some(super::Lit::Int(v, _)) => v,
             _ => {
                 return self.not_yet(
@@ -372,7 +398,10 @@ impl<'s, 't> Walker<'s, 't> {
             }
         };
         match self.ctype(ty).map(super::scalars::promote) {
-            Ok(e) if super::int_range(e).is_some() => Ok((ScalarExpr::ConstInt(value, e), e)),
+            Ok(e) if super::int_range(e).is_some() => Ok((
+                ScalarExpr::ConstInt(super::scalars::wrapped(value, e), e),
+                e,
+            )),
             _ => self.not_yet(n, format!("the member `{}` of type `{ty}`", t.trim())),
         }
     }

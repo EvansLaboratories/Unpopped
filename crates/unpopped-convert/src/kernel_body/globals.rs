@@ -163,11 +163,17 @@ impl<'s, 't> Walker<'s, 't> {
         let (e, _) = r?;
         // a `const`/`constexpr` local with a known value is a constant expression here too (`__shared__ T s[kBr];`)
         Ok(fold_with(&e, &|x| match x {
-            ScalarExpr::Local(l) => self.known.get(l).copied(),
+            ScalarExpr::Local(l) => self.known_local(*l),
             _ => None,
         })
         .and_then(|v| u32::try_from(v).ok())
         .filter(|v| *v > 0))
+    }
+
+    /// A known `const` local's value and declared type.
+    pub(super) fn known_local(&self, l: u32) -> Option<(i128, Option<E>)> {
+        let ty = self.locals.get(l as usize).map(|d| d.elem);
+        self.known.get(&l).map(|v| (*v, ty))
     }
 
     /// `extern __shared__ T name[];`: the caller's dynamic shared memory as one array.
@@ -244,11 +250,11 @@ fn fold_binary(op: unpopped::ir::BinaryOp, x: i128, y: i128) -> Option<i128> {
     })
 }
 
+/// What a caller of [`fold_with`] knows about a leaf: its value, and its type where the expression alone does not say.
+type Leaf<'a> = dyn Fn(&ScalarExpr) -> Option<(i128, Option<E>)> + 'a;
+
 /// [`fold`] where `leaf` may give a value to an expression the plain fold cannot (a launch extent, a known constant local).
-pub(super) fn fold_with(
-    e: &ScalarExpr,
-    leaf: &dyn Fn(&ScalarExpr) -> Option<i128>,
-) -> Option<i128> {
+pub(super) fn fold_with(e: &ScalarExpr, leaf: &Leaf<'_>) -> Option<i128> {
     let fold = |x: &ScalarExpr| fold_with(x, leaf);
     let two = |a: &ScalarExpr, b: &ScalarExpr| Some((fold(a)?, fold(b)?));
     let v = match e {
@@ -256,29 +262,29 @@ pub(super) fn fold_with(
         ScalarExpr::Cast(x, spec) => folded_cast(fold(x)?, spec),
         ScalarExpr::Add(a, b) => {
             let (x, y) = two(a, b)?;
-            at_width(e, x.wrapping_add(y))
+            at_width(e, leaf, x.wrapping_add(y))
         }
         ScalarExpr::Sub(a, b) => {
             let (x, y) = two(a, b)?;
-            at_width(e, x.wrapping_sub(y))
+            at_width(e, leaf, x.wrapping_sub(y))
         }
         ScalarExpr::Mul(a, b) => {
             let (x, y) = two(a, b)?;
-            at_width(e, x.wrapping_mul(y))
+            at_width(e, leaf, x.wrapping_mul(y))
         }
         ScalarExpr::Div(a, b) => {
             let (x, y) = two(a, b)?;
             if y == 0 {
                 return None;
             } else {
-                at_width(e, x.checked_div(y)?)
+                at_width(e, leaf, x.checked_div(y)?)
             }
         }
         ScalarExpr::Binary(op, a, b) => {
             let (x, y) = two(a, b)?;
             let v = fold_binary(*op, x, y)?;
             if *op == unpopped::ir::BinaryOp::Shl {
-                at_width(a, v)
+                at_width(a, leaf, v)
             } else {
                 v
             }
@@ -290,14 +296,14 @@ pub(super) fn fold_with(
                 fold(b)?
             }
         }
-        _ => return leaf(e),
+        _ => return leaf(e).map(|(v, _)| v),
     };
     Some(v)
 }
 
 /// The integer type an expression's value has, read off its constants and casts (the walker casts both operands of an
 /// arithmetic operator to their common type); `None` when only a leaf could say.
-fn int_kind(e: &ScalarExpr) -> Option<E> {
+fn int_kind(e: &ScalarExpr, leaf: &Leaf<'_>) -> Option<E> {
     match e {
         ScalarExpr::ConstInt(_, t) => Some(*t),
         ScalarExpr::Cast(_, spec) => Some(spec.to),
@@ -305,16 +311,16 @@ fn int_kind(e: &ScalarExpr) -> Option<E> {
         | ScalarExpr::Sub(a, b)
         | ScalarExpr::Mul(a, b)
         | ScalarExpr::Div(a, b)
-        | ScalarExpr::Select(_, a, b) => int_kind(a).or_else(|| int_kind(b)),
-        ScalarExpr::Binary(_, a, _) => int_kind(a),
-        _ => None,
+        | ScalarExpr::Select(_, a, b) => int_kind(a, leaf).or_else(|| int_kind(b, leaf)),
+        ScalarExpr::Binary(_, a, _) => int_kind(a, leaf),
+        _ => leaf(e).and_then(|(_, t)| t),
     }
 }
 
 /// `v` wrapped to the width of `e`'s type: C's constant arithmetic is modulo the type's width for an unsigned type (and
 /// undefined on signed overflow, so wrapping refines it).
-fn at_width(e: &ScalarExpr, v: i128) -> i128 {
-    match int_kind(e).and_then(int_range) {
+fn at_width(e: &ScalarExpr, leaf: &Leaf<'_>, v: i128) -> i128 {
+    match int_kind(e, leaf).and_then(int_range) {
         Some((lo, hi)) => v.wrapping_sub(lo).rem_euclid(hi - lo + 1) + lo,
         None => v,
     }

@@ -102,8 +102,8 @@ fn array_extent(s: Node<'_>, src: &str) -> Option<ArrSize> {
     let ident = !t.is_empty()
         && !t.starts_with(|c: char| c.is_ascii_digit())
         && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    match t.parse::<u32>() {
-        Ok(n) if n > 0 => Some(ArrSize::Lit(n)),
+    match super::scalars::plain_count(t) {
+        Some(n) if n > 0 => Some(ArrSize::Lit(n)),
         _ if ident => Some(ArrSize::Named(t.to_string())),
         // an extent that is arithmetic on literals (`(128) / 4`, from `vec_size / 4`)
         _ => super::context::literal_expression(text(s, src))
