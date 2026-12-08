@@ -59,6 +59,27 @@ fn a_bound_through_another_name_in_every_loop_form() {
             "a",
             "*b = 1;",
         ),
+        (
+            "P& a, Q& b",
+            "Q w; w.p.n = 3;",
+            "w.p, w",
+            "a.n",
+            "b.p.n = 1;",
+        ),
+        (
+            "Q& a, P& b",
+            "Q w; w.p.n = 3;",
+            "w, w.p",
+            "a.p.n",
+            "b.n = 1;",
+        ),
+        (
+            "const int& a, int2& b",
+            "int2 v; v.x = 3;",
+            "v.x, v",
+            "a",
+            "b.x = 1;",
+        ),
     ];
     for (params, local, args, bound, write) in cases {
         for (head, tail) in [
@@ -69,7 +90,7 @@ fn a_bound_through_another_name_in_every_loop_form() {
         ] {
             let (head, tail) = (head.replace('B', bound), tail.replace('B', bound));
             let src = format!(
-                "struct P {{ int n; int s; }};\n void f(float* out, {params}) {{ {head} {write} out[i] = 7.0f; {tail} }}\n void k(float* out) {{ {local} f(out, {args}); }}"
+                "struct P {{ int n; int s; }}; struct Q {{ P p; }};\n void f(float* out, {params}) {{ {head} {write} out[i] = 7.0f; {tail} }}\n void k(float* out) {{ {local} f(out, {args}); }}"
             );
             // a counted `for` declines a bound the loop assigns; with a pointer the bound is a load, which the general loop reads
             if head.contains("for (") && !params.contains('*') {
@@ -89,5 +110,19 @@ fn a_reference_to_a_local_whose_address_is_taken_is_that_local() {
             "void f(float* out, {kind} a, int* b) {{ *b = 1; out[0] = (float)a; }}\n void k(float* out) {{ int n = 3; f(out, n, &n); out[1] = (float)n; }}"
         );
         assert_eq!(run(&src)[..2], [1.0, 1.0], "{src}");
+    }
+}
+
+#[test]
+fn a_reference_to_a_vector_lane_is_that_lane() {
+    for (b, write, take) in [
+        ("int2& b", "b.y = 1;", "v"),
+        ("int* b", "b[1] = 1;", "(int*)&v"),
+    ] {
+        let src = format!(
+            "void f(float* out, const int& a, {b}) {{ {write} out[0] = (float)a; }}
+ void k(float* out) {{ int2 v = make_int2(5, 3); f(out, v.y, {take}); }}"
+        );
+        assert_eq!(run(&src)[..1], [1.0], "{src}");
     }
 }

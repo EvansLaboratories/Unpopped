@@ -335,14 +335,41 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
+    /// What a name, a struct member or a vector lane refers to.
+    pub(super) fn named_symbol(&mut self, n: Node<'_>) -> Option<Sym> {
+        match n.kind() {
+            "identifier" => self.lookup(text(n, self.src)),
+            "field_expression" => match self.vector_lane(n) {
+                Some((Sym::Vector(lanes, at, _), i)) => Some(Sym::Scalar(lanes[i], at, Fixed::No)),
+                _ => self.resolve_member(n).ok().flatten(),
+            },
+            _ => None,
+        }
+    }
+
     /// The argument's own symbol when it names a scalar local (or struct member, or bound element) of type `t`.
     pub(super) fn local_of_type(&mut self, arg: Node<'_>, t: E) -> Option<Sym> {
-        let sym = match arg.kind() {
-            "identifier" => self.lookup(text(arg, self.src)),
-            "field_expression" => self.resolve_member(arg).ok().flatten(),
+        self.named_symbol(arg)
+            .filter(|s| matches!(s, Sym::Scalar(_, at, _) | Sym::Element(_, at) if *at == t))
+    }
+
+    /// The vector and the lane index of `v.x`, `v.y`, `v.z` or `v.w`, where `v` names a vector local.
+    fn vector_lane(&self, n: Node<'_>) -> Option<(Sym, usize)> {
+        if n.kind() != "field_expression" {
+            return None;
+        }
+        let base = n
+            .child_by_field_name("argument")
+            .filter(|b| b.kind() == "identifier")?;
+        let field = text(n.child_by_field_name("field")?, self.src);
+        let i = ["x", "y", "z", "w"].iter().position(|l| *l == field)?;
+        let sym = self.lookup(text(base, self.src))?;
+        match &sym {
+            Sym::Vector(_, _, count) | Sym::VecAlloc(_, _, count) if i < usize::from(*count) => {
+                Some((sym, i))
+            }
             _ => None,
-        };
-        sym.filter(|s| matches!(s, Sym::Scalar(_, at, _) | Sym::Element(_, at) if *at == t))
+        }
     }
 
     /// The symbol for an argument that is a memory element (`a[i]`, `*p`) of type `t`: its place, the index evaluated now.
@@ -366,6 +393,16 @@ impl<'s, 't> Walker<'s, 't> {
             let place = Place::AllocRaw {
                 alloc,
                 byte_offset: ScalarExpr::ConstInt(0, E::I64),
+                elem: at,
+            };
+            return Ok((at == t).then(|| Sym::Element(Rc::new(place), t)));
+        }
+        if let Some((Sym::VecAlloc(alloc, at, _), i)) = self.vector_lane(inner)
+            && let Some(size) = super::pointer::byte_size(at)
+        {
+            let place = Place::AllocRaw {
+                alloc,
+                byte_offset: ScalarExpr::ConstInt(i as i128 * i128::from(size), E::I64),
                 elem: at,
             };
             return Ok((at == t).then(|| Sym::Element(Rc::new(place), t)));

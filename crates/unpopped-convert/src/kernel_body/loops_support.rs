@@ -89,7 +89,7 @@ impl<'s, 't> Walker<'s, 't> {
     fn add_aliases(&mut self, members: &[Node<'_>], out: &mut HashSet<String>) {
         let mut targets: Vec<Sym> = out.iter().filter_map(|name| self.lookup(name)).collect();
         for &m in members {
-            targets.extend(self.resolve_member(m).ok().flatten());
+            targets.extend(self.named_symbol(m));
         }
         let names: HashSet<String> = self.scopes.iter().flat_map(|s| s.keys().cloned()).collect();
         for name in &names {
@@ -99,19 +99,10 @@ impl<'s, 't> Walker<'s, 't> {
                 out.insert(name.clone());
             }
         }
-        // `b.n = x` is also `a.n = x` where `a` and `b` are one struct
-        for &m in members {
-            let written = unspaced(m, self.src);
-            let Some((root, rest)) = written.split_once('.') else {
-                continue;
-            };
-            let Some(of) = self.lookup(root) else {
-                continue;
-            };
-            for name in &names {
-                if self.lookup(name).is_some_and(|s| same_object(&of, &s)) {
-                    out.insert(format!("{name}.{rest}"));
-                }
+        // a member is the same scalar local however it is reached (`b.p.n`, or `a.n` where `a` is `b.p`)
+        for t in &targets {
+            if let Sym::Scalar(local, ..) = t {
+                out.insert(format!("#{local}"));
             }
         }
     }
@@ -153,7 +144,7 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// A `For` bound is read once by the IR and every iteration by C: they agree only if nothing it names is assigned while the
     /// loop runs (`assigned`, from `loop_assigned`) and nothing is loaded from memory.
-    pub(super) fn require_invariant(&self, n: Node<'_>, assigned: &HashSet<String>) -> R<()> {
+    pub(super) fn require_invariant(&mut self, n: Node<'_>, assigned: &HashSet<String>) -> R<()> {
         if n.kind() == "subscript_expression" || n.kind() == "call_expression" {
             return self.not_yet(n, "a loop bound that reads memory or calls a function");
         }
@@ -161,7 +152,10 @@ impl<'s, 't> Walker<'s, 't> {
             "identifier" => assigned.contains(text(n, self.src)),
             "field_expression" => assigned.contains(&unspaced(n, self.src)),
             _ => false,
-        };
+        } || matches!(
+            self.named_symbol(n),
+            Some(Sym::Scalar(local, ..)) if assigned.contains(&format!("#{local}"))
+        );
         if named {
             return self.not_yet(
                 n,
