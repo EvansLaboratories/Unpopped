@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.77.2` — kernel effects analysis (U2b)
+
+`unpopped::effects::{effects, module_effects}` return `KernelEffects`: storage read, written and accessed atomically, barrier and
+collective scopes, other ordering, calls, launches and externs. `module_effects` also follows calls and launches, mapping callee
+buffers through the arguments. A may-analysis: every branch counts and indices are not looked at. Additive. Not
+`kernel::Effects`, which is what an extern declares. Tests: `crates/unpopped/tests/kernel_effects.rs`.
+
+---
+
 ## `0.77.1` — C-family lifter reads leading-zero literals as octal
 
 A leading-zero integer literal (`010`) was lifted as decimal, in kernel code, in `#define` bodies and in `#if`
