@@ -66,6 +66,7 @@
 
 pub mod artifact;
 pub mod backend;
+pub mod block_layout;
 pub mod capability;
 pub mod capset;
 mod cast_ref;
