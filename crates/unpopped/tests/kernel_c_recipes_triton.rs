@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **Triton rows 2, 13 and 26 as C-recipes** (`docs/ir-union-evidence/rescore-2026-11-25/triton.md` section 2; ruled by the
+//! **Triton rows 2, 10, 13 and 26 as C-recipes** (`docs/ir-union-evidence/rescore-2026-11-25/triton.md` section 2; ruled by the
 //! unpopped lane 2026-11-28): block tensors and their shape ops (row 2), `tl.gather` over a register tile (row 13) and
 //! `tl.swizzle2d` (row 26). Each is index arithmetic over a `Shared` or `Private` allocation: no statement, no `Tile`
 //! allocation (US12405770B2 hold), no tile-granular operation. Every test has a hand-written reference and a mutant that
@@ -10,7 +10,7 @@ mod harness;
 use harness::*;
 use unpopped::exec::{AllocDecl, Extent, MemorySpace};
 use unpopped::ir::{BinaryOp, ScalarExpr};
-use unpopped::kernel::{KernelFn, Place, Stmt};
+use unpopped::kernel::{Block, KernelFn, Place, Stmt, Unroll};
 use unpopped_vocab::ElementKind::U32;
 
 fn tdiv(a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
@@ -273,4 +273,68 @@ fn triton_26_swizzle2d() {
     assert_eq!(seen, (0..n).collect::<Vec<_>>(), "a permutation");
     let wrong = run(&swizzle_kernel(false), n, 64, vec![]);
     assert_ne!(wrong, want, "mutant: last group not shortened");
+}
+
+// ---- row 10: block pointers and `advance` ----------------------------------------------------------------------------
+
+/// A `2 x 4` block pointer over a `4 x 16` row-major matrix, first at offsets `(1, 0)`: `strides` are the pointer's, and
+/// `tl.advance(p, [0, step])` is an assignment to the column offset carried round the loop (local 2). Thread `t` holds block
+/// element `(t / 4, t % 4)`; pass `p` stores it at `out[p * 8 + t]`.
+fn block_ptr_kernel(strides: (i64, i64), step: i64) -> KernelFn {
+    let row = add(u(1), div(tid(), 4));
+    let col = add(l(2), rem(tid(), 4));
+    let element = add(mul(row, u(strides.0)), mul(col, u(strides.1)));
+    let out = add(mul(l(3), u(8)), tid());
+    let pass = vec![
+        Stmt::Load {
+            local: 4,
+            place: at(0, element),
+        },
+        Stmt::Store {
+            place: at(1, out),
+            value: l(4),
+        },
+        Stmt::Assign {
+            local: 2,
+            value: add(l(2), u(step)),
+        },
+    ];
+    let mid = vec![
+        Stmt::Let {
+            local: 2,
+            init: u(0),
+        },
+        Stmt::For {
+            local: 3,
+            start: u(0),
+            end: u(4),
+            step: u(1),
+            unroll: Unroll::None,
+            body: Block(pass),
+        },
+    ];
+    let s = Shape {
+        threads: 8,
+        blocks: 1,
+        total: 64,
+        locals: vec![U32; 5],
+        allocs: vec![shared(64)],
+    };
+    kernel(s, vec![], mid)
+}
+
+#[test]
+fn triton_10_block_pointer_advance() {
+    let want: Vec<u32> = (0..32)
+        .map(|n| {
+            let (pass, i, j) = (n / 8, n % 8 / 4, n % 4);
+            val((1 + i) * 16 + pass * 4 + j)
+        })
+        .collect();
+    let got = run64(&block_ptr_kernel((16, 1), 4), 32);
+    assert_eq!(got, want);
+    let swapped = run64(&block_ptr_kernel((1, 4), 4), 32);
+    assert_ne!(swapped, want, "mutant: column-major strides");
+    let short = run64(&block_ptr_kernel((16, 1), 3), 32);
+    assert_ne!(short, want, "mutant: advance by 3");
 }

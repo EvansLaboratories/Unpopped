@@ -17,7 +17,7 @@
 //!
 //! Deliberately **not** here yet (each is named in the spec): running pointer values (`Place::Ptr` is
 //! checked, ROADMAP U9c slice 1; the interpreter and every emitter decline it) and the effect
-//! set (computed when a consumer asks). `Stmt::Call` and the module type landed later (`check_module`, `run_module`).
+//! set (computed by [`crate::effects`]). `Stmt::Call` and the module type landed later (`check_module`, `run_module`).
 
 use serde::{Deserialize, Serialize};
 use unpopped_vocab::ElementKind;
@@ -2270,7 +2270,7 @@ pub enum KernelError {
     },
     /// `LaneId`, `SubgroupId` or `SubgroupSize` in a launch that names no subgroup size.
     SubgroupIdWithoutSubgroup,
-    /// An allocation declared in `MemorySpace::Global` (a global buffer is a buffer parameter).
+    /// An allocation declared in `MemorySpace::Global` (launch-wide scratch) by a kernel with no launch shape.
     AllocSpace {
         /// The allocation index.
         alloc: u32,

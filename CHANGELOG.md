@@ -15,6 +15,28 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.77.3` — a block pointer and `advance` run as a C-recipe (Triton union row 10)
+
+Test only: `kernel_c_recipes_triton.rs::triton_10_block_pointer_advance` runs a `tl.make_block_ptr` view with `tl.advance` as
+`Place` index arithmetic and a loop-carried offset, with a hand-written reference and two mutants. No IR change.
+
+An `AllocDecl` in `MemorySpace::Global` was refused; it is now scratch the program owns (Triton's `global_scratch_alloc`): one
+instance per device for a launch, seen by every block, not initialized. `check_kernel` needs a launch for it
+(`KernelError::AllocSpace` otherwise) and refuses a raw byte address or an atomic on it. The oracle race-checks it as global memory
+and traps a read of an unwritten element (`KernelTrap::UninitializedScratch`, new). The C emitter declines it by name, as before.
+Tests: `kernel_global_scratch.rs`.
+
+---
+
+## `0.77.2` — kernel effects analysis (U2b)
+
+`unpopped::effects::{effects, module_effects}` return `KernelEffects`: storage read, written and accessed atomically, barrier and
+collective scopes, other ordering, calls, launches and externs. `module_effects` also follows calls and launches, mapping callee
+buffers through the arguments. A may-analysis: every branch counts and indices are not looked at. Additive. Not
+`kernel::Effects`, which is what an extern declares. Tests: `crates/unpopped/tests/kernel_effects.rs`.
+
+---
+
 ## `0.77.1` — C-family lifter reads leading-zero literals as octal
 
 A leading-zero integer literal (`010`) was lifted as decimal, in kernel code, in `#define` bodies and in `#if`

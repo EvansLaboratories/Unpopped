@@ -295,6 +295,8 @@ pub(super) struct ThreadCtx<'a> {
     /// The block whose `Shared` memory the access now running reaches, when it is another block's.
     pub(super) peer: Option<u32>,
     pub(super) global: &'a mut Log,
+    /// This device's `Global` scratch allocations, shared by all its blocks (indexed by allocation id).
+    pub(super) scratch: &'a mut [Option<AllocMem>],
     /// The global elements this thread wrote through the generic proxy that no `fence.proxy.async.global` of its own has followed
     /// (ROADMAP U51): one entry per element, so a fence visits only what this thread wrote, not the whole launch's log.
     pub(super) unfenced_global: Vec<(u32, usize)>,
@@ -396,7 +398,7 @@ impl ThreadCtx<'_> {
                 None => self.block.shared[alloc as usize].as_ref(),
             },
             MemorySpace::Private | MemorySpace::Tile => self.private[alloc as usize].as_ref(),
-            _ => None,
+            MemorySpace::Global => self.scratch[alloc as usize].as_ref(),
         }
     }
 
@@ -410,7 +412,7 @@ impl ThreadCtx<'_> {
                 None => self.block.shared[alloc as usize].as_mut(),
             },
             MemorySpace::Private | MemorySpace::Tile => self.private[alloc as usize].as_mut(),
-            _ => None,
+            MemorySpace::Global => self.scratch[alloc as usize].as_mut(),
         }
     }
 
@@ -571,7 +573,30 @@ impl ThreadCtx<'_> {
         Ok(())
     }
 
-    /// Log an access to a `Shared` element (a no-op for the other spaces).
+    /// Log an access by this thread to the global element `key`.
+    pub(super) fn log_global(
+        &mut self,
+        key: (u32, usize),
+        kind: AccessKind,
+        same_value: bool,
+    ) -> Result<(), KernelTrap> {
+        let now = self.stamp(kind);
+        let same_value = same_value && self.block.same_value_writes;
+        let me = Some((self.block_lin, self.thread_lin));
+        let was_unfenced = self.global.get(&key).is_some_and(|a| a.unfenced == me);
+        if kind == AccessKind::Write && self.global.get(&key).is_some_and(|a| a.inflight > 0) {
+            return Err(KernelTrap::WriteToInFlightAsyncReadGlobal { buffer: key.0 });
+        }
+        touch(self.global, key, now, kind, self.sync, same_value)?;
+        if kind == AccessKind::Write && !was_unfenced {
+            // a generic write: this thread's `.async.global` fence must follow before an async-proxy read of it
+            self.unfenced_global.push(key);
+        }
+        self.after(now, kind, (0, 0, key.0, key.1));
+        Ok(())
+    }
+
+    /// Log an access to a `Shared` or `Global` scratch element (a no-op for the other spaces).
     pub(super) fn log_shared(
         &mut self,
         alloc: u32,
@@ -591,6 +616,12 @@ impl ThreadCtx<'_> {
         kind: AccessKind,
         same_value: bool,
     ) -> Result<(), KernelTrap> {
+        if space == MemorySpace::Global {
+            // scratch lives in the global log under an id counted down from the top, so it meets no buffer parameter's,
+            // and apart for each device
+            let id = self.device * self.scratch.len() as u32 + alloc;
+            return self.log_global((u32::MAX - id, i), kind, same_value);
+        }
         let same_value = same_value && self.block.same_value_writes;
         if matches!(space, MemorySpace::Shared | MemorySpace::Tensor) {
             let now = self.stamp(kind);

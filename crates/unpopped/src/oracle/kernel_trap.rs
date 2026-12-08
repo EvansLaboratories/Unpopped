@@ -78,6 +78,11 @@ pub enum KernelTrap {
         /// The allocation index.
         alloc: u32,
     },
+    /// A read of a `Global` scratch element no thread of the launch has stored.
+    UninitializedScratch {
+        /// The allocation index.
+        alloc: u32,
+    },
     /// A read of a `Private` element this thread has not stored.
     UninitializedPrivate {
         /// The allocation index.

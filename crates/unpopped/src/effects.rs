@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! What a kernel touches and orders (ROADMAP U2b; D6 of `docs/options-u2-lift-declines.md`).
+//!
+//! [`effects`] walks one [`KernelFn`]; [`module_effects`] also follows its calls and launches. Both
+//! are **may** analyses over the statements: every branch counts, indices are not looked at, and a
+//! storage a statement could reach is reported even if no execution reaches it. They are meant for
+//! a kernel that passed `check_kernel` or `check_module`; on an unchecked one they do not panic, but
+//! the answer means nothing.
+//!
+//! Not to be confused with [`crate::kernel::Effects`], which is what an opaque extern *declares*.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::exec::Scope;
+use crate::ir::ScalarExpr;
+use crate::kernel::{
+    Block, CallArg, CollectiveKind, KernelFn, Module, Place, PtrBase, PtrExpr, Stmt,
+};
+use crate::types::map_children;
+
+/// A piece of storage a kernel can name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Storage {
+    /// Buffer parameter by index into [`KernelFn::params`] (any device's copy of it).
+    Buffer(u32),
+    /// Allocation by index into [`KernelFn::allocs`].
+    Alloc(u32),
+}
+
+/// What a kernel may do. Registers (locals) are not storage and are not reported.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct KernelEffects {
+    /// Storage that may be read.
+    pub reads: BTreeSet<Storage>,
+    /// Storage that may be written.
+    pub writes: BTreeSet<Storage>,
+    /// Storage that may be accessed atomically (also listed in `reads` and `writes` as it applies).
+    pub atomics: BTreeSet<Storage>,
+    /// Scopes of the `Barrier` statements and of externs declared `sync`.
+    pub barriers: Vec<Scope>,
+    /// Scopes of the collectives.
+    pub collectives: Vec<Scope>,
+    /// Some other statement orders or waits: a fence, an `mbarrier` operation, a commit or wait of
+    /// an asynchronous group, or a grid dependency.
+    pub ordering: bool,
+    /// Functions called, including a collective's combine function (indices into [`Module::fns`]).
+    pub calls: BTreeSet<u32>,
+    /// Functions launched as new grids.
+    pub launches: BTreeSet<u32>,
+    /// Extern declarations called (indices into [`Module::externs`]).
+    pub externs: BTreeSet<u32>,
+    /// An extern declared `volatile` is called. Only [`module_effects`] can know this.
+    pub volatile: bool,
+}
+
+/// A call or launch site, kept to map the callee's storage onto the caller's.
+type Site<'a> = (u32, &'a [CallArg]);
+
+struct Walk<'a> {
+    out: KernelEffects,
+    sites: Vec<Site<'a>>,
+    /// Every base each pointer local can be set to.
+    pointers: BTreeMap<u32, BTreeSet<Storage>>,
+}
+
+/// The effects of `k`'s own statements. A call, launch or extern is listed by index and what it does
+/// is **not** included: use [`module_effects`] for that.
+#[must_use]
+pub fn effects(k: &KernelFn) -> KernelEffects {
+    walk(k).out
+}
+
+/// The effects of function `entry` of `m`, with everything it calls or launches, in `entry`'s own
+/// storage: a callee's buffer parameter is the argument passed to it, and a callee's own allocations
+/// are left out (no one else can name them). `None` when `entry` is not in the module.
+#[must_use]
+pub fn module_effects(m: &Module, entry: u32) -> Option<KernelEffects> {
+    let walks: Vec<Walk> = m.fns.iter().map(walk).collect();
+    let mut all: Vec<KernelEffects> = walks.iter().map(|w| w.out.clone()).collect();
+    for e in &mut all {
+        for decl in e.externs.clone() {
+            let Some(d) = m.externs.get(decl as usize) else {
+                continue;
+            };
+            e.volatile |= d.effects.volatile;
+            if let Some(s) = d.effects.sync {
+                add_scope(&mut e.barriers, s);
+            }
+        }
+    }
+    // A fixed point rather than a recursion, because launches may be recursive. The sets only grow
+    // and are bounded by the module, so it ends.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (f, w) in walks.iter().enumerate() {
+            let mut next = all[f].clone();
+            for (callee, args) in &w.sites {
+                if let Some(c) = all.get(*callee as usize) {
+                    absorb(&mut next, c, args);
+                }
+            }
+            if next != all[f] {
+                all[f] = next;
+                changed = true;
+            }
+        }
+    }
+    all.into_iter().nth(entry as usize)
+}
+
+fn add_scope(v: &mut Vec<Scope>, s: Scope) {
+    if !v.contains(&s) {
+        v.push(s);
+    }
+}
+
+fn absorb(into: &mut KernelEffects, callee: &KernelEffects, args: &[CallArg]) {
+    let map = |from: &BTreeSet<Storage>, to: &mut BTreeSet<Storage>| {
+        for s in from {
+            let Storage::Buffer(p) = s else { continue };
+            match args.get(*p as usize) {
+                Some(CallArg::Buffer(b)) => to.insert(Storage::Buffer(*b)),
+                Some(CallArg::Alloc(a)) => to.insert(Storage::Alloc(*a)),
+                _ => false,
+            };
+        }
+    };
+    map(&callee.reads, &mut into.reads);
+    map(&callee.writes, &mut into.writes);
+    map(&callee.atomics, &mut into.atomics);
+    for s in &callee.barriers {
+        add_scope(&mut into.barriers, *s);
+    }
+    for s in &callee.collectives {
+        add_scope(&mut into.collectives, *s);
+    }
+    into.ordering |= callee.ordering;
+    into.volatile |= callee.volatile;
+    into.calls.extend(&callee.calls);
+    into.launches.extend(&callee.launches);
+    into.externs.extend(&callee.externs);
+}
+
+fn walk(k: &KernelFn) -> Walk<'_> {
+    let mut sets = Vec::new();
+    pointer_sets(&k.body, &mut sets);
+    let mut pointers: BTreeMap<u32, BTreeSet<Storage>> = BTreeMap::new();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (local, value) in &sets {
+            let from: Vec<Storage> = match value {
+                PtrExpr::Base { base, .. } => vec![match base {
+                    PtrBase::Buffer(b) => Storage::Buffer(*b),
+                    PtrBase::Alloc(a) => Storage::Alloc(*a),
+                }],
+                PtrExpr::Offset { from, .. } => bases(&pointers, *from),
+                PtrExpr::Select { then, els, .. } => {
+                    let mut v = bases(&pointers, *then);
+                    v.extend(bases(&pointers, *els));
+                    v
+                }
+            };
+            let set = pointers.entry(*local).or_default();
+            for s in from {
+                changed |= set.insert(s);
+            }
+        }
+    }
+    let mut w = Walk {
+        out: KernelEffects::default(),
+        sites: Vec::new(),
+        pointers,
+    };
+    w.block(&k.body);
+    w
+}
+
+fn bases(p: &BTreeMap<u32, BTreeSet<Storage>>, local: u32) -> Vec<Storage> {
+    p.get(&local).into_iter().flatten().copied().collect()
+}
+
+fn pointer_sets<'a>(b: &'a Block, out: &mut Vec<(u32, &'a PtrExpr)>) {
+    for st in &b.0 {
+        match st {
+            Stmt::SetPtr { local, value } => out.push((*local, value)),
+            Stmt::If { then, els, .. } => {
+                pointer_sets(then, out);
+                pointer_sets(els, out);
+            }
+            Stmt::For { body, .. } | Stmt::While { body, .. } => pointer_sets(body, out),
+            _ => {}
+        }
+    }
+}
+
+impl<'a> Walk<'a> {
+    fn roots(&self, p: &Place) -> Vec<Storage> {
+        match p {
+            Place::Logical { buffer, .. }
+            | Place::Raw { buffer, .. }
+            | Place::Peer { buffer, .. }
+            | Place::Multicast { buffer, .. } => vec![Storage::Buffer(*buffer)],
+            Place::Alloc { alloc, .. }
+            | Place::AllocRaw { alloc, .. }
+            | Place::ClusterPeer { alloc, .. } => vec![Storage::Alloc(*alloc)],
+            Place::Ptr { local, .. } => bases(&self.pointers, *local),
+        }
+    }
+
+    fn read(&mut self, p: &Place) {
+        let r = self.roots(p);
+        self.out.reads.extend(r);
+    }
+
+    fn write(&mut self, p: &Place) {
+        let r = self.roots(p);
+        self.out.writes.extend(r);
+    }
+
+    fn atomic(&mut self, p: &Place) {
+        let r = self.roots(p);
+        self.out.atomics.extend(r);
+    }
+
+    fn rmw(&mut self, p: &Place) {
+        self.read(p);
+        self.write(p);
+        self.atomic(p);
+    }
+
+    fn read_alloc(&mut self, a: u32) {
+        self.out.reads.insert(Storage::Alloc(a));
+    }
+
+    fn write_alloc(&mut self, a: u32) {
+        self.out.writes.insert(Storage::Alloc(a));
+    }
+
+    fn collective(&mut self, kind: &CollectiveKind, scope: Scope) {
+        add_scope(&mut self.out.collectives, scope);
+        if let CollectiveKind::ReduceWith { combine } | CollectiveKind::ScanWith { combine } = kind
+        {
+            self.out.calls.insert(*combine);
+            self.sites.push((*combine, &[]));
+        }
+    }
+
+    /// The `ExternPure` calls in `e`. Only the expressions a checked kernel may hold one in are
+    /// passed here (the values and conditions `hoist_extern_pure` rewrites).
+    fn pure_calls(&mut self, e: &ScalarExpr) {
+        if let ScalarExpr::ExternPure { decl, .. } = e {
+            self.out.externs.insert(*decl);
+        }
+        let _ = map_children::<std::convert::Infallible>(e, &mut |c| {
+            self.pure_calls(c);
+            Ok(c.clone())
+        });
+    }
+
+    fn block(&mut self, b: &'a Block) {
+        for st in &b.0 {
+            self.stmt(st);
+        }
+    }
+
+    // No wildcard arm: a new statement must say here what it does.
+    fn stmt(&mut self, st: &'a Stmt) {
+        if let Stmt::Let { init: value, .. }
+        | Stmt::Assign { value, .. }
+        | Stmt::Store { value, .. }
+        | Stmt::MaskedStore { value, .. }
+        | Stmt::If { cond: value, .. } = st
+        {
+            self.pure_calls(value);
+        }
+        match st {
+            Stmt::Let { .. }
+            | Stmt::SetPtr { .. }
+            | Stmt::Assign { .. }
+            | Stmt::Break
+            | Stmt::Continue
+            | Stmt::Return
+            | Stmt::Assume { .. }
+            | Stmt::ScheduleHint { .. }
+            | Stmt::Tcgen05RelinquishPermit
+            | Stmt::Tcgen05Alloc { .. }
+            | Stmt::Tcgen05Dealloc { .. } => {}
+            Stmt::Load { place, .. }
+            | Stmt::MaskedLoad { place, .. }
+            | Stmt::MulticastLoadReduce { place, .. } => self.read(place),
+            Stmt::Store { place, .. } | Stmt::MaskedStore { place, .. } => self.write(place),
+            Stmt::If { then, els, .. } => {
+                self.block(then);
+                self.block(els);
+            }
+            Stmt::For { body, .. } | Stmt::While { body, .. } => self.block(body),
+            Stmt::Barrier { scope, .. } => add_scope(&mut self.out.barriers, *scope),
+            Stmt::AtomicRmw { place, .. } | Stmt::AtomicCas { place, .. } => self.rmw(place),
+            Stmt::GridDepWait
+            | Stmt::GridDepLaunchDependents
+            | Stmt::Fence { .. }
+            | Stmt::ProxyFence { .. }
+            | Stmt::WgmmaCommit
+            | Stmt::WgmmaWait { .. }
+            | Stmt::AsyncCommit
+            | Stmt::AsyncWait { .. } => self.out.ordering = true,
+            Stmt::Collective { kind, scope, .. } | Stmt::CollectiveTuple { kind, scope, .. } => {
+                self.collective(kind, *scope);
+            }
+            Stmt::Mma {
+                a, b, c, d, extra, ..
+            } => {
+                for x in [a, b, c].into_iter().chain(extra) {
+                    self.read_alloc(*x);
+                }
+                self.write_alloc(*d);
+            }
+            Stmt::MatrixLoad { src, dst, .. } => {
+                self.read(src);
+                self.write_alloc(*dst);
+            }
+            Stmt::MatrixStore { dst, src, .. } => {
+                self.read_alloc(*src);
+                self.write(dst);
+            }
+            Stmt::MbarInit { bar, .. } => {
+                self.write(bar);
+                self.out.ordering = true;
+            }
+            Stmt::MbarArrive { bar, .. }
+            | Stmt::MbarCompleteTx { bar, .. }
+            | Stmt::Tcgen05Commit { bar } => {
+                self.rmw(bar);
+                self.out.ordering = true;
+            }
+            Stmt::MbarWait { bar, .. } => {
+                self.read(bar);
+                self.atomic(bar);
+                self.out.ordering = true;
+            }
+            Stmt::TileLoad { d, src, .. } => {
+                self.read(src);
+                self.write_alloc(*d);
+            }
+            Stmt::TileMma { d, a, b, c } => {
+                for x in [a, b, c] {
+                    self.read_alloc(*x);
+                }
+                self.write_alloc(*d);
+            }
+            Stmt::TileFill { d, .. } => self.write_alloc(*d),
+            Stmt::TileStore { a, dst, .. } => {
+                self.read_alloc(*a);
+                self.write(dst);
+            }
+            // `D` is read too: `scale_d` is a runtime value.
+            Stmt::Wgmma {
+                a, b, d, a_regs, ..
+            } => {
+                match a_regs {
+                    Some(r) => self.read_alloc(*r),
+                    None => self.read(a),
+                }
+                self.read(b);
+                self.read_alloc(*d);
+                self.write_alloc(*d);
+            }
+            Stmt::Tcgen05Mma { a, b, d, .. } => {
+                self.read(a);
+                self.read(b);
+                self.read_alloc(*d);
+                self.write_alloc(*d);
+            }
+            Stmt::Tcgen05Ld { src, dst, .. } => {
+                self.read_alloc(*src);
+                self.write_alloc(*dst);
+            }
+            Stmt::CopyAsync { dst, src, .. } => {
+                self.read(src);
+                self.write(dst);
+            }
+            Stmt::CopyBulk { dst, src, bar, .. } | Stmt::CopyUnpack { dst, src, bar, .. } => {
+                self.read(src);
+                self.write(dst);
+                self.rmw(bar);
+                self.out.ordering = true;
+            }
+            Stmt::Call { callee, args, .. } | Stmt::CallTuple { callee, args, .. } => {
+                self.out.calls.insert(*callee);
+                self.sites.push((*callee, args));
+            }
+            Stmt::LaunchGrid { callee, args, .. } => {
+                self.out.launches.insert(*callee);
+                self.sites.push((*callee, args));
+            }
+            Stmt::ExternCall { decl, .. } => {
+                self.out.externs.insert(*decl);
+            }
+        }
+    }
+}
