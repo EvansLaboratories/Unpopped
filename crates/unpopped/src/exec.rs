@@ -285,7 +285,10 @@ impl LaunchShape {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum MemorySpace {
-    /// Device memory. Not declarable as an allocation: a global buffer is a buffer parameter.
+    /// Device memory. A buffer of the caller's is a buffer parameter; an allocation in this space is **scratch** the program
+    /// owns (Triton's `global_scratch_alloc`): one instance per device for a launch, seen by every block, not initialized,
+    /// and gone when the launch ends. It needs a launch, takes plain loads and stores (no atomic, no raw byte address) and
+    /// is race-checked as global memory is: blocks order their accesses as they would a buffer's.
     Global,
     /// One instance per block.
     Shared,
