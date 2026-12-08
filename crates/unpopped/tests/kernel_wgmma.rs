@@ -7,7 +7,7 @@
 //! `WgmmaWait` that covers its committed group. Each behaviour has a program that shows it and a control that does not.
 
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
-use unpopped::ir::{BinaryOp, ScalarExpr};
+use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
 use unpopped::kernel::{
     Block, BufferRole, KernelError, KernelFn, LocalDecl, Major, OperandLayout, Param, Place, Stmt,
     Swizzle, check_kernel,
@@ -24,6 +24,12 @@ use operand_layout::{k_major, k_major_sw, mn_major, mn_major_sw, span_eb, store_
 const U32: ElementKind = ElementKind::U32;
 const BF16: ElementKind = ElementKind::Bf16;
 const F32: ElementKind = ElementKind::F32;
+const F16: ElementKind = ElementKind::F16;
+const I8: ElementKind = ElementKind::I8;
+const U8: ElementKind = ElementKind::U8;
+const I32: ElementKind = ElementKind::I32;
+/// Close enough to `i32::MAX` that accumulating into it wraps.
+const INIT_INT: i32 = i32::MAX - 1000;
 const K: usize = 16;
 const INIT: f32 = 100.0;
 
@@ -77,8 +83,10 @@ struct Opt {
     b_layout: OperandLayout,
     /// `A` comes from each thread's register fragment (alloc 3), filled by the formulas of PTX Figure 151.
     a_regs: bool,
-    /// The input type: bf16 (`K` = 16), an 8-bit float (`K` = 32) or `F32` meaning `.tf32` (`K` = 8).
+    /// The input type: bf16 or f16 (`K` = 16), an 8-bit float or integer (`K` = 32) or `F32` meaning `.tf32` (`K` = 8).
     ty: ElementKind,
+    /// The accumulator type.
+    acc: ElementKind,
 }
 
 const E4: ElementKind = ElementKind::Fp8E4M3FN;
@@ -87,14 +95,14 @@ const E5: ElementKind = ElementKind::Fp8E5M2;
 impl Opt {
     fn k(self) -> usize {
         match self.ty {
-            BF16 => 16,
+            BF16 | F16 => 16,
             F32 => 8,
             _ => 32,
         }
     }
     fn eb(self) -> usize {
         match self.ty {
-            BF16 => 2,
+            BF16 | F16 => 2,
             F32 => 4,
             _ => 1,
         }
@@ -125,6 +133,7 @@ impl Opt {
             b_layout: OperandLayout::RowMajor,
             a_regs: false,
             ty: BF16,
+            acc: F32,
         }
     }
 }
@@ -276,7 +285,7 @@ fn body(o: Opt) -> Vec<Stmt> {
     let k = o.k() as i64;
     let first = if o.a_regs && o.ty == F32 {
         fill_a_fragment_tf32()
-    } else if o.a_regs && o.ty != BF16 {
+    } else if o.a_regs && o.eb() == 1 {
         fill_a_fragment_k32()
     } else if o.a_regs {
         fill_a_fragment()
@@ -294,13 +303,26 @@ fn body(o: Opt) -> Vec<Stmt> {
         n / 2,
         vec![Stmt::Store {
             place: alloc(2, local(0)),
-            value: ScalarExpr::Const(f64::from(INIT)),
+            value: if o.acc == I32 {
+                ScalarExpr::ConstInt(i128::from(INIT_INT), I32)
+            } else if o.acc == F16 {
+                ScalarExpr::Cast(
+                    Box::new(ScalarExpr::Const(f64::from(INIT))),
+                    CastSpec {
+                        to: F16,
+                        round: RoundMode::NearestEven,
+                        sat: Saturation::Wrap,
+                    },
+                )
+            } else {
+                ScalarExpr::Const(f64::from(INIT))
+            },
         }],
     ));
     body.push(Stmt::Wgmma {
         n: o.n,
         ab: o.ty,
-        acc: F32,
+        acc: o.acc,
         a: alloc(0, u(0)),
         b: alloc(1, u(0)),
         d: 2,
@@ -340,13 +362,13 @@ fn kernel(o: Opt) -> KernelFn {
         vec![
             Param::buffer("a_in", o.ty, BufferRole::Read, Some(1)),
             Param::buffer("b_in", o.ty, BufferRole::Read, Some(1)),
-            Param::buffer("out", F32, BufferRole::ReadWrite, Some(1)),
+            Param::buffer("out", o.acc, BufferRole::ReadWrite, Some(1)),
         ],
         vec![
             LocalDecl::scalar(U32),
             LocalDecl::scalar(U32),
             LocalDecl::scalar(o.ty),
-            LocalDecl::scalar(F32),
+            LocalDecl::scalar(o.acc),
         ],
         Block(body(o)),
     )
@@ -367,7 +389,7 @@ fn kernel(o: Opt) -> KernelFn {
         AllocDecl::new(
             "d",
             MemorySpace::Private,
-            F32,
+            o.acc,
             Extent::Static((n / 2) as u32),
         ),
     ];
@@ -378,7 +400,7 @@ fn kernel(o: Opt) -> KernelFn {
             MemorySpace::Private,
             o.ty,
             Extent::Static(match o.ty {
-                BF16 => 8,
+                BF16 | F16 => 8,
                 F32 => 4,
                 _ => 16,
             }),
@@ -1441,4 +1463,157 @@ fn the_checker_applies_the_register_a_rules() {
             *a_layout = dense_k(64);
         }
     })));
+}
+
+/// The `(row, column)` of `D` that value `v` of thread `t` holds, as in `expected_f8`.
+fn d_position(t: usize, v: usize) -> (usize, usize) {
+    (
+        16 * (t / 32) + (t % 32) / 4 + 8 * ((v % 4) / 2),
+        8 * (v / 4) + 2 * (t % 4) + v % 2,
+    )
+}
+
+/// Run `o` on the raw operand bytes; the `out` buffer's bytes.
+fn run_raw(o: Opt, a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
+    let k = kernel(o);
+    assert_eq!(check_kernel(&k), Ok(()));
+    let buffer = |ty, len: usize, bytes| {
+        KernelArg::Buffer(TypedBuffer::new(ty, vec![len as i64], vec![1], bytes))
+    };
+    let (n, kk) = (o.n as usize, o.k());
+    let width = if o.acc == F16 { 2 } else { 4 };
+    let mut args = [
+        buffer(o.ty, 64 * kk, a),
+        buffer(o.ty, n * kk, b),
+        buffer(o.acc, 64 * n, vec![0; 64 * n * width]),
+    ];
+    run_launch(&k, &mut args).expect("the launch runs");
+    let KernelArg::Buffer(out) = &args[2] else {
+        unreachable!("a buffer")
+    };
+    out.bytes.clone()
+}
+
+/// Every thread's `D` values, from `value(row, col)`.
+fn fragments<T>(n: usize, value: impl Fn(usize, usize) -> T) -> Vec<T> {
+    let value = &value;
+    (0..128)
+        .flat_map(|t| {
+            (0..n / 2).map(move |v| {
+                let (row, col) = d_position(t, v);
+                value(row, col)
+            })
+        })
+        .collect()
+}
+
+/// Bytes that read differently as `s8` and as `u8` (about half have the top bit set).
+fn a_byte(m: usize, k: usize) -> u8 {
+    ((m * 37 + k * 11) % 256) as u8
+}
+fn b_byte(n: usize, k: usize) -> u8 {
+    ((n * 29 + k * 53 + 7) % 256) as u8
+}
+
+#[test]
+fn integer_k32_matches_the_reference_and_wraps() {
+    for ty in [I8, U8] {
+        let widen = |x: u8| {
+            if ty == I8 {
+                i64::from(x as i8)
+            } else {
+                i64::from(x)
+            }
+        };
+        for a_regs in [false, true] {
+            for scale_d in [0, 1] {
+                let o = Opt {
+                    ty,
+                    acc: I32,
+                    a_regs,
+                    scale_d,
+                    ..Opt::plain(48)
+                };
+                let got: Vec<i32> = run_raw(
+                    o,
+                    (0..64 * 32).map(|i| a_byte(i / 32, i % 32)).collect(),
+                    (0..48 * 32).map(|i| b_byte(i / 32, i % 32)).collect(),
+                )
+                .chunks(4)
+                .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
+                .collect();
+                let want = fragments(48, |row, col| {
+                    let sum: i64 = (0..32)
+                        .map(|k| widen(a_byte(row, k)) * widen(b_byte(col, k)))
+                        .sum();
+                    (sum + scale_d * i64::from(INIT_INT)) as i32
+                });
+                assert_eq!(got, want, "{ty:?}, a_regs = {a_regs}, scale_d = {scale_d}");
+                if scale_d == 1 {
+                    assert!(
+                        want.iter().any(|&x| x < 0),
+                        "some element must have wrapped"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// `f16` operands whose 16-term sums pass 2048, where binary16 no longer holds every integer.
+fn a_h(m: usize, k: usize) -> f32 {
+    a_val(m, k) + 20.0
+}
+
+#[test]
+fn an_f16_accumulator_is_rounded_to_binary16() {
+    let bytes = |rows: usize, f: fn(usize, usize) -> f32| -> Vec<u8> {
+        (0..rows * 16)
+            .flat_map(|i| half::f16::from_f32(f(i / 16, i % 16)).to_le_bytes())
+            .collect()
+    };
+    let exact = fragments(8, |row, col| {
+        (0..16).map(|k| a_h(row, k) * b_val(col, k)).sum::<f32>()
+    });
+    let rounded: Vec<f32> = exact
+        .iter()
+        .map(|&x| f32::from(half::f16::from_f32(x)))
+        .collect();
+    assert_ne!(rounded, exact, "the corpus must round somewhere");
+    let o = Opt {
+        ty: F16,
+        acc: F16,
+        ..Opt::plain(8)
+    };
+    let got: Vec<f32> = run_raw(o, bytes(64, a_h), bytes(8, b_val))
+        .chunks(2)
+        .map(|c| f32::from(half::f16::from_le_bytes(c.try_into().unwrap())))
+        .collect();
+    assert_eq!(got, rounded);
+}
+
+#[test]
+fn the_checker_pairs_input_and_accumulator_types_and_limits_integer_n() {
+    let check = |ty, acc, n| {
+        check_kernel(&kernel(Opt {
+            ty,
+            acc,
+            ..Opt::plain(n)
+        }))
+    };
+    let refused =
+        |r: Result<(), KernelError>| matches!(r, Err(KernelError::WgmmaUnsupported { .. }));
+    for (ty, acc) in [(F16, F16), (F16, F32), (E4, F16), (BF16, F32), (I8, I32)] {
+        assert_eq!(check(ty, acc, 8), Ok(()), "{ty:?} into {acc:?}");
+    }
+    for (ty, acc) in [(BF16, F16), (F32, F16), (I8, F32), (F16, I32), (E4, I32)] {
+        assert!(refused(check(ty, acc, 8)), "{ty:?} into {acc:?}");
+    }
+    for n in [32, 48, 224] {
+        assert_eq!(check(U8, I32, n), Ok(()), "n = {n}");
+    }
+    for n in [40, 232, 240] {
+        assert!(refused(check(U8, I32, n)), "n = {n}");
+        assert_eq!(check(BF16, F32, n), Ok(()), "the float control, n = {n}");
+    }
 }

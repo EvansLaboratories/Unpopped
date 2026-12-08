@@ -1066,16 +1066,17 @@ pub enum Stmt {
     /// tiles are read when the statement executes (ordinary logged `Shared` reads, so they must be ordered after the
     /// stores that fill them); the result **lands at the [`Stmt::WgmmaWait`] that covers the group a
     /// [`Stmt::WgmmaCommit`] closed**, and an operation never committed is never waited for. Reading `d` before then
-    /// returns its old value and is **not** trapped. Register-resident `A`, transposed operands, 8-bit and `tf32`
-    /// inputs, and a half-precision accumulator are not modelled.
+    /// returns its old value and is **not** trapped. The input and accumulator types are on `ab` and `acc` below. Not
+    /// modelled: sparse and 1-bit operands, mixed operand types, `.satfinite`, and `wgmma.fence`.
     ///
     /// **Patent:** see `docs/PATENT-SWEEP.md` (U7 S4 section): this describes the published instruction behaviour
     /// and does not claim an implementation.
     Wgmma {
         /// Columns of `B` and `D`: a multiple of 8, 8 to 256.
         n: u32,
-        /// The input element type: `F16`, `Bf16`, an 8-bit float (`Fp8E4M3FN`, `Fp8E5M2`) for `A` and `B` alike, or `F32`
-        /// meaning **`.tf32`**. 8-bit (**`m64nNk32`**): `K` is 32, so a row-major tile has 32 elements per row and a
+        /// The input element type: `F16`, `Bf16`, an 8-bit float (`Fp8E4M3FN`, `Fp8E5M2`) for `A` and `B` alike, `I8` or
+        /// `U8` for `A` and `B` alike (mixed signedness is not expressible), or `F32` meaning **`.tf32`**. The integers are
+        /// `m64nNk32` with the 8-bit tile and fragment shapes below, and `n` is 8, 16, 24, 32 or a multiple of 16 up to 224. 8-bit (**`m64nNk32`**): `K` is 32, so a row-major tile has 32 elements per row and a
         /// `Canonical` layout's core-matrix row is 16; an `a_regs` fragment is 16 values, element `i` of lane `l` of warp
         /// `w` at row `16 w + l / 4 + 8 * ((i / 4) % 2)`, column `4 * (l % 4) + i % 4 + 16 * (i / 8)`. Mixed `e4m3`/`e5m2`
         /// operands are not expressible (this statement carries one input type). `tf32` (**`m64nNk8`**): `K` is 8, a
@@ -1084,7 +1085,9 @@ pub enum Stmt {
         /// column `l % 4 + 4 * (i / 2)`. Neither has an MN-major layout (the PTX syntax has no `imm-trans`).
         #[serde(with = "crate::text::ek")]
         ab: ElementKind,
-        /// The accumulator element type: `F32`.
+        /// The accumulator element type: `F32`; also `F16` for `F16` and 8-bit float inputs; `I32` for the integer inputs
+        /// (it wraps: `.satfinite` is not expressible). The oracle sums exactly and rounds once to this type; the ISA leaves
+        /// accumulation order and rounding unspecified.
         #[serde(with = "crate::text::ek")]
         acc: ElementKind,
         /// The first element of the `A` tile: a `Place::Alloc` of a `Shared` allocation.
