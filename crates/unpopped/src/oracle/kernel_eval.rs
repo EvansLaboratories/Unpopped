@@ -1095,7 +1095,7 @@ impl<'a> Machine<'a> {
         };
         matches!(
             types::infer_ty_in(x, self.k.compute, &self.local_tys),
-            Ok(Ty::Scalar(from)) if types::is_cast_float(from)
+            Ok(Ty::Scalar(from)) if types::is_cast_float_endpoint(from)
         )
     }
 
@@ -1106,7 +1106,7 @@ impl<'a> Machine<'a> {
         };
         matches!(
             types::infer_ty_in(x, self.k.compute, &self.local_tys),
-            Ok(Ty::Scalar(from)) if types::is_cast_float(from)
+            Ok(Ty::Scalar(from)) if types::is_cast_float_endpoint(from)
         )
     }
 
@@ -1155,6 +1155,12 @@ impl<'a> Machine<'a> {
                 _ => Err(KernelTrap::Unsupported(
                     "a float-to-integer cast that is not an integer",
                 ))?,
+            },
+            // a float read as bits inside integer arithmetic (`bits(half) << 16`)
+            ScalarExpr::Bitcast(..) if self.is_float_bitcast(e) => match self.eval_mixed(e)? {
+                Val::Raw(bits, _) => wrap(t, bits as i128),
+                Val::Int(i) => wrap(t, i),
+                _ => Err(KernelTrap::Unsupported("a float bitcast that is not bits"))?,
             },
             ScalarExpr::Add(a, b) => {
                 let (x, y) = two(a, b)?;

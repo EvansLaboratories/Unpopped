@@ -118,13 +118,13 @@ fn k_step(form: Form, mutant: Mutant, r: &ScalarExpr, c: &ScalarExpr) -> Vec<Stm
 }
 
 /// The buffer parameters and the locals.
-fn signature() -> (Vec<Param>, Vec<LocalDecl>) {
+fn signature(elem: ElementKind) -> (Vec<Param>, Vec<LocalDecl>) {
     let params = vec![
-        Param::buffer("a", F32, BufferRole::Read, Some(1)),
-        Param::buffer("b", F32, BufferRole::Read, Some(1)),
-        Param::buffer("out", F32, BufferRole::ReadWrite, Some(1)),
+        Param::buffer("a", elem, BufferRole::Read, Some(1)),
+        Param::buffer("b", elem, BufferRole::Read, Some(1)),
+        Param::buffer("out", elem, BufferRole::ReadWrite, Some(1)),
     ];
-    let locals = [F32, F32, U32, F32, F32, F32, F32]
+    let locals = [elem, elem, U32, elem, elem, elem, elem]
         .map(LocalDecl::scalar)
         .to_vec();
     (params, locals)
@@ -132,6 +132,11 @@ fn signature() -> (Vec<Param>, Vec<LocalDecl>) {
 
 /// Buffers: 0 `a` `[M*K*2]`, 1 `b` `[K*N*2]`, 2 `out` `[M*N*2]`. Locals: 0 `re`, 1 `im`, 2 `kk`, 3 `ar`, 4 `ai`, 5 `br`, 6 `bi`.
 pub(crate) fn complex_gemm(form: Form, mutant: Mutant) -> KernelFn {
+    complex_gemm_of(F32, form, mutant)
+}
+
+/// [`complex_gemm`] with operands, accumulators and compute type `elem` (`F32` or `F64`).
+pub(crate) fn complex_gemm_of(elem: ElementKind, form: Form, mutant: Mutant) -> KernelFn {
     let r = ScalarExpr::Exec(ExecId::ThreadIdx(1));
     let c = ScalarExpr::Exec(ExecId::ThreadIdx(0));
     let step = k_step(form, mutant, &r, &c);
@@ -159,7 +164,7 @@ pub(crate) fn complex_gemm(form: Form, mutant: Mutant) -> KernelFn {
             value: l(1),
         },
     ];
-    let (params, locals) = signature();
-    KernelFn::new("complex_gemm", F32, params, locals, Block(body))
+    let (params, locals) = signature(elem);
+    KernelFn::new("complex_gemm", elem, params, locals, Block(body))
         .with_launch(LaunchShape::new([N as u32, M as u32, 1], [1, 1, 1]))
 }

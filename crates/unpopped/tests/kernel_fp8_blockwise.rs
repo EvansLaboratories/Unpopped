@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Blockwise-scaled FP8 GEMM** (CUTLASS survey row 24; the kernel is `support/fp8_blockwise.rs`): `A` scaled 1x128 (per row, per
-//! 128-block of `K`), `B` scaled 128x128, FP8-valued `F32` operands (the oracle does not compute an FP8 dtype yet: finding), `F32` scales and accumulation. The operands are built as FP8 CODES
+//! 128-block of `K`), `B` scaled 128x128, FP8-valued `F32` operands, `F32` scales and accumulation. The operands are built as FP8 CODES
 //! (bytes) and DECODED with the test's own `E3M4` formula (1 sign, 3 exponent bits with bias 3, 4 mantissa bits,
 //! subnormals at exponent 0, infinity and NaN at exponent 7), so it does not use the oracle's codec. Three corpora: ordinary,
 //! all-negative, and a NaN code in one `A` row that must reach exactly that output row. Mutants (swapped K-block scales, a
-//! parity-chosen `B` scale block) fail by value.
+//! parity-chosen `B` scale block) fail by value. A last test runs the same geometry over real `Fp8E4M3FN` buffers.
 
 use unpopped::kernel::check_kernel;
 use unpopped::oracle::TypedBuffer;
@@ -14,7 +14,7 @@ use unpopped_vocab::ElementKind;
 
 #[path = "support/fp8_blockwise.rs"]
 mod fixture;
-use fixture::{BLK, F32, K, KB, M, Mutant, N, NB, fp8_blockwise_gemm};
+use fixture::{BLK, F32, K, KB, M, Mutant, N, NB, fp8_blockwise_gemm, fp8_blockwise_gemm_of};
 
 /// The value of an `E3M4` code.
 fn decode(code: u8) -> f32 {
@@ -166,5 +166,62 @@ fn the_scale_block_mutants_fail_by_value() {
     let want = reference(&c);
     for m in [Mutant::SwappedKBlock, Mutant::NBlockByParity] {
         assert!(!same(&run(&c, m), &want), "{m:?}");
+    }
+}
+
+/// The value of an `E4M3FN` code (bias 7, no infinity, `S.1111.111` is NaN).
+fn decode_e4m3(code: u8) -> f32 {
+    let (sign, exp, man) = (code >> 7, (code >> 3) & 15, code & 7);
+    let mag = match exp {
+        15 if man == 7 => return f32::NAN,
+        0 => f32::from(man) / 8.0 * 2f32.powi(-6),
+        _ => (1.0 + f32::from(man) / 8.0) * 2f32.powi(i32::from(exp) - 7),
+    };
+    if sign == 1 { -mag } else { mag }
+}
+
+/// Codes with exponents 5..=9 (values 0.25 to 7.5), signs varying.
+fn code_e4m3(i: usize, salt: usize) -> u8 {
+    let (exp, man) = (5 + (i * 5 + salt) % 5, (i * 3 + salt / 2) % 8);
+    let sign = usize::from((i / 7 + salt) % 3 == 0);
+    (sign << 7 | exp << 3 | man) as u8
+}
+
+#[test]
+fn real_e4m3fn_operands_match_their_own_decoder_and_the_mutants_do_not() {
+    let mut c = ordinary();
+    c.a = (0..M * K).map(|i| code_e4m3(i, 1)).collect();
+    c.b = (0..N * K).map(|i| code_e4m3(i, 3)).collect();
+    let mut want = vec![0.0f32; M * N];
+    for (i, out) in want.iter_mut().enumerate() {
+        let (m, n) = (i / N, i % N);
+        for kb in 0..KB {
+            let inner: f32 = (kb * BLK..(kb + 1) * BLK)
+                .map(|k| decode_e4m3(c.a[m * K + k]) * decode_e4m3(c.b[n * K + k]))
+                .sum();
+            *out += c.sfa[m * KB + kb] * c.sfb[n / BLK * KB + kb] * inner;
+        }
+    }
+    for mutant in [Mutant::None, Mutant::SwappedKBlock] {
+        let fp8 = ElementKind::Fp8E4M3FN;
+        let k = fp8_blockwise_gemm_of(fp8, mutant);
+        assert_eq!(check_kernel(&k), Ok(()));
+        let mut args = [
+            bytes(fp8, c.a.clone()),
+            bytes(fp8, c.b.clone()),
+            floats(&c.sfa),
+            floats(&c.sfb),
+            floats(&vec![0.0; M * N]),
+        ];
+        run_launch(&k, &mut args).expect("the oracle runs it");
+        let KernelArg::Buffer(o) = &args[4] else {
+            unreachable!("a buffer")
+        };
+        let got: Vec<f32> = o
+            .bytes
+            .chunks(4)
+            .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+            .collect();
+        assert_eq!(same(&got, &want), mutant == Mutant::None, "{mutant:?}");
     }
 }

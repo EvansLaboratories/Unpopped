@@ -148,3 +148,119 @@ pub(crate) fn philox(mutant: Mutant) -> KernelFn {
     KernelFn::new("philox4x32_10", F32, params, locals, Block(body))
         .with_launch(LaunchShape::new([N as u32, 1, 1], [1, 1, 1]))
 }
+
+/// Terms of the dot product of [`dropout_epilogue`].
+pub(crate) const DOT: usize = 3;
+
+/// Local 13: this thread's row of `a` dotted with `b`.
+fn dot_row() -> Vec<Stmt> {
+    let thread = || ScalarExpr::Exec(ExecId::ThreadIdx(0));
+    let at = |buffer, i| Place::Logical {
+        buffer,
+        coords: vec![i],
+    };
+    let load = |local, buffer, i| Stmt::Load {
+        local,
+        place: at(buffer, i),
+    };
+    let mut body = Vec::new();
+    body.push(Stmt::Let {
+        local: 13,
+        init: ScalarExpr::Const(0.0),
+    });
+    let first = ScalarExpr::Mul(Box::new(thread()), Box::new(cu(DOT as u32)));
+    body.push(Stmt::For {
+        unroll: Unroll::None,
+        local: 14,
+        start: cu(0),
+        end: cu(DOT as u32),
+        step: cu(1),
+        body: Block(vec![
+            load(15, 0, ScalarExpr::Add(Box::new(first), Box::new(l(14)))),
+            load(16, 1, l(14)),
+            Stmt::Assign {
+                local: 13,
+                value: ScalarExpr::Add(
+                    Box::new(l(13)),
+                    Box::new(ScalarExpr::Mul(Box::new(l(15)), Box::new(l(16)))),
+                ),
+            },
+        ]),
+    });
+    body
+}
+
+fn keep_or_drop() -> Stmt {
+    let thread = || ScalarExpr::Exec(ExecId::ThreadIdx(0));
+    let at = |buffer, i| Place::Logical {
+        buffer,
+        coords: vec![i],
+    };
+    let keep = bin(BinaryOp::CmpLt, l(0), cu(0x8000_0000));
+    Stmt::Store {
+        place: at(3, thread()),
+        value: ScalarExpr::Select(
+            Box::new(keep),
+            Box::new(ScalarExpr::Mul(
+                Box::new(l(13)),
+                Box::new(ScalarExpr::Const(2.0)),
+            )),
+            Box::new(ScalarExpr::Const(0.0)),
+        ),
+    }
+}
+
+fn dropout_kernel(body: Block) -> KernelFn {
+    let params = vec![
+        Param::buffer("a", F32, BufferRole::Read, Some(1)),
+        Param::buffer("b", F32, BufferRole::Read, Some(1)),
+        Param::buffer("key", U32, BufferRole::Read, Some(1)),
+        Param::buffer("out", F32, BufferRole::Write, Some(1)),
+    ];
+    let mut locals = vec![LocalDecl::scalar(U32); 7];
+    locals.extend([U64, U64].map(LocalDecl::scalar));
+    locals.extend(vec![LocalDecl::scalar(U32); 4]);
+    locals.extend([F32, U32, F32, F32].map(LocalDecl::scalar));
+    KernelFn::new("gemm_dropout", F32, params, locals, body)
+        .with_launch(LaunchShape::new([N as u32, 1, 1], [1, 1, 1]))
+}
+
+/// A GEMM (`[N][DOT]` times the `DOT`-vector `b`) with a dropout epilogue in the same kernel: thread `i` draws the word of
+/// counter `(i, 0, 0, 0)`, keeps its element (scaled by 2, for a keep probability of one half) when the word's top bit is
+/// `0`, and stores zero otherwise. Buffers: 0 `a`, 1 `b`, 2 `key` `[2]` (`U32`), 3 `out` `[N]`.
+pub(crate) fn dropout_epilogue(mutant: Mutant) -> KernelFn {
+    let thread = || ScalarExpr::Exec(ExecId::ThreadIdx(0));
+    let at = |buffer, i| Place::Logical {
+        buffer,
+        coords: vec![i],
+    };
+    let load = |local, buffer, i| Stmt::Load {
+        local,
+        place: at(buffer, i),
+    };
+    let rounds = if mutant == Mutant::NineRounds {
+        ROUNDS - 1
+    } else {
+        ROUNDS
+    };
+    let mut body = vec![Stmt::Let {
+        local: 0,
+        init: thread(),
+    }];
+    body.extend((1..4).map(|j| Stmt::Let {
+        local: j,
+        init: cu(0),
+    }));
+    body.extend((0..2).map(|j| load(4 + j, 2, cu(j))));
+    body.push(Stmt::For {
+        unroll: Unroll::None,
+        local: 6,
+        start: cu(0),
+        end: ScalarExpr::ConstInt(i128::from(rounds), U32),
+        step: cu(1),
+        body: Block(round(mutant)),
+    });
+    body.extend(dot_row());
+    body.push(keep_or_drop());
+    dropout_kernel(Block(body))
+}

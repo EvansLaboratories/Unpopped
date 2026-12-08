@@ -196,18 +196,42 @@ impl Machine<'_> {
 
     /// The checked element index of `index` into allocation `alloc`.
     pub(super) fn alloc_index(&self, alloc: u32, index: &ScalarExpr) -> Result<usize, KernelTrap> {
+        let i = self.alloc_logical(index)?;
+        self.alloc_element(alloc, i)
+    }
+
+    /// The `n` logical elements from `index`: the first one, and the checked physical element of each.
+    pub(super) fn alloc_run(
+        &self,
+        alloc: u32,
+        index: &ScalarExpr,
+        n: usize,
+    ) -> Result<(i128, Vec<usize>), KernelTrap> {
+        let from = self.alloc_logical(index)?;
+        let at = (0..n)
+            .map(|j| self.alloc_element(alloc, from + j as i128))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((from, at))
+    }
+
+    /// The value of an allocation index: a logical element number, not yet checked or laid out.
+    pub(super) fn alloc_logical(&self, index: &ScalarExpr) -> Result<i128, KernelTrap> {
+        let Ty::Scalar(t) = types::infer_ty_in(index, self.k.compute, &self.local_tys)
+            .map_err(|_| KernelTrap::Unsupported("allocation index type"))?
+        else {
+            return Err(KernelTrap::Unsupported("packed allocation index"));
+        };
+        self.eval_int(index, t)
+    }
+
+    /// The checked physical element of logical element `i` of allocation `alloc`.
+    pub(super) fn alloc_element(&self, alloc: u32, i: i128) -> Result<usize, KernelTrap> {
         let space = self.alloc_k.allocs[alloc as usize].space;
         if space == MemorySpace::Constant && self.alloc_k.allocs[alloc as usize].init.is_none() {
             return Err(KernelTrap::Unsupported(
                 "a Constant allocation with no `init` (a table with no values cannot be read here)",
             ));
         }
-        let Ty::Scalar(t) = types::infer_ty_in(index, self.k.compute, &self.local_tys)
-            .map_err(|_| KernelTrap::Unsupported("allocation index type"))?
-        else {
-            return Err(KernelTrap::Unsupported("packed allocation index"));
-        };
-        let i = self.eval_int(index, t)?;
         let c = self
             .ctx
             .as_ref()

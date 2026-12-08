@@ -13,7 +13,7 @@ use unpopped::oracle::kernel_launch::run_launch;
 
 #[path = "support/philox.rs"]
 mod fixture;
-use fixture::{M0, M1, Mutant, N, U32, W0, W1, philox};
+use fixture::{DOT, M0, M1, Mutant, N, U32, W0, W1, dropout_epilogue, philox};
 
 fn buf(v: &[u32]) -> KernelArg {
     KernelArg::Buffer(TypedBuffer::new(
@@ -110,4 +110,40 @@ fn every_mutant_changes_every_block() {
             );
         }
     }
+}
+
+/// The dropout epilogue: the kept set is the one the reference generator's first word names.
+#[test]
+fn the_dropout_epilogue_keeps_what_the_reference_generator_says() {
+    let key = [0xA409_3822u32, 0x299F_31D0];
+    let a: Vec<f32> = (0..N * DOT).map(|i| (i % 7) as f32 + 1.0).collect();
+    let b = [1.0f32, 2.0, -0.5];
+    let want: Vec<f32> = (0..N)
+        .map(|i| {
+            let dot: f32 = (0..DOT).map(|j| a[i * DOT + j] * b[j]).sum();
+            let word = reference([i as u32, 0, 0, 0], key)[0];
+            if word < 0x8000_0000 { dot * 2.0 } else { 0.0 }
+        })
+        .collect();
+    let kept = want.iter().filter(|&&x| x != 0.0).count();
+    assert!(
+        (1..N).contains(&kept),
+        "the corpus keeps some and drops some"
+    );
+    let run = |mutant| {
+        let k = dropout_epilogue(mutant);
+        assert_eq!(check_kernel(&k), Ok(()));
+        let floats = |v: &[f32]| KernelArg::Buffer(TypedBuffer::from_f32(&[v.len() as i64], v));
+        let mut args = vec![floats(&a), floats(&b), buf(&key), floats(&[-1.0; N])];
+        run_launch(&k, &mut args).expect("the oracle runs it");
+        let KernelArg::Buffer(o) = &args[3] else {
+            unreachable!("a buffer")
+        };
+        o.bytes
+            .chunks(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect::<Vec<f32>>()
+    };
+    assert_eq!(run(Mutant::None), want);
+    assert_ne!(run(Mutant::SwappedMultipliers), want);
 }

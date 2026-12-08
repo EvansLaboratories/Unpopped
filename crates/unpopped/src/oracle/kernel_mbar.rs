@@ -138,16 +138,8 @@ impl Machine<'_> {
         if !self.mbar_table().contains_key(&(*ba, bi)) {
             return Err(misuse("a bulk copy on an mbarrier never initialised"));
         }
-        let at = self.alloc_index(*alloc, index)?;
         let n = elems as usize;
-        let len = self
-            .ctx
-            .as_ref()
-            .and_then(|c| c.mem(*alloc, MemorySpace::Shared))
-            .map_or(0, |m| m.init.len());
-        if at + n > len {
-            return Err(KernelTrap::AllocOutOfBounds { alloc: *alloc });
-        }
+        let (from, at) = self.alloc_run(*alloc, index, n)?;
         self.require_async_source_fenced(src, n)?;
         let vals = self.read_source(src, n)?;
         let bits = vals.first().map_or(0, |v| match v {
@@ -155,10 +147,10 @@ impl Machine<'_> {
             _ => 0,
         });
         for (j, v) in vals.into_iter().enumerate() {
-            let index = ScalarExpr::ConstInt((at + j) as i128, ElementKind::I64);
+            let index = ScalarExpr::ConstInt(from + j as i128, ElementKind::I64);
             self.alloc_store(*alloc, &index, v)?;
             // a bulk copy is an async-proxy write; its completion carries the implicit generic-async fence
-            self.mark_async_written(*alloc, at + j);
+            self.mark_async_written(*alloc, at[j]);
         }
         let phase = self.mbar_state((*ba, bi))?.phase;
         self.mark_bulk_source(src, n, (*ba, bi), phase)?;
@@ -193,16 +185,8 @@ impl Machine<'_> {
         if !self.mbar_table().contains_key(&(*ba, bi)) {
             return Err(misuse("a tile fill on an mbarrier never initialised"));
         }
-        let at = self.alloc_index(*alloc, index)?;
         let bytes = groups as usize * 16;
-        let len = self
-            .ctx
-            .as_ref()
-            .and_then(|c| c.mem(*alloc, MemorySpace::Shared))
-            .map_or(0, |m| m.init.len());
-        if at + bytes > len {
-            return Err(KernelTrap::AllocOutOfBounds { alloc: *alloc });
-        }
+        let (from, at) = self.alloc_run(*alloc, index, bytes)?;
         self.require_async_source_fenced(src, groups as usize * 16)?;
         let vals = self.read_source(src, groups as usize * 16)?;
         let nib = |v: &Val| match v {
@@ -217,10 +201,10 @@ impl Machine<'_> {
                 } else {
                     0
                 };
-                let at_j = at + g * 16 + j;
-                let index = ScalarExpr::ConstInt(at_j as i128, ElementKind::I64);
+                let k = g * 16 + j;
+                let index = ScalarExpr::ConstInt(from + k as i128, ElementKind::I64);
                 self.alloc_store(*alloc, &index, Val::Int(byte))?;
-                self.mark_async_written(*alloc, at_j);
+                self.mark_async_written(*alloc, at[k]);
             }
         }
         let phase = self.mbar_state((*ba, bi))?.phase;
