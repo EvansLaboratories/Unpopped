@@ -70,7 +70,7 @@ pub enum TypeError {
         /// The type of the operand.
         ty: ElementKind,
     },
-    /// A `Pack` or `BitcastPacked` with a lane count other than 2, 4, 8 or 16, or an 8- or 16-lane one wider than 128 bits.
+    /// A `Pack` with a lane count other than 2, 3, 4, 8 or 16, a `BitcastPacked` with one other than 2, 4, 8 or 16, or an 8- or 16-lane one wider than 128 bits.
     BadLanes {
         /// The number of children given (saturated at 255).
         lanes: u8,
@@ -123,14 +123,14 @@ pub enum TypeError {
     },
 }
 
-/// The type of a [`ScalarExpr`] node: a scalar, or a packed value of 2, 4, 8 or 16 lanes
+/// The type of a [`ScalarExpr`] node: a scalar, or a packed value of 2, 3, 4, 8 or 16 lanes
 /// (`docs/ir-typed-expressions.md` section 9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Ty {
     /// One value of this element type.
     Scalar(ElementKind),
-    /// `lanes` values of this element type, `lanes` in `{2, 4, 8, 16}` (8 and 16 within 128 bits).
+    /// `lanes` values of this element type, `lanes` in `{2, 3, 4, 8, 16}` (8 and 16 within 128 bits).
     Packed(ElementKind, u8),
 }
 
@@ -765,7 +765,7 @@ fn check_packed_width(elem: ElementKind, lanes: u8) -> Result<(), TypeError> {
     }
 }
 
-/// The type of a `Pack`: 2, 4, 8 or 16 scalar children of one type (8 and 16 only within 128 bits).
+/// The type of a `Pack`: 2, 3, 4, 8 or 16 scalar children of one type (8 and 16 only within 128 bits).
 fn pack_ty(
     xs: &[ScalarExpr],
     compute: ElementKind,
@@ -773,7 +773,7 @@ fn pack_ty(
     mode: TyMode,
 ) -> Result<Ty, TypeError> {
     let lanes = u8::try_from(xs.len()).unwrap_or(u8::MAX);
-    if !matches!(lanes, 2 | 4 | 8 | 16) {
+    if !matches!(lanes, 2 | 3 | 4 | 8 | 16) {
         return Err(TypeError::BadLanes { lanes });
     }
     let first = child("Pack", &xs[0], compute, locals, mode)?;
