@@ -34,8 +34,8 @@ fn a_scalar_expression_has_the_scalar_ty() {
 }
 
 #[test]
-fn lane_counts_other_than_two_and_four_are_refused() {
-    for n in [0usize, 1, 3, 5] {
+fn lane_counts_other_than_two_three_and_four_are_refused() {
+    for n in [0usize, 1, 5, 7] {
         let p = pack((0..n).map(|_| input(0).0).collect());
         assert!(
             matches!(infer_ty(&p, F32), Err(TypeError::BadLanes { lanes }) if usize::from(lanes) == n.min(255)),
