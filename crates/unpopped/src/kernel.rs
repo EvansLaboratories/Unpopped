@@ -387,6 +387,18 @@ pub enum ScheduleHint {
         /// The group's id, as the target defines it.
         id: u32,
     },
+    /// Compiler attributes of the innermost enclosing [`Stmt::For`] or [`Stmt::While`] (Triton `tl.range` / `condition` attributes).
+    /// It stands in that loop's body; outside a loop it is refused. Like every hint it changes no result.
+    Loop {
+        /// The software pipeline stage count of this loop (`num_stages`); 0 is refused.
+        stages: Option<u32>,
+        /// Flatten the loop nest (`flatten`).
+        flatten: bool,
+        /// Do not buffer the loop-carried accumulator once per stage (`disallow_acc_multi_buffer`).
+        disallow_acc_multi_buffer: bool,
+        /// Do not hoist invariant code out of this loop (`disable_licm`).
+        disable_licm: bool,
+    },
 }
 
 /// The unroll hint of a [`Stmt::For`] (ROADMAP U18): a request to the emitter, never a meaning.
@@ -2349,7 +2361,8 @@ pub enum KernelError {
         /// The rule, in words.
         why: &'static str,
     },
-    /// A [`Stmt::ScheduleHint`] is not well formed (the reason is named): a `GroupBarrier` of size 0.
+    /// A [`Stmt::ScheduleHint`] is not well formed (the reason is named): a `GroupBarrier` of size 0, a `Loop`
+    /// hint outside a loop or with 0 stages.
     ScheduleHint {
         /// The rule, in words.
         why: &'static str,

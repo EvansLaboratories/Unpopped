@@ -973,17 +973,7 @@ fn check_stmt(
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
         Stmt::Trap => {}
         Stmt::Print { parts } => check_print(k, parts, sc)?,
-        // a hint has no operands and no meaning; only a group of no instructions is malformed
-        Stmt::ScheduleHint { hint } => {
-            if matches!(
-                hint,
-                crate::kernel::ScheduleHint::GroupBarrier { size: 0, .. }
-            ) {
-                return Err(KernelError::ScheduleHint {
-                    why: "a scheduling group has at least one instruction (size >= 1)",
-                });
-            }
-        }
+        Stmt::ScheduleHint { hint } => check_schedule_hint(*hint, sc)?,
         Stmt::If { cond, then, els } => {
             scalar_cond(k, cond, sc)?;
             check_block(k, then, sc)?;
@@ -1017,6 +1007,22 @@ fn check_stmt(
         Stmt::Return => return Ok(true),
     }
     Ok(false)
+}
+
+/// A hint has no operands and no meaning; only its shape and, for a loop hint, its place can be wrong.
+fn check_schedule_hint(hint: crate::kernel::ScheduleHint, sc: &Scope) -> Result<(), KernelError> {
+    use crate::kernel::ScheduleHint as H;
+    let why = match hint {
+        H::GroupBarrier { size: 0, .. } => {
+            "a scheduling group has at least one instruction (size >= 1)"
+        }
+        H::Loop { .. } if sc.loop_depth == 0 => "a loop hint stands in the body of a loop",
+        H::Loop {
+            stages: Some(0), ..
+        } => "a loop has at least one pipeline stage",
+        _ => return Ok(()),
+    };
+    Err(KernelError::ScheduleHint { why })
 }
 
 fn check_load(
