@@ -120,8 +120,12 @@ pub(crate) enum Lit {
 
 pub(crate) fn parse_literal(s: &str) -> Option<Lit> {
     let lower = s.to_ascii_lowercase();
-    if lower.starts_with("-0x") {
-        return None;
+    // a signed `number_literal` is C's unary minus on the literal: typed first, then negated in that type
+    if let Some(rest) = lower.strip_prefix('-') {
+        return Some(match parse_literal(rest)? {
+            Lit::Int(v, t) => Lit::Int(wrapped(-v, t), t),
+            Lit::Float(v, t) => Lit::Float(-v, t),
+        });
     }
     if let Some(hex) = lower.strip_prefix("0x") {
         return parse_hex(hex);
@@ -159,6 +163,14 @@ pub(crate) fn parse_literal(s: &str) -> Option<Lit> {
         _ => return None,
     };
     Some(Lit::Int(v, ty))
+}
+
+/// `v` modulo the width of the integer type `t`.
+pub(crate) fn wrapped(v: i128, t: E) -> i128 {
+    match super::int_range(t) {
+        Some((lo, hi)) => (v - lo).rem_euclid(hi - lo + 1) + lo,
+        None => v,
+    }
 }
 
 /// A hexadecimal integer literal (the digits after `0x`), typed as C types it: the first of `int`, `unsigned int`, `long long`,
