@@ -353,6 +353,7 @@ impl<'a> Machine<'a> {
             Stmt::Let { .. }
             | Stmt::Load { .. }
             | Stmt::MaskedLoad { .. }
+            | Stmt::Sample { .. }
             | Stmt::Assign { .. }
             | Stmt::Store { .. }
             | Stmt::MaskedStore { .. }
@@ -497,6 +498,16 @@ impl<'a> Machine<'a> {
                     self.settle(*local, f)
                 };
                 self.locals[*local as usize] = Some(v);
+            }
+            Stmt::Sample {
+                local,
+                buffer,
+                coords,
+                filter,
+                address,
+            } => {
+                let v = self.sample(*buffer, coords, *filter, *address)?;
+                self.locals[*local as usize] = Some(Val::Float(f64::from(v)));
             }
             Stmt::Assign { local, value } => {
                 let v = self.eval_value(*local, value)?;

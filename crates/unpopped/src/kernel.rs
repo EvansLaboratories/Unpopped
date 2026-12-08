@@ -580,6 +580,26 @@ pub enum PrintPart {
     Value(ScalarExpr),
 }
 
+/// How a [`Stmt::Sample`] combines texels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SampleFilter {
+    /// The one texel the coordinate falls in.
+    Nearest,
+    /// Linear interpolation between neighbouring texel centres.
+    Linear,
+}
+
+/// What an index outside the buffer names in a [`Stmt::Sample`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SampleAddress {
+    /// The nearest edge texel.
+    Clamp,
+    /// The index modulo the extent.
+    Wrap,
+}
+
 /// A statement. Exhaustive on purpose: a new statement breaks every consumer at compile time,
 /// as a new `ScalarExpr` node does.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1056,6 +1076,26 @@ pub enum Stmt {
         elements_per_row: ScalarExpr,
         /// The row and the column of the destination the tile starts at.
         origin: [ScalarExpr; 2],
+    },
+    /// Declare `local` (`F32`) as a filtered read of an `F32` buffer parameter of rank 1 or 2 whose role is `Read`.
+    ///
+    /// `coords` are `F32`, one per dimension, in the buffer's coordinate order, in texel units: texel `i` covers
+    /// `[i, i + 1)` and its centre is at `i + 0.5`. [`SampleFilter::Nearest`] reads texel `floor(c)`.
+    /// [`SampleFilter::Linear`] weighs the two texels whose centres surround `c` along each dimension (four texels at
+    /// rank 2). The oracle interpolates in `F32`, along the last dimension first; hardware may round or quantize the
+    /// weights differently. [`SampleAddress`] says which texel an index outside the buffer names. A coordinate that is
+    /// not finite traps.
+    Sample {
+        /// The local declared.
+        local: u32,
+        /// The buffer parameter.
+        buffer: u32,
+        /// One coordinate per dimension.
+        coords: Vec<ScalarExpr>,
+        /// Which texels are read and how they are combined.
+        filter: SampleFilter,
+        /// What an index outside the buffer names.
+        address: SampleAddress,
     },
     /// A matrix-vector product by one thread: `out[i] = bias[i] + sum_j matrix[i * cols + j] * input[j]` for `i < rows`
     /// and `j < cols` (no `bias` adds nothing). Each place names the **first** element of a run of consecutive elements:

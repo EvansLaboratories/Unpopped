@@ -196,6 +196,7 @@ impl<'a> Machine<'a> {
             Stmt::Let { .. }
             | Stmt::Load { .. }
             | Stmt::MaskedLoad { .. }
+            | Stmt::Sample { .. }
             | Stmt::Assign { .. }
             | Stmt::Store { .. }
             | Stmt::MaskedStore { .. }

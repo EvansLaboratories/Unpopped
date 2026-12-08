@@ -123,6 +123,7 @@ pub mod kernel_pdl;
 mod kernel_ptr;
 mod kernel_raw;
 mod kernel_resume;
+mod kernel_sample;
 mod kernel_sched;
 mod kernel_sync;
 mod kernel_tcgen05;

@@ -11,6 +11,7 @@ mod matvec;
 mod mbar;
 mod mma;
 mod pointer;
+mod sample;
 mod tcgen05;
 mod tile;
 mod wgmma;
@@ -1015,6 +1016,7 @@ fn check_stmt(
         }
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
         Stmt::Trap => {}
+        Stmt::Sample { .. } => sample::check_sample(k, st, sc, declared_here)?,
         Stmt::MatVec { .. } | Stmt::OuterAccumulate { .. } => matvec::check_matvec(k, st, sc)?,
         Stmt::Print { parts } => check_print(k, parts, sc)?,
         Stmt::ScheduleHint { hint } => check_schedule_hint(*hint, sc)?,

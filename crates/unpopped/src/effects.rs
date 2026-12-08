@@ -307,6 +307,10 @@ impl<'a> Walk<'a> {
             | Stmt::MaskedLoad { place, .. }
             | Stmt::MulticastLoadReduce { place, .. } => self.read(place),
             Stmt::Store { place, .. } | Stmt::MaskedStore { place, .. } => self.write(place),
+            Stmt::Sample { buffer, coords, .. } => self.read(&Place::Logical {
+                buffer: *buffer,
+                coords: coords.clone(),
+            }),
             Stmt::MatVec {
                 out,
                 matrix,
