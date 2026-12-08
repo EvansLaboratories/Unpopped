@@ -120,7 +120,16 @@ impl Opt {
     }
     /// The type of a tensor-memory cell and of what a thread reads back from it.
     fn cell(self) -> ElementKind {
-        if self.half_d { ElementKind::U32 } else { F32 }
+        if self.half_d {
+            ElementKind::U32
+        } else if self.int() {
+            ElementKind::I32
+        } else {
+            F32
+        }
+    }
+    fn int(self) -> bool {
+        matches!(self.a_ty, ElementKind::I8 | ElementKind::U8)
     }
     fn k(self) -> usize {
         match self.a_ty {
@@ -218,7 +227,7 @@ fn mma(o: Opt, scale_d: i64) -> Stmt {
     Stmt::Tcgen05Mma {
         n: o.n,
         ab: o.a_ty,
-        acc: if o.half_d { ElementKind::F16 } else { F32 },
+        acc: if o.half_d { ElementKind::F16 } else { o.cell() },
         a: alloc(0, u(0)),
         b: alloc(1, u(0)),
         d: 2,
@@ -467,6 +476,8 @@ fn typed_buf(ty: ElementKind, rows: usize, k: usize, f: impl Fn(usize, usize) ->
             codes.chunks(2).map(|p| p[0] | (p[1] << 4)).collect()
         }
         F32 => vals.flat_map(f32::to_le_bytes).collect(),
+        ElementKind::I8 => vals.map(|v| v as i8 as u8).collect(),
+        ElementKind::U8 => vals.map(|v| v as u8).collect(),
         _ => unreachable!("a type this test feeds"),
     };
     KernelArg::Buffer(TypedBuffer::new(
@@ -490,8 +501,23 @@ fn round_tf32(x: f32) -> f32 {
     let ulp = (2.0f64).powi(x.log2().floor() as i32 - 10);
     ((x / ulp).round() * ulp) as f32
 }
+/// Whole bytes: the signed corpus spans -128..=127, the unsigned one 0..=255.
+fn a_s8(m: usize, k: usize) -> f32 {
+    a_u8(m, k) - 128.0
+}
+fn a_u8(m: usize, k: usize) -> f32 {
+    ((m * 37 + k * 11) % 256) as f32
+}
+fn b_s8(n: usize, k: usize) -> f32 {
+    b_u8(n, k) - 128.0
+}
+fn b_u8(n: usize, k: usize) -> f32 {
+    ((n * 29 + k * 53 + 7) % 256) as f32
+}
 fn val_a(o: Opt) -> fn(usize, usize) -> f32 {
     match o.a_ty {
+        ElementKind::I8 => a_s8,
+        ElementKind::U8 => a_u8,
         BF16 => a_val,
         F32 => a_tf,
         _ => a8_val,
@@ -499,6 +525,8 @@ fn val_a(o: Opt) -> fn(usize, usize) -> f32 {
 }
 fn val_b(o: Opt) -> fn(usize, usize) -> f32 {
     match o.b_ty {
+        ElementKind::I8 => b_s8,
+        ElementKind::U8 => b_u8,
         BF16 => b_val,
         F32 => b_tf,
         _ => b8_val,
@@ -529,6 +557,9 @@ fn run(k: &KernelFn, o: Opt) -> Result<Vec<f32>, KernelTrap> {
             if o.half_d {
                 // the low 16 bits are the binary16 element (PTX: the upper 16 are unspecified, so they are not read)
                 half::f16::from_bits((w & 0xFFFF) as u16).to_f32()
+            } else if o.int() {
+                // every sum here is far below 2^24, so exact in `f32`
+                w as i32 as f32
             } else {
                 f32::from_bits(w)
             }
@@ -1441,4 +1472,60 @@ fn a_write_not_ordered_after_the_commit_races_and_one_after_the_barrier_wait_doe
         Ok(expected(o)),
         "the control: after the wait"
     );
+}
+
+#[test]
+fn the_i8_kind_matches_the_reference_for_every_signedness_pair() {
+    let types = [ElementKind::I8, ElementKind::U8];
+    for a_ty in types {
+        for b_ty in types {
+            let o = Opt {
+                products: 2,
+                ..Opt::f8(8, a_ty, b_ty)
+            };
+            assert_eq!(run(&kernel(o), o), Ok(expected(o)), "{a_ty:?} x {b_ty:?}");
+        }
+    }
+}
+
+#[test]
+fn the_checker_applies_the_i8_rules() {
+    let i = |n| Opt::f8(n, ElementKind::I8, ElementKind::U8);
+    let refused = |o: Opt| {
+        matches!(
+            check_kernel(&kernel(o)),
+            Err(KernelError::Tcgen05Unsupported { .. })
+        )
+    };
+    // the harness reads `n` columns back and a load takes a power of two: read 8 instead, so only the product's `n` varies
+    let sized = |n| {
+        let mut k = kernel(i(n));
+        for st in &mut k.body.0 {
+            if let Stmt::Tcgen05Ld { count, .. } = st {
+                *count = 8;
+            }
+        }
+        check_kernel(&k)
+    };
+    for n in [24, 48] {
+        assert_eq!(sized(n), Ok(()), "n = {n}");
+    }
+    assert!(matches!(
+        sized(40),
+        Err(KernelError::Tcgen05Unsupported { what }) if what.contains("multiple of 16")
+    ));
+    assert!(refused(Opt {
+        neg_a: true,
+        ..i(8)
+    }));
+    assert!(refused(Opt {
+        neg_b: true,
+        ..i(8)
+    }));
+    // an integer product needs integer tensor memory, and a float one cannot use `I32`
+    assert!(refused(Opt {
+        half_d: true,
+        ..i(8)
+    }));
+    assert!(refused(Opt { b_ty: BF16, ..i(8) }));
 }

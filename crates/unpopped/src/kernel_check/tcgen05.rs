@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The checker for `Stmt::Tcgen05Mma` and `Stmt::Tcgen05Ld` (ROADMAP U7 S5): the tensor-memory allocation is `Tensor`,
-//! 32-bit elements, `128 * columns` of them (at most 512 columns); the product's tiles are `Shared` places of a 16-bit
-//! float type, `n` is a multiple of 8 up to 256, the accumulator is `F32`; a load needs 32-lane subgroups in a
+//! 32-bit elements, `128 * columns` of them (at most 512 columns); the product's tiles are `Shared` places, `n` is a
+//! multiple of 8 up to 256, the accumulator fits the input kind; a load needs 32-lane subgroups in a
 //! one-dimensional block and a `Private` destination of the tensor element type.
 
 use super::wgmma::{MAX_DESCRIPTOR_OFFSET, check_layout, check_tile, is_mn_major};
@@ -80,9 +80,12 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     let f8f6f4 = |t: ElementKind| fp8(t) || fp4(t);
     // `.kind::tf32` (`F32` operands): one atype/btype pair, like `.kind::f16`
     let tf32 = *ab == ElementKind::F32;
-    if !(((half(*ab) || tf32) && bt == *ab) || (f8f6f4(*ab) && f8f6f4(bt))) {
+    // `.kind::i8`: `atype` and `btype` are independent signed or unsigned 8-bit fields (PTX ISA 9.5 Table 53)
+    let int8 = |t: ElementKind| matches!(t, ElementKind::I8 | ElementKind::U8);
+    let int = int8(*ab) && int8(bt);
+    if !(((half(*ab) || tf32) && bt == *ab) || (f8f6f4(*ab) && f8f6f4(bt)) || int) {
         return Err(refuse(
-            "input types other than f16, bf16, tf32 (F32; A and B alike) or 8-bit floats (e4m3, e5m2) and FP4 (e2m1)",
+            "input types other than f16, bf16, tf32 (F32; A and B alike) or 8-bit floats (e4m3, e5m2) and FP4 (e2m1), or 8-bit integers (s8, u8)",
         ));
     }
     // PTX ISA 9.5 9.7.18.10.1: transposed `.kind::tf32` operands need a swizzle that is not modelled
@@ -91,6 +94,24 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     }
     if tf32 && *acc != ElementKind::F32 {
         return Err(refuse("a tf32 product with an accumulator other than f32"));
+    }
+    // the same tables: no negate bit for `.kind::i8`, and a `dtype` of `S32` only; N steps by 16 above 32
+    if int {
+        let Stmt::Tcgen05Mma {
+            negate_a, negate_b, ..
+        } = st
+        else {
+            unreachable!("matched above");
+        };
+        if *negate_a || *negate_b {
+            return Err(refuse("a negated integer operand"));
+        }
+        if is_mn_major(a_layout) || is_mn_major(b_layout) {
+            return Err(refuse("a transposed (MN-major) integer operand"));
+        }
+        if *n > 32 && *n % 16 != 0 {
+            return Err(refuse("an integer n above 32 that is not a multiple of 16"));
+        }
     }
     let bytes = |t: ElementKind| match t {
         t if half(t) => 2,
@@ -109,13 +130,14 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     // dtype F32 (a 32-bit float cell) or F16 (a 32-bit word whose low 16 bits are the element: PTX 9.7.18.10.5)
     let cell = check_tmem(k, *d)?;
     let acc_ok = match *acc {
-        ElementKind::F32 => cell == ElementKind::F32,
-        ElementKind::F16 => cell == ElementKind::U32,
+        ElementKind::F32 => !int && cell == ElementKind::F32,
+        ElementKind::F16 => !int && cell == ElementKind::U32,
+        ElementKind::I32 => int && cell == ElementKind::I32,
         _ => false,
     };
     if !acc_ok {
         return Err(refuse(
-            "an accumulator that is not f32 (F32 tensor memory) or f16 (U32 tensor memory words)",
+            "an accumulator that is not f32 (F32 tensor memory) or f16 (U32 tensor memory words), or i32 (I32 tensor memory) for integer inputs",
         ));
     }
     check_tile(k, a, tile_ty(*ab), sc)

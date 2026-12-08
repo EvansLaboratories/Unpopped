@@ -234,7 +234,10 @@ impl Machine<'_> {
                     .iter()
                     .zip(brow)
                     .fold(c, |s, (x, y)| s + sign * (operand(x) * operand(y)));
-                let out = if half_acc {
+                let out = if *acc == unpopped_vocab::ElementKind::I32 {
+                    // exact in `f64`; the `.s32` accumulator wraps (the saturate bit is not expressible)
+                    Val::Int(i128::from(sum as i64 as i32))
+                } else if half_acc {
                     let h = to_f16(sum) as f32;
                     Val::Int(i128::from(f32_to_f16_bits(h)))
                 } else {

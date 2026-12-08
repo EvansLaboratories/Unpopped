@@ -1145,7 +1145,9 @@ pub enum Stmt {
     Tcgen05Mma {
         /// Columns of `B` and `D`: a multiple of 8, 8 to 256.
         n: u32,
-        /// The input element type: `F16`, `Bf16`, an 8-bit float or FP4 (see `b_ty`), or `F32` meaning **`.kind::tf32`**
+        /// The input element type: `F16`, `Bf16`, an 8-bit float or FP4 (see `b_ty`), `I8` or `U8` (**`.kind::i8`**: `K` is
+        /// 32, `B` may differ in signedness through `b_ty`, `acc` is `I32` over `I32` tensor memory and wraps, no negation or
+        /// MN-major layout, and `n` above 32 steps by 16), or `F32` meaning **`.kind::tf32`**
         /// (`K` is 8, each element rounded to tf32 before its product, `A` and `B` alike, `acc` `F32`, no MN-major layout:
         /// PTX allows transposed tf32 only under a swizzle that is not modelled).
         #[serde(with = "crate::text::ek")]
