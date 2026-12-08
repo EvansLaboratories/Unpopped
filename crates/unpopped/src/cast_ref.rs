@@ -548,7 +548,8 @@ pub(crate) fn cast_bits(x: Num, from: ElementKind, spec: CastSpec) -> u128 {
         crate::types::check_cast(from, spec).is_ok(),
         "cast_ref: {from:?} -> {spec:?} is not a defined conversion"
     );
-    match (is_cast_float_endpoint(from), is_cast_float_endpoint(to)) {
+    let float_source = is_cast_float_endpoint(from) || from == ElementKind::F8E8M0;
+    match (float_source, is_cast_float_endpoint(to)) {
         (true, true) => {
             let Num::F(f) = x else {
                 panic!("cast_ref: float source with integer value")

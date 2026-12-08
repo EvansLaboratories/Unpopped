@@ -5,7 +5,7 @@
 //!
 //! `out[m][n] = sum_kb sfa[m][kb] * sfb[n][kb] * sum_{j < 32} a[m][32 kb + j] * b[n][32 kb + j]`
 //!
-//! There is no `Cast` from `F8E8M0`, so the scale buffers are bound as their `U8` codes and the kernel builds `2^(c - 127)`
+//! The scale buffers do not use the `Cast` from `F8E8M0`: they are bound as their `U8` codes and the kernel builds `2^(c - 127)`
 //! from the exponent field of an `F32` (`0xFF` selects NaN). Code 0 is outside this decode and no corpus holds it.
 //!
 //! The reference decodes the element codes from the OCP MX layout and the scale codes by repeated doubling, both written
