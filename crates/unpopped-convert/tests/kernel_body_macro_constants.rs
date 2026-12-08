@@ -112,3 +112,25 @@ fn a_macro_with_a_suffixed_literal_declines_in_code() {
         ));
     }
 }
+
+#[test]
+fn a_macro_past_the_64_bit_range_declines_and_does_not_panic() {
+    for body in [
+        "(9223372036854775807 + 1)",
+        "(0 - 9223372036854775807 - 2)",
+        "(-(0 - 9223372036854775807 - 1))",
+    ] {
+        declines(lift(
+            &format!("#define N {body}\nextern \"C\" void k(float* out) {{ out[0] = (float)N; }}"),
+            None,
+        ));
+    }
+}
+
+#[test]
+fn a_macro_with_an_unsigned_octal_literal_declines_in_code() {
+    declines(lift(
+        "#define N (037777777777 + 1)\nextern \"C\" void k(float* out) { out[0] = (float)N; }",
+        None,
+    ));
+}

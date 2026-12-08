@@ -218,7 +218,7 @@ pub(super) fn define(
         1
     } else if let Some(n) = decimal_or_octal(v) {
         n
-    } else if let Some(n) = constant_body(v, defs).filter(|_| !has_suffixed_literal(v)) {
+    } else if let Some(n) = constant_body(v, defs).filter(|_| !has_typed_literal(v)) {
         n
     } else {
         unexpanded.push((
@@ -233,10 +233,16 @@ pub(super) fn define(
     Ok(())
 }
 
-/// A literal with a `u` or `l` suffix: C computes with it in that type, which a macro's untyped value cannot carry.
-fn has_suffixed_literal(body: &str) -> bool {
+/// A literal C does not type as `int` or a wider signed type: one with a `u` or `l` suffix, or an octal one past `int`'s range
+/// (`unsigned int`). C computes with it in that type, which a macro's untyped value cannot carry.
+fn has_typed_literal(body: &str) -> bool {
     body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .any(|w| w.starts_with(|c: char| c.is_ascii_digit()) && w.ends_with(['u', 'U', 'l', 'L']))
+        .filter(|w| w.starts_with(|c: char| c.is_ascii_digit()))
+        .any(|w| {
+            w.ends_with(['u', 'U', 'l', 'L'])
+                || (w.starts_with('0')
+                    && decimal_or_octal(w).is_some_and(|v| v > i64::from(i32::MAX)))
+        })
 }
 
 /// The value of a macro body that is an integer expression over macros already defined (`(QK4_0 / (4 * QR4_0))`), or `None`.
