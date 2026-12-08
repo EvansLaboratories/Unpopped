@@ -238,6 +238,27 @@ enum GemmFault {
 /// The product of the two per-tensor `F32` scales of `a` and `b`.
 const GLOBAL: f64 = 0.375;
 
+/// Value `v` of this lane in buffer `w`, in `k` step `chunk`.
+fn chunk_slot(vals: &[u32], w: u32, chunk: u32, v: u32) -> Place {
+    let Place::Logical { buffer, mut coords } = slot(vals, w, v) else {
+        unreachable!("a logical place")
+    };
+    let skip = u(chunk * 32 * vals[w as usize]);
+    coords[0] = ScalarExpr::Add(Box::new(coords[0].clone()), Box::new(skip));
+    Place::Logical { buffer, coords }
+}
+
+fn scaled_mma(atom: &MmaAtom) -> Stmt {
+    Stmt::Mma {
+        atom: atom.clone(),
+        a: 0,
+        b: 1,
+        c: 2,
+        d: 3,
+        extra: vec![4, 5],
+    }
+}
+
 /// An `m16 x n8 x k128` NVFP4 GEMM: the `k64` atom twice, `D` carried into `C`, then the per-tensor scale. Every
 /// operand buffer but `c` holds the two `k` steps one after the other.
 fn nvfp4_gemm(atom: &MmaAtom, fault: GemmFault) -> KernelFn {
@@ -269,23 +290,11 @@ fn nvfp4_gemm(atom: &MmaAtom, fault: GemmFault) -> KernelFn {
             let stale = fault == GemmFault::StaleScales && w >= 4;
             let chunk = if stale { 0 } else { step };
             for v in 0..vals[w as usize] {
-                let skip = u(chunk * 32 * vals[w as usize]);
-                let Place::Logical { buffer, mut coords } = slot(&vals, w, v) else {
-                    unreachable!("a logical place")
-                };
-                coords[0] = ScalarExpr::Add(Box::new(coords[0].clone()), Box::new(skip));
-                let from = Place::Logical { buffer, coords };
+                let from = chunk_slot(&vals, w, chunk, v);
                 hop(from, frag(w, v), tys[w as usize], false, &mut body);
             }
         }
-        body.push(Stmt::Mma {
-            atom: atom.clone(),
-            a: 0,
-            b: 1,
-            c: 2,
-            d: 3,
-            extra: vec![4, 5],
-        });
+        body.push(scaled_mma(atom));
         if step == 0 && fault != GemmFault::DropsCarry {
             for v in 0..vals[3] {
                 hop(frag(3, v), frag(2, v), tacc, false, &mut body);
@@ -301,17 +310,28 @@ fn nvfp4_gemm(atom: &MmaAtom, fault: GemmFault) -> KernelFn {
         .with_allocs(allocs(&tys, &vals))
 }
 
+/// The second `k` step: the columns of `a` in reverse order, the same `b`.
+fn second_step(atom: &MmaAtom, first: &Logical) -> Logical {
+    let (m, _, k) = atom.mnk();
+    let mut second = logical(atom);
+    second.a = (0..k)
+        .flat_map(|i| (0..m).map(move |row| (row, k - 1 - i)))
+        .map(|(row, i)| first.a[(row + m * i) as usize])
+        .collect();
+    second
+}
+
+fn ue4m3(b: Vec<u8>) -> KernelArg {
+    let shape = vec![b.len() as i64];
+    KernelArg::Buffer(TypedBuffer::new(F8UE4M3, shape, vec![1], b))
+}
+
 fn run_nvfp4_gemm(fault: GemmFault) -> (Vec<f64>, Vec<f64>) {
     let atom = MmaAtom::nvidia_m16n8k64_mxf4nvf4_f32(F8UE4M3, 16);
     let (m, n, k) = atom.mnk();
     let (ta, tb, _) = atom.dtypes();
     let first = logical(&atom);
-    // the second `k` step: the columns of `a` in reverse order, the same `b`, other scales
-    let mut second = logical(&atom);
-    second.a = (0..k)
-        .flat_map(|i| (0..m).map(move |row| (row, k - 1 - i)))
-        .map(|(row, i)| first.a[(row + m * i) as usize])
-        .collect();
+    let second = second_step(&atom, &first);
     let (mut fa, mut fb, mut sfa_args, mut sfb_args) = (vec![], vec![], vec![], vec![]);
     let mut want = first.c.clone();
     for (step, l) in [&first, &second].into_iter().enumerate() {
@@ -334,18 +354,14 @@ fn run_nvfp4_gemm(fault: GemmFault) -> (Vec<f64>, Vec<f64>) {
             out.extend(buf.bytes);
         }
     }
-    let bytes = |b: Vec<u8>| {
-        let shape = vec![b.len() as i64];
-        KernelArg::Buffer(TypedBuffer::new(F8UE4M3, shape, vec![1], b))
-    };
     let fc = fragments(k64, 2, m, atom.values(2), &first.c);
     let mut args = vec![
         KernelArg::Buffer(buffer(ta, &fa)),
         KernelArg::Buffer(buffer(tb, &fb)),
         KernelArg::Buffer(buffer(F32, &fc)),
         KernelArg::Buffer(buffer(F32, &vec![0.0; fc.len()])),
-        bytes(sfa_args),
-        bytes(sfb_args),
+        ue4m3(sfa_args),
+        ue4m3(sfb_args),
     ];
     let kernel = nvfp4_gemm(&atom, fault);
     assert_eq!(check_kernel(&kernel), Ok(()), "{fault:?}");

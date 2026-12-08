@@ -58,12 +58,18 @@ fn for_from(counter: u32, start: ScalarExpr, end: u32, step: u32, body: Vec<Stmt
     }
 }
 
-/// Locals: 0 `k`, 1 `a`, 2 `x`, 3 the thread's partial sum, 4 the lane thread 0 gathers, 5 its partial, 6 the row sum.
-/// `stride` is the K step of one thread; the correct kernel steps by the lane count.
-fn gemv(stride: u32) -> KernelFn {
+fn zero(local: u32) -> Stmt {
+    Stmt::Let {
+        local,
+        init: ScalarExpr::Const(0.0),
+    }
+}
+
+/// One K step of a thread's partial sum.
+fn accumulate() -> Vec<Stmt> {
     let row = || id(ExecId::BlockIdx(0));
     let product = ScalarExpr::Mul(Box::new(local(1)), Box::new(local(2)));
-    let accumulate = vec![
+    vec![
         Stmt::Load {
             local: 1,
             place: at(0, vec![row(), local(0)]),
@@ -76,7 +82,12 @@ fn gemv(stride: u32) -> KernelFn {
             local: 3,
             value: add(local(3), product),
         },
-    ];
+    ]
+}
+
+/// Thread 0 sums the lanes' partials into `y[row]`.
+fn gather_row() -> Stmt {
+    let row = || id(ExecId::BlockIdx(0));
     let gather = vec![
         Stmt::Load {
             local: 5,
@@ -92,34 +103,22 @@ fn gemv(stride: u32) -> KernelFn {
         Box::new(id(ExecId::ThreadIdx(0))),
         Box::new(ci(0)),
     );
-    let zero = |local: u32| Stmt::Let {
-        local,
-        init: ScalarExpr::Const(0.0),
-    };
-    let body = vec![
-        zero(3),
-        for_from(0, id(ExecId::ThreadIdx(0)), K as u32, stride, accumulate),
-        Stmt::Store {
-            place: shared(id(ExecId::ThreadIdx(0))),
-            value: local(3),
-        },
-        Stmt::Barrier {
-            scope: Scope::Block,
-            kind: BarrierKind::Full,
-        },
-        Stmt::If {
-            cond: first,
-            then: Block(vec![
-                zero(6),
-                for_from(4, ci(0), LANES, 1, gather),
-                Stmt::Store {
-                    place: at(2, vec![row()]),
-                    value: local(6),
-                },
-            ]),
-            els: Block(vec![]),
-        },
-    ];
+    Stmt::If {
+        cond: first,
+        then: Block(vec![
+            zero(6),
+            for_from(4, ci(0), LANES, 1, gather),
+            Stmt::Store {
+                place: at(2, vec![row()]),
+                value: local(6),
+            },
+        ]),
+        els: Block(vec![]),
+    }
+}
+
+/// Parameters, locals, the shared partials, the schedule and the launch around `body`.
+fn wrap(body: Block) -> KernelFn {
     let schedule = ScheduleSpec {
         tile: Some(TileHierarchy {
             cta: TileDims::new(1, 1, K as u32),
@@ -139,7 +138,7 @@ fn gemv(stride: u32) -> KernelFn {
         [I32, F32, F32, F32, I32, F32, F32]
             .map(LocalDecl::scalar)
             .to_vec(),
-        Block(body),
+        body,
     )
     .with_allocs(vec![AllocDecl::new(
         "partial",
@@ -149,6 +148,25 @@ fn gemv(stride: u32) -> KernelFn {
     )])
     .with_schedule(schedule)
     .with_launch(LaunchShape::new([LANES, 1, 1], [M as u32, 1, 1]))
+}
+
+/// Locals: 0 `k`, 1 `a`, 2 `x`, 3 the thread's partial sum, 4 the lane thread 0 gathers, 5 its partial, 6 the row sum.
+/// `stride` is the K step of one thread; the correct kernel steps by the lane count.
+fn gemv(stride: u32) -> KernelFn {
+    let body = vec![
+        zero(3),
+        for_from(0, id(ExecId::ThreadIdx(0)), K as u32, stride, accumulate()),
+        Stmt::Store {
+            place: shared(id(ExecId::ThreadIdx(0))),
+            value: local(3),
+        },
+        Stmt::Barrier {
+            scope: Scope::Block,
+            kind: BarrierKind::Full,
+        },
+        gather_row(),
+    ];
+    wrap(Block(body))
 }
 
 fn a_values() -> Vec<f32> {

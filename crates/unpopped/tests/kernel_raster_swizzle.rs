@@ -68,6 +68,61 @@ fn at(buffer: u32, index: ScalarExpr) -> Place {
     }
 }
 
+/// Add the product of contracted index `k` to local 2.
+fn contract(k: u32) -> Vec<Stmt> {
+    let mut body = Vec::new();
+    let l = 3 + 2 * k;
+    body.push(Stmt::Load {
+        local: l,
+        place: at(0, add(mul(ScalarExpr::Local(0), c(K)), c(k))),
+    });
+    body.push(Stmt::Load {
+        local: l + 1,
+        place: at(1, add(c(k * N), ScalarExpr::Local(1))),
+    });
+    body.push(Stmt::Assign {
+        local: 2,
+        value: add(
+            ScalarExpr::Local(2),
+            mul(ScalarExpr::Local(l), ScalarExpr::Local(l + 1)),
+        ),
+    });
+    body
+}
+
+fn record_tile() -> Stmt {
+    let t = || ScalarExpr::Exec(ExecId::ThreadIdx(0));
+    // each thread records the tile of its block in its own slot
+    let tile = add(
+        mul(div(ScalarExpr::Local(0), T), c(TILES)),
+        div(ScalarExpr::Local(1), T),
+    );
+    let slot = add(mul(ScalarExpr::Exec(ExecId::BlockIdx(0)), c(T * T)), t());
+    Stmt::Store {
+        place: at(3, slot),
+        value: tile,
+    }
+}
+
+fn wrap(body: Block) -> KernelFn {
+    let mut locals: Vec<LocalDecl> = vec![LocalDecl::scalar(U32), LocalDecl::scalar(U32)];
+    locals.extend((0..1 + 2 * K).map(|_| LocalDecl::scalar(I32)));
+    let buffer = |name, elem, role| Param::buffer(name, elem, role, Some(1));
+    KernelFn::new(
+        "swizzled_raster",
+        I32,
+        vec![
+            buffer("a", I32, BufferRole::Read),
+            buffer("b", I32, BufferRole::Read),
+            buffer("out", I32, BufferRole::ReadWrite),
+            buffer("order", U32, BufferRole::ReadWrite),
+        ],
+        locals,
+        body,
+    )
+    .with_launch(LaunchShape::new([T * T, 1, 1], [TILES * TILES, 1, 1]))
+}
+
 /// Locals: 0 the row, 1 the column, 2 the sum, then two per contracted index.
 fn kernel(fault: Fault) -> KernelFn {
     let (m_bit, n_bit) = if fault == Fault::SwappedBits {
@@ -94,24 +149,7 @@ fn kernel(fault: Fault) -> KernelFn {
             init: ScalarExpr::ConstInt(0, I32),
         },
     ];
-    for k in 0..K {
-        let l = 3 + 2 * k;
-        body.push(Stmt::Load {
-            local: l,
-            place: at(0, add(mul(ScalarExpr::Local(0), c(K)), c(k))),
-        });
-        body.push(Stmt::Load {
-            local: l + 1,
-            place: at(1, add(c(k * N), ScalarExpr::Local(1))),
-        });
-        body.push(Stmt::Assign {
-            local: 2,
-            value: add(
-                ScalarExpr::Local(2),
-                mul(ScalarExpr::Local(l), ScalarExpr::Local(l + 1)),
-            ),
-        });
-    }
+    body.extend((0..K).flat_map(contract));
     body.push(Stmt::Store {
         place: at(
             2,
@@ -119,32 +157,8 @@ fn kernel(fault: Fault) -> KernelFn {
         ),
         value: ScalarExpr::Local(2),
     });
-    // each thread records the tile of its block in its own slot
-    let tile = add(
-        mul(div(ScalarExpr::Local(0), T), c(TILES)),
-        div(ScalarExpr::Local(1), T),
-    );
-    let slot = add(mul(ScalarExpr::Exec(ExecId::BlockIdx(0)), c(T * T)), t());
-    body.push(Stmt::Store {
-        place: at(3, slot),
-        value: tile,
-    });
-    let mut locals: Vec<LocalDecl> = vec![LocalDecl::scalar(U32), LocalDecl::scalar(U32)];
-    locals.extend((0..1 + 2 * K).map(|_| LocalDecl::scalar(I32)));
-    let buffer = |name, elem, role| Param::buffer(name, elem, role, Some(1));
-    KernelFn::new(
-        "swizzled_raster",
-        I32,
-        vec![
-            buffer("a", I32, BufferRole::Read),
-            buffer("b", I32, BufferRole::Read),
-            buffer("out", I32, BufferRole::ReadWrite),
-            buffer("order", U32, BufferRole::ReadWrite),
-        ],
-        locals,
-        Block(body),
-    )
-    .with_launch(LaunchShape::new([T * T, 1, 1], [TILES * TILES, 1, 1]))
+    body.push(record_tile());
+    wrap(Block(body))
 }
 
 /// The product and the tile each block took.

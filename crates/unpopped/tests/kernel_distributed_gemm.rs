@@ -61,11 +61,40 @@ fn at(buffer: u32, i: ScalarExpr) -> Place {
     }
 }
 
-/// Locals: 0 the element, 1 the rank, 2 the sum, then two per contracted index, then the root's three partials.
-fn partial(fault: Fault) -> Vec<Stmt> {
+/// Add the product of the device's `j`th contracted index to local 2.
+fn contract(j: i64, fault: Fault) -> Vec<Stmt> {
     let e = || ScalarExpr::Local(0);
     let row = || ScalarExpr::Div(Box::new(e()), Box::new(c(N)));
     let col = || ScalarExpr::Sub(Box::new(e()), Box::new(mul(row(), c(N))));
+    let mut body = Vec::new();
+    let first = if fault == Fault::EveryDeviceTakesSliceZero {
+        c(0)
+    } else {
+        mul(ScalarExpr::Local(1), c(SLICE))
+    };
+    let k = add(first, c(j));
+    let l = 3 + 2 * u32::try_from(j).unwrap();
+    body.push(Stmt::Load {
+        local: l,
+        place: at(0, add(mul(row(), c(K)), k.clone())),
+    });
+    body.push(Stmt::Load {
+        local: l + 1,
+        place: at(1, add(mul(k, c(N)), col())),
+    });
+    body.push(Stmt::Assign {
+        local: 2,
+        value: add(
+            ScalarExpr::Local(2),
+            mul(ScalarExpr::Local(l), ScalarExpr::Local(l + 1)),
+        ),
+    });
+    body
+}
+
+/// Locals: 0 the element, 1 the rank, 2 the sum, then two per contracted index, then the root's three partials.
+fn partial(fault: Fault) -> Vec<Stmt> {
+    let e = || ScalarExpr::Local(0);
     let mut body = vec![
         Stmt::Let {
             local: 0,
@@ -80,30 +109,7 @@ fn partial(fault: Fault) -> Vec<Stmt> {
             init: c(0),
         },
     ];
-    for j in 0..SLICE {
-        let first = if fault == Fault::EveryDeviceTakesSliceZero {
-            c(0)
-        } else {
-            mul(ScalarExpr::Local(1), c(SLICE))
-        };
-        let k = add(first, c(j));
-        let l = 3 + 2 * u32::try_from(j).unwrap();
-        body.push(Stmt::Load {
-            local: l,
-            place: at(0, add(mul(row(), c(K)), k.clone())),
-        });
-        body.push(Stmt::Load {
-            local: l + 1,
-            place: at(1, add(mul(k, c(N)), col())),
-        });
-        body.push(Stmt::Assign {
-            local: 2,
-            value: add(
-                ScalarExpr::Local(2),
-                mul(ScalarExpr::Local(l), ScalarExpr::Local(l + 1)),
-            ),
-        });
-    }
+    body.extend((0..SLICE).flat_map(|j| contract(j, fault)));
     body.push(Stmt::Store {
         place: Place::Peer {
             buffer: 2,

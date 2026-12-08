@@ -42,6 +42,46 @@ fn to_i32(e: ScalarExpr) -> ScalarExpr {
     ScalarExpr::Cast(Box::new(e), spec)
 }
 
+/// Build and store output word `2w + h`.
+fn half_word(h: u32, code: fn(u32, u32) -> u32) -> Vec<Stmt> {
+    let w = || to_i32(ScalarExpr::Exec(ExecId::ThreadIdx(0)));
+    let mut body = Vec::new();
+    let out = 2 + h;
+    body.push(Stmt::Let {
+        local: out,
+        init: cu(0),
+    });
+    for j in 0..4 {
+        let entry = 4 + 4 * h + j;
+        let shifted = bin(BinaryOp::Shr, ScalarExpr::Local(0), cu(4 * code(h, j)));
+        let index = to_i32(bin(BinaryOp::BitAnd, shifted, cu(15)));
+        body.push(Stmt::Load {
+            local: entry,
+            place: at(1, index),
+        });
+        body.push(Stmt::Assign {
+            local: out,
+            value: bin(
+                BinaryOp::BitOr,
+                ScalarExpr::Local(out),
+                bin(BinaryOp::Shl, ScalarExpr::Local(entry), cu(8 * j)),
+            ),
+        });
+    }
+    let index = ScalarExpr::Add(
+        Box::new(ScalarExpr::Mul(
+            Box::new(w()),
+            Box::new(ScalarExpr::ConstInt(2, I32)),
+        )),
+        Box::new(ScalarExpr::ConstInt(i128::from(h), I32)),
+    );
+    body.push(Stmt::Store {
+        place: at(2, index),
+        value: ScalarExpr::Local(out),
+    });
+    body
+}
+
 /// One thread per input word. `code(h, j)` is the input code that lands in byte `j` of output word `2w + h`.
 /// Locals: 0 the input word, 2 and 3 the two output words, 4..12 the table entries.
 fn reencode(code: fn(u32, u32) -> u32) -> KernelFn {
@@ -50,41 +90,7 @@ fn reencode(code: fn(u32, u32) -> u32) -> KernelFn {
         local: 0,
         place: at(0, w()),
     }];
-    for h in 0..2 {
-        let out = 2 + h;
-        body.push(Stmt::Let {
-            local: out,
-            init: cu(0),
-        });
-        for j in 0..4 {
-            let entry = 4 + 4 * h + j;
-            let shifted = bin(BinaryOp::Shr, ScalarExpr::Local(0), cu(4 * code(h, j)));
-            let index = to_i32(bin(BinaryOp::BitAnd, shifted, cu(15)));
-            body.push(Stmt::Load {
-                local: entry,
-                place: at(1, index),
-            });
-            body.push(Stmt::Assign {
-                local: out,
-                value: bin(
-                    BinaryOp::BitOr,
-                    ScalarExpr::Local(out),
-                    bin(BinaryOp::Shl, ScalarExpr::Local(entry), cu(8 * j)),
-                ),
-            });
-        }
-        let index = ScalarExpr::Add(
-            Box::new(ScalarExpr::Mul(
-                Box::new(w()),
-                Box::new(ScalarExpr::ConstInt(2, I32)),
-            )),
-            Box::new(ScalarExpr::ConstInt(i128::from(h), I32)),
-        );
-        body.push(Stmt::Store {
-            place: at(2, index),
-            value: ScalarExpr::Local(out),
-        });
-    }
+    body.extend((0..2).flat_map(|h| half_word(h, code)));
     KernelFn::new(
         "int4_to_fp8",
         U32,

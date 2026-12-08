@@ -202,6 +202,30 @@ fn consume(chunk: u32, p: &Plan, fault: Fault, locals: &mut Vec<LocalDecl>) -> V
     out
 }
 
+/// Prefetch `stages - 1` chunks ahead, then fetch, wait and consume each chunk in turn.
+fn pipeline(p: &Plan, fault: Fault, locals: &mut Vec<LocalDecl>) -> Vec<Stmt> {
+    let mut body = Vec::new();
+    let ahead = p.stages - 1;
+    for chunk in 0..ahead.min(CHUNKS) {
+        body.extend(fetch(chunk, p.stages, fault));
+        body.push(Stmt::AsyncCommit);
+    }
+    // with fewer chunks than the prefetch depth, pad with empty groups so the wait below counts the same
+    body.extend((CHUNKS..ahead).map(|_| Stmt::AsyncCommit));
+    for chunk in 0..CHUNKS {
+        if chunk + ahead < CHUNKS {
+            body.extend(fetch(chunk + ahead, p.stages, fault));
+        }
+        body.push(Stmt::AsyncCommit);
+        let pending = ahead + u32::from(fault == Fault::WaitsTooLittle);
+        body.push(Stmt::AsyncWait { pending });
+        body.push(barrier());
+        body.extend(consume(chunk, p, fault, locals));
+        body.push(barrier());
+    }
+    body
+}
+
 /// The kernel for `spec`: `a` is `M x K`, `b` is `K x N`, `out` is `M x N`, all `I32`.
 fn gemm(spec: &ScheduleSpec, fault: Fault) -> Result<KernelFn, &'static str> {
     let p = plan(spec)?;
@@ -225,24 +249,7 @@ fn gemm(spec: &ScheduleSpec, fault: Fault) -> Result<KernelFn, &'static str> {
             init: col,
         },
     ];
-    let ahead = p.stages - 1;
-    for chunk in 0..ahead.min(CHUNKS) {
-        body.extend(fetch(chunk, p.stages, fault));
-        body.push(Stmt::AsyncCommit);
-    }
-    // with fewer chunks than the prefetch depth, pad with empty groups so the wait below counts the same
-    body.extend((CHUNKS..ahead).map(|_| Stmt::AsyncCommit));
-    for chunk in 0..CHUNKS {
-        if chunk + ahead < CHUNKS {
-            body.extend(fetch(chunk + ahead, p.stages, fault));
-        }
-        body.push(Stmt::AsyncCommit);
-        let pending = ahead + u32::from(fault == Fault::WaitsTooLittle);
-        body.push(Stmt::AsyncWait { pending });
-        body.push(barrier());
-        body.extend(consume(chunk, &p, fault, &mut locals));
-        body.push(barrier());
-    }
+    body.extend(pipeline(&p, fault, &mut locals));
     body.push(Stmt::AsyncWait { pending: 0 });
     body.push(Stmt::Store {
         place: global(2, add(mul(ScalarExpr::Local(1), N), ScalarExpr::Local(2))),

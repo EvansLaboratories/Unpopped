@@ -25,6 +25,22 @@ fn buf(buffer: u32, i: u32) -> Place {
     }
 }
 
+/// Logical elements `start..start + n` of the tile, to `out`.
+fn read_back(start: u32, n: u32) -> Vec<Stmt> {
+    let mut body = Vec::new();
+    for i in 0..n {
+        body.push(Stmt::Load {
+            local: i,
+            place: alloc(1, start + i),
+        });
+        body.push(Stmt::Store {
+            place: buf(1, i),
+            value: ScalarExpr::Local(i),
+        });
+    }
+    body
+}
+
 /// One thread: arm the barrier, run `copy` (it completes `bytes` bytes), wait, then store logical elements
 /// `start..start + n` of the tile to `out`.
 fn kernel(
@@ -50,16 +66,7 @@ fn kernel(
             parity: u(0),
         },
     ];
-    for i in 0..n {
-        body.push(Stmt::Load {
-            local: i,
-            place: alloc(1, start + i),
-        });
-        body.push(Stmt::Store {
-            place: buf(1, i),
-            value: ScalarExpr::Local(i),
-        });
-    }
+    body.extend(read_back(start, n));
     let layout: AllocLayout = layout.parse().expect("a layout");
     let size = u32::try_from(layout.layout.size()).expect("a size");
     KernelFn::new(

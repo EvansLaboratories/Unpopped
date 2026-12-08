@@ -52,9 +52,8 @@ fn assign(local: u32, value: ScalarExpr) -> Stmt {
     Stmt::Assign { local, value }
 }
 
-/// Locals: 0 the register, 1 the program counter, 2 the opcode, 3 the address, 4 the operand, 5 the thread.
-/// `mul_op` is the opcode that multiplies (the mutant moves it).
-fn kernel(mul_op: i32) -> KernelFn {
+/// Fetch one instruction and run it.
+fn dispatch(mul_op: i32) -> Vec<Stmt> {
     let fetch = |local, field| Stmt::Load {
         local,
         place: at(
@@ -66,7 +65,7 @@ fn kernel(mul_op: i32) -> KernelFn {
         local: 4,
         place: at(1, l(3)),
     };
-    let step = vec![
+    vec![
         fetch(2, 0),
         fetch(3, 1),
         assign(3, add(l(3), l(5))),
@@ -84,7 +83,28 @@ fn kernel(mul_op: i32) -> KernelFn {
                 value: l(0),
             }],
         ),
-    ];
+    ]
+}
+
+fn wrap(body: Block) -> KernelFn {
+    let buffer = |name, role| Param::buffer(name, I32, role, Some(1));
+    KernelFn::new(
+        "interpreter",
+        I32,
+        vec![
+            buffer("program", BufferRole::Read),
+            buffer("a", BufferRole::Read),
+            buffer("out", BufferRole::ReadWrite),
+        ],
+        (0..6).map(|_| LocalDecl::scalar(I32)).collect(),
+        body,
+    )
+    .with_launch(LaunchShape::new([THREADS as u32, 1, 1], [1, 1, 1]))
+}
+
+/// Locals: 0 the register, 1 the program counter, 2 the opcode, 3 the address, 4 the operand, 5 the thread.
+/// `mul_op` is the opcode that multiplies (the mutant moves it).
+fn kernel(mul_op: i32) -> KernelFn {
     let thread = ScalarExpr::Cast(
         Box::new(ScalarExpr::Exec(ExecId::ThreadIdx(0))),
         unpopped::ir::CastSpec {
@@ -108,22 +128,10 @@ fn kernel(mul_op: i32) -> KernelFn {
             start: c(0),
             end: c(STEPS),
             step: c(1),
-            body: Block(step),
+            body: Block(dispatch(mul_op)),
         },
     ];
-    let buffer = |name, role| Param::buffer(name, I32, role, Some(1));
-    KernelFn::new(
-        "interpreter",
-        I32,
-        vec![
-            buffer("program", BufferRole::Read),
-            buffer("a", BufferRole::Read),
-            buffer("out", BufferRole::ReadWrite),
-        ],
-        (0..6).map(|_| LocalDecl::scalar(I32)).collect(),
-        Block(body),
-    )
-    .with_launch(LaunchShape::new([THREADS as u32, 1, 1], [1, 1, 1]))
+    wrap(Block(body))
 }
 
 fn data() -> Vec<i32> {
