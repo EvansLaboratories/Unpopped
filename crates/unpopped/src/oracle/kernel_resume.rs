@@ -252,6 +252,7 @@ impl<'a> Machine<'a> {
                     c: Box::new(self.wgmma_contribution(st)?),
                 }));
             }
+            Stmt::WgmmaFence => self.wg_fence(),
             Stmt::WgmmaCommit => {
                 self.wg_commit_reads();
                 return Ok(Some(Stop::WgmmaCommit));

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The checker for `Stmt::Wgmma` (ROADMAP U7 S4, option A): the launch is whole warpgroups of 32-lane subgroups (a block
 //! `[x, 1, 1]` with `x` a multiple of 128), `n` is a multiple of 8 up to 256 (the integer forms: 8 to 32, then multiples of
-//! 16 up to 224), the inputs are 16-bit floats, one 8-bit float type for `A` and `B` alike, `tf32` (`ab: F32`), or `I8` or
-//! `U8` alike, the accumulator `F32` (`F16` too for `F16` and 8-bit float inputs; `I32`, wrapping, for the integers), both
+//! 16 up to 224), the inputs are 16-bit floats, an 8-bit float type each for `A` and `B`, `tf32` (`ab: F32`), or `I8` or
+//! `U8` each, the accumulator `F32` (`F16` too for `F16` and 8-bit float inputs; `I32`, wrapping, for the integers), both
 //! tiles are places of `Shared` allocations of the input type, the fragment is a `Private` allocation of exactly `n / 2`
 //! accumulator elements, and `scale_d` is an integer.
 
@@ -163,6 +163,8 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
         a_layout,
         b_layout,
         a_regs,
+        b_ty,
+        satfinite,
     } = st
     else {
         unreachable!("check_wgmma is called for a Wgmma");
@@ -194,6 +196,17 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
         return Err(refuse(
             "an integer n that is not 8, 16, 24, 32 or a multiple of 16 from 48 to 224",
         ));
+    }
+    let bt = b_ty.unwrap_or(*ab);
+    let b_fp8 = matches!(bt, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
+    let b_int8 = matches!(bt, ElementKind::I8 | ElementKind::U8);
+    if bt != *ab && !((fp8 && b_fp8) || (int8 && b_int8)) {
+        return Err(refuse(
+            "A and B types that differ other than s8 with u8 or e4m3 with e5m2",
+        ));
+    }
+    if *satfinite && !int8 {
+        return Err(refuse("satfinite on a floating-point product"));
     }
     let (elem_bytes, frag_len) = if fp8 || int8 {
         (1, 16)
@@ -236,7 +249,7 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
             check_layout(k, a, a_layout, 64, MAX_DESCRIPTOR_OFFSET, elem_bytes).map_err(refuse)?;
         }
     }
-    check_tile(k, b, *ab, sc)?;
+    check_tile(k, b, bt, sc)?;
     check_layout(
         k,
         b,

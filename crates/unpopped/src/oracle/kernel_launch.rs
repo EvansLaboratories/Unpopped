@@ -900,6 +900,7 @@ struct ThreadRun<'a> {
     /// The `Shared` elements its open and committed `wgmma` operations are still reading.
     wg_reads_open: Vec<(u32, usize)>,
     wg_reads: std::collections::VecDeque<Vec<(u32, usize)>>,
+    wg_fence: super::kernel_mem::WgFence,
     /// The `Shared` elements its `Tcgen05Mma` operations read that no `Tcgen05Commit` of its has covered.
     tc_reads: Vec<(u32, usize)>,
     steps: u64,
@@ -993,6 +994,7 @@ fn start_block<'a>(b: &BlockRun<'a>) -> BlockState<'a> {
             unfenced_global: Vec::new(),
             wg_reads_open: Vec::new(),
             wg_reads: std::collections::VecDeque::new(),
+            wg_fence: Default::default(),
             tc_reads: Vec::new(),
             steps: 0,
             started: false,
@@ -1156,6 +1158,7 @@ fn run_phase<'a>(
         unfenced_global: std::mem::take(&mut t.unfenced_global),
         wg_reads_open: std::mem::take(&mut t.wg_reads_open),
         wg_reads: std::mem::take(&mut t.wg_reads),
+        wg_fence: std::mem::take(&mut t.wg_fence),
         tc_reads: std::mem::take(&mut t.tc_reads),
         block: mem,
         peers,
@@ -1201,6 +1204,7 @@ fn run_phase<'a>(
         t.unfenced_global = c.unfenced_global;
         t.wg_reads_open = c.wg_reads_open;
         t.wg_reads = c.wg_reads;
+        t.wg_fence = c.wg_fence;
         t.tc_reads = c.tc_reads;
     }
     edges.launched.extend(launched);
@@ -1547,6 +1551,7 @@ mod tests {
                 unfenced_global: Vec::new(),
                 wg_reads_open: Vec::new(),
                 wg_reads: std::collections::VecDeque::new(),
+                wg_fence: Default::default(),
                 tc_reads: Vec::new(),
                 steps: 0,
                 started: true,

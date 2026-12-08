@@ -329,7 +329,7 @@ impl Emitter<'_> {
             Stmt::MatrixStore { .. } => {
                 return Err(refuse("a Stmt::MatrixStore is block-level only"));
             }
-            Stmt::Wgmma { .. } | Stmt::WgmmaCommit | Stmt::WgmmaWait { .. } => {
+            Stmt::Wgmma { .. } | Stmt::WgmmaFence | Stmt::WgmmaCommit | Stmt::WgmmaWait { .. } => {
                 return Err(refuse(
                     "a wgmma is a warpgroup-wide asynchronous operation the serial C does not spell",
                 ));

@@ -1067,7 +1067,7 @@ pub enum Stmt {
     /// stores that fill them); the result **lands at the [`Stmt::WgmmaWait`] that covers the group a
     /// [`Stmt::WgmmaCommit`] closed**, and an operation never committed is never waited for. Reading `d` before then
     /// returns its old value and is **not** trapped. The input and accumulator types are on `ab` and `acc` below. Not
-    /// modelled: sparse and 1-bit operands, mixed operand types, `.satfinite`, and `wgmma.fence`.
+    /// modelled: sparse and 1-bit operands. Register accesses are ordered by [`Stmt::WgmmaFence`].
     ///
     /// **Patent:** see `docs/PATENT-SWEEP.md` (U7 S4 section): this describes the published instruction behaviour
     /// and does not claim an implementation.
@@ -1075,18 +1075,17 @@ pub enum Stmt {
         /// Columns of `B` and `D`: a multiple of 8, 8 to 256.
         n: u32,
         /// The input element type: `F16`, `Bf16`, an 8-bit float (`Fp8E4M3FN`, `Fp8E5M2`) for `A` and `B` alike, `I8` or
-        /// `U8` for `A` and `B` alike (mixed signedness is not expressible), or `F32` meaning **`.tf32`**. The integers are
+        /// `U8` (`b_ty` may give `B` the other signedness), or `F32` meaning **`.tf32`**. The integers are
         /// `m64nNk32` with the 8-bit tile and fragment shapes below, and `n` is 8, 16, 24, 32 or a multiple of 16 up to 224. 8-bit (**`m64nNk32`**): `K` is 32, so a row-major tile has 32 elements per row and a
         /// `Canonical` layout's core-matrix row is 16; an `a_regs` fragment is 16 values, element `i` of lane `l` of warp
-        /// `w` at row `16 w + l / 4 + 8 * ((i / 4) % 2)`, column `4 * (l % 4) + i % 4 + 16 * (i / 8)`. Mixed `e4m3`/`e5m2`
-        /// operands are not expressible (this statement carries one input type). `tf32` (**`m64nNk8`**): `K` is 8, a
+        /// `w` at row `16 w + l / 4 + 8 * ((i / 4) % 2)`, column `4 * (l % 4) + i % 4 + 16 * (i / 8)`. `e4m3` and `e5m2` may be mixed through `b_ty`. `tf32` (**`m64nNk8`**): `K` is 8, a
         /// `Canonical` core-matrix row is 4, each element is rounded to tf32 before its product (`cvt.rna.tf32.f32`), and
         /// an `a_regs` fragment is 4 values, element `i` of lane `l` of warp `w` at row `16 w + l / 4 + 8 * (i % 2)`,
         /// column `l % 4 + 4 * (i / 2)`. Neither has an MN-major layout (the PTX syntax has no `imm-trans`).
         #[serde(with = "crate::text::ek")]
         ab: ElementKind,
         /// The accumulator element type: `F32`; also `F16` for `F16` and 8-bit float inputs (K-major operands); `I32` for the integer inputs
-        /// (it wraps: `.satfinite` is not expressible). The oracle sums exactly and rounds once to this type; the ISA leaves
+        /// (it wraps unless `satfinite`). The oracle sums exactly and rounds once to this type; the ISA leaves
         /// accumulation order and rounding unspecified.
         #[serde(with = "crate::text::ek")]
         acc: ElementKind,
@@ -1110,11 +1109,26 @@ pub enum Stmt {
         /// `16 w + l / 4 + 8 * ((i / 2) % 2)`, column `2 * (l % 4) + i % 2 + 8 * (i / 4)` of the 64 x 16 `A`. When
         /// `Some`, `a` and `a_layout` are not read (give `a` as the fragment's own `Place::Alloc`, index 0) and a layout
         /// on `A` is refused by the checker. The fragment is read when the statement executes. Register-`A` has no
-        /// transposed form (the ISA's register-`A` syntax has only `imm-trans-b`), and `wgmma.fence` before it is the
-        /// emitter's, as for the accumulator.
+        /// transposed form (the ISA's register-`A` syntax has only `imm-trans-b`). The fragment needs a
+        /// [`Stmt::WgmmaFence`] after this thread's last access to it, as the accumulator does.
         #[serde(default)]
         a_regs: Option<u32>,
+        /// The element type of `B` when it differs from `ab`: `None` (the default) means `ab`. PTX ISA 9.5 9.7.17.5.2
+        /// allows `A` and `B` to differ only for `.s8`/`.u8` (one signed, one unsigned) and for `.e4m3`/`.e5m2`.
+        #[serde(default, with = "crate::text::ek_opt")]
+        b_ty: Option<ElementKind>,
+        /// `.satfinite` (integer inputs only): the accumulated value is limited to the `i32` range instead of wrapping.
+        /// The ISA leaves the accumulation order unspecified; the oracle forms the exact sum and limits it once.
+        #[serde(default)]
+        satfinite: bool,
     },
+    /// `wgmma.fence.sync.aligned` (PTX ISA 9.5 9.7.17.7.1): order this thread's earlier accesses to the registers a
+    /// [`Stmt::Wgmma`] uses (the `D` fragment and an `A` fragment, here `Private` allocations) before it. The oracle traps
+    /// `KernelTrap::MissingWgmmaFence` for a `Wgmma` with no fence before it in the thread, with a load or store of `d`
+    /// or `a_regs` since the last fence, or whose fragment an earlier unfenced `Wgmma` used with another shape or as its
+    /// `D` where this one reads it as `A`. The `.sync` wait of the warp is not modelled (the `Wgmma` itself is a
+    /// rendezvous).
+    WgmmaFence,
     /// Close this thread's open [`Stmt::Wgmma`] operations into one group (`wgmma.commit_group`). A commit with no
     /// open operation still makes a group, so that wait counts line up.
     WgmmaCommit,
@@ -1204,6 +1218,11 @@ pub enum Stmt {
         /// Negate every element of `B` (bit 14); see `negate_a`.
         #[serde(default)]
         negate_b: bool,
+        /// The `disable-output-lane` vector of `cta_group::1` (PTX ISA 9.5 9.7.18.10, `tcgen05.mma`): bit `l % 32` of
+        /// element `l / 32` set means tensor-memory lane `l` is not updated with `D`. All zero (the default) writes every
+        /// lane.
+        #[serde(default)]
+        disable_output_lane: [u32; 4],
     },
     /// `tcgen05.alloc.cta_group::1` (ROADMAP U8c slice 4): allocate `ncols` columns of tensor memory, the whole of the
     /// declared `Tensor` allocation `d` (`128 * ncols` elements). PTX ISA 9.5 9.7.18.1.2 and 9.7.18.7.1: "The unit of

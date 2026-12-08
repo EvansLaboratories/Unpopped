@@ -136,6 +136,7 @@ variants! {
     TileStore { .. },
     ProxyFence { .. },
     Wgmma { .. },
+    WgmmaFence,
     WgmmaCommit,
     WgmmaWait { .. },
     Tcgen05Mma { .. },
@@ -855,18 +856,23 @@ fn wgmma() -> KernelFn {
     f32_kernel(
         "wgmma",
         &[],
-        vec![Stmt::Wgmma {
-            n: 8,
-            ab: BF16,
-            acc: F32,
-            a: alloc_at(0, u(0)),
-            b: alloc_at(1, u(0)),
-            d: 2,
-            scale_d: u(0),
-            a_layout: OperandLayout::RowMajor,
-            b_layout: OperandLayout::RowMajor,
-            a_regs: None,
-        }],
+        vec![
+            Stmt::WgmmaFence,
+            Stmt::Wgmma {
+                n: 8,
+                ab: BF16,
+                acc: F32,
+                a: alloc_at(0, u(0)),
+                b: alloc_at(1, u(0)),
+                d: 2,
+                scale_d: u(0),
+                a_layout: OperandLayout::RowMajor,
+                b_layout: OperandLayout::RowMajor,
+                a_regs: None,
+                b_ty: None,
+                satfinite: false,
+            },
+        ],
     )
     .with_launch(warpgroup())
     .with_allocs(vec![
@@ -874,6 +880,11 @@ fn wgmma() -> KernelFn {
         alloc("b", MemorySpace::Shared, BF16, 8 * 16),
         alloc("d", MemorySpace::Private, F32, 4),
     ])
+}
+
+/// `WgmmaFence`: `wgmma.fence`. Needs a 128-thread launch.
+fn wgmma_fence() -> KernelFn {
+    f32_kernel("wgmma_fence", &[], vec![Stmt::WgmmaFence]).with_launch(warpgroup())
 }
 
 /// `WgmmaCommit`: `wgmma.commit_group`. Needs a 128-thread launch.
@@ -908,6 +919,7 @@ fn tcgen05_mma() -> KernelFn {
             b_ty: None,
             negate_a: false,
             negate_b: false,
+            disable_output_lane: [0; 4],
         }])],
     )
     .with_launch(warpgroup())
@@ -1225,6 +1237,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("TileStore", k(tile_store())),
         ("ProxyFence", k(proxy_fence())),
         ("Wgmma", k(wgmma())),
+        ("WgmmaFence", k(wgmma_fence())),
         ("WgmmaCommit", k(wgmma_commit())),
         ("WgmmaWait", k(wgmma_wait())),
         ("Tcgen05Mma", k(tcgen05_mma())),
@@ -1506,7 +1519,7 @@ pub fn needs(name: &str) -> &'static str {
         "CopyAsync" => "launch, shared tile",
         "CopyBulk" | "CopyUnpack" => "launch, shared tile, mbarrier",
         "Wgmma" => "warpgroup launch, shared tiles, operand layouts",
-        "WgmmaCommit" | "WgmmaWait" => "warpgroup launch",
+        "WgmmaFence" | "WgmmaCommit" | "WgmmaWait" => "warpgroup launch",
         "Tcgen05Mma" => "warpgroup launch, shared tiles, tensor memory, operand layouts",
         "Tcgen05Commit" => "warpgroup launch, mbarrier",
         "Tcgen05Ld" => "warpgroup launch, tensor memory",
@@ -1551,8 +1564,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 54 variants on this base
-        assert_eq!(ALL.len(), 54, "the Stmt variants this list was written for");
+        // the positive control: the enum has 55 variants on this base
+        assert_eq!(ALL.len(), 55, "the Stmt variants this list was written for");
     }
 
     #[test]

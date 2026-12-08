@@ -87,12 +87,18 @@ struct Opt {
     ty: ElementKind,
     /// The accumulator type.
     acc: ElementKind,
+    /// `B`'s type when it differs from `ty`.
+    b_ty: Option<ElementKind>,
+    satfinite: bool,
 }
 
 const E4: ElementKind = ElementKind::Fp8E4M3FN;
 const E5: ElementKind = ElementKind::Fp8E5M2;
 
 impl Opt {
+    fn bt(self) -> ElementKind {
+        self.b_ty.unwrap_or(self.ty)
+    }
     fn k(self) -> usize {
         match self.ty {
             BF16 | F16 => 16,
@@ -134,12 +140,16 @@ impl Opt {
             a_regs: false,
             ty: BF16,
             acc: F32,
+            b_ty: None,
+            satfinite: false,
         }
     }
 }
 
 /// Each thread copies `per` elements of input buffer `src` into `Shared` allocation `dst`.
 fn copy_tile(src: u32, dst: u32, per: i64, fence: bool, layout: OperandLayout, eb: usize) -> Stmt {
+    // `A` goes through local 2, `B` through local 4 (their types may differ)
+    let via = if src == 1 { 4 } else { 2 };
     counted(
         0,
         per,
@@ -149,12 +159,12 @@ fn copy_tile(src: u32, dst: u32, per: i64, fence: bool, layout: OperandLayout, e
                 init: add(mul(tid(), u(per)), local(0)),
             },
             Stmt::Load {
-                local: 2,
+                local: via,
                 place: buf(src, local(1)),
             },
             Stmt::Store {
                 place: alloc(dst, store_index_eb(layout, local(1), eb)),
-                value: local(2),
+                value: local(via),
             },
         ]
         .into_iter()
@@ -319,6 +329,7 @@ fn body(o: Opt) -> Vec<Stmt> {
             },
         }],
     ));
+    body.push(Stmt::WgmmaFence);
     body.push(Stmt::Wgmma {
         n: o.n,
         ab: o.ty,
@@ -330,6 +341,8 @@ fn body(o: Opt) -> Vec<Stmt> {
         a_layout: o.a_layout,
         b_layout: o.b_layout,
         a_regs: o.a_regs.then_some(3),
+        b_ty: o.b_ty,
+        satfinite: o.satfinite,
     });
     if o.commit {
         body.push(Stmt::WgmmaCommit);
@@ -361,7 +374,7 @@ fn kernel(o: Opt) -> KernelFn {
         F32,
         vec![
             Param::buffer("a_in", o.ty, BufferRole::Read, Some(1)),
-            Param::buffer("b_in", o.ty, BufferRole::Read, Some(1)),
+            Param::buffer("b_in", o.bt(), BufferRole::Read, Some(1)),
             Param::buffer("out", o.acc, BufferRole::ReadWrite, Some(1)),
         ],
         vec![
@@ -369,6 +382,7 @@ fn kernel(o: Opt) -> KernelFn {
             LocalDecl::scalar(U32),
             LocalDecl::scalar(o.ty),
             LocalDecl::scalar(o.acc),
+            LocalDecl::scalar(o.bt()),
         ],
         Block(body(o)),
     )
@@ -383,7 +397,7 @@ fn kernel(o: Opt) -> KernelFn {
         AllocDecl::new(
             "b",
             MemorySpace::Shared,
-            o.ty,
+            o.bt(),
             Extent::Static(span_eb(o.b_layout, o.n as usize, o.eb())),
         ),
         AllocDecl::new(
@@ -766,10 +780,10 @@ fn the_checker_refuses_what_a_warpgroup_mma_cannot_be() {
     let mut sub16 = kernel(Opt::plain(8));
     sub16.launch = Some(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(16, 16));
     let mut bad_n = kernel(Opt::plain(8));
-    if let Stmt::Wgmma { n, .. } = &mut bad_n.body.0[4] {
+    if let Stmt::Wgmma { n, .. } = &mut bad_n.body.0[5] {
         *n = 12;
     } else {
-        panic!("the wgmma is statement 4");
+        panic!("the wgmma is statement 5");
     }
     let mut short_d = kernel(Opt::plain(16));
     short_d.allocs[2] = AllocDecl::new("d", MemorySpace::Private, F32, Extent::Static(7));
@@ -1484,7 +1498,7 @@ fn run_raw(o: Opt, a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
     let width = if o.acc == F16 { 2 } else { 4 };
     let mut args = [
         buffer(o.ty, 64 * kk, a),
-        buffer(o.ty, n * kk, b),
+        buffer(o.bt(), n * kk, b),
         buffer(o.acc, 64 * n, vec![0; 64 * n * width]),
     ];
     run_launch(&k, &mut args).expect("the launch runs");
@@ -1632,6 +1646,147 @@ fn the_checker_pairs_input_and_accumulator_types_and_limits_integer_n() {
         assert!(matches!(
             with(F16),
             Err(KernelError::WgmmaUnsupported { what }) if what.contains("f16 accumulator")
+        ));
+    }
+}
+
+/// The position of the first `Wgmma` of `k`.
+fn wgmma_at(k: &KernelFn) -> usize {
+    k.body
+        .0
+        .iter()
+        .position(|s| matches!(s, Stmt::Wgmma { .. }))
+        .expect("a wgmma")
+}
+
+#[test]
+fn a_missing_or_early_wgmma_fence_traps() {
+    let o = Opt::plain(8);
+    let at = wgmma_at(&kernel(o));
+    // the control: a second same-shape product accumulates into the same fragment with no second fence
+    let mut twice = kernel(o);
+    let again = twice.body.0[at].clone();
+    twice.body.0.insert(at + 1, again);
+    assert!(run(&twice, 8).is_ok());
+    // no fence at all
+    let mut none = kernel(o);
+    none.body.0.remove(at - 1);
+    assert_eq!(
+        run(&none, 8),
+        Err(KernelTrap::MissingWgmmaFence { alloc: 2 })
+    );
+    // the fence before the stores that initialise `d`
+    let mut early = kernel(o);
+    let fence = early.body.0.remove(at - 1);
+    early.body.0.insert(at - 2, fence);
+    assert_eq!(
+        run(&early, 8),
+        Err(KernelTrap::MissingWgmmaFence { alloc: 2 })
+    );
+    // the fence before the `A` fragment is filled
+    let mut frag = kernel(Opt { a_regs: true, ..o });
+    let fence = frag.body.0.remove(wgmma_at(&frag) - 1);
+    frag.body.0.insert(0, fence);
+    assert!(matches!(
+        run(&frag, 8),
+        Err(KernelTrap::MissingWgmmaFence { .. })
+    ));
+}
+
+#[test]
+fn mixed_signedness_reads_each_operand_by_its_own_type_and_satfinite_clamps() {
+    for (ty, bt) in [(I8, U8), (U8, I8)] {
+        let widen = |t: ElementKind, x: u8| {
+            if t == I8 {
+                i64::from(x as i8)
+            } else {
+                i64::from(x)
+            }
+        };
+        for satfinite in [false, true] {
+            let o = Opt {
+                ty,
+                b_ty: Some(bt),
+                satfinite,
+                acc: I32,
+                scale_d: 1,
+                ..Opt::plain(48)
+            };
+            let got: Vec<i32> = run_raw(
+                o,
+                (0..64 * 32).map(|i| a_byte(i / 32, i % 32)).collect(),
+                (0..48 * 32).map(|i| b_byte(i / 32, i % 32)).collect(),
+            )
+            .chunks(4)
+            .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+            let exact = fragments(48, |row, col| {
+                (0..32)
+                    .map(|k| widen(ty, a_byte(row, k)) * widen(bt, b_byte(col, k)))
+                    .sum::<i64>()
+                    + i64::from(INIT_INT)
+            });
+            assert!(
+                exact.iter().any(|&x| x > i64::from(i32::MAX)),
+                "the corpus must overflow somewhere"
+            );
+            let want: Vec<i32> = exact
+                .iter()
+                .map(|&x| {
+                    if satfinite {
+                        x.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+                    } else {
+                        x as i32
+                    }
+                })
+                .collect();
+            assert_eq!(got, want, "{ty:?} x {bt:?}, satfinite = {satfinite}");
+        }
+    }
+}
+
+#[test]
+fn the_checker_limits_mixed_operand_types_and_satfinite() {
+    let check = |o: Opt| check_kernel(&kernel(o));
+    let int = Opt {
+        ty: I8,
+        acc: I32,
+        ..Opt::plain(8)
+    };
+    let mixed_f8 = Opt {
+        b_ty: Some(E5),
+        ..Opt::f8(8, E4)
+    };
+    assert_eq!(
+        check(Opt {
+            b_ty: Some(U8),
+            satfinite: true,
+            ..int
+        }),
+        Ok(())
+    );
+    assert_eq!(check(mixed_f8), Ok(()));
+    for bad in [
+        Opt {
+            b_ty: Some(E4),
+            ..int
+        },
+        Opt {
+            b_ty: Some(F16),
+            ..Opt::plain(8)
+        },
+        Opt {
+            satfinite: true,
+            ..Opt::plain(8)
+        },
+        Opt {
+            satfinite: true,
+            ..mixed_f8
+        },
+    ] {
+        assert!(matches!(
+            check(bad),
+            Err(KernelError::WgmmaUnsupported { .. })
         ));
     }
 }
