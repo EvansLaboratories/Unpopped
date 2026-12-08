@@ -15,6 +15,23 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.80.2` — an NVFP4 block-scaled GEMM kernel test
+
+`tests/kernel_mx_gemm.rs` also runs the NVFP4 form (ROADMAP U47): `F4E2M1` operands, one `F8UE4M3` scale per 16 elements,
+compared with a separately written host reference, with a NaN scale code and three mutants that fail by value.
+
+Updated handling of counted-loop bounds and steps, and of reference parameters (ROADMAP U77). A `T&` parameter given a
+scalar local whose address is taken now lifts.
+
+Updated handling of struct and vector members in counted-loop bounds and steps, and of macro integer values (ROADMAP U77).
+
+`Lowering::vector` is now offered lane-wise `Select` (scalar or per-lane condition), lane-wise `Cast` and `BitcastPacked`
+(ROADMAP U80, #387). A seam that declines one still gets its
+`Extract` lowered as scalar code. With no seam, a `Select` or `Cast` yielding a vector of a non-compute integer type now
+declines rather than reaching the scalar `select`/`cast` seams. Tests check the operands and types each form is given.
+
+---
+
 ## `0.80.1` — `block_layout`, std140 / std430 / scalar member offsets
 
 `block_layout::{BlockType, member_offsets, derive_params}` derives block offsets under a `LayoutRule` for scalar,

@@ -11,6 +11,9 @@
 //! The reference decodes the element codes from the OCP MX layout and the scale codes by repeated doubling, both written
 //! here. Corpora: ordinary, every product negative, and a NaN scale code that must reach exactly one output row. Mutants
 //! fail by value.
+//!
+//! **The NVFP4 form** (ROADMAP U47) is the same kernel with `F4E2M1` operands and one `F8UE4M3` scale per 16 elements of `K`,
+//! read through a `Cast` from an `F8UE4M3` buffer (`0x7F` is NaN). A per-tensor scale is not in the kernel.
 
 use unpopped::exec::{ExecId, LaunchShape};
 use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
@@ -20,15 +23,52 @@ use unpopped::kernel::{
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
 use unpopped::oracle::kernel_launch::run_launch;
-use unpopped_vocab::ElementKind::{self, F4E2M1, F6E2M3, F6E3M2, F32, I32, U8, U32};
+use unpopped_vocab::ElementKind::{self, F4E2M1, F6E2M3, F6E3M2, F8UE4M3, F32, I32, U8, U32};
 
 const M: usize = 4;
 const N: usize = 4;
-const BLOCK: usize = 32;
-const BLOCKS: usize = 2;
-const K: usize = BLOCK * BLOCKS;
+const K: usize = 64;
 const PAIRS: [(ElementKind, ElementKind); 3] =
     [(F6E2M3, F6E2M3), (F6E3M2, F6E2M3), (F4E2M1, F4E2M1)];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Scheme {
+    /// One `E8M0` scale per 32 elements.
+    Mx,
+    /// One `UE4M3` scale per 16 elements.
+    Nvfp4,
+}
+
+impl Scheme {
+    const fn block(self) -> usize {
+        match self {
+            Self::Mx => 32,
+            Self::Nvfp4 => 16,
+        }
+    }
+    const fn blocks(self) -> usize {
+        K / self.block()
+    }
+    const fn stored(self) -> ElementKind {
+        match self {
+            Self::Mx => U8,
+            Self::Nvfp4 => F8UE4M3,
+        }
+    }
+    const fn nan(self) -> u8 {
+        match self {
+            Self::Mx => 0xff,
+            Self::Nvfp4 => 0x7f,
+        }
+    }
+    /// The `F32` value of the scale code in local `code`.
+    fn decoded(self, code: u32, bits: u32) -> ScalarExpr {
+        match self {
+            Self::Mx => e8m0(code, bits),
+            Self::Nvfp4 => cast(l(code), F32),
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mutant {
@@ -112,8 +152,8 @@ fn exponent_bits(bits: u32, code: u32) -> Stmt {
 }
 
 /// One scale block `kb` (local 1): the 32-element dot into local 3, then the two scales (locals 6, 7).
-fn scale_block(m: &ScalarExpr, n: &ScalarExpr, mutant: Mutant) -> Vec<Stmt> {
-    let k = add(mul(l(1), ci(BLOCK)), l(2));
+fn scale_block(s: Scheme, m: &ScalarExpr, n: &ScalarExpr, mutant: Mutant) -> Vec<Stmt> {
+    let k = add(mul(l(1), ci(s.block())), l(2));
     let dot = vec![
         load(4, 0, add(mul(m.clone(), ci(K)), k.clone())),
         load(5, 1, add(mul(n.clone(), ci(K)), k)),
@@ -123,7 +163,7 @@ fn scale_block(m: &ScalarExpr, n: &ScalarExpr, mutant: Mutant) -> Vec<Stmt> {
         },
     ];
     let a_block = if mutant == Mutant::OtherBlockScale {
-        sub(ci(BLOCKS - 1), l(1))
+        sub(ci(s.blocks() - 1), l(1))
     } else {
         l(1)
     };
@@ -131,38 +171,40 @@ fn scale_block(m: &ScalarExpr, n: &ScalarExpr, mutant: Mutant) -> Vec<Stmt> {
     let b_scale = if mutant == Mutant::NoBScale {
         ScalarExpr::Const(1.0)
     } else {
-        e8m0(7, 9)
+        s.decoded(7, 9)
     };
-    vec![
+    let mut out = vec![
         Stmt::Let {
             local: 3,
             init: ScalarExpr::Const(0.0),
         },
-        counted(2, BLOCK, dot),
-        load(6, 2, add(mul(m.clone(), ci(BLOCKS)), a_block)),
-        load(7, 3, add(mul(b_owner.clone(), ci(BLOCKS)), l(1))),
-        exponent_bits(8, 6),
-        exponent_bits(9, 7),
-        Stmt::Assign {
-            local: 0,
-            value: add(l(0), mul(mul(e8m0(6, 8), b_scale), l(3))),
-        },
-    ]
+        counted(2, s.block(), dot),
+        load(6, 2, add(mul(m.clone(), ci(s.blocks())), a_block)),
+        load(7, 3, add(mul(b_owner.clone(), ci(s.blocks())), l(1))),
+    ];
+    if s == Scheme::Mx {
+        out.extend([exponent_bits(8, 6), exponent_bits(9, 7)]);
+    }
+    out.push(Stmt::Assign {
+        local: 0,
+        value: add(l(0), mul(mul(s.decoded(6, 8), b_scale), l(3))),
+    });
+    out
 }
 
 /// Buffers: 0 `a` `[M*K]`, 1 `b` `[N*K]` (column `n` contiguous), 2 `sfa` `[M*BLOCKS]`, 3 `sfb` `[N*BLOCKS]`, 4 `out`.
 /// Locals: 0 `acc`, 1 `kb`, 2 `j`, 3 the block's dot, 4 `x`, 5 `y`, 6 and 7 the two scale codes, 8 and 9 their bits.
-fn mx_gemm(ak: ElementKind, bk: ElementKind, mutant: Mutant) -> KernelFn {
+fn mx_gemm(s: Scheme, ak: ElementKind, bk: ElementKind, mutant: Mutant) -> KernelFn {
     let n = cast(ScalarExpr::Exec(ExecId::ThreadIdx(0)), I32);
     let m = cast(ScalarExpr::Exec(ExecId::ThreadIdx(1)), I32);
     let params = vec![
         Param::buffer("a", ak, BufferRole::Read, Some(1)),
         Param::buffer("b", bk, BufferRole::Read, Some(1)),
-        Param::buffer("sfa", U8, BufferRole::Read, Some(1)),
-        Param::buffer("sfb", U8, BufferRole::Read, Some(1)),
+        Param::buffer("sfa", s.stored(), BufferRole::Read, Some(1)),
+        Param::buffer("sfb", s.stored(), BufferRole::Read, Some(1)),
         Param::buffer("out", F32, BufferRole::ReadWrite, Some(1)),
     ];
-    let locals = [F32, I32, I32, F32, ak, bk, U8, U8, U32, U32]
+    let locals = [F32, I32, I32, F32, ak, bk, s.stored(), s.stored(), U32, U32]
         .map(LocalDecl::scalar)
         .to_vec();
     let body = vec![
@@ -170,7 +212,7 @@ fn mx_gemm(ak: ElementKind, bk: ElementKind, mutant: Mutant) -> KernelFn {
             local: 0,
             init: ScalarExpr::Const(0.0),
         },
-        counted(1, BLOCKS, scale_block(&m, &n, mutant)),
+        counted(1, s.blocks(), scale_block(s, &m, &n, mutant)),
         Stmt::Store {
             place: flat(4, add(mul(m, ci(N)), n)),
             value: l(0),
@@ -218,7 +260,21 @@ fn scale(code: u8) -> f64 {
     v
 }
 
+/// `UE4M3`: no sign, exponent 4 (bias 7), mantissa 3, `0x7F` is NaN.
+fn ue4m3(code: u8) -> f64 {
+    if code == 0x7f {
+        return f64::NAN;
+    }
+    let (e, m) = (i32::from(code >> 3), f64::from(code & 7) / 8.0);
+    if e == 0 {
+        m * 2f64.powi(-6)
+    } else {
+        (1.0 + m) * 2f64.powi(e - 7)
+    }
+}
+
 struct Case {
+    s: Scheme,
     a: Vec<u8>,
     b: Vec<u8>,
     sfa: Vec<u8>,
@@ -232,18 +288,28 @@ fn codes(kind: ElementKind, n: usize, seed: usize) -> Vec<u8> {
         .collect()
 }
 
-fn case(ak: ElementKind, bk: ElementKind) -> Case {
+fn case(s: Scheme, ak: ElementKind, bk: ElementKind) -> Case {
+    // MX codes around 1.0 (127); UE4M3 codes around 1.0 (0x38), mantissa bits included.
+    let (base, step) = match s {
+        Scheme::Mx => (126, 1),
+        Scheme::Nvfp4 => (0x36, 3),
+    };
     Case {
+        s,
         a: codes(ak, M * K, 5),
         b: codes(bk, N * K, 11),
-        sfa: (0..M * BLOCKS).map(|i| 126 + (i * 3 % 4) as u8).collect(),
-        sfb: (0..N * BLOCKS).map(|i| 126 + (i % 3) as u8).collect(),
+        sfa: (0..M * s.blocks())
+            .map(|i| base + step * (i * 3 % 4) as u8)
+            .collect(),
+        sfb: (0..N * s.blocks())
+            .map(|i| base + step * (i % 3) as u8)
+            .collect(),
     }
 }
 
 /// Every `a` negative and every `b` positive, none zero.
-fn all_negative(ak: ElementKind, bk: ElementKind) -> Case {
-    let mut c = case(ak, bk);
+fn all_negative(s: Scheme, ak: ElementKind, bk: ElementKind) -> Case {
+    let mut c = case(s, ak, bk);
     let sign = |k: ElementKind| 1u8 << (fields(k).0 + fields(k).1);
     for x in &mut c.a {
         *x = (*x | sign(ak)) | 1;
@@ -256,13 +322,18 @@ fn all_negative(ak: ElementKind, bk: ElementKind) -> Case {
 
 fn reference(c: &Case, ak: ElementKind, bk: ElementKind) -> Vec<f32> {
     let mut out = Vec::new();
+    let (block, blocks) = (c.s.block(), c.s.blocks());
+    let scale = |code| match c.s {
+        Scheme::Mx => scale(code),
+        Scheme::Nvfp4 => ue4m3(code),
+    };
     for m in 0..M {
         for n in 0..N {
             let total: f64 = (0..K)
                 .map(|k| {
-                    let kb = k / BLOCK;
-                    scale(c.sfa[m * BLOCKS + kb])
-                        * scale(c.sfb[n * BLOCKS + kb])
+                    let kb = k / block;
+                    scale(c.sfa[m * blocks + kb])
+                        * scale(c.sfb[n * blocks + kb])
                         * element(ak, c.a[m * K + k])
                         * element(bk, c.b[n * K + k])
                 })
@@ -289,13 +360,13 @@ fn buffer(kind: ElementKind, codes: &[u8]) -> KernelArg {
 }
 
 fn run(c: &Case, ak: ElementKind, bk: ElementKind, mutant: Mutant) -> Vec<f32> {
-    let k = mx_gemm(ak, bk, mutant);
+    let k = mx_gemm(c.s, ak, bk, mutant);
     assert_eq!(check_kernel(&k), Ok(()), "{ak:?} {bk:?} {mutant:?}");
     let mut args = vec![
         buffer(ak, &c.a),
         buffer(bk, &c.b),
-        buffer(U8, &c.sfa),
-        buffer(U8, &c.sfb),
+        buffer(c.s.stored(), &c.sfa),
+        buffer(c.s.stored(), &c.sfb),
         KernelArg::Buffer(TypedBuffer::new(
             F32,
             vec![(M * N) as i64],
@@ -321,29 +392,42 @@ fn same(got: &[f32], want: &[f32]) -> bool {
             .all(|(g, w)| g == w || (g.is_nan() && w.is_nan()))
 }
 
+/// Every scheme with the element pairs it takes.
+fn forms() -> Vec<(Scheme, ElementKind, ElementKind)> {
+    let mut f: Vec<_> = PAIRS.map(|(a, b)| (Scheme::Mx, a, b)).to_vec();
+    f.push((Scheme::Nvfp4, F4E2M1, F4E2M1));
+    f
+}
+
+/// Row 2's second block of `A` has a NaN scale.
+fn nan_row(s: Scheme, ak: ElementKind, bk: ElementKind) -> Case {
+    let mut c = case(s, ak, bk);
+    c.sfa[2 * s.blocks() + 1] = s.nan();
+    c
+}
+
 #[test]
 fn the_mx_gemm_matches_the_logical_reference_on_every_corpus() {
-    for (ak, bk) in PAIRS {
-        let mut nan = case(ak, bk);
-        nan.sfa[2 * BLOCKS + 1] = 0xff;
-        for c in [case(ak, bk), all_negative(ak, bk), nan] {
+    for (s, ak, bk) in forms() {
+        for c in [case(s, ak, bk), all_negative(s, ak, bk), nan_row(s, ak, bk)] {
             let (got, want) = (run(&c, ak, bk, Mutant::None), reference(&c, ak, bk));
-            assert!(same(&got, &want), "{ak:?} {bk:?}: {got:?} vs {want:?}");
+            assert!(
+                same(&got, &want),
+                "{s:?} {ak:?} {bk:?}: {got:?} vs {want:?}"
+            );
         }
     }
 }
 
 #[test]
 fn the_corpus_is_not_blind() {
-    for (ak, bk) in PAIRS {
+    for (s, ak, bk) in forms() {
         assert!(
-            reference(&all_negative(ak, bk), ak, bk)
+            reference(&all_negative(s, ak, bk), ak, bk)
                 .iter()
                 .all(|v| *v < 0.0)
         );
-        let mut nan = case(ak, bk);
-        nan.sfa[2 * BLOCKS + 1] = 0xff;
-        let rows: Vec<usize> = reference(&nan, ak, bk)
+        let rows: Vec<usize> = reference(&nan_row(s, ak, bk), ak, bk)
             .iter()
             .enumerate()
             .filter(|(_, v)| v.is_nan())
@@ -355,15 +439,18 @@ fn the_corpus_is_not_blind() {
 
 #[test]
 fn the_scale_mutants_fail_by_value() {
-    for (ak, bk) in PAIRS {
-        let c = case(ak, bk);
+    for (s, ak, bk) in forms() {
+        let c = case(s, ak, bk);
         let want = reference(&c, ak, bk);
         for m in [
             Mutant::OtherBlockScale,
             Mutant::NoBScale,
             Mutant::BScaleByRow,
         ] {
-            assert!(!same(&run(&c, ak, bk, m), &want), "{ak:?} {bk:?} {m:?}");
+            assert!(
+                !same(&run(&c, ak, bk, m), &want),
+                "{s:?} {ak:?} {bk:?} {m:?}"
+            );
         }
     }
 }
