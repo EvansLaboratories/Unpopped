@@ -158,7 +158,15 @@ impl<'s, 't> Walker<'s, 't> {
                 "a `cp.async` whose operands are not shared/global pointers",
             );
         };
-        let Ok(bytes) = text(size, self.src).trim().parse::<i64>() else {
+        let size_text = text(size, self.src).trim();
+        // a leading `0` is octal in C: declined by name
+        if size_text.len() > 1 && size_text.starts_with('0') {
+            return self.not_yet(
+                e,
+                format!("a `cp.async` byte count `{size_text}` with a leading 0 (octal in C)"),
+            );
+        }
+        let Ok(bytes) = size_text.parse::<i64>() else {
             return self.not_yet(e, "a `cp.async` whose byte count is not a literal");
         };
         let (PBase::Alloc(alloc), PBase::Buffer(buffer)) = (dp.base, sp.base) else {
