@@ -81,6 +81,7 @@ fn load(d: u32, origin: [i64; 2]) -> Stmt {
         src: shared(u(0)),
         elements_per_row: u(8),
         origin: [u(origin[0]), u(origin[1])],
+        transpose: false,
     }
 }
 
@@ -90,6 +91,7 @@ fn store(a: u32) -> Stmt {
         dst: at(1, u(0)),
         elements_per_row: u(2),
         origin: [u(0), u(0)],
+        transpose: false,
     }
 }
 
@@ -260,6 +262,7 @@ fn each_tile_move_and_fill_rule_refuses_and_its_control_passes() {
             src: at(0, u(0)),
             elements_per_row: u(2),
             origin: [u(0), u(0)],
+            transpose: false,
         }],
     );
     assert_eq!(
@@ -274,6 +277,7 @@ fn each_tile_move_and_fill_rule_refuses_and_its_control_passes() {
             src: shared(u(0)),
             elements_per_row: ScalarExpr::Const(2.0),
             origin: [u(0), u(0)],
+            transpose: false,
         }],
     );
     assert!(refused(&float_stride).contains("integer"));
@@ -305,4 +309,89 @@ fn a_tile_allocation_round_trips_through_serde() {
     assert_eq!(back, a);
     let plain = AllocDecl::new("s", MemorySpace::Shared, F32, Extent::Static(4));
     assert!(!serde_json::to_string(&plain).unwrap().contains("tile"));
+}
+
+/// `load` and `store` with the axes swapped.
+fn set_transpose(s: &mut Stmt) {
+    match s {
+        Stmt::TileLoad { transpose, .. } | Stmt::TileStore { transpose, .. } => *transpose = true,
+        _ => panic!("a load or a store"),
+    }
+}
+
+#[test]
+fn a_transposed_load_reads_the_source_with_its_axes_swapped() {
+    // M[r][c] = 8 r + c. The 2 x 2 tile at (1, 1), transposed: tile[r][c] = M[1 + c][1 + r]
+    let mut ld = load(1, [1, 1]);
+    set_transpose(&mut ld);
+    let k = kernel(vec![tile("a", 2, 2)], vec![ld, store(1)]);
+    let m = |r: usize, c: usize| (8 * r + c) as f32;
+    let want: Vec<f32> = (0..2)
+        .flat_map(|r| (0..2).map(move |c| m(1 + c, 1 + r)))
+        .collect();
+    assert_eq!(run(&k), Ok(want.clone()));
+    // the control: the plain load is the other order, so the two differ and the flag is what moved the elements
+    let plain = kernel(vec![tile("a", 2, 2)], vec![load(1, [1, 1]), store(1)]);
+    assert_ne!(run(&plain), Ok(want));
+}
+
+#[test]
+fn a_transposed_load_of_a_non_square_tile_feeds_a_product() {
+    // A (2 x 3) is the transpose of the 3 x 2 region of M at (0, 1): A[i][l] = M[l][1 + i]. B (3 x 2) is M at (0, 4).
+    let mut ld_a = load(1, [0, 1]);
+    set_transpose(&mut ld_a);
+    let k = kernel(
+        vec![
+            tile("a", 2, 3),
+            tile("b", 3, 2),
+            tile("c", 2, 2),
+            tile("d", 2, 2),
+        ],
+        vec![
+            ld_a,
+            load(2, [0, 4]),
+            Stmt::TileFill {
+                d: 3,
+                value: ScalarExpr::Const(0.0),
+            },
+            Stmt::TileMma {
+                d: 4,
+                a: 1,
+                b: 2,
+                c: 3,
+            },
+            store(4),
+        ],
+    );
+    let m = |r: usize, c: usize| (8 * r + c) as f32;
+    let want: Vec<f32> = (0..2)
+        .flat_map(|i| (0..2).map(move |j| (0..3).map(|l| m(l, 1 + i) * m(l, 4 + j)).sum::<f32>()))
+        .collect();
+    assert_eq!(run(&k), Ok(want));
+}
+
+#[test]
+fn a_transposed_store_writes_the_destination_with_its_axes_swapped() {
+    // the 2 x 2 tile of M at (0, 0) is [[0, 1], [8, 9]]; stored transposed with a row stride of 2 it lands as its transpose
+    let mut st = store(1);
+    set_transpose(&mut st);
+    let k = kernel(vec![tile("a", 2, 2)], vec![load(1, [0, 0]), st]);
+    assert_eq!(run(&k), Ok(vec![0.0, 8.0, 1.0, 9.0]));
+    let plain = kernel(vec![tile("a", 2, 2)], vec![load(1, [0, 0]), store(1)]);
+    assert_eq!(run(&plain), Ok(vec![0.0, 1.0, 8.0, 9.0]), "the control");
+}
+
+#[test]
+fn the_transpose_flag_round_trips_through_serde_and_is_absent_when_false() {
+    let mut ld = load(1, [0, 0]);
+    assert!(!serde_json::to_string(&ld).unwrap().contains("transpose"));
+    let old: Stmt = serde_json::from_str(&serde_json::to_string(&ld).unwrap()).unwrap();
+    assert_eq!(
+        old, ld,
+        "a document written before the field loads unchanged"
+    );
+    set_transpose(&mut ld);
+    let json = serde_json::to_string(&ld).unwrap();
+    assert!(json.contains("\"transpose\":true"));
+    assert_eq!(serde_json::from_str::<Stmt>(&json).unwrap(), ld);
 }

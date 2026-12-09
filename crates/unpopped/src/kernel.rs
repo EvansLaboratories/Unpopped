@@ -1076,12 +1076,13 @@ pub enum Stmt {
     /// `Place::Logical`; its index names the element the offsets count from). Every element is an ordinary logged load. A
     /// tile is held by the whole subgroup and no element of it is addressable, so the statement is reached in uniform control
     /// (a divergent one is `BarrierDivergent`) and every lane of the subgroup executes it identically. The element type of
-    /// `src` is the tile's.
+    /// `src` is the tile's. With `transpose` the tile is read from the source's other axis order: element `(r, c)` is the
+    /// element at `src + (origin[0] + c) * elements_per_row + origin[1] + r`, so the source region is `cols x rows`. It is
+    /// the same logged loads at different offsets; nothing is stored transposed.
     ///
     /// **Patent:** lifted by CireSnave 2026-11-26 (board 519 B) as his risk call: the PM did not support it with a reading; not
     /// a clearance; no attorney; the Intel/NVIDIA tile-instruction method and medium claims (US11086623B2 = app 16/487,787,
-    /// US11288069B2 = 16/487,755, US10884734B2 = 16/459,191) remain NEEDS MORE as read. There is no `transpose` option and no
-    /// transpose statement: US12405770B2 claims 8 and 15 are NEEDS MORE against one (findings, `docs/PATENT-SWEEP.md`).
+    /// US11288069B2 = 16/487,755, US10884734B2 = 16/459,191) remain NEEDS MORE as read.
     TileLoad {
         /// The tile (index into [`KernelFn::allocs`], a [`MemorySpace::Tile`] allocation).
         d: u32,
@@ -1091,6 +1092,9 @@ pub enum Stmt {
         elements_per_row: ScalarExpr,
         /// The row and the column of the source the tile starts at.
         origin: [ScalarExpr; 2],
+        /// Read the source with its axes swapped (see above). `false` (the default) is the plain load.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        transpose: bool,
     },
     /// `d = a * b + c` over tiles: `a` is `m x k`, `b` is `k x n`, `c` and `d` are `m x n` (`d` may be `c`). The element of
     /// `D` is the sum of `C` and the `k` products, the products exact, summed in ascending `k` and rounded **once** to the
@@ -1121,7 +1125,8 @@ pub enum Stmt {
     /// Store the tile `a` to `dst`, the inverse of [`Stmt::TileLoad`]: element `(r, c)` goes to `dst + (origin[0] + r) *
     /// elements_per_row + origin[1] + c`. The subgroup's first lane performs the writes (one logged writer, as on hardware
     /// where one operation stores the tile); uniform control. Every element of the tile must have been written (by a load,
-    /// a fill or an MMA). The tile patent text on [`Stmt::TileLoad`] applies.
+    /// a fill or an MMA). The tile patent text on [`Stmt::TileLoad`] applies. With `transpose` element `(r, c)` goes to
+    /// `dst + (origin[0] + c) * elements_per_row + origin[1] + r`, so the destination region is `cols x rows`.
     TileStore {
         /// The tile.
         a: u32,
@@ -1131,6 +1136,9 @@ pub enum Stmt {
         elements_per_row: ScalarExpr,
         /// The row and the column of the destination the tile starts at.
         origin: [ScalarExpr; 2],
+        /// Write the destination with its axes swapped (see above). `false` (the default) is the plain store.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        transpose: bool,
     },
     /// Declare `local` (`F32`) as a filtered read of an `F32` buffer parameter of rank 1 or 2 whose role is `Read`.
     ///

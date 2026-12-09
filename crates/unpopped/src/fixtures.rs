@@ -886,6 +886,7 @@ fn tile_load() -> KernelFn {
             src: alloc_at(1, u(0)),
             elements_per_row: u(4),
             origin: [u(0), u(0)],
+            transpose: false,
         }],
     )
 }
@@ -923,6 +924,7 @@ fn tile_store() -> KernelFn {
             dst: alloc_at(1, u(0)),
             elements_per_row: u(4),
             origin: [u(0), u(0)],
+            transpose: false,
         }],
     )
 }
