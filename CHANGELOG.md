@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.87.0` — **BREAKING**: `TileLoad` and `TileStore` gain `transpose`
+
+`Stmt::TileLoad` and `Stmt::TileStore` gain `transpose: bool` (serde default false, omitted when false, so a document written before the field loads unchanged). With it set, tile element `(r, c)` is read from (written to) `src + (origin[0] + c) * elements_per_row + origin[1] + r`, i.e. the source or destination region with its axes swapped; the accesses are the same logged loads and stores at other offsets. Oracle and IR only; serial C still declines the tile statements. Every full `TileLoad` or `TileStore` literal needs `transpose: false`. Verified by four new tests in `kernel_tile.rs` (a square transposed load, a non-square one feeding a product, a transposed store, the serde shape); with the swap removed from the oracle the first three fail.
+
+---
+
 ## `0.86.0` — **BREAKING**: `Tcgen05Mma::block_scale`, block-scaled `tcgen05.mma` in the oracle
 
 `Stmt::Tcgen05Mma` gains `block_scale: Option<Tcgen05BlockScale>` (new types `Tcgen05BlockScale` and `Tcgen05ScaleKind`): the

@@ -38,6 +38,7 @@ fn load(d: u32, buf: u32, per_row: u32) -> Stmt {
         src: at(buf),
         elements_per_row: u(per_row.into()),
         origin: [u(0), u(0)],
+        transpose: false,
     }
 }
 
@@ -58,6 +59,7 @@ fn product(m: u32, n: u32, k: u32, elem: ElementKind, acc: ElementKind) -> Kerne
             dst: at(3),
             elements_per_row: u(n.into()),
             origin: [u(0), u(0)],
+            transpose: false,
         },
     ];
     KernelFn::new(

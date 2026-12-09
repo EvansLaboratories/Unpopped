@@ -30,6 +30,7 @@ fn dot(k: u32, elem: ElementKind, acc: ElementKind) -> KernelFn {
         src: at(d),
         elements_per_row: u(per_row.into()),
         origin: [u(0), u(0)],
+        transpose: false,
     };
     let body = vec![
         load(0, k),
@@ -46,6 +47,7 @@ fn dot(k: u32, elem: ElementKind, acc: ElementKind) -> KernelFn {
             dst: at(3),
             elements_per_row: u(1),
             origin: [u(0), u(0)],
+            transpose: false,
         },
     ];
     KernelFn::new(
