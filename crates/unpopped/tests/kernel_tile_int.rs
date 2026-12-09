@@ -31,6 +31,7 @@ fn mma(m: u32, n: u32, k: u32, ta: ElementKind, tb: ElementKind, acc: ElementKin
         src: at(d),
         elements_per_row: u(per_row.into()),
         origin: [u(0), u(0)],
+        transpose: false,
     };
     let body = vec![
         load(0, k),
@@ -47,6 +48,7 @@ fn mma(m: u32, n: u32, k: u32, ta: ElementKind, tb: ElementKind, acc: ElementKin
             dst: at(3),
             elements_per_row: u(n.into()),
             origin: [u(0), u(0)],
+            transpose: false,
         },
     ];
     KernelFn::new(
@@ -200,6 +202,7 @@ fn a_sub_byte_tile_is_not_stored() {
             dst: at(3),
             elements_per_row: u(2),
             origin: [u(0), u(0)],
+            transpose: false,
         };
         let want = KernelError::Tile {
             alloc: 0,

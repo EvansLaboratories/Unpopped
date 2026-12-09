@@ -22,7 +22,7 @@ Stmt::TileFill  { d: u32, value: ScalarExpr }               // fill_fragment / m
 Stmt::TileStore { a: u32, dst: Place, elements_per_row: ScalarExpr, origin: [ScalarExpr; 2], transpose: bool }
 ```
 
-> **HELD (2026-11-27, pm-kernels, patents-2 G-T2 addendum 9):** the `transpose: bool` fields above are NOT built. US12405770B2 claims 8 and 15 (transpose then multiply by "one or more instructions") are NEEDS MORE against a TileLoad with a transpose option plus TileMma; no `transpose` field and no separate Transpose statement until that patent is read (findings, not a clearance).
+> **BUILT (oracle and IR; serial C declines):** `TileLoad` and `TileStore` carry `transpose: bool` (default false, omitted from a document when false). It swaps the source's or destination's axes: tile element `(r, c)` is at `(origin.y + c, origin.x + r)`. The same logged accesses at different offsets; no separate statement and nothing stored transposed.
 
 The tile's element type and shape live on its `AllocDecl` (`TileShape { m, n, k, elem, acc }`); Apple's is 8 x 8 x 8 with `half`/`bfloat`/`float`. `src`/`dst` are `Shared` or `Global` places (MSL's `threadgroup` and `device` address spaces). All three are rendezvous statements reached in uniform control by the whole subgroup (a `TileMma` on divergent lanes is the same kind of error as a divergent `Mma`). `origin` and `elements_per_row` carry MSL's `matrix_origin` and `elements_per_row` (default `Cols`; WMMA's `ldm`); `transpose` carries `transpose_matrix` (WMMA spells the same thing with `row_major` / `col_major`, on the fragment for `matrix_a`/`matrix_b` and as `mem_row_major` / `mem_col_major` for an accumulator).
 
