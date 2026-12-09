@@ -1,7 +1,6 @@
 # Design: `Place::Ptr` and pointer values (ROADMAP U9c)
 
-*2026-12-04, unpopped-conformance lane. Read by unpopped-patents-1 on 2026-12-04 at `4f215c54` (section 9); slices 1,
-2 and 4 may be built, slice 5 is held.*
+*2026-12-04, unpopped-conformance lane.*
 Builds on `docs/options-u9c-pointer-values.md` (level (b), `Place::Raw`/`AllocRaw`, built) and supersedes the
 deferral D-R4-3 (`docs/u3-row4-scopes-and-memory-spaces.md` 3.1).
 
@@ -95,28 +94,22 @@ trigger if the interpreter grows such arrays (slice 3 and anything like it).
 4. `unpopped-cpu-c` native lowering with `emit_agrees` differentials; typed declines elsewhere.
 5. `unpopped-convert`: lift a run-time-chosen `T*`; the static-base walker path stays as it is.
 
-## 8. Questions for the reader
-
-1. Is the IR row of the table right: is an opaque pointer local free of a "tag variable" before lowering?
-2. Does the interpreter's (base, offset) fall under 554: B, which names HLSL, Slang and WGSL lowerings?
-
-## 9. patents-1's read (2026-12-04, claim limbs as quoted, nothing re-fetched; findings, not a clearance)
+## 8. patents-1's read (2026-12-04 at `4f215c54`, claim limbs as quoted, nothing re-fetched; findings, not a clearance)
 
 * Slices 1 and 4 (opaque IR pointer, `SetPtr`, checker, native `unpopped-cpu-c`): outside as read (no tag variable; the
   limb is broad and a person should construe it).
-* Slice 2: its only "needs more" was US8997066B2 claim 21, covered by the PM ruling above.
 * Slice 5 (choosing the space of a CUDA `T*` by following its sources) is US9058192B2 and the held inference shape:
   **held, no code.**
 * Slice 3: unread until designed. The HLSL-form acceptance of 554 B is claim 21 only, not claims 1, 13 or 18.
 
-## 10. As built in slice 1
+## 9. As built in slice 1
 
 * `LocalDecl::pointer(elem, space)`. The first `SetPtr` in a scope declares the local there; later ones reassign it.
 * Refused by name: a pointer used as a value, in a group or as a result; Tensor, Tile or laid-out allocations; a
   sub-byte pointee; a pointer that may name both a read-only and a write-only base.
 * A load through a pointer is treated as divergent by the barrier-uniformity check.
 
-## 11. As built in slice 4
+## 10. As built in slice 4
 
 * `unpopped-cpu-c` (`src/pointer.rs`): a native `T*`, per thread in a launch; displacement is integer arithmetic, so an
   out-of-bounds intermediate offset is not C undefined behaviour. No base id, no bounds check on a dereference.
