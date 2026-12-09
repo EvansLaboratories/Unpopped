@@ -570,8 +570,11 @@ fn expr_contains_cmp_outside_select_cond(e: &ScalarExpr) -> bool {
         | ScalarExpr::Bitcast(a, _)
         | ScalarExpr::Qualified(a, _)
         | ScalarExpr::Extract(a, _)
+        | ScalarExpr::Field(a, _)
         | ScalarExpr::BitcastPacked(a, ..) => expr_contains_cmp_outside_select_cond(a),
-        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => {
             xs.iter().any(expr_contains_cmp_outside_select_cond)
         }
         ScalarExpr::Fma(a, b, c) => {

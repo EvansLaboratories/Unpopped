@@ -44,4 +44,12 @@ Oracle: no new evaluation (locals are scalars). cpu-c: a group is emitted as ind
 
 No hardware, no memory operation, no statement beyond a parameter kind: nothing to read; no patent read is claimed. Findings, not advice, not a clearance.
 
+## A1 as built
+
+Two nodes, not the nine and the type table sketched above: `Aggregate(fields)` and `Field(value, i)`. An optional's flag and
+value, and an enum's tag and payload, are fields by position, so they need no node of their own. A field is resolved by
+rewriting the expression, so there is no `Ty` case, no new statement and no oracle value kind. What this does not give: an
+aggregate-typed local, one statement that assigns or stores a whole aggregate, and a byte layout for one. Each is spelled field
+by field.
+
 — lane: unpopped-leaves

@@ -32,8 +32,9 @@ pub(super) fn contraction_epilogue_admissible(e: &crate::ir::ScalarExpr, n_input
         | E::Bitcast(x, _)
         | E::Qualified(x, _)
         | E::Extract(x, _)
+        | E::Field(x, _)
         | E::BitcastPacked(x, ..) => contraction_epilogue_admissible(x, n_inputs),
-        E::Pack(xs) | E::ExternPure { args: xs, .. } => xs
+        E::Pack(xs) | E::Aggregate(xs) | E::ExternPure { args: xs, .. } => xs
             .iter()
             .all(|x| contraction_epilogue_admissible(x, n_inputs)),
         E::Add(a, b) | E::Sub(a, b) | E::Mul(a, b) | E::Div(a, b) | E::Binary(_, a, b) => {

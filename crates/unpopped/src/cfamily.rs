@@ -1205,10 +1205,11 @@ pub fn params_used(e: &ScalarExpr) -> Vec<u8> {
             | ScalarExpr::Bitcast(x, _)
             | ScalarExpr::Qualified(x, _)
             | ScalarExpr::Extract(x, _)
+            | ScalarExpr::Field(x, _)
             | ScalarExpr::BitcastPacked(x, ..) => rec(x, out),
-            ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
-                xs.iter().for_each(|x| rec(x, out))
-            }
+            ScalarExpr::Pack(xs)
+            | ScalarExpr::Aggregate(xs)
+            | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().for_each(|x| rec(x, out)),
             ScalarExpr::Add(a, b)
             | ScalarExpr::Sub(a, b)
             | ScalarExpr::Mul(a, b)
@@ -1312,7 +1313,9 @@ pub fn assert_no_int_div_or_const(
              typed expressions are float-compute only in v1; the plan gate rejects this"
         ),
         ScalarExpr::Pack(_)
+        | ScalarExpr::Aggregate(_)
         | ScalarExpr::Extract(..)
+        | ScalarExpr::Field(..)
         | ScalarExpr::BitcastPacked(..)
         | ScalarExpr::Local(_)
         | ScalarExpr::ExternPure { .. }

@@ -227,6 +227,9 @@ pub(super) fn eval(e: &ScalarExpr, ev: &Eval<'_>) -> Val {
         ScalarExpr::Pack(_) | ScalarExpr::BitcastPacked(..) => {
             panic!("oracle: a packed value has no scalar result")
         }
+        ScalarExpr::Aggregate(_) | ScalarExpr::Field(..) => {
+            panic!("oracle: an unresolved aggregate (the kernel is resolved before evaluation)")
+        }
         // A packed operand is its lanes' bits, lane 0 least significant.
         ScalarExpr::Bitcast(x, to)
             if matches!(

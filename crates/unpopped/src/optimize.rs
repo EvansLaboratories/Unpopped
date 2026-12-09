@@ -239,7 +239,9 @@ fn add_expr(eg: &mut EGraph, e: &ScalarExpr, compute: Compute) -> Id {
         | ScalarExpr::CoordInt(..)
         | ScalarExpr::ConstInt(..)
         | ScalarExpr::Pack(_)
+        | ScalarExpr::Aggregate(_)
         | ScalarExpr::Extract(..)
+        | ScalarExpr::Field(..)
         | ScalarExpr::BitcastPacked(..)
         | ScalarExpr::Local(_)
         | ScalarExpr::ExternPure { .. }
@@ -863,7 +865,9 @@ fn expr_cost(e: &ScalarExpr) -> u64 {
         | ScalarExpr::CoordInt(..)
         | ScalarExpr::ConstInt(..)
         | ScalarExpr::Pack(_)
+        | ScalarExpr::Aggregate(_)
         | ScalarExpr::Extract(..)
+        | ScalarExpr::Field(..)
         | ScalarExpr::BitcastPacked(..)
         | ScalarExpr::Local(_)
         | ScalarExpr::ExternPure { .. }
@@ -949,6 +953,8 @@ fn expr_cmp(a: &ScalarExpr, b: &ScalarExpr) -> std::cmp::Ordering {
             ScalarExpr::ConstInt(..) => 17,
             ScalarExpr::Pack(_) => 18,
             ScalarExpr::Extract(..) => 19,
+            ScalarExpr::Aggregate(_) => 21,
+            ScalarExpr::Field(..) => 22,
             ScalarExpr::BitcastPacked(..)
             | ScalarExpr::Local(_)
             | ScalarExpr::ExternPure { .. }
@@ -2446,6 +2452,8 @@ mod tests {
             | ScalarExpr::ConstInt(..)
             | ScalarExpr::Pack(_)
             | ScalarExpr::Extract(..)
+            | ScalarExpr::Aggregate(_)
+            | ScalarExpr::Field(..)
             | ScalarExpr::BitcastPacked(..)
             | ScalarExpr::Local(_)
             | ScalarExpr::ExternPure { .. }

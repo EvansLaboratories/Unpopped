@@ -93,6 +93,9 @@ pub enum TypeError {
         /// The node kind, e.g. `"Add"`.
         node: &'static str,
     },
+    /// An aggregate, or a field of one, where [`crate::kernel::KernelFn::resolve_aggregates`] does not resolve it (a bare
+    /// aggregate, a field of a non-aggregate or past the last field, or a position the rewrite does not cover).
+    AggregateValue,
     /// [`infer`] was asked for the type of a packed value, which a bare
     /// [`ElementKind`] cannot describe: use [`infer_ty`].
     PackedResult {
@@ -749,6 +752,8 @@ fn infer_ty_mode(
             Ty::Packed(_, lanes) => Err(TypeError::BadLane { index: *i, lanes }),
             Ty::Scalar(_) => Err(TypeError::NotPacked { node: "Extract" }),
         },
+        // resolved away by `KernelFn::resolve_aggregates` before a kernel is typed
+        ScalarExpr::Aggregate(_) | ScalarExpr::Field(..) => Err(TypeError::AggregateValue),
         _ => operator_ty(e, compute, locals, mode),
     }
 }
@@ -999,7 +1004,10 @@ pub(crate) fn operands(e: &ScalarExpr) -> Vec<&ScalarExpr> {
         | ScalarExpr::Extract(x, _)
         | ScalarExpr::BitcastPacked(x, ..) => vec![x],
         ScalarExpr::Fma(a, b, c) | ScalarExpr::Select(a, b, c) => vec![a, b, c],
-        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().collect(),
+        ScalarExpr::Field(x, _) => vec![x],
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().collect(),
     }
 }
 
@@ -1029,6 +1037,8 @@ pub(crate) const fn node_name(e: &ScalarExpr) -> &'static str {
         ScalarExpr::Qualified(..) => "Qualified",
         ScalarExpr::Pack(_) => "Pack",
         ScalarExpr::Extract(..) => "Extract",
+        ScalarExpr::Aggregate(_) => "Aggregate",
+        ScalarExpr::Field(..) => "Field",
         ScalarExpr::BitcastPacked(..) => "BitcastPacked",
     }
 }
@@ -1275,7 +1285,9 @@ fn node_ty(
         // `infer_ty` answers these itself; reaching here is an internal misuse, reported
         // rather than panicked on.
         ScalarExpr::Pack(_)
+        | ScalarExpr::Aggregate(_)
         | ScalarExpr::Extract(..)
+        | ScalarExpr::Field(..)
         | ScalarExpr::BitcastPacked(..)
         | ScalarExpr::Local(_)
         | ScalarExpr::ExternPure { .. } => Err(TypeError::NotPacked { node: node_name(e) }),
@@ -1324,10 +1336,11 @@ pub fn has_qualified(e: &ScalarExpr) -> bool {
         | ScalarExpr::Cast(x, _)
         | ScalarExpr::Bitcast(x, _)
         | ScalarExpr::Extract(x, _)
+        | ScalarExpr::Field(x, _)
         | ScalarExpr::BitcastPacked(x, ..) => has_qualified(x),
-        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
-            xs.iter().any(has_qualified)
-        }
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().any(has_qualified),
         ScalarExpr::Add(a, b)
         | ScalarExpr::Sub(a, b)
         | ScalarExpr::Mul(a, b)
@@ -1351,7 +1364,11 @@ pub fn has_local(e: &ScalarExpr) -> bool {
 #[must_use]
 pub fn has_packed(e: &ScalarExpr) -> bool {
     match e {
-        ScalarExpr::Pack(_) | ScalarExpr::Extract(..) | ScalarExpr::BitcastPacked(..) => true,
+        ScalarExpr::Pack(_)
+        | ScalarExpr::Aggregate(_)
+        | ScalarExpr::Extract(..)
+        | ScalarExpr::Field(..)
+        | ScalarExpr::BitcastPacked(..) => true,
         ScalarExpr::Input(_)
         | ScalarExpr::Const(_)
         | ScalarExpr::Param(_)
@@ -1396,7 +1413,9 @@ pub(crate) fn is_typed_beyond(e: &ScalarExpr, compute: Option<ElementKind>) -> b
         // A packed value is never the compute dtype; `Extract` is typed because its operand is.
         ScalarExpr::ExternPure { .. }
         | ScalarExpr::Pack(_)
+        | ScalarExpr::Aggregate(_)
         | ScalarExpr::Extract(..)
+        | ScalarExpr::Field(..)
         | ScalarExpr::BitcastPacked(..) => true,
         ScalarExpr::Input(_)
         | ScalarExpr::Const(_)
@@ -1487,6 +1506,8 @@ pub fn map_children<E>(
         },
         S::Pack(xs) => S::Pack(xs.iter().map(&mut *f).collect::<Result<_, E>>()?),
         S::Extract(x, i) => S::Extract(bx(f(x))?, *i),
+        S::Aggregate(xs) => S::Aggregate(xs.iter().map(&mut *f).collect::<Result<_, E>>()?),
+        S::Field(x, i) => S::Field(bx(f(x))?, *i),
         S::BitcastPacked(x, t, n) => S::BitcastPacked(bx(f(x))?, *t, *n),
     })
 }

@@ -393,6 +393,13 @@ pub enum ScalarExpr {
     Pack(Vec<ScalarExpr>),
     /// Lane `.1` of the packed value `.0`; its type is the lane type.
     Extract(Box<ScalarExpr>, u8),
+    /// An **aggregate value** (ROADMAP U52, shape A1): a struct, optional or enum, one child per field, in field order. A field
+    /// may be an aggregate itself. It has no type of its own: only [`ScalarExpr::Field`] consumes it, directly or through a
+    /// [`ScalarExpr::Select`] of two aggregates, and [`crate::kernel::KernelFn::resolve_aggregates`] rewrites that away.
+    Aggregate(Vec<ScalarExpr>),
+    /// Field `.1` of the aggregate `.0`. Only the named field is part of the program: the other fields are neither typed
+    /// nor evaluated.
+    Field(Box<ScalarExpr>, u32),
     /// Reinterpret the bits of the scalar `.0` as a **packed value** of `.2` lanes of type
     /// `.1` (`docs/ir-typed-expressions.md` section 9): lane 0 is the least significant.
     /// The inverse of [`ScalarExpr::Bitcast`] over a packed operand; total lane bits must
@@ -1441,6 +1448,10 @@ pub enum DagNode {
     Pack(Vec<NodeId>),
     /// Lane `.1` of a packed node ([`ScalarExpr::Extract`]).
     Extract(NodeId, u8),
+    /// An aggregate of the listed field nodes ([`ScalarExpr::Aggregate`]).
+    Aggregate(Vec<NodeId>),
+    /// Field `.1` of an aggregate node ([`ScalarExpr::Field`]).
+    Field(NodeId, u32),
     /// Packed reinterpretation of a scalar node ([`ScalarExpr::BitcastPacked`]).
     BitcastPacked(NodeId, ElementKind, u8),
     /// A kernel-layer local read ([`ScalarExpr::Local`]). (Leaf.)
@@ -1650,6 +1661,10 @@ impl ExprDag {
             DagNode::Cast(x, spec) => ScalarExpr::Cast(Box::new(self.rebuild(x)), spec),
             DagNode::Bitcast(x, to) => ScalarExpr::Bitcast(Box::new(self.rebuild(x)), to),
             DagNode::Qualified(x, n) => ScalarExpr::Qualified(Box::new(self.rebuild(x)), n),
+            DagNode::Aggregate(ref xs) => {
+                ScalarExpr::Aggregate(xs.iter().map(|&x| self.rebuild(x)).collect())
+            }
+            DagNode::Field(x, i) => ScalarExpr::Field(Box::new(self.rebuild(x)), i),
             DagNode::Pack(ref xs) => {
                 ScalarExpr::Pack(xs.iter().map(|&x| self.rebuild(x)).collect())
             }
@@ -1688,6 +1703,8 @@ enum DagKey {
     Qualified(NodeId, Numerics),
     Pack(Vec<NodeId>),
     Extract(NodeId, u8),
+    Aggregate(Vec<NodeId>),
+    Field(NodeId, u32),
     BitcastPacked(NodeId, ElementKind, u8),
     Local(u32),
     Exec(crate::exec::ExecId),
@@ -1698,6 +1715,8 @@ impl DagKey {
         match *n {
             DagNode::Pack(ref xs) => DagKey::Pack(xs.clone()),
             DagNode::Extract(x, i) => DagKey::Extract(x, i),
+            DagNode::Aggregate(ref xs) => DagKey::Aggregate(xs.clone()),
+            DagNode::Field(x, i) => DagKey::Field(x, i),
             DagNode::BitcastPacked(x, e, n) => DagKey::BitcastPacked(x, e, n),
             DagNode::Input(i) => DagKey::Input(i),
             DagNode::Const(v) => DagKey::ConstBits(v.to_bits()),
@@ -1789,6 +1808,13 @@ impl DagBuilder {
                 DagNode::Qualified(x, *n)
             }
             ScalarExpr::Pack(xs) => DagNode::Pack(xs.iter().map(|x| self.intern(x)).collect()),
+            ScalarExpr::Aggregate(xs) => {
+                DagNode::Aggregate(xs.iter().map(|x| self.intern(x)).collect())
+            }
+            ScalarExpr::Field(x, i) => {
+                let x = self.intern(x);
+                DagNode::Field(x, *i)
+            }
             ScalarExpr::Extract(x, i) => {
                 let x = self.intern(x);
                 DagNode::Extract(x, *i)
@@ -1838,9 +1864,10 @@ pub(crate) fn node_children(n: &DagNode) -> Vec<NodeId> {
         | DagNode::Cast(x, _)
         | DagNode::Bitcast(x, _)
         | DagNode::Extract(x, _)
+        | DagNode::Field(x, _)
         | DagNode::BitcastPacked(x, ..)
         | DagNode::Qualified(x, _) => vec![x],
-        DagNode::Pack(ref xs) => xs.clone(),
+        DagNode::Pack(ref xs) | DagNode::Aggregate(ref xs) => xs.clone(),
         DagNode::Add(a, b)
         | DagNode::Sub(a, b)
         | DagNode::Mul(a, b)
