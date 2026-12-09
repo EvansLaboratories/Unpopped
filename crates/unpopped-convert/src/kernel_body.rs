@@ -245,6 +245,19 @@ fn apply_entry_model(
     Ok(())
 }
 
+/// What the file declares, indexed for the walk: functions, overload sets, structs and methods.
+fn index_declarations<'s, 't>(w: &mut Walker<'s, 't>, root: Node<'t>, src: &'s str) {
+    w.root = Some(root);
+    w.functions = all_functions(root, src);
+    w.overloads = tree::overload_sets(root, src);
+    w.structs = structs::collect_structs(root, src);
+    w.methods = methods::collect_methods(root, src);
+    // a `static` member is a plain function under its qualified name: `S::load(p)` inlines like a free function
+    for (key, f) in methods::static_members(&w.methods, src) {
+        w.functions.entry(key).or_insert(f);
+    }
+}
+
 fn lift_preprocessed(
     fe: &Frontend,
     name: &str,
@@ -267,15 +280,7 @@ fn lift_preprocessed(
         });
     }
     let mut w = Walker::new(src);
-    w.root = Some(root);
-    w.functions = all_functions(root, src);
-    w.overloads = tree::overload_sets(root, src);
-    w.structs = structs::collect_structs(root, src);
-    w.methods = methods::collect_methods(root, src);
-    // a `static` member is a plain function under its qualified name: `S::load(p)` inlines like a free function
-    for (key, f) in methods::static_members(&w.methods, src) {
-        w.functions.entry(key).or_insert(f);
-    }
+    index_declarations(&mut w, root, src);
     w.launch = ctx.launch;
     // an entry point read through the frontend's model (Slang): its `numthreads` wins over the context's block, and the caller
     // still supplies the grid
