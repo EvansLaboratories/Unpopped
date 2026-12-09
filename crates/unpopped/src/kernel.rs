@@ -800,6 +800,13 @@ pub enum Stmt {
         /// The parts, in order.
         parts: Vec<PrintPart>,
     },
+    /// A timed pause (`__nanosleep`; ROADMAP U48(b)): the thread that executes it asks to wait about `nanos` nanoseconds.
+    /// `nanos` is an unsigned integer. It orders nothing and promises no duration, so no result may depend on it; an
+    /// emitter with no such facility may drop it. The oracle evaluates `nanos` and does not wait.
+    Sleep {
+        /// The requested duration in nanoseconds.
+        nanos: ScalarExpr,
+    },
     /// `tl.assume(cond)` (ROADMAP U50, PM ruling Q10 A): a **value fact**. Each thread that reaches it states that `cond` holds (taken as
     /// an `If` condition is: a nonzero value, a NaN counts as true, `-0.0` as false); a thread for which it does not has undefined
     /// behaviour on a device. The oracle makes that **testable**: a false `cond` is `KernelTrap::AssumptionViolated`, so a front end that

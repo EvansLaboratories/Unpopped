@@ -366,6 +366,7 @@ impl<'a> Machine<'a> {
             | Stmt::ProxyFence { .. }
             | Stmt::Assume { .. }
             | Stmt::Trap
+            | Stmt::Sleep { .. }
             | Stmt::Print { .. }
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }
@@ -537,6 +538,9 @@ impl<'a> Machine<'a> {
                 }
             }
             Stmt::Trap => return Err(KernelTrap::DeviceTrap),
+            Stmt::Sleep { nanos } => {
+                self.eval_expr(nanos)?;
+            }
             Stmt::Print { parts } => self.print(parts)?,
             Stmt::MatVec { .. } | Stmt::OuterAccumulate { .. } => self.matvec(st)?,
             Stmt::Fence { scope, order } => self.fence(*order, *scope),
