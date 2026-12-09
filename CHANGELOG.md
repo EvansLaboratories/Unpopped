@@ -15,6 +15,25 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.85.0` — **BREAKING**: `Access::Im2Col` and `Schedule::Im2Col` pad each side of an axis separately
+
+The `pad` field of both is now `pad_lo` and `pad_hi`, matching `Access::Window` and KISS `padding_lo`/`padding_hi`
+(ROADMAP U36). `OpDef::im2col_2d` keeps its signature and pads both sides alike; `OpDef::im2col_2d_padded` is new and
+takes the two sides. The oracle and the shape oracle use `pad_lo + pad_hi` in the output extents and `pad_lo` for the
+tap position. An emitter that matches either variant must rename the field and use both in its extent arithmetic.
+
+`ScalarExpr` is exhaustive, so every `match` on it gains two arms. `Aggregate(fields)` is a struct, optional or enum value
+and `Field(value, i)` reads field `i`, through nested aggregates and through a `Select` of two aggregates.
+`KernelFn::resolve_aggregates` rewrites a field to the expression it names, so the checker, the oracle and `unpopped-cpu-c`
+see scalar expressions; an emitter calls it before reading statements (`Module::hoist_extern_pure` already does).
+`KernelFn::group_value` reads a `LocalGroup` as such a value. New `TypeError::AggregateValue` refuses a bare aggregate, a
+field past the end or of a non-aggregate, and an aggregate in a position the rewrite does not cover (it covers a `Let`,
+`Assign`, `Store` or `MaskedStore` value, an `If` condition and by-value call arguments). Only the field read is typed and
+evaluated. There is no aggregate local, whole-aggregate assignment or memory layout: an aggregate is held as a group and is
+stored or loaded field by field.
+
+---
+
 ## `0.84.1` — refactor: smaller C-family walker functions (U39)
 
 Eight functions in `unpopped-convert` are now under 50 code lines. No behaviour change.
