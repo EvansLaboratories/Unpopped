@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.81.5` — tools: the local gate exits 1 on a red leg
+
+`tools/gate.sh` now exits 1, naming the legs, when a leg is red; it exited 0 before. No crate source changed.
+
+---
+
 ## `0.81.4` — converter: `for` initializer lowering
 
 Updated lowering of a `for` initializer in the constant and general loop forms (ROADMAP U77).
