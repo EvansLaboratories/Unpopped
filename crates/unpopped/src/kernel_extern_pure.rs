@@ -31,10 +31,19 @@ impl Module {
 ///
 /// [`KernelError::ExternUnsupported`] for a node whose declaration is missing, not pure, or not of one result of its type.
 pub(crate) fn hoist_extern_pure(m: &Module) -> Result<Cow<'_, Module>, KernelError> {
-    if m.externs.is_empty() {
+    let aggregates = m
+        .fns
+        .iter()
+        .any(|f| matches!(f.resolve_aggregates(), Cow::Owned(_)));
+    if m.externs.is_empty() && !aggregates {
         return Ok(Cow::Borrowed(m));
     }
     let mut out = m.clone();
+    for f in &mut out.fns {
+        if let Cow::Owned(r) = f.resolve_aggregates() {
+            *f = r;
+        }
+    }
     for f in &mut out.fns {
         let body = std::mem::take(&mut f.body);
         f.body = block(m, f, body)?;

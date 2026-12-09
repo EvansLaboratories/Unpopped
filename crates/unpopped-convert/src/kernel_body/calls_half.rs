@@ -95,6 +95,17 @@ impl<'s, 't> Walker<'s, 't> {
         Some(self.fast_math_value(call, name, &args))
     }
 
+    /// An `f32` constant: a `Const` is typed at the kernel's compute type, so in a `double` kernel it is cast to `f32`, as
+    /// `number` does for `0.5f`, or the product with the `f32` argument is a type mismatch.
+    fn f32_const(&self, x: f32, at: Node<'_>) -> R<Box<ScalarExpr>> {
+        let e = ScalarExpr::Const(f64::from(x));
+        Ok(Box::new(if self.compute == E::F32 {
+            e
+        } else {
+            self.convert(e, self.compute, E::F32, at)?
+        }))
+    }
+
     /// One fast-math intrinsic over its f32 arguments: the oracle's `approx` node, within a few ulp of exact.
     pub(super) fn fast_math_value(
         &mut self,
@@ -116,16 +127,7 @@ impl<'s, 't> Walker<'s, 't> {
             spelling,
             ..unpopped::ir::Numerics::default()
         };
-        // an `f32` constant: a `Const` is typed at the kernel's compute type, so in a `double` kernel it is cast to `f32`, as
-        // `number` does for `0.5f`, or the product with the `f32` argument is a type mismatch
-        let c = |x: f32| -> R<Box<ScalarExpr>> {
-            let e = ScalarExpr::Const(f64::from(x));
-            Ok(Box::new(if self.compute == E::F32 {
-                e
-            } else {
-                self.convert(e, self.compute, E::F32, call)?
-            }))
-        };
+        let c = |x: f32| self.f32_const(x, call);
         let un = |op, x: ScalarExpr| {
             ScalarExpr::Qualified(Box::new(ScalarExpr::Unary(op, Box::new(x))), approx())
         };

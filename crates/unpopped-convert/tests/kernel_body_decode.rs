@@ -388,3 +388,32 @@ fn comments_between_parameters_are_not_parameters() {
     assert_eq!(k.params.len(), 2);
     assert_eq!(run(&k, 1, vec![f32s(&[2.0])]).unwrap(), vec![3.0]);
 }
+
+/// A `cp.async` byte count or `wait_group` count with a leading `0` declines and names the literal.
+/// Control: the same kernel with plain counts lifts.
+#[test]
+fn a_leading_zero_cp_async_count_declines_and_names_the_literal() {
+    let src = |bytes: &str, pending: &str| {
+        format!(
+            "void k(float* out, const half* g) {{ extern __shared__ half s[]; half* d = s + 2; \
+             uint32_t si = static_cast<uint32_t>(__cvta_generic_to_shared(d)); int nb = 8; \
+             asm volatile(\"cp.async.ca.shared.global [%0], [%1], %2, %3;\\n\" ::\"r\"(si), \"l\"(g), \"n\"({bytes}), \"r\"(nb)); \
+             asm volatile(\"cp.async.commit_group;\\n\" ::); asm volatile(\"cp.async.wait_group %0;\\n\" ::\"n\"({pending})); \
+             __syncthreads(); out[0] = (float)s[2]; }}"
+        )
+    };
+    lift(&src("8", "1")).expect("control: plain counts lift");
+    for (bytes, pending, literal) in [("07", "1", "07"), ("010", "1", "010"), ("8", "01", "01")] {
+        let Err(KernelLiftError::NotYetLifted { construct, .. }) = lift(&src(bytes, pending))
+        else {
+            panic!(
+                "{bytes}/{pending} must decline: {:?}",
+                lift(&src(bytes, pending)).map(|_| ())
+            );
+        };
+        assert!(
+            construct.contains(&format!("`{literal}`")),
+            "the decline names the literal: {construct}"
+        );
+    }
+}

@@ -284,6 +284,7 @@ impl<'a> Walk<'a> {
         }
         match st {
             Stmt::Trap => self.out.traps = true,
+            Stmt::Sleep { nanos } => self.pure_calls(nanos),
             Stmt::Print { parts } => {
                 self.out.prints = true;
                 for part in parts {
@@ -307,6 +308,32 @@ impl<'a> Walk<'a> {
             | Stmt::MaskedLoad { place, .. }
             | Stmt::MulticastLoadReduce { place, .. } => self.read(place),
             Stmt::Store { place, .. } | Stmt::MaskedStore { place, .. } => self.write(place),
+            Stmt::Sample { buffer, coords, .. } => self.read(&Place::Logical {
+                buffer: *buffer,
+                coords: coords.clone(),
+            }),
+            Stmt::MatVec {
+                out,
+                matrix,
+                input,
+                bias,
+                ..
+            } => {
+                for p in [Some(matrix), Some(input), bias.as_ref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    self.read(p);
+                }
+                self.write(out);
+            }
+            Stmt::OuterAccumulate {
+                matrix, row, col, ..
+            } => {
+                self.read(row);
+                self.read(col);
+                self.rmw(matrix);
+            }
             Stmt::If { then, els, .. } => {
                 self.block(then);
                 self.block(els);
@@ -384,9 +411,19 @@ impl<'a> Walk<'a> {
                 self.read_alloc(*d);
                 self.write_alloc(*d);
             }
-            Stmt::Tcgen05Mma { a, b, d, .. } => {
+            Stmt::Tcgen05Mma {
+                a,
+                b,
+                d,
+                block_scale,
+                ..
+            } => {
                 self.read(a);
                 self.read(b);
+                if let Some(bs) = block_scale {
+                    self.read_alloc(bs.sfa);
+                    self.read_alloc(bs.sfb);
+                }
                 self.read_alloc(*d);
                 self.write_alloc(*d);
             }

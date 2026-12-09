@@ -196,6 +196,7 @@ impl<'a> Machine<'a> {
             Stmt::Let { .. }
             | Stmt::Load { .. }
             | Stmt::MaskedLoad { .. }
+            | Stmt::Sample { .. }
             | Stmt::Assign { .. }
             | Stmt::Store { .. }
             | Stmt::MaskedStore { .. }
@@ -216,7 +217,10 @@ impl<'a> Machine<'a> {
             | Stmt::ProxyFence { .. }
             | Stmt::Assume { .. }
             | Stmt::Trap
+            | Stmt::Sleep { .. }
             | Stmt::Print { .. }
+            | Stmt::MatVec { .. }
+            | Stmt::OuterAccumulate { .. }
             | Stmt::ScheduleHint { .. } => {
                 self.exec_simple(st)?;
             }

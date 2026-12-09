@@ -36,6 +36,7 @@ fn statements() -> [(&'static str, Stmt); 4] {
                 },
                 elements_per_row: u(2),
                 origin: [u(0), u(0)],
+                transpose: false,
             },
         ),
         (
@@ -64,6 +65,7 @@ fn statements() -> [(&'static str, Stmt); 4] {
                 },
                 elements_per_row: u(2),
                 origin: [u(0), u(0)],
+                transpose: false,
             },
         ),
     ]

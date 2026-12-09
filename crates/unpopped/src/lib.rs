@@ -84,6 +84,7 @@ pub mod fixtures;
 pub mod ir;
 pub mod jit;
 pub mod kernel;
+mod kernel_aggregate;
 mod kernel_check;
 mod kernel_extern;
 mod kernel_extern_pure;

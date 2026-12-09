@@ -1249,10 +1249,11 @@ fn scan_params(e: &ScalarExpr, out: &mut Vec<u8>) {
         | ScalarExpr::Bitcast(x, _)
         | ScalarExpr::Qualified(x, _)
         | ScalarExpr::Extract(x, _)
+        | ScalarExpr::Field(x, _)
         | ScalarExpr::BitcastPacked(x, ..) => scan_params(x, out),
-        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
-            xs.iter().for_each(|x| scan_params(x, out))
-        }
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().for_each(|x| scan_params(x, out)),
         ScalarExpr::Add(a, b)
         | ScalarExpr::Sub(a, b)
         | ScalarExpr::Mul(a, b)
@@ -1529,7 +1530,47 @@ pub fn ulp_bound_measured_for(
             f64::INFINITY
         };
     }
+    // The bound of an approximate cosine is reported as unknown, the same answer a non-CUDA target gets: the vendor states
+    // its error as an absolute figure, not in ulps.
+    if holds_approx_cos(e) {
+        return f64::INFINITY;
+    }
     ulp_sum(e, dtype)
+}
+
+/// Whether `e` holds a [`ScalarExpr::Qualified`] cosine with `approx` set, anywhere in the body.
+fn holds_approx_cos(e: &ScalarExpr) -> bool {
+    match e {
+        ScalarExpr::Input(_)
+        | ScalarExpr::Const(_)
+        | ScalarExpr::Param(_)
+        | ScalarExpr::Reduced(_)
+        | ScalarExpr::Coord(_)
+        | ScalarExpr::CoordInt(..)
+        | ScalarExpr::ConstInt(..)
+        | ScalarExpr::Local(_)
+        | ScalarExpr::Exec(_) => false,
+        ScalarExpr::Unary(_, x)
+        | ScalarExpr::Cast(x, _)
+        | ScalarExpr::Bitcast(x, _)
+        | ScalarExpr::Extract(x, _)
+        | ScalarExpr::Field(x, _)
+        | ScalarExpr::BitcastPacked(x, ..) => holds_approx_cos(x),
+        ScalarExpr::Binary(_, a, b)
+        | ScalarExpr::Add(a, b)
+        | ScalarExpr::Sub(a, b)
+        | ScalarExpr::Mul(a, b)
+        | ScalarExpr::Div(a, b) => holds_approx_cos(a) || holds_approx_cos(b),
+        ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) => {
+            holds_approx_cos(c) || holds_approx_cos(a) || holds_approx_cos(b)
+        }
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().any(holds_approx_cos),
+        ScalarExpr::Qualified(x, n) => {
+            (n.approx && matches!(**x, ScalarExpr::Unary(UnaryOp::Cos, _))) || holds_approx_cos(x)
+        }
+    }
 }
 
 /// The op-keyed walk. Unchanged, and **that is the remaining defect**: see
@@ -1579,10 +1620,12 @@ fn ulp_sum(e: &ScalarExpr, dt: ElementKind) -> f64 {
         // Defensive like `Cast`: a packed body is `TypedExprUnsupported`, so no contract is
         // emitted. A lane moves unconverted; a pack's budget is the sum of its lanes'
         // (an upper bound on any one of them).
-        ScalarExpr::Extract(x, _) | ScalarExpr::BitcastPacked(x, ..) => ulp_sum(x, dt),
-        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
-            xs.iter().map(|x| ulp_sum(x, dt)).sum()
+        ScalarExpr::Extract(x, _) | ScalarExpr::Field(x, _) | ScalarExpr::BitcastPacked(x, ..) => {
+            ulp_sum(x, dt)
         }
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().map(|x| ulp_sum(x, dt)).sum(),
         // The wrapped operation's budget, plus one ulp when it rounds in a directed
         // mode (error below one ulp, not half) and `APPROX_ULP` for an approximate
         // form. `ftz` adds nothing: the contract's input domain excludes subnormals.
@@ -1818,10 +1861,11 @@ pub(crate) fn expr_contains_cmp(e: &ScalarExpr) -> bool {
         | ScalarExpr::Bitcast(a, _)
         | ScalarExpr::Qualified(a, _)
         | ScalarExpr::Extract(a, _)
+        | ScalarExpr::Field(a, _)
         | ScalarExpr::BitcastPacked(a, ..) => expr_contains_cmp(a),
-        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
-            xs.iter().any(expr_contains_cmp)
-        }
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().any(expr_contains_cmp),
         ScalarExpr::Binary(bop, a, b) => {
             bop.is_cmp() || expr_contains_cmp(a) || expr_contains_cmp(b)
         }
@@ -1872,10 +1916,11 @@ fn expr_contains_select(e: &ScalarExpr) -> bool {
         | ScalarExpr::Bitcast(a, _)
         | ScalarExpr::Qualified(a, _)
         | ScalarExpr::Extract(a, _)
+        | ScalarExpr::Field(a, _)
         | ScalarExpr::BitcastPacked(a, ..) => expr_contains_select(a),
-        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
-            xs.iter().any(expr_contains_select)
-        }
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().any(expr_contains_select),
     }
 }
 

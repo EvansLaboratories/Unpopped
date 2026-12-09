@@ -80,6 +80,8 @@ pub fn run_launch_with_subgroup(
     subgroup: Option<u32>,
 ) -> Result<(), KernelTrap> {
     check_kernel(k).map_err(KernelTrap::Malformed)?;
+    let resolved = k.resolve_aggregates();
+    let k = &*resolved;
     launch_checked(k, None, args, (subgroup, STEP_LIMIT, Leniency::default()))
 }
 
@@ -100,6 +102,8 @@ pub fn run_launch_scheduled(
     max_steps: u64,
 ) -> Result<(), KernelTrap> {
     check_kernel(k).map_err(KernelTrap::Malformed)?;
+    let resolved = k.resolve_aggregates();
+    let k = &*resolved;
     let mut sched = Some(Seeded::new(seed));
     launch_scheduled(
         k,
@@ -202,6 +206,8 @@ pub fn run_launch_lenient(
     leniency: Leniency,
 ) -> Result<(), KernelTrap> {
     check_kernel(k).map_err(KernelTrap::Malformed)?;
+    let resolved = k.resolve_aggregates();
+    let k = &*resolved;
     launch_checked(k, None, args, (None, STEP_LIMIT, leniency))
 }
 
@@ -218,6 +224,8 @@ pub fn run_launch_with_limit(
     max_steps: u64,
 ) -> Result<(), KernelTrap> {
     check_kernel(k).map_err(KernelTrap::Malformed)?;
+    let resolved = k.resolve_aggregates();
+    let k = &*resolved;
     launch_checked(k, None, args, (None, max_steps, Leniency::default()))
 }
 
@@ -250,6 +258,8 @@ pub fn run_launch_module(m: &Module, entry: u32, args: &mut [KernelArg]) -> Resu
 /// A [`KernelTrap`]; [`KernelTrap::ArgMismatch`] when `devices` is not one argument vector per device of the launch.
 pub fn run_launch_devices(k: &KernelFn, devices: &mut [Vec<KernelArg>]) -> Result<(), KernelTrap> {
     check_kernel(k).map_err(KernelTrap::Malformed)?;
+    let resolved = k.resolve_aggregates();
+    let k = &*resolved;
     let Some(launch) = k.launch else {
         return Err(KernelTrap::ArgMismatch(
             "run_launch_devices needs a kernel with a launch shape",

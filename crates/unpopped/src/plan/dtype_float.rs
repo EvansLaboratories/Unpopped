@@ -88,8 +88,11 @@ pub(crate) fn check_no_half_nextafter(op: &OpDef, dtype: ElementKind) -> Result<
             | ScalarExpr::Bitcast(a, _)
             | ScalarExpr::Qualified(a, _)
             | ScalarExpr::Extract(a, _)
+            | ScalarExpr::Field(a, _)
             | ScalarExpr::BitcastPacked(a, ..) => walk(a),
-            ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().any(walk),
+            ScalarExpr::Pack(xs)
+            | ScalarExpr::Aggregate(xs)
+            | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().any(walk),
             ScalarExpr::Binary(bop, a, b) => {
                 matches!(bop, BinaryOp::Nextafter) || walk(a) || walk(b)
             }

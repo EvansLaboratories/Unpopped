@@ -406,6 +406,7 @@ impl Walk<'_> {
             Stmt::Let { .. }
             | Stmt::Load { .. }
             | Stmt::MaskedLoad { .. }
+            | Stmt::Sample { .. }
             | Stmt::Assign { .. }
             | Stmt::AtomicRmw { .. }
             | Stmt::AtomicCas { .. }
@@ -424,7 +425,10 @@ impl Walk<'_> {
             | Stmt::MaskedStore { .. }
             | Stmt::Assume { .. }
             | Stmt::Trap
+            | Stmt::Sleep { .. }
             | Stmt::Print { .. }
+            | Stmt::MatVec { .. }
+            | Stmt::OuterAccumulate { .. }
             | Stmt::ScheduleHint { .. }
             | Stmt::Fence { .. }
             | Stmt::ProxyFence { .. }
@@ -507,6 +511,17 @@ impl Walk<'_> {
                 let lane = self.load_divergent(place, true)
                     || self.expr_lane(mask)
                     || self.expr_lane(fill);
+                self.mark_by(*local, block, lane);
+            }
+            Stmt::Sample {
+                local,
+                buffer,
+                coords,
+                ..
+            } => {
+                let written = !self.read_only(*buffer);
+                let block = written || coords.iter().any(|c| self.expr(c));
+                let lane = written || coords.iter().any(|c| self.expr_lane(c));
                 self.mark_by(*local, block, lane);
             }
             Stmt::Assign { local, value } => {
@@ -673,6 +688,7 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             }
             Stmt::Load { local, .. }
             | Stmt::MaskedLoad { local, .. }
+            | Stmt::Sample { local, .. }
             | Stmt::Assign { local, .. }
             | Stmt::MulticastLoadReduce { local, .. } => one(*local, defs),
             Stmt::Collective { result, .. } => one(*result, defs),

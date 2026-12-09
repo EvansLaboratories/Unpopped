@@ -24,26 +24,41 @@ struct Case {
     kernel: (u8, u8),
     stride: (u8, u8),
     pad: (u8, u8),
+    /// High-side padding.
+    pad_hi: (u8, u8),
     dilation: (u8, u8),
 }
 
 impl Case {
     fn out_extent(&self, extent: i64, axis: usize) -> i64 {
-        let (k, s, p, d) = [
-            (self.kernel.0, self.stride.0, self.pad.0, self.dilation.0),
-            (self.kernel.1, self.stride.1, self.pad.1, self.dilation.1),
+        let (k, s, p, q, d) = [
+            (
+                self.kernel.0,
+                self.stride.0,
+                self.pad.0,
+                self.pad_hi.0,
+                self.dilation.0,
+            ),
+            (
+                self.kernel.1,
+                self.stride.1,
+                self.pad.1,
+                self.pad_hi.1,
+                self.dilation.1,
+            ),
         ][axis];
-        let (k, s, p, d) = (i64::from(k), i64::from(s), i64::from(p), i64::from(d));
-        (extent + 2 * p - d * (k - 1) - 1) / s + 1
+        let [k, s, p, q, d] = [k, s, p, q, d].map(i64::from);
+        (extent + p + q - d * (k - 1) - 1) / s + 1
     }
 
     fn op(&self, dtype: ElementKind) -> OpDef {
-        OpDef::im2col_2d(
+        OpDef::im2col_2d_padded(
             "im2col",
             dtype,
             self.kernel,
             self.stride,
             self.pad,
+            self.pad_hi,
             self.dilation,
         )
     }
@@ -126,6 +141,7 @@ const SQUARE: Case = Case {
     kernel: (3, 3),
     stride: (1, 1),
     pad: (1, 1),
+    pad_hi: (1, 1),
     dilation: (1, 1),
 };
 
@@ -165,6 +181,7 @@ fn dilation_agrees() {
         shape: [1, 1, 6, 6],
         dilation: (2, 2),
         pad: (2, 2),
+        pad_hi: (2, 2),
         ..SQUARE
     };
     let (want, got) = both(case, ElementKind::F32);
@@ -180,10 +197,40 @@ fn a_rectangular_input_and_window_agree() {
         kernel: (2, 3),
         stride: (1, 2),
         pad: (0, 2),
+        pad_hi: (0, 2),
         dilation: (2, 1),
     };
     let (want, got) = both(case, ElementKind::F32);
     assert_eq!(got, want);
+}
+
+/// Low and high differ on both axes, in opposite directions.
+const LOPSIDED: Case = Case {
+    shape: [1, 2, 4, 5],
+    kernel: (3, 3),
+    stride: (1, 1),
+    pad: (2, 0),
+    pad_hi: (0, 1),
+    dilation: (1, 1),
+};
+
+#[test]
+fn asymmetric_padding_agrees() {
+    let (want, got) = both(LOPSIDED, ElementKind::F32);
+    assert_eq!(got, want);
+    // oH = 4 + 2 + 0 - 2 = 4, oW = 5 + 0 + 1 - 2 = 4; two channels of nine taps.
+    assert_eq!(want.len(), 2 * 9 * 4 * 4 * 4);
+    // Tap (0, 0) of cell (0, 0) reads row -2: padding. Tap (2, 0) reads the first element.
+    assert_eq!(want[..4], [0; 4]);
+    let tap_2_0 = 6 * 16 * 4;
+    assert_eq!(want[tap_2_0..tap_2_0 + 4], 1.0f32.to_le_bytes());
+}
+
+#[test]
+fn the_shape_oracle_adds_the_two_sides() {
+    let shape =
+        unpopped::shape::output_shape(&LOPSIDED.op(ElementKind::F32), &[LOPSIDED.shape.to_vec()]);
+    assert_eq!(shape, Ok(vec![1, 18, 16]));
 }
 
 #[test]

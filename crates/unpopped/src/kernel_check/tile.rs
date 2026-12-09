@@ -123,6 +123,7 @@ pub(super) fn check_tile(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Kern
             src,
             elements_per_row,
             origin,
+            ..
         } => tile_move(
             k,
             sc,
@@ -139,6 +140,7 @@ pub(super) fn check_tile(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Kern
             dst,
             elements_per_row,
             origin,
+            ..
         } => tile_move(
             k,
             sc,

@@ -254,8 +254,14 @@ impl Emitter<'_> {
             Stmt::Break | Stmt::Continue => self.escape(matches!(s, Stmt::Break))?,
             Stmt::Return => self.ret()?,
             Stmt::Trap => self.line("return 3;"),
+            // no duration is promised, so the serial C does not wait
+            Stmt::Sleep { .. } => {}
             Stmt::Print { .. } => {
                 return Err(refuse("a Print: the serial C has no output channel (U48)"));
+            }
+            Stmt::Sample { .. } => return Err(refuse("a Sample: no lowering yet")),
+            Stmt::MatVec { .. } | Stmt::OuterAccumulate { .. } => {
+                return Err(refuse("a matrix-vector statement: no lowering yet"));
             }
             Stmt::Barrier { .. } => return Err(refuse("a Barrier needs a launch (U3 row 4)")),
             Stmt::AtomicRmw { .. } => self.atomic_rmw(s)?,
@@ -750,6 +756,8 @@ pub(crate) fn function_text(
     k: &KernelFn,
     (module, name, callee): (Option<&ModuleCtx<'_>>, &str, bool),
 ) -> Result<String, LowerError> {
+    let resolved = k.resolve_aggregates();
+    let k = &*resolved;
     admit(k, module.is_some())?;
     // a narrow compute dtype computes in `float` (operands decoded, one encode at the store: `narrow.rs`)
     let dtype = if crate::narrow::is_narrow(k.compute) {

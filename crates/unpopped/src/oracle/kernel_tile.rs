@@ -26,13 +26,15 @@ impl Machine<'_> {
                 src,
                 elements_per_row,
                 origin,
-            } => self.tile_load(*d, src, (elements_per_row, origin))?,
+                transpose,
+            } => self.tile_load(*d, src, (elements_per_row, origin), *transpose)?,
             Stmt::TileStore {
                 a,
                 dst,
                 elements_per_row,
                 origin,
-            } => self.tile_store(*a, dst, (elements_per_row, origin))?,
+                transpose,
+            } => self.tile_store(*a, dst, (elements_per_row, origin), *transpose)?,
             Stmt::TileFill { d, value } => {
                 let v = self.eval_expr(value)?;
                 let (rows, cols) = self.tile_shape(*d)?;
@@ -52,12 +54,13 @@ impl Machine<'_> {
         d: u32,
         src: &Place,
         (per_row, origin): (&ScalarExpr, &[ScalarExpr; 2]),
+        transpose: bool,
     ) -> Result<(), KernelTrap> {
         let (rows, cols) = self.tile_shape(d)?;
         let at = self.tile_origin(per_row, origin)?;
         for r in 0..rows {
             for c in 0..cols {
-                let p = self.tile_place(src, at.element(r, c))?;
+                let p = self.tile_place(src, at.element(r, c, transpose))?;
                 let v = self.load(&p)?;
                 self.tile_write(d, (r * cols + c) as usize, v)?;
             }
@@ -71,6 +74,7 @@ impl Machine<'_> {
         a: u32,
         dst: &Place,
         (per_row, origin): (&ScalarExpr, &[ScalarExpr; 2]),
+        transpose: bool,
     ) -> Result<(), KernelTrap> {
         let (rows, cols) = self.tile_shape(a)?;
         let at = self.tile_origin(per_row, origin)?;
@@ -78,7 +82,7 @@ impl Machine<'_> {
         if self.exec_val(ExecId::LaneId)? == 0 {
             for r in 0..rows {
                 for c in 0..cols {
-                    let p = self.tile_place(dst, at.element(r, c))?;
+                    let p = self.tile_place(dst, at.element(r, c, transpose))?;
                     self.store(&p, vals[(r * cols + c) as usize])?;
                 }
             }
@@ -238,8 +242,9 @@ struct Origin {
 }
 
 impl Origin {
-    /// The element offset of tile element `(r, c)`.
-    fn element(&self, r: u32, c: u32) -> i128 {
+    /// The element offset of tile element `(r, c)`; with `transpose` the source or destination axes are swapped.
+    fn element(&self, r: u32, c: u32, transpose: bool) -> i128 {
+        let (r, c) = if transpose { (c, r) } else { (r, c) };
         (self.y + i128::from(r)) * self.per_row + self.x + i128::from(c)
     }
 }

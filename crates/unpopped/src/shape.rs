@@ -217,7 +217,8 @@ pub fn output_shape(op: &OpDef, input_shapes: &[Vec<i64>]) -> Result<Vec<i64>, S
         Access::Im2Col {
             kernel,
             stride,
-            pad,
+            pad_lo,
+            pad_hi,
             dilation,
         } => {
             if in0.len() != 4 {
@@ -237,8 +238,8 @@ pub fn output_shape(op: &OpDef, input_shapes: &[Vec<i64>]) -> Result<Vec<i64>, S
                 });
             }
             let (n, c, h, w) = (in0[0], in0[1], in0[2], in0[3]);
-            let h_out = windowed_extent(h, kernel.0, stride.0, dilation.0, pad.0, pad.0);
-            let w_out = windowed_extent(w, kernel.1, stride.1, dilation.1, pad.1, pad.1);
+            let h_out = windowed_extent(h, kernel.0, stride.0, dilation.0, pad_lo.0, pad_hi.0);
+            let w_out = windowed_extent(w, kernel.1, stride.1, dilation.1, pad_lo.1, pad_hi.1);
             // Saturating: an adversarial channel/extent near i64::MAX saturates
             // rather than overflow-panicking (the never-panic contract).
             Ok(vec![

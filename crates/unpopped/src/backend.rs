@@ -1959,6 +1959,9 @@ pub fn lower_expr(e: &ScalarExpr, lo: &Lowering<'_>) -> Result<Spelling, LowerEr
             None => return Ok(packed_decline()),
         },
         ScalarExpr::Pack(_) | ScalarExpr::BitcastPacked(..) => return Ok(packed_decline()),
+        ScalarExpr::Aggregate(_) | ScalarExpr::Field(..) => {
+            panic!("an aggregate is resolved out of a kernel before lowering")
+        }
         ScalarExpr::Local(i) => return (lo.local)(*i),
         ScalarExpr::Exec(id) => return (lo.exec)(*id),
         ScalarExpr::Qualified(x, n) => {
@@ -2264,6 +2267,9 @@ fn lower_node(
             None => return Ok(packed_decline()),
         },
         DagNode::Pack(_) | DagNode::BitcastPacked(..) => return Ok(packed_decline()),
+        DagNode::Aggregate(_) | DagNode::Field(..) => {
+            panic!("an aggregate is resolved out of a kernel before lowering")
+        }
         DagNode::Local(i) => return (lo.local)(i),
         DagNode::Exec(id) => return (lo.exec)(id),
         DagNode::Qualified(x, n) => {

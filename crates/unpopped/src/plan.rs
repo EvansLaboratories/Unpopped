@@ -2116,7 +2116,8 @@ mod im2col_gate_validate {
             Schedule::Im2Col {
                 kernel: (3, 3),
                 stride: (1, 1),
-                pad: (1, 1),
+                pad_lo: (1, 1),
+                pad_hi: (1, 1),
                 dilation: (1, 1),
             }
         );
@@ -2135,7 +2136,8 @@ mod im2col_gate_validate {
             Schedule::Im2Col {
                 kernel: (3, 5),
                 stride: (2, 1),
-                pad: (2, 0),
+                pad_lo: (2, 0),
+                pad_hi: (2, 0),
                 dilation: (2, 3),
             }
         );
