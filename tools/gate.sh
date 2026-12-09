@@ -11,6 +11,8 @@
 # forbidden path. Breaking, union-row, IR, oracle, emitter and cpu-c-source PRs are always FULL by this rule. The forge's required
 # checks are unchanged: this is the local pre-PR gate. A daily FULL gate on origin/main (tools/gate-daily.sh) catches drift the fast
 # gates skip.
+#
+# Exit status: 0 every leg passed; 1 a leg is red (named on `GATE-RESULT: RED:`); 2 bad arguments; 3 a fast gate was refused.
 set -o pipefail
 WT="${PWD}"; MODE=auto; VERDICT_ONLY=0
 while [ $# -gt 0 ]; do
@@ -74,20 +76,32 @@ echo "VERDICT: $VERDICT gate"
 
 CPUC_TESTS=$(printf '%s\n' "$CHANGED" | grep -E '^crates/unpopped-cpu-c/tests/[^/]+\.rs$' | sed -E 's#.*/([^/]+)\.rs$#\1#')
 
+# Every leg runs; a red one is recorded here, named on the GATE-RESULT line, and makes the exit status 1.
+RED=""
+red() { case " $RED " in *" $1 "*) ;; *) RED="${RED:+$RED }$1";; esac; }
+
 echo "== ws"; cargo test --workspace --exclude unpopped-cpu-c --no-fail-fast -j 2 2>&1 | tee ws.log | grep -E "^test result|FAILED|failed|error(\[|:)" | awk '/^test result/{b++; split($0,a," "); p+=a[4]; f+=a[6]} /FAILED|error/{print} END{print "bins",b,"passed",p,"failed",f}'
+[ "${PIPESTATUS[0]}" = 0 ] || red ws
 echo "== cpu-c ($VERDICT)"
 if [ "$VERDICT" = full ]; then
   cargo test -p unpopped-cpu-c --no-fail-fast -j 2 2>&1 | tee cpuc.log | grep -E "^test result|FAILED|error(\[|:)" | awk '/^test result/{b++; split($0,a," "); p+=a[4]; f+=a[6]} /FAILED|error/{print} END{print "bins",b,"passed",p,"failed",f}'
+  [ "${PIPESTATUS[0]}" = 0 ] || red cpu-c
 else
-  cargo test -p unpopped-cpu-c --no-run -j 2 2>&1 | tee cpuc.log | grep -E "^error" ; echo "cpu-c compile check (no-run): exit ${PIPESTATUS[0]}"
+  cargo test -p unpopped-cpu-c --no-run -j 2 2>&1 | tee cpuc.log | grep -E "^error" ; rc=${PIPESTATUS[0]}; echo "cpu-c compile check (no-run): exit $rc"
+  [ "$rc" = 0 ] || red cpu-c
   for t in $CPUC_TESTS; do
     echo "run cpu-c test file $t"; cargo test -p unpopped-cpu-c --test "$t" -j 2 2>&1 | tee -a cpuc.log | grep -E "^test result|FAILED|error(\[|:)"
+    [ "${PIPESTATUS[0]}" = 0 ] || red cpu-c
   done
 fi
-echo "== fmt"; for c in crates/*; do (cd "$c" && cargo fmt --check >/dev/null 2>&1 && echo "fmt ok $c" || echo "fmt DIRTY $c"); done
+echo "== fmt"; for c in crates/*; do (cd "$c" && cargo fmt --check >/dev/null 2>&1 && echo "fmt ok $c" || { echo "fmt DIRTY $c"; exit 1; }) || red fmt; done
+# CI runs clippy with `-D warnings`, so a warning is red here too.
 echo "== clippy"; cargo clippy --workspace --all-targets -j 2 2>&1 | grep -cE "^(warning|error)"
+st=("${PIPESTATUS[@]}"); { [ "${st[0]}" = 0 ] && [ "${st[1]}" = 1 ]; } || red clippy
 echo "== U38d"; grep -rn "with_struct_layout\|layout_name\|struct_layouts" crates | wc -l
-echo "== doc"; RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -j 2 >/dev/null 2>&1; echo "doc-exit $?"
-RUSTDOCFLAGS="-D warnings" cargo doc -p unpopped --features fixtures --no-deps -j 2 >/dev/null 2>&1; echo "doc-fixtures-exit $?"
+echo "== doc"; RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -j 2 >/dev/null 2>&1; rc=$?; echo "doc-exit $rc"; [ "$rc" = 0 ] || red doc
+RUSTDOCFLAGS="-D warnings" cargo doc -p unpopped --features fixtures --no-deps -j 2 >/dev/null 2>&1; rc=$?; echo "doc-fixtures-exit $rc"; [ "$rc" = 0 ] || red doc-fixtures
 echo "GATE-VERDICT: $VERDICT gate"
+if [ -n "$RED" ]; then echo "GATE-RESULT: RED: $RED"; else echo "GATE-RESULT: GREEN"; fi
 echo DONE
+[ -z "$RED" ]

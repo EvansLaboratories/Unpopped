@@ -75,6 +75,35 @@ if cmp -s "$HERE/gate.sh" "$T/gate-mut2.sh"; then bad "mutation 2 applied"; else
 FAILS_BEFORE=$FAILS; run_rule_tests "$T/gate-mut2.sh" | grep -c "^FAIL" > "$T/mutfails2"
 MUT2=$(cat "$T/mutfails2"); FAILS=$FAILS_BEFORE
 check "the status-rule mutant is CAUGHT (at least one assertion failed)" "[ $MUT2 -ge 1 ]"
+echo "== the exit status: a red leg gives exit 1 and is named (a stub cargo; nothing is compiled)"
+mkdir -p "$T/bin"
+cat > "$T/bin/cargo" <<'STUB'
+#!/bin/bash
+# fails when the arguments (and, for a per-crate `fmt`, the directory) match $STUB_FAIL; $STUB_WARN makes clippy warn and exit 0
+[[ "$*" == clippy* && -n "$STUB_WARN" ]] && echo "warning: stub"
+[[ -n "$STUB_FAIL" && "$* @$(basename "$PWD")" =~ $STUB_FAIL ]] && { echo "error: stub"; exit 101; }
+exit 0
+STUB
+chmod +x "$T/bin/cargo"
+legs() { # mode STUB_FAIL STUB_WARN
+  cd "$T/r" || exit 2
+  out=$(PATH="$T/bin:$PATH" STUB_FAIL="$2" STUB_WARN="$3" bash "$HERE/gate.sh" --worktree "$T/r" --mode "$1" 2>&1); rc=$?
+  rm -f ws.log cpuc.log; echo "$out"; echo "rc=$rc"
+}
+red() { v=$(legs "$2" "$3" "$4"); check "$1" "[[ \"$v\" == *\"GATE-RESULT: RED:\"*\"$5\"* && \"$v\" == *rc=1* ]]"; }
+mkrepo
+v=$(legs full "" "");  check "every leg passing is GREEN, exit 0 (full)" "[[ \"$v\" == *'GATE-RESULT: GREEN'* && \"$v\" == *rc=0* ]]"
+v=$(legs fast "" "");  check "every leg passing is GREEN, exit 0 (fast)" "[[ \"$v\" == *'GATE-RESULT: GREEN'* && \"$v\" == *rc=0* ]]"
+red "a failing workspace test leg" full '^test --workspace' "" ws
+red "a failing cpu-c run (full)" full '^test -p unpopped-cpu-c' "" cpu-c
+red "a failing cpu-c compile check (fast)" fast '--no-run' "" cpu-c
+red "dirty fmt in one crate" fast '^fmt .*@unpopped-vocab$' "" fmt
+red "a failing clippy" fast '^clippy' "" clippy
+red "a clippy warning with exit 0 (CI denies warnings)" fast "" 1 clippy
+red "a failing doc build" fast '^doc --workspace' "" doc
+red "a failing doc build with fixtures" fast '^doc -p unpopped' "" doc-fixtures
+cd "$T/r" || exit 2; git reset -q --hard origin/main; echo new > crates/unpopped-cpu-c/tests/added.rs; git add -A 2>/dev/null; git commit -qm add
+red "a failing ADDED cpu-c test file (fast)" fast '--test added' "" cpu-c
 echo "== the lock"
 L="$T/lock"; export GATE_LOCK_DIR="$L" GATE_WAIT_SECS=1 GATE_QUEUE_DIR="$T/queue"
 export GATE_CMD="bash -c 'echo \"[\$(date +%s)] start \$\$\"; sleep 4; echo \"[\$(date +%s)] end \$\$\"'"
