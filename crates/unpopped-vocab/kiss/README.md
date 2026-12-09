@@ -14,6 +14,15 @@ vendoring better than retyping.
 `bafbe07` is KISS `main` as read on 2026-10-28 (KISS#713). It is a single commit
 for all three files, so the table cannot name two different spec states.
 
+### Re-vendored 2026-12-09 from KISS `cc436a2` (0.25.0, `sk8`): reserved dtype `f8e4m3b15` (KISS-CLASSIFY-6.1-0021)
+
+`dtype_manifest.json` gains the row `f8e4m3b15` (float, 8 bits, reserved) and `structure_key_vectors.json` gains it in the recognition set and the reserved list (`recognition_count` 34 to 35). Verified after writing: each `git hash-object` equals the KISS blob at `cc436a2`, 0 CR bytes. `structure_key_derivation_vectors.json` is unchanged (blob `c11f2bbbabd3f5928460b8bcec7a6be371d1a4ab` at both).
+
+| File | KISS blob | sha256 | bytes |
+|---|---|---|---|
+| `dtype_manifest.json` | `f9d32367118854783fc0cc10a8a8e567e8b6fb8d` | `93476443ce8eaefc6c1b97e4e3fd651a574cf1a58567b5fc8ce12aac8f10a4c9` | 4633 |
+| `structure_key_vectors.json` | `62c441f3cceb8df50f3728a77ffc70132ce6957b` | `33fdbd41c40c0aa6f5fe1bf7fad3b1dd489730f785fc2c12a61048a186aa72c1` | 43267 |
+
 ### Re-vendored 2026-11-14 from KISS `11407f7` (0.18.0, `sk8`, unpopped-vocab 0.47.0)
 
 KISS boards 430, 443 and 444 (PR KISS#822, `docs/plan-sk8-batch.md`): `sk7` to `sk8`. Every operand sub-key ends in its operand's dtype (`co/00/v4/d16/f` becomes `co/00/v4/d16/f/f32`, `dl`/`dc` after it) and the first sub-key's dtype is the cell's primary dtype; a quantized contraction's field ends `/q<sdt>/g16` or `/g32` (the product of the weight's `block_shape`, axis implied); `x<n>` is gone; Vulkan vocabulary 6. The three vendored files changed (every prefix and sub-key, nine new decline vectors in the key corpus, four new derivation vectors, three new typed decline names). Verified after writing: each `git hash-object` equals the KISS blob at `11407f7`, 0 CR bytes.

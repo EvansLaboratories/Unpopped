@@ -38,7 +38,7 @@ use super::*;
 /// like an exhaustive check.**
 pub(super) fn check_dtype_is_a_compute_dtype(dtype: ElementKind) -> Result<(), PlanError> {
     let why = match dtype {
-        ElementKind::Fp8E4M3FNUZ | ElementKind::Fp8E5M2FNUZ => {
+        ElementKind::Fp8E4M3FNUZ | ElementKind::Fp8E5M2FNUZ | ElementKind::Fp8E4M3B15 => {
             "a RESERVED dtype with no computation semantics at this schema              version; it is recognized so it can be declined rather than confused              with its byte-incompatible `fn` twin"
         }
         ElementKind::F8E8M0 | ElementKind::F8E6M2 => {

@@ -1254,6 +1254,11 @@ pub enum ElementKind {
     /// (§6.1-0020; the NVFP4 block scale, sourced to NVIDIA/cutlass `5c179ede` `float8.h` and `exmy_base.h`). A scale type
     /// like [`F8E8M0`](Self::F8E8M0). Storage and key identity until the casts land (plan E1b).
     F8UE4M3,
+    /// FP8 E4M3 with exponent **bias 15** (Triton `float8e4b15`), token `f8e4m3b15` — **RESERVED**
+    /// (KISS-CLASSIFY §6.1-0021). Same terms as [`Fp8E4M3FNUZ`](Self::Fp8E4M3FNUZ): recognized, distinguished from
+    /// unknown, and a typed decline in any `structure_key` dtype position. Byte-incompatible with
+    /// [`Fp8E4M3FN`](Self::Fp8E4M3FN) (bias 15, not 7), so the two never share a token or substitute for each other.
+    Fp8E4M3B15,
 }
 
 impl ElementKind {
@@ -1284,7 +1289,7 @@ impl ElementKind {
     /// every match site including the token codec. If a new variant carries a
     /// §6.1 token but is missed here, `tests/kiss_dtype_manifest.rs` fails — the
     /// vendored manifest would list a token this list cannot produce.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::F16,
         Self::Bf16,
         Self::F32,
@@ -1320,6 +1325,7 @@ impl ElementKind {
         Self::U256,
         Self::F8E3M4,
         Self::F8UE4M3,
+        Self::Fp8E4M3B15,
     ];
 
     /// Whether this dtype is **reserved** by KISS-Classify §6.1-0001: part of
@@ -1338,7 +1344,10 @@ impl ElementKind {
     /// reserved spelling is a future additive schema event.
     #[must_use]
     pub const fn is_reserved(self) -> bool {
-        matches!(self, Self::Fp8E4M3FNUZ | Self::Fp8E5M2FNUZ | Self::F8E6M2)
+        matches!(
+            self,
+            Self::Fp8E4M3FNUZ | Self::Fp8E5M2FNUZ | Self::F8E6M2 | Self::Fp8E4M3B15
+        )
     }
 
     /// Whether this is an OCP MX **element** format (`f4e2m1`, `f6e2m3`,

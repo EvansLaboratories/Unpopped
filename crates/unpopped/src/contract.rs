@@ -2093,8 +2093,8 @@ fn blurb(op: &OpDef, key: &StructureKey, dtype: &str, is_fusion: bool) -> String
 fn fkc_dtype(dt: ElementKind) -> Option<&'static str> {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
-        F8UE4M3, F16, F32, F32Strict, F64, F128, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2, Fp8E5M2FNUZ, I4,
-        I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        F8UE4M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2,
+        Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
     };
     Some(match dt {
         F32 | F32Strict => "F32",
@@ -2104,7 +2104,7 @@ fn fkc_dtype(dt: ElementKind) -> Option<&'static str> {
         // RESERVED (§6.1-0001): no computation semantics at this schema version,
         // so there is nothing to declare in a contract. `None` is a decline, not
         // an "unknown dtype" — the token is recognized, it simply cannot be used.
-        Fp8E4M3FNUZ | Fp8E5M2FNUZ => return None,
+        Fp8E4M3FNUZ | Fp8E5M2FNUZ | Fp8E4M3B15 => return None,
         // MX shared block scales: active §6.1 dtypes, but no FKC spelling yet.
         F8E8M0 | F8E6M2 => return None,
         // MX elements (§6.1-0014): sub-byte, no FKC spelling.
@@ -2132,8 +2132,8 @@ fn fkc_dtype(dt: ElementKind) -> Option<&'static str> {
 fn dtype_short(dt: ElementKind) -> &'static str {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
-        F8UE4M3, F16, F32, F32Strict, F64, F128, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2, Fp8E5M2FNUZ, I4,
-        I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        F8UE4M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2,
+        Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
     };
     match dt {
         F32 | F32Strict => "f32",
@@ -2144,6 +2144,7 @@ fn dtype_short(dt: ElementKind) -> &'static str {
         // dtype still HAS one (§6.1). Refusal happens where it is used.
         Fp8E4M3FNUZ => "f8e4m3fnuz",
         Fp8E5M2FNUZ => "f8e5m2fnuz",
+        Fp8E4M3B15 => "f8e4m3b15",
         F8E8M0 => "f8e8m0",
         F8E6M2 => "f8e6m2",
         F4E2M1 => "f4e2m1",
@@ -2196,13 +2197,13 @@ fn vec_short(v: VecWidth) -> &'static str {
 fn dtype_size(dt: ElementKind) -> u32 {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
-        F8UE4M3, F16, F32, F32Strict, F64, F128, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2, Fp8E5M2FNUZ, I4,
-        I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        F8UE4M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2,
+        Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
     };
     match dt {
         I4 | U4 | B1 | F4E2M1 | F6E2M3 | F6E3M2 => 1, // sub-byte: round up to a byte for the declared estimate
         I8 | U8 | Bool | Fp8E4M3FN | Fp8E5M2 | Fp8E4M3FNUZ | Fp8E5M2FNUZ | F8E8M0 | F8E6M2
-        | F8E3M4 | F8UE4M3 => 1,
+        | F8E3M4 | F8UE4M3 | Fp8E4M3B15 => 1,
         F16 | Bf16 | I16 | U16 => 2,
         F32 | F32Strict | I32 | U32 => 4, // U32: 4-byte index dtype
         F64 | I64 | U64 | Complex64 => 8,

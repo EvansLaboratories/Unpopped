@@ -304,6 +304,7 @@ impl Compute {
             | ElementKind::Fp8E5M2
             | ElementKind::Fp8E4M3FNUZ
             | ElementKind::Fp8E5M2FNUZ
+            | ElementKind::Fp8E4M3B15
             | ElementKind::F8E8M0
             | ElementKind::F8E6M2 => Self::F32,
             // Complex components are f32/f64 pairs; the wider component width
