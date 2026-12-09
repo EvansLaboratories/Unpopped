@@ -26,6 +26,14 @@ enum Update {
     Shr(i128),
 }
 
+/// `x` wrapped into the range of integer type `t`; unchanged for any other type.
+fn wrap_to(t: ElementKind, x: i128) -> i128 {
+    match super::int_range(t) {
+        Some((lo, hi)) => (x - lo).rem_euclid(hi - lo + 1) + lo,
+        None => x,
+    }
+}
+
 impl Update {
     fn is_shift(self) -> bool {
         matches!(self, Self::Shl(_) | Self::Shr(_))
@@ -189,10 +197,6 @@ impl<'s, 't> Walker<'s, 't> {
             promote(ty)
         } else {
             self.common_type(ty, operand_ty, n)?
-        };
-        let wrap_to = |t: ElementKind, x: i128| match super::int_range(t) {
-            Some((lo, hi)) => (x - lo).rem_euclid(hi - lo + 1) + lo,
-            None => x,
         };
         let update = update.converted(|k| wrap_to(update_ty, k));
         let bound = wrap_to(compare_ty, bound);

@@ -322,6 +322,23 @@ impl<'s, 't> Walker<'s, 't> {
         Some((b, op))
     }
 
+    /// C compares a signed counter with an unsigned bound as unsigned: a count down, or a start not known to be
+    /// non-negative, is left to the paths that evaluate the condition that way.
+    fn compares_unsigned(
+        &mut self,
+        ty: E,
+        bt: E,
+        b: Node<'_>,
+        down: bool,
+        start: &ScalarExpr,
+    ) -> R<bool> {
+        let signed = |t: E| int_range(t).is_some_and(|(lo, _)| lo < 0);
+        Ok(signed(ty)
+            && int_range(bt).is_some()
+            && !signed(self.common_type(ty, bt, b)?)
+            && (down || !self.launch_fold(start).is_some_and(|v| v >= 0)))
+    }
+
     /// The pieces of `for (T i = a; i < b; i += s) body`, or `None` for any other shape.
     #[allow(
         clippy::type_complexity,
@@ -370,14 +387,7 @@ impl<'s, 't> Walker<'s, 't> {
         if self.hoisted.len() > after_start {
             return Ok(None);
         }
-        // C compares a signed counter with an unsigned bound as unsigned: a count down, or a known negative start, is left to
-        // the paths that evaluate the condition that way
-        let signed = |t: E| int_range(t).is_some_and(|(lo, _)| lo < 0);
-        if signed(ty)
-            && int_range(bt).is_some()
-            && !signed(self.common_type(ty, bt, b)?)
-            && (down || !self.launch_fold(&a).is_some_and(|v| v >= 0))
-        {
+        if self.compares_unsigned(ty, bt, b, down, &a)? {
             return Ok(None);
         }
         let be = self.convert(be, bt, ty, b)?;
