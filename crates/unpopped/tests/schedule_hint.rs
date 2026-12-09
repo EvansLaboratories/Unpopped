@@ -170,6 +170,26 @@ fn a_loop_hint_changes_no_result_and_round_trips() {
 }
 
 #[test]
+fn a_warp_specialize_hint_changes_no_result_and_round_trips() {
+    let ws = || hint(ScheduleHint::LoopWarpSpecialize);
+    let hinted = looped(vec![ws(), loop_hint(Some(2)), ws()]);
+    assert_eq!(check_kernel(&hinted), Ok(()));
+    assert_eq!(run(&hinted), run(&looped(vec![])));
+    let back: KernelFn = serde_json::from_str(&serde_json::to_string(&hinted).unwrap()).unwrap();
+    assert_eq!(back, hinted);
+}
+
+#[test]
+fn a_warp_specialize_hint_outside_a_loop_is_refused() {
+    let k = kernel(vec![hint(ScheduleHint::LoopWarpSpecialize)]);
+    assert!(
+        matches!(check_kernel(&k), Err(KernelError::ScheduleHint { .. })),
+        "{:?}",
+        check_kernel(&k)
+    );
+}
+
+#[test]
 fn a_loop_hint_outside_a_loop_or_with_no_stage_is_refused() {
     for k in [
         kernel(vec![loop_hint(None)]),

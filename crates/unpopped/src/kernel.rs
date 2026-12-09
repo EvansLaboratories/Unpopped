@@ -399,6 +399,11 @@ pub enum ScheduleHint {
         /// Do not hoist invariant code out of this loop (`disable_licm`).
         disable_licm: bool,
     },
+    /// The innermost enclosing [`Stmt::For`] or [`Stmt::While`] is a warp-specialized loop (Triton `tl.range(warp_specialize=True)`):
+    /// the target may split the loop body across warp partitions. Same placement rule as [`Loop`](Self::Loop): it stands in a loop
+    /// body and is refused outside one. It states no partition, count or register budget, and changes no result: the oracle and
+    /// `unpopped-cpu-c` ignore it. A separate variant so `Loop` keeps its fields.
+    LoopWarpSpecialize,
 }
 
 /// The unroll hint of a [`Stmt::For`] (ROADMAP U18): a request to the emitter, never a meaning.
@@ -2494,7 +2499,7 @@ pub enum KernelError {
         why: &'static str,
     },
     /// A [`Stmt::ScheduleHint`] is not well formed (the reason is named): a `GroupBarrier` of size 0, a `Loop`
-    /// hint outside a loop or with 0 stages.
+    /// or `LoopWarpSpecialize` hint outside a loop, or a `Loop` hint with 0 stages.
     ScheduleHint {
         /// The rule, in words.
         why: &'static str,
