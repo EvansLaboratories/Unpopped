@@ -15,6 +15,25 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.82.0` — **BREAKING**: `Stmt::MatVec` and `Stmt::OuterAccumulate`
+
+Two new statements: a per-thread matrix-vector product with an optional bias, and an atomic outer-product accumulate,
+over `F32` runs of consecutive elements. The checker and the CPU oracle implement them; `unpopped-cpu-c` refuses them by
+name and no emitter lowers them. Covers part of Slang union row 27. `Stmt` is exhaustive, so a consumer that matches it
+needs two new arms.
+
+`GroupKind::Nested { fields }` lets a local group's field be a struct, an optional, an enum or another nested struct
+(`GroupField`, `InnerGroup`). The group's locals stay the flat leaf locals, so `CallArg::Group` is unchanged.
+`check_kernel` checks each inner shape on its own locals, requires the fields to cover the locals exactly and bounds the
+depth at 16. Covers part of Slang union row 36; an aggregate chosen by a condition and aggregates in memory are not
+covered. Additive: `GroupKind` is `non_exhaustive`.
+
+A new statement: a nearest or linear read of an `F32` `Read` buffer of rank 1 or 2 at `F32` coordinates, clamped or
+wrapped. The checker and the CPU oracle implement it; `unpopped-cpu-c` refuses it by name. Covers part of Slang union
+row 8. `Stmt` is exhaustive, so a consumer that matches it needs a new arm.
+
+---
+
 ## `0.81.5` — tools: the local gate exits 1 on a red leg
 
 `tools/gate.sh` now exits 1, naming the legs, when a leg is red; it exited 0 before. No crate source changed.
