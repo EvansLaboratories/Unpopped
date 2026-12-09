@@ -83,3 +83,31 @@ fn a_while_loop_is_declined() {
         assert!(lift(head, scan).is_err(), "scan={scan}");
     }
 }
+
+#[test]
+fn a_loop_that_does_not_start_at_its_end_declines() {
+    for head in [
+        "for (long i = 1; i < k; ++i)",
+        "for (long i = k; i < k; ++i)",
+        "long i = 0; for (; i < k; ++i)",
+        "for (long i = k - 2; i >= 0; --i)",
+        "for (long i = k; i >= 0; --i)",
+        "for (long i = k - 2 - 1; i >= 0; --i)",
+    ] {
+        for scan in [true, false] {
+            assert!(lift(head, scan).is_err(), "{head}, scan={scan}");
+        }
+    }
+}
+
+#[test]
+fn a_descending_reduction_must_run_down_to_zero() {
+    assert!(lift("for (long i = k - 1; i >= 0; --i)", false).is_ok());
+    assert!(lift("for (long i = k - 1; i > 0; --i)", false).is_err());
+}
+
+#[test]
+fn an_assigned_start_is_read_like_a_declared_one() {
+    assert!(lift("long i; for (i = 0; i < k; ++i)", true).is_ok());
+    assert!(lift("long i; for (i = 1; i < k; ++i)", true).is_err());
+}

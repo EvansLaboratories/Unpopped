@@ -22,7 +22,9 @@ pub(crate) fn lift_scan_store(
         LiftError::Unrecognized(format!("no recognizable scan update of `{acc}`"))
     })?;
     let (reverse, exclusive) = scan_direction(store, pre_node, src).ok_or_else(|| {
-        LiftError::Unrecognized("a descending scan loop that does not end at index 0".into())
+        LiftError::Unrecognized(
+            "the scan loop is not a `for` over consecutive elements from one end".into(),
+        )
     })?;
     let idx_var = first_input_index(pre_node, src, names)
         .ok_or_else(|| LiftError::Unrecognized("scan body reads no inK[idx]".into()))?;
@@ -91,16 +93,48 @@ pub(crate) fn find_running_out_store<'t>(
 /// reads `update` (ROADMAP E18). **Exclusive**: the store comes BEFORE the update in the loop
 /// body (`out[i] = acc; acc += in[i];`), so `out[i]` excludes element `i`. **Reverse**: the
 /// enclosing `for` counts down by one to zero (`i >= 0` or `0 <= i`). Any other loop is `None`
-/// (declined): see [`unit_step`].
+/// (declined): see [`consecutive_loop`].
 pub(crate) fn scan_direction(store: Node, update: Node, src: &str) -> Option<(bool, bool)> {
     let exclusive = store.start_byte() < update.start_byte();
     let f = enclosing_for(store)?;
-    let (var, down) = unit_step(f, src)?;
+    let reverse = consecutive_loop(f, src)?;
+    Some((reverse, exclusive))
+}
+
+/// Whether `for_node` counts down, for a loop that steps by one from an end of the range: up from
+/// `0`, or down from `<name> - 1` to `0`. Anything else is `None`. The upper bound of an ascending
+/// loop is not checked here, nor is the name a descending loop starts from.
+pub(crate) fn consecutive_loop(for_node: Node, src: &str) -> Option<bool> {
+    let (var, down) = unit_step(for_node, src)?;
+    let start = loop_start(for_node, &var, src)?;
     if !down {
-        return Some((false, exclusive));
+        return (start == "0").then_some(false);
     }
-    let cond = squeezed(f.child_by_field_name("condition"), src);
-    (cond == format!("{var}>=0") || cond == format!("0<={var}")).then_some((true, exclusive))
+    let cond = squeezed(for_node.child_by_field_name("condition"), src);
+    let to_zero = cond == format!("{var}>=0") || cond == format!("0<={var}");
+    (to_zero && start.strip_suffix("-1").is_some_and(is_name)).then_some(true)
+}
+
+/// The value the initializer of `for_node` gives `var`, declared or assigned.
+fn loop_start(for_node: Node, var: &str, src: &str) -> Option<String> {
+    let init = for_node.child_by_field_name("initializer")?;
+    let (target, value, node) = if init.kind() == "assignment_expression" {
+        ("left", "right", init)
+    } else {
+        let mut cursor = init.walk();
+        let declared = init.named_children(&mut cursor).find(|c| {
+            c.kind() == "init_declarator"
+                && squeezed(c.child_by_field_name("declarator"), src) == var
+        })?;
+        ("declarator", "value", declared)
+    };
+    (squeezed(node.child_by_field_name(target), src) == var)
+        .then(|| squeezed(node.child_by_field_name(value), src))
+}
+
+/// Whether `text` is one identifier or integer literal.
+fn is_name(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// `node`'s source text without whitespace; empty when there is no node.
@@ -125,12 +159,11 @@ pub(crate) fn unit_step(for_node: Node, src: &str) -> Option<(String, bool)> {
         ("", "-=1", true),
         ("", "+=-1", true),
     ];
-    let named = |v: &str| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     for (before, after, down) in forms {
         if let Some(v) = step
             .strip_prefix(before)
             .and_then(|s| s.strip_suffix(after))
-            && named(v)
+            && is_name(v)
         {
             return Some((v.to_string(), down));
         }
@@ -138,7 +171,7 @@ pub(crate) fn unit_step(for_node: Node, src: &str) -> Option<(String, bool)> {
     let (v, rhs) = step.split_once('=')?;
     let down = rhs == format!("{v}-1");
     let up = rhs == format!("{v}+1") || rhs == format!("1+{v}");
-    (named(v) && (up || down)).then(|| (v.to_string(), down))
+    (is_name(v) && (up || down)).then(|| (v.to_string(), down))
 }
 
 /// The nearest `for_statement` around `node`.
