@@ -267,14 +267,14 @@ pub(super) fn validate_window(
 ///   EXPANDED extent `[N, C*kh*kw, oH*oW]` is a runtime caller precondition (only
 ///   LAYOUT is keyed — the layout-only gate admits the expansion).
 /// - **geometry legality** — `kh,kw >= 1`, `stride.* >= 1`, `dilation.* >= 1`
-///   (`pad.*` is a `u8`, always `>= 0`). A zero kernel/stride/dilation is a
+///   (`pad_lo.*` and `pad_hi.*` are `u8`, always `>= 0`). A zero kernel/stride/dilation is a
 ///   degenerate config.
 /// - **`out_dtype == None`** (a pure gather preserves dtype;
 ///   `assert_valid_out_dtype` double-gates this) and **`body == Input(0)`** (a pure
 ///   raw-bit copy — no pre/post in v1).
 ///
 /// The `(H_in,W_in) -> (oH,oW)` conv arithmetic
-/// (`oH = (H_in + 2*pad_h - dilation_h*(kh-1) - 1)/stride_h + 1`, `oW` symmetric)
+/// (`oH = (H_in + pad_lo_h + pad_hi_h - dilation_h*(kh-1) - 1)/stride_h + 1`, `oW` symmetric)
 /// is a **runtime-launch-arg caller precondition**, NOT a plan-time check:
 /// [`StructureKey`] deliberately abstracts numeric extents away (it carries
 /// per-operand contiguity/broadcast/flip, never shapes), so the plan gate cannot
@@ -286,14 +286,12 @@ pub(super) fn validate_im2col(
     key: &StructureKey,
     kernel: (u8, u8),
     stride: (u8, u8),
-    pad: (u8, u8),
     dilation: (u8, u8),
 ) {
     let Access::Im2Col { .. } = &op.access else {
         unreachable!("validate_im2col on a non-Im2Col op");
     };
     let name = &op.name;
-    let _ = pad; // pad.* is u8 (>= 0); baked into the caller's oH/oW, checked on-device.
 
     // G1 — single input (no weight operand), input + output operands only.
     assert!(

@@ -2483,8 +2483,8 @@ pub enum Access {
     ///
     /// For output cell `(n, c, ki, kj, oh, ow)` (row = `c*kh*kw + ki*kw + kj`,
     /// col = `oh*oW + ow`) the source coord is
-    /// `in_h = oh*stride.0 - pad.0 + ki*dilation.0`,
-    /// `in_w = ow*stride.1 - pad.1 + kj*dilation.1`. A tap with
+    /// `in_h = oh*stride.0 - pad_lo.0 + ki*dilation.0`,
+    /// `in_w = ow*stride.1 - pad_lo.1 + kj*dilation.1`. A tap with
     /// `in_h` outside `[0,H_in)` or `in_w` outside `[0,W_in)` is OUT OF BOUNDS: it
     /// stores the op's typed ZERO (zero-pad convention, matching the bespoke
     /// `zero_of<T>()`). The copied value is RAW-BIT verbatim (no arithmetic) — every
@@ -2503,8 +2503,12 @@ pub enum Access {
         kernel: (u8, u8),
         /// `(stride_h, stride_w)` — output downsampling stride per axis (`>= 1`).
         stride: (u8, u8),
-        /// `(pad_h, pad_w)` — zero-padding per axis (low == high, symmetric v1).
-        pad: (u8, u8),
+        /// `(pad_h, pad_w)` — zero-padding before the first element of each axis.
+        /// It shifts every tap.
+        pad_lo: (u8, u8),
+        /// `(pad_h, pad_w)` — zero-padding after the last element of each axis.
+        /// It enters the output extents only.
+        pad_hi: (u8, u8),
         /// `(dilation_h, dilation_w)` — inter-tap dilation per axis (`>= 1`).
         dilation: (u8, u8),
     },
@@ -3874,6 +3878,23 @@ impl OpDef {
         pad: (u8, u8),
         dilation: (u8, u8),
     ) -> Self {
+        Self::im2col_2d_padded(name, dtype, kernel, stride, pad, pad, dilation)
+    }
+
+    /// [`OpDef::im2col_2d`] with the zero-padding of the low and high side of each
+    /// spatial axis given separately (KISS `padding_lo` and `padding_hi`). The output
+    /// extents are `oH = (H_in + pad_lo.0 + pad_hi.0 - dilation.0*(kh-1) - 1)/stride.0 + 1`,
+    /// and `oW` likewise.
+    #[must_use]
+    pub fn im2col_2d_padded(
+        name: &str,
+        dtype: ElementKind,
+        kernel: (u8, u8),
+        stride: (u8, u8),
+        pad_lo: (u8, u8),
+        pad_hi: (u8, u8),
+        dilation: (u8, u8),
+    ) -> Self {
         Self {
             name: name.to_string(),
             n_inputs: 1,
@@ -3882,7 +3903,8 @@ impl OpDef {
             access: Access::Im2Col {
                 kernel,
                 stride,
-                pad,
+                pad_lo,
+                pad_hi,
                 dilation,
             },
             views: Vec::new(),

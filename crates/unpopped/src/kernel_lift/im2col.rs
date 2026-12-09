@@ -29,8 +29,9 @@ pub fn lift_im2col_opdef(op: &OpDef, dtype: ElementKind) -> Result<KernelFn, Lif
     let Access::Im2Col {
         kernel,
         stride,
-        pad,
+        pad_lo,
         dilation,
+        ..
     } = op.access
     else {
         return Err(LiftDecline::NotIm2Col);
@@ -42,7 +43,7 @@ pub fn lift_im2col_opdef(op: &OpDef, dtype: ElementKind) -> Result<KernelFn, Lif
     let g = Geometry {
         kernel,
         stride,
-        pad,
+        pad_lo,
         dilation,
     };
     let body = g.loops(g.cell());
@@ -69,7 +70,7 @@ const LOADED: u32 = 15;
 struct Geometry {
     kernel: (u8, u8),
     stride: (u8, u8),
-    pad: (u8, u8),
+    pad_lo: (u8, u8),
     dilation: (u8, u8),
 }
 
@@ -193,11 +194,11 @@ impl Geometry {
         Block(vec![
             Stmt::Let {
                 local: IH,
-                init: Self::source_index(4, 2, self.stride.0, self.pad.0, self.dilation.0),
+                init: Self::source_index(4, 2, self.stride.0, self.pad_lo.0, self.dilation.0),
             },
             Stmt::Let {
                 local: IW,
-                init: Self::source_index(5, 3, self.stride.1, self.pad.1, self.dilation.1),
+                init: Self::source_index(5, 3, self.stride.1, self.pad_lo.1, self.dilation.1),
             },
             Stmt::Let {
                 local: VAL,
