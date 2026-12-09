@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.88.0` — **BREAKING**: an approximate cosine's bound is now reported as unknown
+
+`contract::ulp_bound` and `ulp_bound_measured_for` report an unknown bound (`f64::INFINITY`, the answer a non-CUDA target already gets) for a body holding an approximate cosine (`Qualified(Cos)` with `approx` set). `precision_of` therefore reports `("approximate", None)` and `oracle::required_fidelity` returns `None`. The plain cosine (2 ulps) and every other rating are unchanged. Test: `approx_cos_bound_unknown.rs`.
+
+Such a count now declines with `NotYetLifted`, and the message names the literal. A plain decimal count, and `0` itself, lift. Test: `a_leading_zero_cp_async_count_declines_and_names_the_literal` in `kernel_body_decode.rs`.
+
+`lift_scan` and `lift_reduction` now lift an ascending loop only when its condition is `i < bound` or `bound > i` with `bound` one operand (a name, a literal, a member or a call, parenthesised or not). A loop such as `i < k - 1`, `i <= k`, `i < k / 2` or `i != k` declines. Tests: `reduce_scan_loop_steps.rs`.
+
+`lift_scan` and `lift_reduction` read a loop's direction, step, start and bound shape, and no more: a descending loop's start name (`k - 1`) and an ascending loop's bound are not compared with the row's extent, which is not known when the loop is lifted. The rustdoc on `consecutive_loop` and the ROADMAP U77 row now say so. No behaviour change.
+
+---
+
 ## `0.87.0` — **BREAKING**: `TileLoad` and `TileStore` gain `transpose`
 
 `Stmt::TileLoad` and `Stmt::TileStore` gain `transpose: bool` (serde default false, omitted when false, so a document written before the field loads unchanged). With it set, tile element `(r, c)` is read from (written to) `src + (origin[0] + c) * elements_per_row + origin[1] + r`, i.e. the source or destination region with its axes swapped; the accesses are the same logged loads and stores at other offsets. Oracle and IR only; serial C still declines the tile statements. Every full `TileLoad` or `TileStore` literal needs `transpose: false`. Verified by four new tests in `kernel_tile.rs` (a square transposed load, a non-square one feeding a product, a transposed store, the serde shape); with the swap removed from the oracle the first three fail.
