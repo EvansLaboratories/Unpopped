@@ -1313,7 +1313,8 @@ pub enum Stmt {
     /// by the issuing thread, so a thread that reads `D` without an acquire that follows a [`Stmt::Tcgen05Commit`] is a
     /// `DataRace`. **Not modelled, and so not to be counted as covered:** instruction and shared-memory descriptors and
     /// swizzle modes (no ISA text was read), `tcgen05.alloc`/`dealloc` (the allocation is static), tensor-memory `A`,
-    /// `cta_group::2` pairs, transposed operands, 8-bit/`tf32`/sparse/block-scaled kinds, half-precision accumulate,
+    /// `cta_group::2` pairs, transposed operands, sparse kinds, the block-scaled forms that [`Tcgen05BlockScale`] lists as not built,
+    /// half-precision accumulate,
     /// `tcgen05.st`/`cp`/`shift`, and ordering of an in-flight product against a later product.
     ///
     /// **Patent:** see `docs/PATENT-SWEEP.md` (U7 S5 section): this describes the published instruction behaviour and
