@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **The Volta `mma.sync.aligned.m8n8k4` f16 atoms (ROADMAP U70): four independent 8x8x4 MMAs per warp, every fragment element
 //! where PTX ISA 9.5 section 9.7.16.5.1 says, and no group reads or writes another group's lanes.** Formulas from the text
-//! (Figures 49-55, pp. 531-536), written here as `(row, col)` of `%laneid`, independently of `unpopped::mma`. Patent column:
-//! applies 519 B; US12314717B2 wrapper read 2026-11-27; not a clearance; no attorney; findings not advice.
+//! (Figures 49-55, pp. 531-536), written here as `(row, col)` of `%laneid`, independently of `unpopped::mma`.
 
 use unpopped::mma::{Major, MmaAtom};
 use unpopped::oracle::kernel_eval::KernelArg;

@@ -5,10 +5,6 @@
 //! **Source.** PTX ISA 9.5 section 9.7.16.5.3 (text of the public PDF, outside every repo): A Figure 59 pp. 539-540, B
 //! Figure 60 pp. 540-541, C Figure 61 p. 542. Shape `.m8n8k16` for `.u8`/`.s8` is in PTX ISA 6.5 (section 9.7.16.1 Table
 //! 44, p. 510). Single source: CUTLASS was not read for this shape.
-//!
-//! **Patent column** (`docs/PATENT-SWEEP.md`): US12314717B2, the 4x element-size method claim: applies 519 B; wrapper read
-//! 2026-11-27; not a clearance; no attorney; findings not advice. Re-read triggers: a new continuation of 17/516,023; any
-//! feature that decodes an instruction word with operand-register fields; any change in 519.
 
 use unpopped_vocab::ElementKind;
 use unpopped_vocab::layout_algebra::Layout;

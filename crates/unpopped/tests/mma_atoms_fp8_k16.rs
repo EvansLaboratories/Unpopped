@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **The NVIDIA `mma.sync.aligned.m16n8k16` fp8 atoms (e4m3, e5m2, mixed) of ROADMAP U7 theme 3 put every fragment element
 //! where the PTX ISA says** and run through the oracle. Layout: `(row, col)` formulas from PTX ISA 9.5 section 9.7.16.5.9
-//! (A Figure 87 p. 568, B Figure 88 p. 570, C Figure 89 p. 571). Patent column: US12314717B2, applies 519 B; wrapper read
-//! 2026-11-27; not a clearance; no attorney; findings not advice.
+//! (A Figure 87 p. 568, B Figure 88 p. 570, C Figure 89 p. 571).
 
 use unpopped::mma::MmaAtom;
 use unpopped_vocab::ElementKind::{F32, Fp8E4M3FN as E4, Fp8E5M2 as E5};

@@ -42,6 +42,6 @@ Oracle: no new evaluation (locals are scalars). cpu-c: a group is emitted as ind
 
 ## Patent
 
-No hardware, no memory operation, no statement beyond a parameter kind: nothing to read; no patent read is claimed. Findings, not advice, not a clearance.
+No hardware, no memory operation, no statement beyond a parameter kind: nothing to read.
 
 — lane: unpopped-leaves

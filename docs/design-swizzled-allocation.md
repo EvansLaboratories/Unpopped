@@ -95,7 +95,7 @@ statements are.
 
 ## 7. Patents and what this does not claim
 
-The layout algebra is "outside as read" (`docs/PATENT-SWEEP.md`, "Addendum: layout algebra"). This note adds a declared
+This note adds a declared
 property of an allocation and **no statement**, so no standing hold is touched. It says nothing about whether any use of a
 swizzle in a descriptor is outside any claim: the descriptor and swizzle parts are the re-read trigger recorded in
 `docs/ir-union-rulings.md` (the `wgmma` families), and this note does not clear them.

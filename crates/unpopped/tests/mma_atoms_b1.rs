@@ -2,9 +2,7 @@
 //! **The 1-bit NVIDIA `mma.sync.aligned` atoms (`m8n8k128`, `m16n8k128`, `m16n8k256`; `.and.popc`, `.xor.popc`) of ROADMAP
 //! U7 theme 3 put every fragment element where the PTX ISA says and compute `D = C + popc(A op B)`.** Layouts: `(row, col)`
 //! formulas from PTX ISA 9.5 sections 9.7.16.5.5 (Figures 65-67, pp. 546-548), 9.7.16.5.12 (Figures 100-102, pp. 583-585) and
-//! 9.7.16.5.13 (Figures 103-106, pp. 586-589). Patent column: outside as read for the b1 mma atom (US10452398B2 cl 1; findings
-//! not advice; the packed/vector popc statement stays held); applies 519 B; US12314717B2 wrapper read 2026-11-27; not a
-//! clearance; no attorney.
+//! 9.7.16.5.13 (Figures 103-106, pp. 586-589). The packed/vector popc statement is held.
 
 use unpopped::mma::{BitOp, MmaAtom};
 use unpopped_vocab::ElementKind::{B1, I32};

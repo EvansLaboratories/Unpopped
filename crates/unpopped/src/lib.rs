@@ -63,6 +63,9 @@
 //! vectorized when the cell says V4 and scalar otherwise, lowered to CUDA.
 //! Other dtypes, strided / broadcast / reduction schedules, additional
 //! backends, FKC emission, and the algebraic optimizer are the growth path.
+//!
+//! Patent risk notes are recorded in `docs/PATENT-SWEEP.md` in the repository. They are AI-assisted readings, not
+//! legal advice.
 
 pub mod artifact;
 pub mod backend;

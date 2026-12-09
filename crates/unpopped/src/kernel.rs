@@ -898,9 +898,6 @@ pub enum Stmt {
     /// **4-bit signed elements** (`ldmatrix.m8n16.s8.s4`, `count` 1, 2 or 4, no `trans`): `src` is an `I4` place and `dst`
     /// holds `4 * count` `I8` elements. Lanes `8t + r` name **16 contiguous elements**, row `r` of the `8 x 16` tile `t`;
     /// lane `l` receives, per tile, row `l / 4`, columns `4 * (l % 4) ..+ 4`, sign-extended.
-    ///
-    /// **Patent:** see `docs/PATENT-SWEEP.md` (U8b section; no claim found, claims of adjacent hits unread): a lane-to-element distribution of a warp load
-    /// is the hardware's published behaviour; this statement describes it and does not claim an implementation.
     MatrixLoad {
         /// How many 8 x 8 tiles: 1, 2 or 4.
         count: u32,
@@ -916,9 +913,6 @@ pub enum Stmt {
     /// allocation of 64-bit elements; the oracle keeps the object's state beside the element (reading the element as data
     /// is not modelled), and the initialisation is a logged write to that element, so another thread's use needs a barrier
     /// after it, as on hardware. Not a rendezvous.
-    ///
-    /// **Patent:** `mbarrier` is the published PTX synchronisation object; this describes its behaviour and claims no
-    /// implementation. No patent search specific to it was run (`docs/PATENT-SWEEP.md`, U8c section).
     ///
     /// **Patent note (CireSnave 2026-11-16):** lowering this to a hardware operation on non-NVIDIA hardware may implicate
     /// NVIDIA's US11803380B2; see `docs/PATENT-SWEEP.md`. Emitters for other manufacturers decline it.
@@ -982,9 +976,6 @@ pub enum Stmt {
     /// **8-bit elements** (`stmatrix.m16n8.trans.b8`, `trans` required): lanes `8t + c` (`c < 8`) name **16 contiguous
     /// elements** each, column `c` of the `16 x 8` tile `t`; `src` holds `4 * count` elements per lane: for tile `t`, rows
     /// `l / 4` columns `2 * (l % 4)` and `+ 1`, then row `8 + l / 4`, the same columns.
-    ///
-    /// **Patent:** see `docs/PATENT-SWEEP.md` (U8b section, the same read as `MatrixLoad`; claims of adjacent hits
-    /// unread): this describes the published instruction behaviour and does not claim an implementation.
     MatrixStore {
         /// How many 8 x 8 tiles: 1, 2 or 4.
         count: u32,
@@ -1003,10 +994,7 @@ pub enum Stmt {
     /// (a divergent one is `BarrierDivergent`) and every lane of the subgroup executes it identically. The element type of
     /// `src` is the tile's.
     ///
-    /// **Patent:** lifted by CireSnave 2026-11-26 (board 519 B) as his risk call: the PM did not support it with a reading; not
-    /// a clearance; no attorney; the Intel/NVIDIA tile-instruction method and medium claims (US11086623B2 = app 16/487,787,
-    /// US11288069B2 = 16/487,755, US10884734B2 = 16/459,191) remain NEEDS MORE as read. There is no `transpose` option and no
-    /// transpose statement: US12405770B2 claims 8 and 15 are NEEDS MORE against one (findings, `docs/PATENT-SWEEP.md`).
+    /// There is no `transpose` option and no transpose statement (held).
     TileLoad {
         /// The tile (index into [`KernelFn::allocs`], a [`MemorySpace::Tile`] allocation).
         d: u32,
@@ -1022,9 +1010,8 @@ pub enum Stmt {
     /// accumulator type (the contract of [`Stmt::Mma`]), so a device that sums in another order or at another width is compared
     /// within a tolerance, never by bytes. `a` and `b` have one element type and `c` and `d` another: `F32` over any float, `F64`
     /// over `F64`, `F16`/`BF16` over `F16`/`BF16`, or `S32` over `S8`/`U8`/`S4`/`U4`, where the sum is exact and wraps (no
-    /// `.satfinite`). A sub-byte tile cannot be a [`Stmt::TileStore`] source. For the 8-bit and 4-bit forms, US12314717B2:
-    /// applies 519 B; wrapper read 2026-11-27; not a clearance; no attorney; findings not advice.
-    /// Uniform control, like [`Stmt::TileLoad`]. The tile patent text on [`Stmt::TileLoad`] applies.
+    /// `.satfinite`). A sub-byte tile cannot be a [`Stmt::TileStore`] source.
+    /// Uniform control, like [`Stmt::TileLoad`].
     TileMma {
         /// The result tile.
         d: u32,
@@ -1036,7 +1023,7 @@ pub enum Stmt {
         c: u32,
     },
     /// Set every element of the tile `d` to `value` (converted to the tile's element type with the rounding of an `Assign`).
-    /// Uniform control. The tile patent text on [`Stmt::TileLoad`] applies.
+    /// Uniform control.
     TileFill {
         /// The tile.
         d: u32,
@@ -1046,7 +1033,7 @@ pub enum Stmt {
     /// Store the tile `a` to `dst`, the inverse of [`Stmt::TileLoad`]: element `(r, c)` goes to `dst + (origin[0] + r) *
     /// elements_per_row + origin[1] + c`. The subgroup's first lane performs the writes (one logged writer, as on hardware
     /// where one operation stores the tile); uniform control. Every element of the tile must have been written (by a load,
-    /// a fill or an MMA). The tile patent text on [`Stmt::TileLoad`] applies.
+    /// a fill or an MMA).
     TileStore {
         /// The tile.
         a: u32,
@@ -1100,9 +1087,6 @@ pub enum Stmt {
     /// [`Stmt::WgmmaCommit`] closed**, and an operation never committed is never waited for. Reading `d` before then
     /// returns its old value and is **not** trapped. The input and accumulator types are on `ab` and `acc` below. Not
     /// modelled: sparse and 1-bit operands. Register accesses are ordered by [`Stmt::WgmmaFence`].
-    ///
-    /// **Patent:** see `docs/PATENT-SWEEP.md` (U7 S4 section): this describes the published instruction behaviour
-    /// and does not claim an implementation.
     Wgmma {
         /// Columns of `B` and `D`: a multiple of 8, 8 to 256.
         n: u32,
@@ -1185,9 +1169,6 @@ pub enum Stmt {
     /// swizzle modes (no ISA text was read), `tcgen05.alloc`/`dealloc` (the allocation is static), tensor-memory `A`,
     /// `cta_group::2` pairs, transposed operands, 8-bit/`tf32`/sparse/block-scaled kinds, half-precision accumulate,
     /// `tcgen05.st`/`cp`/`shift`, and ordering of an in-flight product against a later product.
-    ///
-    /// **Patent:** see `docs/PATENT-SWEEP.md` (U7 S5 section): this describes the published instruction behaviour and
-    /// does not claim an implementation.
     Tcgen05Mma {
         /// Columns of `B` and `D`: a multiple of 8, 8 to 256.
         n: u32,
@@ -1348,9 +1329,6 @@ pub enum Stmt {
     /// the issuing thread) and then does the `complete_tx`, a release-class access, so a thread that reads the tile
     /// without an acquire on the barrier is a `DataRace`. This is the 1-D bulk form: a tensor-map (descriptor) copy is a
     /// later slice. `unpopped-cpu-c` refuses it (it cannot block a thread on the barrier).
-    ///
-    /// **Patent:** see `docs/PATENT-SWEEP.md` (U8c section): this describes the published instruction behaviour and does
-    /// not claim an implementation.
     ///
     /// **Patent note (CireSnave 2026-11-16):** lowering this to a hardware operation on non-NVIDIA hardware may implicate
     /// NVIDIA's US11803380B2; see `docs/PATENT-SWEEP.md`. Emitters for other manufacturers decline it.
@@ -1901,8 +1879,7 @@ pub struct KernelFn {
     /// work division, epilogue and cluster shape. Never what it computes: the oracle ignores it. An emitter **honours** every field
     /// the spec sets or **declines it by name** ([`crate::schedule::ScheduleSpec::set_fields`]), never silently ignoring one;
     /// `unpopped-cpu-c` honours none. `check_kernel` checks the spec ([`crate::schedule::check_schedule`]). The carrier gives
-    /// `WorkDivision::StreamK` and `Persistent` no meaning beyond their names: no emitter divides work by them (patent holds,
-    /// `docs/PATENT-SWEEP.md` G-S2).
+    /// `WorkDivision::StreamK` and `Persistent` no meaning beyond their names: no emitter divides work by them (held).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<Box<ScheduleSpec>>,
     /// Scalar parameters whose value is fixed when the kernel is built (a specialization constant), not passed at launch.

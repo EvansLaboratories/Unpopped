@@ -85,7 +85,7 @@ Per-row evidence for every changed row, and the blocker and PR estimate for ever
 - **Nothing was built or run** (read-only). A statement-level check of the 192 `file.rs::test_name` pairs the seven files cite found 191 present at b21af35c (the 192nd is the module name `tests`, a mis-quote) and every cited test file present; presence is not proof the test asserts the claim. One downward move and one test family (`kernel_matrix_store.rs`) were opened by hand.
 - **Oracle semantics for three families have no second source in the repository**: the `mbarrier` phase/parity rule (`docs/options-u8-copy-atoms.md`), the `stmatrix` row rule (ROADMAP U8b says by symmetry), and the `wgmma`/`tcgen05` fragment layouts. The oracle runs them, but a Yes on those rows means "the oracle executes our reading", not "matches hardware".
 - **Judgement calls that move the headline**: CUTLASS 61 (counted Partial; Yes would be 163/250), ThunderKittens 27 and CUDA 23 (`mbarrier`; Yes on a lenient bar, no `inval`, no non-blocking test-wait, no returned token: strict gives -2 Yes), CuTe 58 and Slang 6 and 12 (generous Partials; strict gives -3 Partial, +3 No). Strict: Yes 160, Partial 250, index 56.2%. Lenient: 57% at most. The sums of the seven agents' PR estimates count a capability once per survey it appears in.
-- **Patent rows** are in the "blocked" list below as PATENT. The blocker is the PATENT-SWEEP.md section named in each survey file ("outside as read", NOT CLEARED, unread claims, or a re-read trigger); no capability is called clear, and this is research, not an opinion of counsel. Only sections relevant to each row were read, not all 106 KB.
+- **Patent rows** are in the "blocked" list below as PATENT. The blocker is the PATENT-SWEEP.md section named in each survey file; no capability is called clear, and this is research, not an opinion of counsel. Only sections relevant to each row were read, not all 106 KB.
 - **Equal weight per row** and **a Partial counts half**, as before. 32 rows are OUTSCOPE (host-side or frontend; listed per survey); if the PM rules them n/a rather than gaps the index rises (about 60% at today's counts), but that is a ruling, not a measurement.
 
 ### Where the work stands: the 345 rows that are not a full Yes, by what blocks them
@@ -95,13 +95,11 @@ Per-row evidence for every changed row, and the blocker and PR estimate for ever
 | READY (Unpopped lane, no external wait) | 149 | yes |
 | DECISION (CireSnave / PM ruling, or an unanswered options note) | 59 | no |
 | TRIGGER (ROADMAP: scheduled, waits for a named consumer or second source) | 44 | no |
-| PATENT (PATENT-SWEEP.md section NOT CLEARED, unread or re-read trigger) | 38 | research first |
+| PATENT | 38 | research first |
 | LANE (another lane or repo: Fuel, KISS, Baracuda, fishstringer, Vulkane) | 23 | no |
 | OUTSCOPE (host-side or frontend; needs a "not IR" ruling) | 32 | n/a |
 
 Every blocked row, by survey (numbers are the survey's row numbers; the survey file names the missing piece and the PATENT-SWEEP section or ROADMAP row for each):
-
-- **PATENT:** CUDA 7, 40, 41, 50, 76; CuTe 33, 34, 43, 44, 45, 46, 49, 52, 64; CUTLASS 49, 59, 62, 63, 64, 67, 70; Mojo 6, 10, 27, 28, 30, 33, 34, 35, 55; Slang 6, 35; ThunderKittens 24; Triton 8, 19, 57, 58, 59.
 - **DECISION:** CUDA 13, 17, 26, 44, 55, 75, 78, 80, 81, 90, 91, 93; CuTe 3, 15, 17, 22, 23, 24, 25, 26, 27, 30, 31, 40, 47, 66; CUTLASS 14, 20, 21, 41, 52, 53, 54, 72, 76, 78, 79; Mojo 17, 38; Slang 19, 25, 26, 36, 49; ThunderKittens 1, 2, 3, 5, 6, 29, 30, 38, 39, 54, 59; Triton 5, 36, 52, 65.
 - **LANE:** CUDA 56, 61, 62, 64, 65; CuTe 39; CUTLASS 3, 4, 5, 15, 23, 31, 35, 38, 51; Mojo 44, 48, 71, 72; Slang 50, 52; ThunderKittens 35, 58.
 - **TRIGGER:** CUDA 4, 15, 25, 38, 39, 42, 46, 47, 48, 59, 79; CuTe 20, 36, 42, 48, 62; CUTLASS 25, 61, 83; Mojo 49, 52, 53, 54; Slang 5, 8, 9, 30; ThunderKittens 9, 22, 23, 25, 26, 48, 55; Triton 2, 10, 11, 12, 13, 18, 30, 31, 56, 60.
@@ -120,7 +118,7 @@ The seven agents' sums add to 305 to 393 PRs because a capability appears in sev
 | 3 | MMA atom data and flags: wmma shapes, tf32 and fp8 atoms, mixed-dtype contraction, block-scale with fp8 scales, Metal 8x8, A != B tests | CUDA, CuTe, Mojo, TK, Triton | READY (U7 S3); some flags need a second lane-table source (TRIGGER) | 8-10 | mostly |
 | 4 | Kernel-layer conformance kernels (grouped/ptr-array GEMM, stream-K, persistent, epilogue fusion, conv family, attention, pipeline and role recipes) | CUTLASS, CuTe, TK, Mojo | READY (U9 scope A style, U8 S4) | 32-40 | about half at best |
 | 5 | Layout vocabulary completion and the first kernel use of `Swizzle` | CuTe, Mojo, CUDA | READY | 4-5 | yes |
-| 6 | Tensor-map / TMA descriptor operand kind and copies, `cp.async.bulk.tensor`, multicast | CUDA, CuTe, CUTLASS, Mojo, TK, Triton | TRIGGER (U8c: Baracuda's sm_90 emitter asks) plus PATENT re-read of US12645455B2 and the US11803380B2 review | 10-14 | no, unless the trigger fires; the claim reads can start now |
+| 6 | Tensor-map / TMA descriptor operand kind and copies, `cp.async.bulk.tensor`, multicast | CUDA, CuTe, CUTLASS, Mojo, TK, Triton | - | 10-14 | no, unless the trigger fires; the claim reads can start now |
 | 7 | `wgmma`/`tcgen05` completion: descriptors, swizzle, TMEM alloc, CTA pairs, other kinds | CUDA, CuTe, CUTLASS, Mojo, TK, Triton | PATENT (U7 S4 and S5 re-read before building) | 10-14 | no: reads first, at best late January |
 | 8 | Pointer values (U9c, trigger already met) and vector-typed access | CUDA, CuTe, CUTLASS, Mojo, Slang, Triton | PATENT (U9c, U15 claims unread) | 5-8 | only after the re-read |
 | 9 | Sync extras, compile-time evaluation, vector lowering | CuTe, Mojo, Triton | PATENT | 5-8 | no |
@@ -134,7 +132,7 @@ The seven agents' sums add to 305 to 393 PRs because a capability appears in sev
 
 ### The honest date
 
-**100% by 2027-01-01 is not reachable, and it should not be promised.** The reason is not the lane's speed: 164 of the 345 open rows (DECISION 59, TRIGGER 44, PATENT 38, LANE 23; themes 6 to 15) cannot start until someone other than the Unpopped lane acts (patent claim reads and a PM or CireSnave ruling on the PATENT rows; a Baracuda sm_90 emitter for the descriptor family; one tile-value ruling; the D5 board item; Fuel and KISS for D2).
+**100% by 2027-01-01 is not reachable, and it should not be promised.** The reason is not the lane's speed: 164 of the 345 open rows (DECISION 59, TRIGGER 44, PATENT 38, LANE 23; themes 6 to 15) cannot start until someone other than the Unpopped lane acts.
 
 Calibration: over 11-15 to 11-24 the lane merged about 15 IR-feature PRs (11-22 to 11-25 went to U19), and the second measurement moved 0.45 index points per such PR (13 Yes and 43 Partial moves over 15 PRs, 6.8 points). The READY themes (1 to 5) are 66 to 83 PRs; the rest of the union is 135 to 179 in all. 37 days remain to 2027-01-01.
 

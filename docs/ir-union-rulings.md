@@ -62,23 +62,9 @@ Your 2026-11-11 standard says nothing is out of scope. The OUTSCOPE code in the 
 
 The honest summary, by the four groups above (8 + 7 + 10 + 7 = 32): eight rows are "supported in the frontend" for C-family source and need D3 reversed for an IR node; seven wait on a host-layer scope decision; of the ten emitter-metadata rows three look like a scoring correction to Yes (CUDA 14, Triton 44 and 47) and the other seven are other lanes' emitters or target tables; and of the seven lowering rows one or two (Mojo 60, Triton 61) may already be Yes. None of the 32 can be closed by Unpopped lane work alone without a ruling first.
 
-## 5. The 38 PATENT rows: which a person could read in a browser
+## 5. The 38 PATENT rows
 
-The PATENT code means the row's capability sits in an area `docs/PATENT-SWEEP.md` records as NOT CLEARED, unread, or with a re-read trigger. The wording stays "outside as read" where an independent claim was read and does not cover the Unpopped construct, and "NOT CLEARED" elsewhere; nothing here is a clearance, and this is research, not legal advice.
-
-Every document named is a published patent or application that anyone can open in a browser on Google Patents (`patents.google.com/patent/<number>`), with the claims in machine-converted text, which is how the Chinese applications were read. The lane has read the independent claims of most of them already (the sweep says which). The ones a person could usefully read next, by how many rows each gates:
-
-| Document | Rows it gates | Status in the sweep |
-|---|---|---|
-| US11803380B2 (NVIDIA, asynchronous barriers, family US20210124627A1) | 7: CUTLASS 62, 67; CuTe 34, 45, 52; Mojo 33; Triton 57 | the PM's review of the `mbarrier` and `CopyBulk` claims is the open item |
-| US12645455 / US12645455B2, US12657024, US12669996 (tensor-map / prefetch family) | 3: Mojo 33, ThunderKittens 24, CuTe 43 | granted claims, specification not read; re-read before any prefetch or descriptor statement |
-| US12699602 (named barriers, cluster arrive) | 2: CuTe 49, Triton 58 | claims read 2026-11-25; narrowed 2026-11-26 by the PM, basis the `docs/PATENT-SWEEP.md` subsection "US12699602B1: file-wrapper chart of the warp-role statements, 2026-11-26": warp roles within ONE thread block on one multiprocessor (`Named`, `NamedArrive`, `Mbar*` inside a block, no cross-SM producer/consumer) are outside as read, conditional on core = streaming multiprocessor (the spec's wider wording for "core" is a claim-construction matter for a person); the hold STAYS, needs more, for cluster-scope and device-scope warp roles with a producer warp and a consumer warp on separate multiprocessors; claims 17 and 16 (memory release) outside as read; the examiner's 2025-12-05 action (scanned PDF) and SRNT NOT CLEARED, unread (was **claims unread**) |
-| US12204897B2 and US12710961B2 (`wgmma`) | 4 rows each: CUDA 40, CUTLASS 70, CuTe 33, Triton 19 | read, independent claims, "outside as read" for the `Wgmma` statements; the descriptor and swizzle parts are the re-read trigger |
-| US20230289398A1 (`tcgen05`) | CUDA 40, CUTLASS 67 | read, outside as read |
-| US11262989B2, US9052888B2, WO2013070616A1 (vector load/store, predication) | CUDA 50 (and the U15 vector-access rows) | **claims unread** |
-| US12020035B2, US20230315655A1, US12499052 (continuation), US10338919B2, WO2018217360A1, EP2659362A2 | CUDA 40, 7, 76 | named in the CUDA rows; read status in the CUDA file |
-
-Rows that name no patent number (CuTe 44, 46, 64; Mojo 6, 10, 27, 28, 30, 34, 35, 55; Slang 6, 35; Triton 8; CUTLASS 49, 59, 63, 64) wait on a search first (a search of Google Patents and Justia, not browser reading of a known document); the sweep's re-read triggers for pointer-valued types (U9c), vector access (U15) and compile-time evaluation (U19) are the reason. The two highest-value readings for one person in a browser are US11803380B2 (seven rows) and US12699602 (claims unread, two rows); the independent claims of each are a few paragraphs.
+The documents each row waits on are recorded in `docs/PATENT-SWEEP.md`.
 
 ## 6. Rulings received 2026-11-25 (the PM, within precedent and the 2026-11-11 standard that a gap is a row)
 

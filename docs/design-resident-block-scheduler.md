@@ -31,8 +31,4 @@ A producer/consumer pair across two blocks (block 0 spins on a flag block 1 sets
 
 The entry is `run_launch_scheduled(k, args, seed, max_steps)`. The schedule points are `AtomicRmw`, `AtomicCas` and `Fence`; a plain load is not one, and a `Device`/`Cluster` wait already returns to the scheduler. `NoProgress { blocks }` is built differently from the sketch: once every running block has yielded 1024 times, the arguments, `Shared` and `Private` arrays, locals and statuses are compared with those a window earlier, and equal states trap. A spin that changes any of them (a retry counter) still ends at `StepLimit`. The comparison samples the state: a state that changed and returned within one window would also trap.
 
-## Patent
-
-An evaluation strategy of the reference oracle: no hardware, no statement, no patent read claimed. Findings, not advice, not a clearance.
-
 — lane: unpopped-leaves

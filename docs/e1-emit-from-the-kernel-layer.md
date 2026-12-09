@@ -96,9 +96,7 @@ Each stage declines (typed) any `Stmt` or `ScalarExpr` it has not been taught; n
    the cell's key still names it; whether a consumer may treat the key as promising that schedule's speed is an adopter question (Fuel's dispatch table).
 3. **Integer `Div`/`Const` dtype-blindness**: the existing backstop `assert_no_int_div_or_const` is written for plans; the kernel-layer path needs the same guard
    on `ScalarExpr`, tested by a mutant that removes it.
-4. **Patents**: statement-level emission from a kernel IR is the closest area to US10949182B2 (nested loops from an IR for parallel units). The 2026-10-28/10-30 reads are
-   "outside as read" for the current crates; E1d (deriving launch geometry from loop bounds) is the stage that triggers the re-read named in `PATENT-SWEEP.md`.
-   Not a verdict.
+4. Not a verdict.
 
 ## 8. Decisions for the PM
 

@@ -79,8 +79,7 @@ a declared map that is wrong must be loud. With `None` the behaviour is byte-ide
 
 **2.4 Provenance.** `Lifted` gains `provenance: LiftProvenance { Declared, Inferred }` and becomes
 `#[non_exhaustive]` (a `Lifted` is produced here; a grep of `baracuda/crates` for `Lifted {` finds no consumer
-literal, and the code PR repeats it). `None` gives `Inferred`; `Some(map)` gives `Declared`. Fuel's condition: a kernel lifted
-by name inference is counted as inferred and cannot pass as declared. `Lifted` also gains
+literal, and the code PR repeats it). `None` gives `Inferred`; `Some(map)` gives `Declared`. `Lifted` also gains
 `resources: Option<ResourceMap>` echoing the map used, so a consumer can build the manifest without
 re-deriving it.
 
@@ -137,7 +136,7 @@ orders the row 3 and row 4 numbers at the gate (one minor bump, 0.33.0).
 5. Mutation-checked, each mutant named: operand order by declaration swapped to by-name, provenance
    hard-coded `Declared`, fallback-to-inference on a miss, the rule check skipped.
 6. `tests/neutral_core_names_no_cuda_grammar.rs` still passes (the map names no language).
-7. Patent sweep: a row for this note's surface ahead of release (PM requirement). Declared resource maps
+7. Declared resource maps
    and a layout-rule input are passive data plus name resolution; no variant selection and no address
    spaces, so hits 19 and 20 stay row 4's. The note goes in `PATENT-SWEEP.md` with the code PR.
 

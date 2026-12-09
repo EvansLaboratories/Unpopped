@@ -2,8 +2,7 @@
 //! **The NVIDIA `mma.sync.aligned` 4-bit integer atoms (`m8n8k32`, `m16n8k32`, `m16n8k64`; s4, u4, mixed) of ROADMAP U7
 //! theme 3 put every fragment element where the PTX ISA says** (placed, and run in the oracle against a plain triple loop). Layouts: `(row, col)` formulas
 //! from PTX ISA 9.5 sections 9.7.16.5.4 (Figures 62-64, pp. 543-545), 9.7.16.5.10 (Figures 90, 92, 95, pp. 571-575) and
-//! 9.7.16.5.11 (Figures 96-99, pp. 578-582). Patent column: US12314717B2, applies 519 B; wrapper read 2026-11-27; not a
-//! clearance; no attorney; findings not advice.
+//! 9.7.16.5.11 (Figures 96-99, pp. 578-582).
 
 use unpopped::kernel::check_kernel;
 use unpopped::mma::MmaAtom;

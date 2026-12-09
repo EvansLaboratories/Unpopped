@@ -47,5 +47,3 @@ The ISA lists no scalar `.f16` or `.bf16` multimem form: with no `.vec`, only `.
 type needs `.v2` or wider. The checker has admitted a scalar `F16`/`Bf16` `Store`, `red` `Add` and `ld_reduce` (U12b, U14) and the oracle gives them a meaning, so an
 emitter must pair elements (`.f16x2` or `.v2.f16`) and say what it does with the odd element; it is the emitter's call, and nothing here removes an admitted form.
 The ISA's own example list shows `multimem.red.relaxed.gpu.max.f64`, which its `.redop = { .add }` syntax does not allow: the table is followed, not the example.
-
-Patent: standard ISA instructions already in the checker, and refusals; none read for a refusal.

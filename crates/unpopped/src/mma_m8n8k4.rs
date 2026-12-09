@@ -9,11 +9,6 @@
 //! (row) and 50 (col), B Figures 51 (row) and 52 (col), C Figure 53 (`.f16`) and Figures 54-55 (`.f32`), pp. 531-536.
 //! Formulas read from the page text; the figures are cited by number (Figures 54 and 55 only split the drawing of the four
 //! computations; the formula does not depend on the group). `docs/design-mma-groups.md` has the design.
-//!
-//! **Patent column** (`docs/PATENT-SWEEP.md`): US12314717B2: applies 519 B; wrapper read 2026-11-27; not a clearance; no
-//! attorney; findings not advice. 519 B: lifted by CireSnave 2026-11-26 (board 519 B) as his risk call: the PM did not
-//! support it with a reading; not a clearance; no attorney; the Intel/NVIDIA tile-instruction method and medium claims
-//! (US11086623B2 = 16/487,787, US11288069B2 = 16/487,755, US10884734B2 = 16/459,191) remain NEEDS MORE as read.
 
 use unpopped_vocab::ElementKind::{self, F16, F32};
 

@@ -39,7 +39,5 @@ with an admitted control; the `m16n16k8` shape against a hand product.
 ## Scope
 
 No shape table (shapes stay checked against each other, as for every tile). `unpopped-cpu-c` keeps declining tiles.
-Patent text: the one on `Stmt::TileLoad`; no new mechanism beyond the shipped atom flag, and that is a finding, not
-advice.
 
 — lane: unpopped-mma
