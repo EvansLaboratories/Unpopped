@@ -1018,6 +1018,7 @@ fn check_stmt(
         }
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
         Stmt::Trap => {}
+        Stmt::Sleep { nanos } => check_sleep(k, nanos, sc)?,
         Stmt::Sample { .. } => sample::check_sample(k, st, sc, declared_here)?,
         Stmt::MatVec { .. } | Stmt::OuterAccumulate { .. } => matvec::check_matvec(k, st, sc)?,
         Stmt::Print { parts } => check_print(k, parts, sc)?,
@@ -1598,6 +1599,17 @@ fn scalar_cond(k: &KernelFn, cond: &ScalarExpr, sc: &Scope) -> Result<(), Kernel
         Ty::Scalar(_) => Ok(()),
         Ty::Packed(..) => Err(KernelError::TypeMismatch {
             what: "condition (a packed value has no truth value)",
+        }),
+    }
+}
+
+fn check_sleep(k: &KernelFn, nanos: &ScalarExpr, sc: &Scope) -> Result<(), KernelError> {
+    match check_expr(k, nanos, sc)? {
+        Ty::Scalar(ElementKind::U8 | ElementKind::U16 | ElementKind::U32 | ElementKind::U64) => {
+            Ok(())
+        }
+        _ => Err(KernelError::TypeMismatch {
+            what: "a Sleep duration (an unsigned integer up to 64 bits)",
         }),
     }
 }

@@ -130,6 +130,20 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(xs)
     }
 
+    /// A vector local of the same type, by name.
+    fn vector_local(&mut self, n: Node<'_>, (elem, lanes): (E, u8)) -> R<Vec<ScalarExpr>> {
+        match self.vector_named(text(n, self.src)) {
+            Some(Sym::Vector(ls, e, k)) if (e, k) == (elem, lanes) => Ok(ls[..usize::from(k)]
+                .iter()
+                .map(|l| ScalarExpr::Local(*l))
+                .collect()),
+            _ => self.not_yet(
+                n,
+                "a vector value that is not a vector local of the same type",
+            ),
+        }
+    }
+
     /// A vector-typed value as its lane expressions: `make_<type>(lanes...)` or another vector local of the same type.
     pub(super) fn vector_value(
         &mut self,
@@ -146,16 +160,7 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(v);
         }
         if n.kind() == "identifier" {
-            return match self.vector_named(text(n, self.src)) {
-                Some(Sym::Vector(ls, e, k)) if (e, k) == (elem, lanes) => Ok(ls[..usize::from(k)]
-                    .iter()
-                    .map(|l| ScalarExpr::Local(*l))
-                    .collect()),
-                _ => self.not_yet(
-                    n,
-                    "a vector value that is not a vector local of the same type",
-                ),
-            };
+            return self.vector_local(n, (elem, lanes));
         }
         if let Some(v) = self.vector_load(n, (elem, lanes))? {
             return Ok(v);

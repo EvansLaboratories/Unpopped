@@ -254,6 +254,8 @@ impl Emitter<'_> {
             Stmt::Break | Stmt::Continue => self.escape(matches!(s, Stmt::Break))?,
             Stmt::Return => self.ret()?,
             Stmt::Trap => self.line("return 3;"),
+            // no duration is promised, so the serial C does not wait
+            Stmt::Sleep { .. } => {}
             Stmt::Print { .. } => {
                 return Err(refuse("a Print: the serial C has no output channel (U48)"));
             }

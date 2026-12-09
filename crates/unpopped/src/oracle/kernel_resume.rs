@@ -217,6 +217,7 @@ impl<'a> Machine<'a> {
             | Stmt::ProxyFence { .. }
             | Stmt::Assume { .. }
             | Stmt::Trap
+            | Stmt::Sleep { .. }
             | Stmt::Print { .. }
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }
