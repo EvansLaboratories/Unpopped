@@ -26,7 +26,8 @@ use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg, CollectiveKind, Effects, ExternDecl,
     KernelError, KernelFn, LaunchStream, LocalDecl, MemoryOrder, Module, OperandLayout, Param,
-    ParamKind, Place, PrintPart, PtrBase, PtrExpr, Stmt, TargetBody, Unroll, check_kernel,
+    ParamKind, Place, PrintPart, PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt, TargetBody,
+    Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -136,6 +137,9 @@ variants! {
     TileMma { .. },
     TileFill { .. },
     TileStore { .. },
+    Sample { .. },
+    MatVec { .. },
+    OuterAccumulate { .. },
     ProxyFence { .. },
     Wgmma { .. },
     WgmmaFence,
@@ -540,6 +544,57 @@ fn trap() -> KernelFn {
             cond: u(0),
             then: Block(vec![Stmt::Trap]),
             els: Block(vec![]),
+        }],
+    )
+    .with_launch(block32())
+}
+
+/// `Sample`: a nearest read of a one-texel buffer.
+fn sample() -> KernelFn {
+    kernel(
+        "sample",
+        F32,
+        Some((F32, BufferRole::Read)),
+        &[F32],
+        vec![Stmt::Sample {
+            local: 0,
+            buffer: 0,
+            coords: vec![ScalarExpr::Const(0.5)],
+            filter: SampleFilter::Nearest,
+            address: SampleAddress::Clamp,
+        }],
+    )
+    .with_launch(block32())
+}
+
+/// `MatVec`: a 1x1 product into the thread's own element.
+fn mat_vec() -> KernelFn {
+    f32_kernel(
+        "mat_vec",
+        &[],
+        vec![Stmt::MatVec {
+            out: buf_at(tid()),
+            matrix: buf_at(tid()),
+            input: buf_at(tid()),
+            bias: None,
+            rows: 1,
+            cols: 1,
+        }],
+    )
+    .with_launch(block32())
+}
+
+/// `OuterAccumulate`: every thread adds a 1x1 product into element 0, atomically.
+fn outer_accumulate() -> KernelFn {
+    f32_kernel(
+        "outer_accumulate",
+        &[],
+        vec![Stmt::OuterAccumulate {
+            matrix: buf0(),
+            row: buf_at(u(1)),
+            col: buf_at(u(1)),
+            rows: 1,
+            cols: 1,
         }],
     )
     .with_launch(block32())
@@ -1265,6 +1320,9 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("TileMma", k(tile_mma())),
         ("TileFill", k(tile_fill())),
         ("TileStore", k(tile_store())),
+        ("Sample", k(sample())),
+        ("MatVec", k(mat_vec())),
+        ("OuterAccumulate", k(outer_accumulate())),
         ("ProxyFence", k(proxy_fence())),
         ("Wgmma", k(wgmma())),
         ("WgmmaFence", k(wgmma_fence())),
@@ -1594,8 +1652,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 57 variants on this base
-        assert_eq!(ALL.len(), 57, "the Stmt variants this list was written for");
+        // the positive control: the enum has 60 variants on this base
+        assert_eq!(ALL.len(), 60, "the Stmt variants this list was written for");
     }
 
     #[test]

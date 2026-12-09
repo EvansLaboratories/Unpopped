@@ -257,6 +257,10 @@ impl Emitter<'_> {
             Stmt::Print { .. } => {
                 return Err(refuse("a Print: the serial C has no output channel (U48)"));
             }
+            Stmt::Sample { .. } => return Err(refuse("a Sample: no lowering yet")),
+            Stmt::MatVec { .. } | Stmt::OuterAccumulate { .. } => {
+                return Err(refuse("a matrix-vector statement: no lowering yet"));
+            }
             Stmt::Barrier { .. } => return Err(refuse("a Barrier needs a launch (U3 row 4)")),
             Stmt::AtomicRmw { .. } => self.atomic_rmw(s)?,
             Stmt::AtomicCas { .. } => self.atomic_cas(s)?,

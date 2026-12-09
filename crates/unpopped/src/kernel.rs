@@ -580,6 +580,26 @@ pub enum PrintPart {
     Value(ScalarExpr),
 }
 
+/// How a [`Stmt::Sample`] combines texels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SampleFilter {
+    /// The one texel the coordinate falls in.
+    Nearest,
+    /// Linear interpolation between neighbouring texel centres.
+    Linear,
+}
+
+/// What an index outside the buffer names in a [`Stmt::Sample`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SampleAddress {
+    /// The nearest edge texel.
+    Clamp,
+    /// The index modulo the extent.
+    Wrap,
+}
+
 /// A statement. Exhaustive on purpose: a new statement breaks every consumer at compile time,
 /// as a new `ScalarExpr` node does.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1056,6 +1076,61 @@ pub enum Stmt {
         elements_per_row: ScalarExpr,
         /// The row and the column of the destination the tile starts at.
         origin: [ScalarExpr; 2],
+    },
+    /// Declare `local` (`F32`) as a filtered read of an `F32` buffer parameter of rank 1 or 2 whose role is `Read`.
+    ///
+    /// `coords` are `F32`, one per dimension, in the buffer's coordinate order, in texel units: texel `i` covers
+    /// `[i, i + 1)` and its centre is at `i + 0.5`. [`SampleFilter::Nearest`] reads texel `floor(c)`.
+    /// [`SampleFilter::Linear`] weighs the two texels whose centres surround `c` along each dimension (four texels at
+    /// rank 2). The oracle interpolates in `F32`, along the last dimension first; hardware may round or quantize the
+    /// weights differently. [`SampleAddress`] says which texel an index outside the buffer names. A coordinate that is
+    /// not finite traps.
+    Sample {
+        /// The local declared.
+        local: u32,
+        /// The buffer parameter.
+        buffer: u32,
+        /// One coordinate per dimension.
+        coords: Vec<ScalarExpr>,
+        /// Which texels are read and how they are combined.
+        filter: SampleFilter,
+        /// What an index outside the buffer names.
+        address: SampleAddress,
+    },
+    /// A matrix-vector product by one thread: `out[i] = bias[i] + sum_j matrix[i * cols + j] * input[j]` for `i < rows`
+    /// and `j < cols` (no `bias` adds nothing). Each place names the **first** element of a run of consecutive elements:
+    /// an allocation element or a rank-1 buffer element; the matrix is row-major. All `F32`. Everything is read before
+    /// `out` is written. The oracle adds the terms in `j` order, rounding each product and each sum; a hardware unit may
+    /// order or round them differently.
+    MatVec {
+        /// The first of `rows` results.
+        out: Place,
+        /// The first of `rows * cols` matrix elements.
+        matrix: Place,
+        /// The first of `cols` vector elements.
+        input: Place,
+        /// The first of `rows` addends, if any.
+        bias: Option<Place>,
+        /// 1 to 1024.
+        rows: u32,
+        /// 1 to 1024.
+        cols: u32,
+    },
+    /// Accumulate an outer product into a matrix by one thread: `matrix[i * cols + j] += row[i] * col[j]`. Places and
+    /// shape are as on [`Stmt::MatVec`]; `matrix` is a `ReadWrite` buffer or `Shared` run. Each element's addition is a
+    /// `Relaxed` `Device`-scope atomic add, so threads may accumulate into one matrix; the elements are not updated
+    /// together, and the order of the additions is unspecified. Both vectors are read before the first addition.
+    OuterAccumulate {
+        /// The first of `rows * cols` accumulator elements.
+        matrix: Place,
+        /// The first of `rows` elements.
+        row: Place,
+        /// The first of `cols` elements.
+        col: Place,
+        /// 1 to 1024.
+        rows: u32,
+        /// 1 to 1024.
+        cols: u32,
     },
     /// `fence.proxy.async.shared::cta` (ROADMAP U8c, slice 0): order this thread's earlier **generic-proxy** writes to
     /// `Shared` memory before later **async-proxy** reads of the same memory by [`Stmt::Wgmma`], [`Stmt::Tcgen05Mma`]
@@ -1971,6 +2046,56 @@ pub enum GroupKind {
         /// The variant names, by tag value.
         variant_names: Vec<String>,
     },
+    /// A struct with at least one field that is itself an aggregate (a struct, an optional, an enum or another nested
+    /// struct). The group's [`LocalGroup::locals`] stay the **leaf** locals, flattened in field order, so
+    /// [`CallArg::Group`] passes them as for any group.
+    Nested {
+        /// The fields in order; names are distinct and non-empty.
+        fields: Vec<GroupField>,
+    },
+}
+
+/// One field of a [`GroupKind::Nested`] struct: a single local, or an aggregate over several consecutive ones.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct GroupField {
+    /// The field's name.
+    pub name: String,
+    /// `None` for a scalar field (one local); `Some` for an aggregate field.
+    pub inner: Option<InnerGroup>,
+}
+
+/// The shape of an aggregate field: its kind and how many of the group's locals it covers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct InnerGroup {
+    /// What the field is.
+    pub kind: Box<GroupKind>,
+    /// How many consecutive leaf locals it covers.
+    pub locals: u32,
+}
+
+impl GroupField {
+    /// A field of one local.
+    #[must_use]
+    pub fn scalar(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            inner: None,
+        }
+    }
+
+    /// A field that is an aggregate of `kind` over the next `locals` leaf locals.
+    #[must_use]
+    pub fn aggregate(name: impl Into<String>, kind: GroupKind, locals: u32) -> Self {
+        Self {
+            name: name.into(),
+            inner: Some(InnerGroup {
+                kind: Box::new(kind),
+                locals,
+            }),
+        }
+    }
 }
 
 /// A set of a kernel's scalar locals that form one aggregate value (ROADMAP U52, shape A2). See [`KernelFn::groups`].
