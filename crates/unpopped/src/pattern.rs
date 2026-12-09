@@ -401,6 +401,8 @@ fn canonicalize(e: &ScalarExpr) -> ScalarExpr {
         ScalarExpr::Qualified(x, n) => ScalarExpr::Qualified(Box::new(canonicalize(x)), *n),
         ScalarExpr::Pack(xs) => ScalarExpr::Pack(xs.iter().map(canonicalize).collect()),
         ScalarExpr::Extract(x, i) => ScalarExpr::Extract(Box::new(canonicalize(x)), *i),
+        ScalarExpr::Aggregate(xs) => ScalarExpr::Aggregate(xs.iter().map(canonicalize).collect()),
+        ScalarExpr::Field(x, i) => ScalarExpr::Field(Box::new(canonicalize(x)), *i),
         ScalarExpr::BitcastPacked(x, e, n) => {
             ScalarExpr::BitcastPacked(Box::new(canonicalize(x)), *e, *n)
         }
@@ -449,6 +451,11 @@ fn sig(e: &ScalarExpr) -> String {
             xs.iter().map(sig).collect::<Vec<_>>().join(",")
         ),
         ScalarExpr::Extract(x, i) => format!("0Extract{i}({})", sig(x)),
+        ScalarExpr::Aggregate(xs) => format!(
+            "0Aggregate({})",
+            xs.iter().map(sig).collect::<Vec<_>>().join(",")
+        ),
+        ScalarExpr::Field(x, i) => format!("0Field{i}({})", sig(x)),
         ScalarExpr::Local(i) => format!("0Local{i}"),
         ScalarExpr::Exec(id) => format!("0Exec{id:?}"),
         ScalarExpr::BitcastPacked(x, e, n) => format!("0BitcastPacked{e:?}x{n}({})", sig(x)),
@@ -504,7 +511,9 @@ fn walk(
         ScalarExpr::Cast(..)
         | ScalarExpr::Bitcast(..)
         | ScalarExpr::Pack(_)
+        | ScalarExpr::Aggregate(_)
         | ScalarExpr::Extract(..)
+        | ScalarExpr::Field(..)
         | ScalarExpr::BitcastPacked(..)
         | ScalarExpr::Local(_)
         | ScalarExpr::ExternPure { .. }

@@ -41,6 +41,8 @@ Rows with new evidence and no status change:
 
 ## 2. Every row not a full Yes at 68131f94
 
+**Before taking a row:** a `DONE since` blocker means the missing piece landed on `main` after `68131f94`. The IR/Oracle columns and every count in this file are still those of `68131f94`; they are not re-scored. Other rows may be done too: search `main`'s tests and `CHANGELOG.md` first.
+
 Blockers: READY (work can start), DECISION, TRIGGER, REVIEW, LANE, OUTSCOPE. Waiting for a consumer is no longer a blocker, so no row is TRIGGER.
 
 | # | Capability | IR | Oracle | Missing | Blocker | PRs |
@@ -50,21 +52,21 @@ Blockers: READY (work can start), DECISION, TRIGGER, REVIEW, LANE, OUTSCOPE. Wai
 | 5 | assume and value hints | Partial | Yes | `max_contiguous`, `max_constancy`, `annotate` | READY (U50b) | 1 |
 | 8 | pointer tensors | Partial | Yes | ptr<->int, pointer parameters and arrays | REVIEW | 1-2 |
 | 9 | cache modifier, eviction, volatile | Partial | Partial | hints on ordinary loads, `.cv`, eviction, volatile | REVIEW | 1 |
-| 10 | block pointers, `advance` | No | No | a test of a block view with order and advance as `Place` arithmetic (or a view form) | READY | 0.3 |
+| 10 | block pointers, `advance` | No | No | a test of a block view with order and advance as `Place` arithmetic (or a view form) | DONE since: kernel_union_idioms.rs | 0.3 |
 | 11 | tensor descriptors | No | No | descriptor operand, tile-offset load/store, padding | REVIEW | 3-5 |
 | 12 | descriptor gather/scatter/atomics/reduce | No | No | row gather/scatter, reducing store | REVIEW | with 11 |
 | 13 | gather over a register tile | Partial | Yes | gather on a tile value | READY | with 2 |
-| 14 | global scratch | No | No | a declarable global scratch (`kernel_exec.rs::a_global_allocation_is_refused`) | READY | 1 |
-| 16 | `input_precision` incl. bf16x6 | Partial | Yes | `bf16x6` (0 hits; control `Bf16x3` present) | READY (U7) | 0.3 |
+| 14 | global scratch | No | No | a declarable global scratch (`kernel_exec.rs::a_global_allocation_is_refused`) | DONE since: kernel_global_scratch.rs | 1 |
+| 16 | `input_precision` incl. bf16x6 | Partial | Yes | `bf16x6` (0 hits; control `Bf16x3` present) | DONE since: `AccumSpec::Bf16x6`, 0.78.0 | 0.3 |
 | 18 | `dot_scaled` | Partial | Yes | bf16/fp16 operand forms, unpacked `k_pack` | READY | 0.5 |
 | 19 | wgmma / tcgen05 / tensor memory | Partial | Yes | block-scaled and sparse tcgen05, tensor-memory A, CTA pairs, transposed tcgen05 | READY | 2-3 |
-| 24 | sort on a dim | Partial | Partial | a sort axis other than last | READY | 1 |
+| 24 | sort on a dim | Partial | Partial | a sort axis other than last | DONE since: kernel_row_sort_other_axis.rs | 1 |
 | 29 | atomic load/store/poll | Partial | Partial | `AtomicLoad`/`AtomicStore`/poll with timeout (0 hits; control `AtomicCas`) | REVIEW | 1 |
 | 30 | descriptor atomics and reduce | No | No | reducing store through a descriptor | REVIEW | with 11 |
-| 31 | programmatic dependent launch | Yes | Partial | a two-launch oracle that checks cross-grid ordering | READY (U17) | 1-2 |
+| 31 | programmatic dependent launch | Yes | Partial | a two-launch oracle that checks cross-grid ordering | DONE since: `run_dependent_launch`, 0.79.1 | 1-2 |
 | 35 | fp8 family | Partial | Yes | `float8e4b15` (no `B15` element; control `Fp8E5M2`) | READY | 1 |
-| 36 | fp4 packed pair | Partial | Yes | storing the packed pair from a kernel | READY (U47) | 1 |
-| 39 | random numbers | Yes | Partial | uniform-float and normal conversion runs | READY | 0.3 |
+| 36 | fp4 packed pair | Partial | Yes | storing the packed pair from a kernel | DONE since: kernel_fp4_pair_store.rs | 1 |
+| 39 | random numbers | Yes | Partial | uniform-float and normal conversion runs | DONE since: kernel_philox_floats.rs | 0.3 |
 | 43 | loop attributes | Partial | Yes | `num_stages` per loop, `flatten`, `disallow_acc_multi_buffer`, `warp_specialize`, `disable_licm` | READY | 1 |
 | 44 | `num_warps` | Partial | Yes | only the name; block size fixes it | OUTSCOPE | 0 |
 | 47 | `maxnreg` | No | No | an IR input (`KernelInterface::max_regs` is emitter output) | OUTSCOPE | 0 |
@@ -79,7 +81,7 @@ Blockers: READY (work can start), DECISION, TRIGGER, REVIEW, LANE, OUTSCOPE. Wai
 | 61 | layouts, `convert_layout` | Partial | n-a | a conversion op | OUTSCOPE | 0 |
 | 63 | AMD buffer ops, data mover | No | No | backend-specific | OUTSCOPE | 0 |
 | 65 | inline asm with memory operands | Partial | Partial | memory operands (`Stmt::ExternCall` takes scalars only) | DECISION (views ruling Q7) | 1 |
-| 67 | device print / assert | No | No | print and assert statements | READY (U48) | 1 |
+| 67 | device print / assert | No | No | print and assert statements | DONE since: `Stmt::Trap`/`Print`, 0.81.0 | 1 |
 | 68 | backends | Partial | n-a | Intel and CPU unverified | OUTSCOPE | 0 |
 | 69 | Proton | No | n-a | profiling | OUTSCOPE | 0 |
 | 70 | `language.extra`, `target_info` | Partial | Yes | compile-time target query | OUTSCOPE | 0 |

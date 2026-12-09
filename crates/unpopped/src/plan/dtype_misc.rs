@@ -99,7 +99,9 @@ pub(crate) fn check_complex_op_admissibility(
                 "typed expressions are f32/f32s/f64-compute only in v1",
             ),
             ScalarExpr::Pack(_)
+            | ScalarExpr::Aggregate(_)
             | ScalarExpr::Extract(..)
+            | ScalarExpr::Field(..)
             | ScalarExpr::BitcastPacked(..)
             | ScalarExpr::Local(_)
             | ScalarExpr::ExternPure { .. }
@@ -178,7 +180,9 @@ pub(crate) fn check_bool_op_admissibility(op: &OpDef, dtype: ElementKind) -> Res
                 "typed expressions are f32/f32s/f64-compute only in v1",
             ),
             ScalarExpr::Pack(_)
+            | ScalarExpr::Aggregate(_)
             | ScalarExpr::Extract(..)
+            | ScalarExpr::Field(..)
             | ScalarExpr::BitcastPacked(..)
             | ScalarExpr::Local(_)
             | ScalarExpr::ExternPure { .. }

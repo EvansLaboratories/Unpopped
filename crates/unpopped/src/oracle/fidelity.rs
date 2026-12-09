@@ -178,11 +178,12 @@ pub(super) fn arith_steps(e: &ScalarExpr) -> u32 {
         ScalarExpr::Cast(x, _)
         | ScalarExpr::Bitcast(x, _)
         | ScalarExpr::Extract(x, _)
+        | ScalarExpr::Field(x, _)
         | ScalarExpr::BitcastPacked(x, ..) => arith_steps(x),
         // Every lane is computed on the device, whichever one is extracted.
-        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
-            xs.iter().map(arith_steps).sum()
-        }
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().map(arith_steps).sum(),
         // The qualified operation is computed exactly in its stated mode (the
         // oracle's directed rounding is built from the exact residual), so the
         // wrapper adds no gap beyond the wrapped operation's own.

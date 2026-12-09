@@ -756,6 +756,8 @@ pub(crate) fn function_text(
     k: &KernelFn,
     (module, name, callee): (Option<&ModuleCtx<'_>>, &str, bool),
 ) -> Result<String, LowerError> {
+    let resolved = k.resolve_aggregates();
+    let k = &*resolved;
     admit(k, module.is_some())?;
     // a narrow compute dtype computes in `float` (operands decoded, one encode at the store: `narrow.rs`)
     let dtype = if crate::narrow::is_narrow(k.compute) {

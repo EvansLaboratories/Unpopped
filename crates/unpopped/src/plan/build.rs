@@ -273,14 +273,16 @@ pub(super) fn build_plan_core<'a>(op: &'a OpDef, key: &'a StructureKey) -> Kerne
         Access::Im2Col {
             kernel,
             stride,
-            pad,
+            pad_lo,
+            pad_hi,
             dilation,
         } => {
-            validate_im2col(op, key, kernel, stride, pad, dilation);
+            validate_im2col(op, key, kernel, stride, dilation);
             Schedule::Im2Col {
                 kernel,
                 stride,
-                pad,
+                pad_lo,
+                pad_hi,
                 dilation,
             }
         }

@@ -1249,10 +1249,11 @@ fn scan_params(e: &ScalarExpr, out: &mut Vec<u8>) {
         | ScalarExpr::Bitcast(x, _)
         | ScalarExpr::Qualified(x, _)
         | ScalarExpr::Extract(x, _)
+        | ScalarExpr::Field(x, _)
         | ScalarExpr::BitcastPacked(x, ..) => scan_params(x, out),
-        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
-            xs.iter().for_each(|x| scan_params(x, out))
-        }
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().for_each(|x| scan_params(x, out)),
         ScalarExpr::Add(a, b)
         | ScalarExpr::Sub(a, b)
         | ScalarExpr::Mul(a, b)
@@ -1579,10 +1580,12 @@ fn ulp_sum(e: &ScalarExpr, dt: ElementKind) -> f64 {
         // Defensive like `Cast`: a packed body is `TypedExprUnsupported`, so no contract is
         // emitted. A lane moves unconverted; a pack's budget is the sum of its lanes'
         // (an upper bound on any one of them).
-        ScalarExpr::Extract(x, _) | ScalarExpr::BitcastPacked(x, ..) => ulp_sum(x, dt),
-        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
-            xs.iter().map(|x| ulp_sum(x, dt)).sum()
+        ScalarExpr::Extract(x, _) | ScalarExpr::Field(x, _) | ScalarExpr::BitcastPacked(x, ..) => {
+            ulp_sum(x, dt)
         }
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().map(|x| ulp_sum(x, dt)).sum(),
         // The wrapped operation's budget, plus one ulp when it rounds in a directed
         // mode (error below one ulp, not half) and `APPROX_ULP` for an approximate
         // form. `ftz` adds nothing: the contract's input domain excludes subnormals.
@@ -1818,10 +1821,11 @@ pub(crate) fn expr_contains_cmp(e: &ScalarExpr) -> bool {
         | ScalarExpr::Bitcast(a, _)
         | ScalarExpr::Qualified(a, _)
         | ScalarExpr::Extract(a, _)
+        | ScalarExpr::Field(a, _)
         | ScalarExpr::BitcastPacked(a, ..) => expr_contains_cmp(a),
-        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
-            xs.iter().any(expr_contains_cmp)
-        }
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().any(expr_contains_cmp),
         ScalarExpr::Binary(bop, a, b) => {
             bop.is_cmp() || expr_contains_cmp(a) || expr_contains_cmp(b)
         }
@@ -1872,10 +1876,11 @@ fn expr_contains_select(e: &ScalarExpr) -> bool {
         | ScalarExpr::Bitcast(a, _)
         | ScalarExpr::Qualified(a, _)
         | ScalarExpr::Extract(a, _)
+        | ScalarExpr::Field(a, _)
         | ScalarExpr::BitcastPacked(a, ..) => expr_contains_select(a),
-        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
-            xs.iter().any(expr_contains_select)
-        }
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().any(expr_contains_select),
     }
 }
 

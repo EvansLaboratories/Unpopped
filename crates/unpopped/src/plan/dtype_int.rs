@@ -118,7 +118,9 @@ pub(crate) fn check_int_op_admissibility_for(
                 )?;
             }
             ScalarExpr::Pack(_)
+            | ScalarExpr::Aggregate(_)
             | ScalarExpr::Extract(..)
+            | ScalarExpr::Field(..)
             | ScalarExpr::BitcastPacked(..)
             | ScalarExpr::Local(_)
             | ScalarExpr::ExternPure { .. }

@@ -150,9 +150,12 @@ fn children(e: &ScalarExpr) -> Vec<&ScalarExpr> {
         | ScalarExpr::Bitcast(x, _)
         | ScalarExpr::Qualified(x, _)
         | ScalarExpr::Extract(x, _)
+        | ScalarExpr::Field(x, _)
         | ScalarExpr::BitcastPacked(x, ..) => vec![x],
         ScalarExpr::Fma(a, b, c) | ScalarExpr::Select(a, b, c) => vec![a, b, c],
-        ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().collect(),
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().collect(),
     }
 }
 
@@ -182,6 +185,8 @@ fn rebuild(e: &ScalarExpr, mut kids: Vec<ScalarExpr>) -> ScalarExpr {
         ScalarExpr::Fma(..) => ScalarExpr::Fma(next(), next(), next()),
         ScalarExpr::Select(..) => ScalarExpr::Select(next(), next(), next()),
         ScalarExpr::Pack(_) => ScalarExpr::Pack(kids),
+        ScalarExpr::Aggregate(_) => ScalarExpr::Aggregate(kids),
+        ScalarExpr::Field(_, i) => ScalarExpr::Field(next(), *i),
         ScalarExpr::ExternPure { decl, ty, .. } => ScalarExpr::ExternPure {
             decl: *decl,
             ty: *ty,

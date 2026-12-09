@@ -219,8 +219,11 @@ pub(super) fn assert_valid_multi_output(op: &OpDef, key: &StructureKey) {
             | ScalarExpr::Bitcast(x, _)
             | ScalarExpr::Qualified(x, _)
             | ScalarExpr::Extract(x, _)
+            | ScalarExpr::Field(x, _)
             | ScalarExpr::BitcastPacked(x, ..) => check_body(x, n_inputs, name),
-            ScalarExpr::Pack(xs) | ScalarExpr::ExternPure { args: xs, .. } => {
+            ScalarExpr::Pack(xs)
+            | ScalarExpr::Aggregate(xs)
+            | ScalarExpr::ExternPure { args: xs, .. } => {
                 for x in xs {
                     check_body(x, n_inputs, name);
                 }

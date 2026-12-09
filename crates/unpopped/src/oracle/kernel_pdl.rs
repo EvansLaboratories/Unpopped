@@ -43,6 +43,18 @@ pub fn run_dependent_launch(
     dependent: GridLaunch<'_>,
     shared: &[(usize, usize)],
 ) -> Result<(), KernelTrap> {
+    let resolved = (
+        primary.kernel.resolve_aggregates(),
+        dependent.kernel.resolve_aggregates(),
+    );
+    let primary = GridLaunch {
+        kernel: &resolved.0,
+        ..primary
+    };
+    let dependent = GridLaunch {
+        kernel: &resolved.1,
+        ..dependent
+    };
     for k in [primary.kernel, dependent.kernel] {
         check_kernel(k).map_err(KernelTrap::Malformed)?;
         if k.launch.is_some_and(|l| l.devices != 1) {

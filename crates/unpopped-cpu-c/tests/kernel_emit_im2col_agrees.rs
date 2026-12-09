@@ -30,6 +30,8 @@ struct Case {
     kernel: (u8, u8),
     stride: (u8, u8),
     pad: (u8, u8),
+    /// High-side padding.
+    pad_hi: (u8, u8),
     dilation: (u8, u8),
 }
 
@@ -38,17 +40,30 @@ const SQUARE: Case = Case {
     kernel: (3, 3),
     stride: (1, 1),
     pad: (1, 1),
+    pad_hi: (1, 1),
     dilation: (1, 1),
 };
 
 impl Case {
     fn out_extent(&self, extent: i64, axis: usize) -> i64 {
-        let (k, s, p, d) = [
-            (self.kernel.0, self.stride.0, self.pad.0, self.dilation.0),
-            (self.kernel.1, self.stride.1, self.pad.1, self.dilation.1),
+        let (k, s, p, q, d) = [
+            (
+                self.kernel.0,
+                self.stride.0,
+                self.pad.0,
+                self.pad_hi.0,
+                self.dilation.0,
+            ),
+            (
+                self.kernel.1,
+                self.stride.1,
+                self.pad.1,
+                self.pad_hi.1,
+                self.dilation.1,
+            ),
         ][axis];
-        let (k, s, p, d) = (i64::from(k), i64::from(s), i64::from(p), i64::from(d));
-        (extent + 2 * p - d * (k - 1) - 1) / s + 1
+        let [k, s, p, q, d] = [k, s, p, q, d].map(i64::from);
+        (extent + p + q - d * (k - 1) - 1) / s + 1
     }
 }
 
@@ -83,12 +98,13 @@ fn lifted(case: Case, dtype: ElementKind) -> (KernelFn, Vec<KernelArg>) {
     let [n, c, h, w] = case.shape;
     let (oh, ow) = (case.out_extent(h, 0), case.out_extent(w, 1));
     let rows = c * i64::from(case.kernel.0) * i64::from(case.kernel.1);
-    let op = OpDef::im2col_2d(
+    let op = OpDef::im2col_2d_padded(
         "im2col",
         dtype,
         case.kernel,
         case.stride,
         case.pad,
+        case.pad_hi,
         case.dilation,
     );
     let k = lift_im2col_opdef(&op, dtype).expect("the im2col lifts");
@@ -127,6 +143,7 @@ fn every_geometry_agrees() {
                 shape: [1, 1, 6, 6],
                 dilation: (2, 2),
                 pad: (2, 2),
+                pad_hi: (2, 2),
                 ..SQUARE
             },
         ),
@@ -139,7 +156,17 @@ fn every_geometry_agrees() {
                 kernel: (2, 3),
                 stride: (1, 2),
                 pad: (0, 2),
+                pad_hi: (0, 2),
                 dilation: (2, 1),
+            },
+        ),
+        (
+            "asymmetric",
+            Case {
+                shape: [1, 2, 4, 5],
+                pad: (2, 0),
+                pad_hi: (0, 1),
+                ..SQUARE
             },
         ),
     ];

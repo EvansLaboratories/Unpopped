@@ -112,6 +112,8 @@ pub(super) struct Machine<'a> {
 /// A [`KernelTrap`].
 pub fn run_kernel(k: &KernelFn, args: &mut [KernelArg]) -> Result<(), KernelTrap> {
     check_kernel(k).map_err(KernelTrap::Malformed)?;
+    let resolved = k.resolve_aggregates();
+    let k = &*resolved;
     if k.launch.is_some() || !k.allocs.is_empty() {
         return Err(KernelTrap::Unsupported(
             "a launched or allocating kernel runs under run_launch, not run_kernel",

@@ -485,13 +485,14 @@ pub(super) fn eval_im2col(
     operands: &[OperandDesc],
     inputs: &[TypedBuffer],
 ) -> TypedBuffer {
-    let (kernel, stride, pad, dilation) = match plan.schedule {
+    let (kernel, stride, pad_lo, pad_hi, dilation) = match plan.schedule {
         Schedule::Im2Col {
             kernel,
             stride,
-            pad,
+            pad_lo,
+            pad_hi,
             dilation,
-        } => (kernel, stride, pad, dilation),
+        } => (kernel, stride, pad_lo, pad_hi, dilation),
         _ => unreachable!(),
     };
     let n_in = plan.n_inputs as usize;
@@ -499,11 +500,12 @@ pub(super) fn eval_im2col(
     let (n, c_in, h_in, w_in) = (in0.shape[0], in0.shape[1], in0.shape[2], in0.shape[3]);
     let (kh, kw) = (i64::from(kernel.0), i64::from(kernel.1));
     let (sh, sw) = (i64::from(stride.0), i64::from(stride.1));
-    let (ph, pw) = (i64::from(pad.0), i64::from(pad.1));
+    let (ph, pw) = (i64::from(pad_lo.0), i64::from(pad_lo.1));
+    let (ph_hi, pw_hi) = (i64::from(pad_hi.0), i64::from(pad_hi.1));
     let (dh, dw) = (i64::from(dilation.0), i64::from(dilation.1));
     // Conv output spatial extents (the key carries no extents — derive here).
-    let o_h = (h_in + 2 * ph - dh * (kh - 1) - 1) / sh + 1;
-    let o_w = (w_in + 2 * pw - dw * (kw - 1) - 1) / sw + 1;
+    let o_h = (h_in + ph + ph_hi - dh * (kh - 1) - 1) / sh + 1;
+    let o_w = (w_in + pw + pw_hi - dw * (kw - 1) - 1) / sw + 1;
 
     let dt = in0.dtype;
     let sz = elem_size(dt);

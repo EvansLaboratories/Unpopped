@@ -129,7 +129,7 @@ pub enum Schedule {
     /// **2-D im2col / unfold** along the two spatial axes (increment 11) — the
     /// conv-lowering expanding gather. One thread per OUTPUT cell (grid-stride over
     /// `N*C*kh*kw*oH*oW`) unravels its linear index into `(n,c,ki,kj,oh,ow)`,
-    /// computes the source coord (`in_h = oh*stride_h - pad_h + ki*dilation_h`,
+    /// computes the source coord (`in_h = oh*stride_h - pad_lo_h + ki*dilation_h`,
     /// `in_w` symmetric), and RAW-BIT copies the in-bounds input element or stores
     /// the typed zero for an out-of-bounds tap —
     /// [`crate::backend::VariantFidelity::BitIdentical`] (each output is an
@@ -141,8 +141,10 @@ pub enum Schedule {
         kernel: (u8, u8),
         /// `(stride_h, stride_w)` — output downsampling stride per axis.
         stride: (u8, u8),
-        /// `(pad_h, pad_w)` — zero-padding per axis (symmetric).
-        pad: (u8, u8),
+        /// `(pad_h, pad_w)` — zero-padding before the first element of each axis.
+        pad_lo: (u8, u8),
+        /// `(pad_h, pad_w)` — zero-padding after the last element of each axis.
+        pad_hi: (u8, u8),
         /// `(dilation_h, dilation_w)` — inter-tap dilation per axis.
         dilation: (u8, u8),
     },

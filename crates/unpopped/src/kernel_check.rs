@@ -75,6 +75,8 @@ pub(crate) fn check_kernel_with(
     externs: Vec<ExternSig>,
     entry: bool,
 ) -> Result<(), KernelError> {
+    let resolved = k.resolve_aggregates();
+    let k = &*resolved;
     check_launch(k)?;
     if let Some(s) = &k.schedule {
         crate::schedule::check_schedule(s).map_err(KernelError::Schedule)?;
