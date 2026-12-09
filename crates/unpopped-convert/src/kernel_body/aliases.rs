@@ -461,7 +461,6 @@ impl<'s, 't> Walker<'s, 't> {
     /// `INFINITY`, `FLT_MAX`, `INT_MAX` and kin: a C library limit as a constant, or `None` for any other name.
     pub(super) fn limit_constant(&self, name: &str) -> Option<(ScalarExpr, E)> {
         let float = |v: f32| Some((ScalarExpr::Const(f64::from(v)), self.compute));
-        let int = |v: i64, t: E| Some((ScalarExpr::ConstInt(i128::from(v), t), t));
         match name {
             "INFINITY" if matches!(self.compute, E::F32 | E::F64) => {
                 Some((ScalarExpr::Const(f64::INFINITY), self.compute))
@@ -497,24 +496,7 @@ impl<'s, 't> Walker<'s, 't> {
             }
             "CUDART_ZERO_F" => float(0.0),
             "CUDART_ONE_F" => float(1.0),
-            // `<stdint.h>`: each is an `int` (or `unsigned int`, `long long`) constant, as the C macros expand
-            "INT8_MAX" => int(i64::from(i8::MAX), E::I32),
-            "INT8_MIN" => int(i64::from(i8::MIN), E::I32),
-            "UINT8_MAX" => int(i64::from(u8::MAX), E::I32),
-            "INT16_MAX" => int(i64::from(i16::MAX), E::I32),
-            "INT16_MIN" => int(i64::from(i16::MIN), E::I32),
-            "UINT16_MAX" => int(i64::from(u16::MAX), E::I32),
-            "INT32_MAX" => int(i64::from(i32::MAX), E::I32),
-            "INT32_MIN" => int(i64::from(i32::MIN), E::I32),
-            "UINT32_MAX" => int(i64::from(u32::MAX), E::U32),
-            "INT64_MAX" => int(i64::MAX, E::I64),
-            "INT64_MIN" => int(i64::MIN, E::I64),
-            "INT_MAX" => int(i64::from(i32::MAX), E::I32),
-            "INT_MIN" => int(i64::from(i32::MIN), E::I32),
-            "UINT_MAX" => int(i64::from(u32::MAX), E::U32),
-            "LLONG_MAX" => int(i64::MAX, E::I64),
-            "LLONG_MIN" => int(i64::MIN, E::I64),
-            _ => None,
+            _ => stdint_limit(name),
         }
     }
 }
@@ -537,4 +519,28 @@ fn split_template_args(inner: &str) -> Vec<String> {
     }
     args.push(cur);
     args
+}
+
+/// `<stdint.h>` and `<limits.h>`: each is an `int` (or `unsigned int`, `long long`) constant, as the C macros expand.
+fn stdint_limit(name: &str) -> Option<(ScalarExpr, E)> {
+    let int = |v: i64, t: E| Some((ScalarExpr::ConstInt(i128::from(v), t), t));
+    match name {
+        "INT8_MAX" => int(i64::from(i8::MAX), E::I32),
+        "INT8_MIN" => int(i64::from(i8::MIN), E::I32),
+        "UINT8_MAX" => int(i64::from(u8::MAX), E::I32),
+        "INT16_MAX" => int(i64::from(i16::MAX), E::I32),
+        "INT16_MIN" => int(i64::from(i16::MIN), E::I32),
+        "UINT16_MAX" => int(i64::from(u16::MAX), E::I32),
+        "INT32_MAX" => int(i64::from(i32::MAX), E::I32),
+        "INT32_MIN" => int(i64::from(i32::MIN), E::I32),
+        "UINT32_MAX" => int(i64::from(u32::MAX), E::U32),
+        "INT64_MAX" => int(i64::MAX, E::I64),
+        "INT64_MIN" => int(i64::MIN, E::I64),
+        "INT_MAX" => int(i64::from(i32::MAX), E::I32),
+        "INT_MIN" => int(i64::from(i32::MIN), E::I32),
+        "UINT_MAX" => int(i64::from(u32::MAX), E::U32),
+        "LLONG_MAX" => int(i64::MAX, E::I64),
+        "LLONG_MIN" => int(i64::MIN, E::I64),
+        _ => None,
+    }
 }

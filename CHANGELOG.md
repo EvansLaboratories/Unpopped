@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.84.1` — refactor: smaller C-family walker functions (U39)
+
+Eight functions in `unpopped-convert` are now under 50 code lines. No behaviour change.
+
+---
+
 ## `0.84.0` — **BREAKING**: `Stmt::Sleep`, a timed pause
 
 `Stmt` is exhaustive and gains `Sleep { nanos }` (`__nanosleep`; ROADMAP U48(b)). `check_kernel` takes an unsigned integer

@@ -271,35 +271,15 @@ impl<'s, 't> Walker<'s, 't> {
         self.type_of(ty, func).map(Some)
     }
 
-    /// One parameter bound to one argument, in the caller's scope; the initialising `Let` goes to `out`.
-    fn bind_argument(
+    /// A by-value or reference parameter of scalar type `ty`.
+    fn bind_scalar_argument(
         &mut self,
         p: Node<'_>,
+        d: Node<'_>,
+        ty: E,
         arg: Node<'_>,
         out: &mut Vec<Stmt>,
     ) -> R<(String, Sym)> {
-        if let Some(sname) = self.struct_type_of(p) {
-            return self.bind_struct_argument(p, arg, &sname, out);
-        }
-        let Some(d) = p.child_by_field_name("declarator") else {
-            return self.not_yet(p, "an unnamed parameter");
-        };
-        // `void*` takes any pointer argument unchanged (the helper casts it to what it reads; census slice 3)
-        let void_ptr = d.kind() == "pointer_declarator"
-            && p.child_by_field_name("type")
-                .is_some_and(|t| text(t, self.src).trim() == "void");
-        if void_ptr {
-            return self.bind_pointer_argument(d, None, arg, out);
-        }
-        if d.kind() != "pointer_declarator"
-            && let Some(shape) = self.vector_parameter(p)
-        {
-            return self.bind_vector_argument(p, d, shape, arg, out);
-        }
-        let ty = self.type_of(p.child_by_field_name("type"), p)?;
-        if d.kind() == "pointer_declarator" {
-            return self.bind_pointer_argument(d, Some(ty), arg, out);
-        }
         let (kind, id) = match d.kind() {
             "identifier" => (Bind::Value(ty), d),
             "reference_declarator" => {
@@ -333,6 +313,38 @@ impl<'s, 't> Walker<'s, 't> {
             Bind::Value(t) => self.bind_value(pname, t, arg, out),
             Bind::Reference(t) => self.bind_reference(pname, t, arg, out),
         }
+    }
+
+    /// One parameter bound to one argument, in the caller's scope; the initialising `Let` goes to `out`.
+    fn bind_argument(
+        &mut self,
+        p: Node<'_>,
+        arg: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<(String, Sym)> {
+        if let Some(sname) = self.struct_type_of(p) {
+            return self.bind_struct_argument(p, arg, &sname, out);
+        }
+        let Some(d) = p.child_by_field_name("declarator") else {
+            return self.not_yet(p, "an unnamed parameter");
+        };
+        // `void*` takes any pointer argument unchanged (the helper casts it to what it reads; census slice 3)
+        let void_ptr = d.kind() == "pointer_declarator"
+            && p.child_by_field_name("type")
+                .is_some_and(|t| text(t, self.src).trim() == "void");
+        if void_ptr {
+            return self.bind_pointer_argument(d, None, arg, out);
+        }
+        if d.kind() != "pointer_declarator"
+            && let Some(shape) = self.vector_parameter(p)
+        {
+            return self.bind_vector_argument(p, d, shape, arg, out);
+        }
+        let ty = self.type_of(p.child_by_field_name("type"), p)?;
+        if d.kind() == "pointer_declarator" {
+            return self.bind_pointer_argument(d, Some(ty), arg, out);
+        }
+        self.bind_scalar_argument(p, d, ty, arg, out)
     }
 
     /// What a name, a struct member or a vector lane refers to.
@@ -372,6 +384,30 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
+    /// An argument that names a cell of an allocation: `Some(None)` when the cell is of another type than `t`.
+    fn cell_of_type(&mut self, inner: Node<'_>, t: E) -> Option<Option<Sym>> {
+        let found = |alloc, at, byte: i128| {
+            let place = Place::AllocRaw {
+                alloc,
+                byte_offset: ScalarExpr::ConstInt(byte, E::I64),
+                elem: at,
+            };
+            (at == t).then(|| Sym::Element(Rc::new(place), t))
+        };
+        // a scalar local whose address is taken lives in memory: the reference is that cell
+        if inner.kind() == "identifier"
+            && let Some(Sym::VecAlloc(alloc, at, 1)) = self.lookup(text(inner, self.src))
+        {
+            return Some(found(alloc, at, 0));
+        }
+        if let Some((Sym::VecAlloc(alloc, at, _), i)) = self.vector_lane(inner)
+            && let Some(size) = super::pointer::byte_size(at)
+        {
+            return Some(found(alloc, at, i as i128 * i128::from(size)));
+        }
+        None
+    }
+
     /// The symbol for an argument that is a memory element (`a[i]`, `*p`) of type `t`: its place, the index evaluated now.
     pub(super) fn element_of_type(
         &mut self,
@@ -386,26 +422,8 @@ impl<'s, 't> Walker<'s, 't> {
             };
             inner = i;
         }
-        // a scalar local whose address is taken lives in memory: the reference is that cell
-        if inner.kind() == "identifier"
-            && let Some(Sym::VecAlloc(alloc, at, 1)) = self.lookup(text(inner, self.src))
-        {
-            let place = Place::AllocRaw {
-                alloc,
-                byte_offset: ScalarExpr::ConstInt(0, E::I64),
-                elem: at,
-            };
-            return Ok((at == t).then(|| Sym::Element(Rc::new(place), t)));
-        }
-        if let Some((Sym::VecAlloc(alloc, at, _), i)) = self.vector_lane(inner)
-            && let Some(size) = super::pointer::byte_size(at)
-        {
-            let place = Place::AllocRaw {
-                alloc,
-                byte_offset: ScalarExpr::ConstInt(i as i128 * i128::from(size), E::I64),
-                elem: at,
-            };
-            return Ok((at == t).then(|| Sym::Element(Rc::new(place), t)));
+        if let Some(cell) = self.cell_of_type(inner, t) {
+            return Ok(cell);
         }
         if !self.is_memory_element(inner) {
             return Ok(None);
