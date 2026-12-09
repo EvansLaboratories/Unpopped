@@ -113,16 +113,6 @@ impl<'s, 't> Walker<'s, 't> {
         let (alloc, dp, buffer, sp, bytes) =
             self.cp_async_endpoints(e, dst.value, src.value, size.value)?;
         let (elem, esize) = self.cp_async_elem(e, alloc, bytes)?;
-        let scaled = |v: ScalarExpr| -> ScalarExpr {
-            if esize == 1 {
-                v
-            } else {
-                ScalarExpr::Div(
-                    Box::new(v),
-                    Box::new(ScalarExpr::ConstInt(i128::from(esize), E::I64)),
-                )
-            }
-        };
         let valid = match rest.get(3).and_then(|w| operand(w)) {
             Some(o) => Some(self.cp_async_valid(o.value, esize)?),
             None => None,
@@ -130,7 +120,7 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(Stmt::CopyAsync {
             dst: Place::Alloc {
                 alloc,
-                index: scaled(dp.off),
+                index: scaled(dp.off, esize),
             },
             src: Place::Raw {
                 buffer,
@@ -229,5 +219,17 @@ impl<'s, 't> Walker<'s, 't> {
             Box::new(p),
             Box::new(zero),
         ))
+    }
+}
+
+/// A byte offset `v` as an element index, for an element of `esize` bytes.
+fn scaled(v: ScalarExpr, esize: i64) -> ScalarExpr {
+    if esize == 1 {
+        v
+    } else {
+        ScalarExpr::Div(
+            Box::new(v),
+            Box::new(ScalarExpr::ConstInt(i128::from(esize), E::I64)),
+        )
     }
 }
