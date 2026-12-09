@@ -1,0 +1,3 @@
+kind: test: an aggregate stored and loaded at `std430` member offsets (Slang union row 36, part)
+---
+Test-only; no library code changed. `tests/kernel_aggregate_in_memory.rs` writes a `{ u32, u64, u32 }` struct to a byte buffer field by field (`ScalarExpr::Field` of an `Aggregate`, one of them chosen by a `Select` of two) through `Place::Raw` at the offsets `block_layout::member_offsets` derives, reads one back through locals, and compares every word, padding included, with values worked by hand. So an aggregate in memory is expressible today; there is still no aggregate-typed local and no one statement that stores a whole aggregate.
