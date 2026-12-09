@@ -165,14 +165,23 @@ pub(crate) fn parse_literal(s: &str) -> Option<Lit> {
     Some(Lit::Int(v, ty))
 }
 
-/// An unsuffixed integer literal used as a count, read as C reads it (a leading `0` is octal).
+/// An unsuffixed integer literal used as a count, read as C++ reads it: `0x` is hexadecimal, `0b` binary, any other leading
+/// `0` octal, and a `'` between two digits is ignored.
 pub(crate) fn plain_count(t: &str) -> Option<u32> {
-    let radix = if t.len() > 1 && t.starts_with('0') {
-        8
-    } else {
-        10
+    let (digits, radix) = match t.get(..2) {
+        Some("0x" | "0X") => (&t[2..], 16),
+        Some("0b" | "0B") => (&t[2..], 2),
+        _ if t.len() > 1 && t.starts_with('0') => (t, 8),
+        _ => (t, 10),
     };
-    u32::from_str_radix(t, radix).ok()
+    // every run of digits between separators is non-empty, so a `'` always has a digit on both sides
+    let well_formed = digits
+        .split('\'')
+        .all(|run| !run.is_empty() && run.chars().all(|c| c.is_digit(radix)));
+    if !well_formed {
+        return None;
+    }
+    u32::from_str_radix(&digits.replace('\'', ""), radix).ok()
 }
 
 /// `v` modulo the width of the integer type `t`.
