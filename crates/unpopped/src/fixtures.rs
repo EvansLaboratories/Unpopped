@@ -121,6 +121,7 @@ variants! {
     GridDepLaunchDependents,
     Trap,
     Print { .. },
+    Sleep { .. },
     Assume { .. },
     ScheduleHint { .. },
     Fence { .. },
@@ -610,6 +611,11 @@ fn print() -> KernelFn {
         }],
     )
     .with_launch(block32())
+}
+
+/// `Sleep`: each thread asks to pause for its own index in nanoseconds.
+fn sleep() -> KernelFn {
+    f32_kernel("sleep", &[], vec![Stmt::Sleep { nanos: tid() }]).with_launch(block32())
 }
 
 /// `Assume`: a value fact that holds (a thread index is below 32), so the oracle does not trap.
@@ -1304,6 +1310,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("GridDepLaunchDependents", k(grid_dep_launch_dependents())),
         ("Trap", k(trap())),
         ("Print", k(print())),
+        ("Sleep", k(sleep())),
         ("Assume", k(assume())),
         ("ScheduleHint", k(schedule_hint())),
         ("Fence", k(fence())),
@@ -1652,8 +1659,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 60 variants on this base
-        assert_eq!(ALL.len(), 60, "the Stmt variants this list was written for");
+        // the positive control: the enum has 61 variants on this base
+        assert_eq!(ALL.len(), 61, "the Stmt variants this list was written for");
     }
 
     #[test]

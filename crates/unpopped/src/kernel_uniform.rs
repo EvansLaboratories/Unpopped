@@ -425,6 +425,7 @@ impl Walk<'_> {
             | Stmt::MaskedStore { .. }
             | Stmt::Assume { .. }
             | Stmt::Trap
+            | Stmt::Sleep { .. }
             | Stmt::Print { .. }
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }
