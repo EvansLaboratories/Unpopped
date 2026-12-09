@@ -172,7 +172,17 @@ impl<'s, 't> Walker<'s, 't> {
     ) -> R<()> {
         let n = match ins {
             [i] if outs.is_empty() && words.len() == 2 && i.constraint == "n" => {
-                text(i.value, self.src).trim().parse::<u32>().ok()
+                let t = text(i.value, self.src).trim();
+                // a leading `0` is octal in C: declined by name
+                if t.len() > 1 && t.starts_with('0') {
+                    return self.not_yet(
+                        e,
+                        format!(
+                            "a `cp.async.wait_group` count `{t}` with a leading 0 (octal in C)"
+                        ),
+                    );
+                }
+                t.parse::<u32>().ok()
             }
             _ => None,
         };
