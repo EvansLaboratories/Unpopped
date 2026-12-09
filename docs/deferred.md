@@ -918,6 +918,8 @@ Forcing that fix created the pattern that later answered this question.)*
   bytes. They differ on device whenever the caller pre-filled the buffer. **A test
   asserting they agree would be pinning the oracle's limitation as if it were the
   contract**, so there isn't one — the note is the artifact.
+  **Lifted (E11):** `oracle::evaluate_onto` starts from the caller's destination, and
+  `tests/oracle_evaluate_onto.rs` tells the two policies apart.
 
   The deterministic-subset recommendation is confirmed **proven rather than
   proposed**: baracuda's fold differentials already use exactly-representable
