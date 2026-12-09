@@ -90,26 +90,55 @@ pub(crate) fn find_running_out_store<'t>(
 /// `(reverse, exclusive)` of a scan whose running store is `store` and whose accumulator update
 /// reads `update` (ROADMAP E18). **Exclusive**: the store comes BEFORE the update in the loop
 /// body (`out[i] = acc; acc += in[i];`), so `out[i]` excludes element `i`. **Reverse**: the
-/// enclosing `for` counts down to zero (`i >= 0` with `--i`, `i--` or `i -= 1`), the only
-/// descending shape that visits every element. A descending loop that stops anywhere else
-/// skips elements, so it is `None` (declined), never read as the forward scan.
+/// enclosing `for` counts down by one to zero (`i >= 0` or `0 <= i`). Any other loop is `None`
+/// (declined): see [`unit_step`].
 pub(crate) fn scan_direction(store: Node, update: Node, src: &str) -> Option<(bool, bool)> {
     let exclusive = store.start_byte() < update.start_byte();
-    let Some(f) = enclosing_for(store) else {
-        return Some((false, exclusive));
-    };
-    let text = |n: Option<Node>| {
-        n.and_then(|n| n.utf8_text(src.as_bytes()).ok())
-            .unwrap_or("")
-            .replace(' ', "")
-    };
-    let cond = text(f.child_by_field_name("condition"));
-    let step = text(f.child_by_field_name("update"));
-    if !(step.contains("--") || step.contains("-=")) {
+    let f = enclosing_for(store)?;
+    let (var, down) = unit_step(f, src)?;
+    if !down {
         return Some((false, exclusive));
     }
-    (cond.ends_with(">=0") && (step.contains("--") || step.ends_with("-=1")))
-        .then_some((true, exclusive))
+    let cond = squeezed(f.child_by_field_name("condition"), src);
+    (cond == format!("{var}>=0") || cond == format!("0<={var}")).then_some((true, exclusive))
+}
+
+/// `node`'s source text without whitespace; empty when there is no node.
+fn squeezed(node: Option<Node>, src: &str) -> String {
+    node.and_then(|n| n.utf8_text(src.as_bytes()).ok())
+        .unwrap_or("")
+        .split_whitespace()
+        .collect()
+}
+
+/// The loop variable of `for_node` and whether it counts down, for an update that moves it by
+/// exactly one (`i++`, `i += 1`, `i = i - 1`, `i += -1`, ...). A recogniser reads no loop bound as
+/// a value, so a stride or any other update would lift as an op over elements the loop skips.
+pub(crate) fn unit_step(for_node: Node, src: &str) -> Option<(String, bool)> {
+    let step = squeezed(for_node.child_by_field_name("update"), src);
+    let forms: [(&str, &str, bool); 7] = [
+        ("++", "", false),
+        ("", "++", false),
+        ("", "+=1", false),
+        ("--", "", true),
+        ("", "--", true),
+        ("", "-=1", true),
+        ("", "+=-1", true),
+    ];
+    let named = |v: &str| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    for (before, after, down) in forms {
+        if let Some(v) = step
+            .strip_prefix(before)
+            .and_then(|s| s.strip_suffix(after))
+            && named(v)
+        {
+            return Some((v.to_string(), down));
+        }
+    }
+    let (v, rhs) = step.split_once('=')?;
+    let down = rhs == format!("{v}-1");
+    let up = rhs == format!("{v}+1") || rhs == format!("1+{v}");
+    (named(v) && (up || down)).then(|| (v.to_string(), down))
 }
 
 /// The nearest `for_statement` around `node`.

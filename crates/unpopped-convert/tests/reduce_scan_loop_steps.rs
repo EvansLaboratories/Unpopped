@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! ROADMAP U77: the reduce and scan recognisers read a loop's direction and step. A loop they
+//! cannot read as visiting consecutive elements declines.
+
+use unpopped::LiftError;
+use unpopped::artifact::{BindingRole, Packing};
+use unpopped::ir::OpDef;
+use unpopped::resource_map::{DeclaredBuffer, ResourceMap};
+use unpopped_convert::{Frontend, lift_reduction_with, lift_scan_with};
+use unpopped_vocab::ElementKind as K;
+
+const F32: &[K] = &[K::F32];
+
+fn parse(src: &str) -> Option<tree_sitter::Tree> {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_cpp::LANGUAGE.into())
+        .ok()?;
+    parser.parse(src, None)
+}
+
+const OPENCL: Frontend = Frontend::new("opencl-c", "__kernel", &[], "out", "in", parse);
+
+fn lift(head: &str, scan: bool) -> Result<OpDef, LiftError> {
+    let b = |n: &str, i: u32, role| DeclaredBuffer::new(n, 0, i, role, K::F32, Packing::Unpacked);
+    let map = ResourceMap::new(
+        vec![
+            b("out", 0, BindingRole::Write),
+            b("in", 1, BindingRole::Read),
+        ],
+        None,
+    );
+    let body = if scan {
+        format!("float acc = 0.0f; {head} {{ acc += in[i]; out[i] = acc; }}")
+    } else {
+        format!("float acc = 0.0f; {head} {{ acc += in[i]; }} out[0] = acc;")
+    };
+    let src = format!(
+        "__kernel void f(__global const float* in, __global float* out, long k) {{ {body} }}"
+    );
+    if scan {
+        lift_scan_with(&OPENCL, &src, "f", F32, Some(&map)).map(|l| l.op)
+    } else {
+        lift_reduction_with(&OPENCL, &src, "f", F32, Some(&map)).map(|l| l.op)
+    }
+}
+
+#[test]
+fn every_unit_step_spelling_keeps_its_direction() {
+    let up = lift("for (long i = 0; i < k; ++i)", true).expect("forward");
+    for step in ["i++", "i += 1", "i = i + 1", "i = 1 + i"] {
+        let head = format!("for (long i = 0; i < k; {step})");
+        assert_eq!(lift(&head, true).expect(step), up, "{step}");
+    }
+    let down = lift("for (long i = k - 1; i >= 0; --i)", true).expect("reverse");
+    assert_ne!(up, down);
+    for step in ["i--", "i -= 1", "i = i - 1", "i += -1"] {
+        let head = format!("for (long i = k - 1; i >= 0; {step})");
+        assert_eq!(lift(&head, true).expect(step), down, "{step}");
+    }
+}
+
+#[test]
+fn a_strided_loop_is_neither_a_scan_nor_a_reduction() {
+    for step in ["i += 2", "i = i + 2", "i -= 2", "i *= 2", "i += k"] {
+        let head = format!("for (long i = 0; i < k; {step})");
+        for scan in [true, false] {
+            assert!(lift(&head, scan).is_err(), "{step}, scan={scan}");
+        }
+    }
+}
+
+#[test]
+fn a_descending_condition_other_than_down_to_zero_is_not_a_scan() {
+    let head = "for (long i = k - 1; i - 1 >= 0; --i)";
+    assert!(lift(head, true).is_err(), "it never visits in[0]");
+}
+
+#[test]
+fn a_while_loop_is_declined() {
+    let head = "long i = k - 1; while (i-- > 0)";
+    for scan in [true, false] {
+        assert!(lift(head, scan).is_err(), "scan={scan}");
+    }
+}

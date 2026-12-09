@@ -34,6 +34,14 @@ pub(crate) fn lift_reduce_store(
     };
     let idx_var = first_input_index(body_node, src, names)
         .ok_or_else(|| LiftError::Unrecognized("reduction body reads no inK[idx]".into()))?;
+    if enclosing_for(body_node)
+        .and_then(|f| unit_step(f, src))
+        .is_none()
+    {
+        return Err(LiftError::Unrecognized(
+            "the reduction loop is not a `for` stepping by one".into(),
+        ));
+    }
     if let Some(r) = row {
         check_row_loop(tree.root_node(), src, &r, &idx_var, body_node)?;
     }

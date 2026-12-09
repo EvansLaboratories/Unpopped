@@ -65,7 +65,7 @@ pub use kernel_body::{
     lift_kernel_launched,
 };
 use reduce_store::{find_accumulation, lift_reduce_store};
-use scan_store::{enclosing_for, lift_scan_store};
+use scan_store::{enclosing_for, lift_scan_store, unit_step};
 use walk::Walk;
 
 use tree_sitter::{Node, Tree};
