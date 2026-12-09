@@ -1009,6 +1009,7 @@ fn tcgen05_mma() -> KernelFn {
             negate_a: false,
             negate_b: false,
             disable_output_lane: [0; 4],
+            block_scale: None,
         }])],
     )
     .with_launch(warpgroup())

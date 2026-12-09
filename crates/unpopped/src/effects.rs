@@ -411,9 +411,19 @@ impl<'a> Walk<'a> {
                 self.read_alloc(*d);
                 self.write_alloc(*d);
             }
-            Stmt::Tcgen05Mma { a, b, d, .. } => {
+            Stmt::Tcgen05Mma {
+                a,
+                b,
+                d,
+                block_scale,
+                ..
+            } => {
                 self.read(a);
                 self.read(b);
+                if let Some(bs) = block_scale {
+                    self.read_alloc(bs.sfa);
+                    self.read_alloc(bs.sfb);
+                }
                 self.read_alloc(*d);
                 self.write_alloc(*d);
             }
