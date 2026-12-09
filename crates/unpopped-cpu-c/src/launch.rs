@@ -740,6 +740,19 @@ impl Emitter<'_> {
         Ok(())
     }
 
+    /// An allocation as the four C arguments of a callee's buffer parameter, with the one-dimensional shape
+    /// and stride it declares: the block's `Shared` array, or the calling thread's slice of a `Private` one.
+    pub(crate) fn alloc_actual(&self, a: u32) -> Result<String, LowerError> {
+        let decl = &self.k.allocs[a as usize];
+        let base = if decl.space == MemorySpace::Private {
+            let extent = extent_expr(self.k, decl)?;
+            format!("sh{a} + (long long)t * {extent}")
+        } else {
+            format!("sh{a}")
+        };
+        Ok(format!("{base}, ash{a}, ast{a}, 0LL"))
+    }
+
     /// The address of a `Shared` allocation element, bounds checked like a buffer access.
     pub(crate) fn alloc_address(&mut self, place: &Place) -> Result<String, LowerError> {
         if let Place::ClusterPeer {

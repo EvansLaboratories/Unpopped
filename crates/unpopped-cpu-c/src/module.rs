@@ -14,7 +14,7 @@
 //! # What is refused (typed, [`LowerError::UnsupportedKernel`])
 //!
 //! A function other than the entry that holds a barrier under a launch (the serialized thread loop cannot be
-//! split inside a C function), a `Private` array (a launched entry's allocations are `Shared` only), and anything
+//! split inside a C function), a callee with allocations of its own that it cannot spell, and anything
 //! `check_module` refuses.
 //!
 //! # Under a launch
@@ -23,7 +23,8 @@
 //! it takes the thread's ids as six extra arguments `ti0..2`, `bi0..2` (before `res`) and reads
 //! `BlockDim`/`GridDim` as constants of the entry's launch. A `Shared` array passed to a callee
 //! (`CallArg::Alloc`) is the block's C array `shN` with a declared shape `{N}` and stride `{1}` (`ashN`,
-//! `astN`), so the callee's buffer parameter indexes it exactly as it indexes a buffer.
+//! `astN`), so the callee's buffer parameter indexes it exactly as it indexes a buffer. A `Private` array is
+//! passed the same way, starting at the calling thread's slice of `shN`.
 
 use unpopped::backend::{GeneratedKernel, LowerError};
 use unpopped::kernel::{Block, ExternDecl, Module, Stmt, check_module};
