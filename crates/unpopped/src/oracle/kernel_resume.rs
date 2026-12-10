@@ -206,6 +206,7 @@ impl<'a> Machine<'a> {
             | Stmt::CopyBulk { .. }
             | Stmt::CopyUnpack { .. }
             | Stmt::Tcgen05Mma { .. }
+            | Stmt::Tcgen05MmaPair { .. }
             | Stmt::Tcgen05Ld { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }

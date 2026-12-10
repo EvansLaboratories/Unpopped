@@ -86,6 +86,12 @@ pub(crate) fn admit_launch(k: &KernelFn) -> Result<(), LowerError> {
             info.threads()
         )));
     }
+    // asked before the allocations, so the kernel is declined by the statement's name and not by its tensor memory
+    if has_two_block_product(&k.body.0) {
+        return Err(refuse(
+            "a two-block tcgen05.mma (Stmt::Tcgen05MmaPair, cta_group::2) is lowered by an NVIDIA emitter only",
+        ));
+    }
     for a in &k.allocs {
         admit_alloc(a)?;
     }
@@ -122,6 +128,18 @@ pub(crate) fn admit_launch(k: &KernelFn) -> Result<(), LowerError> {
         }
     }
     segments.iter().try_for_each(|s| admit_stmts(s, barriers))
+}
+
+/// Whether `b` holds a [`Stmt::Tcgen05MmaPair`] at any depth.
+fn has_two_block_product(b: &[Stmt]) -> bool {
+    b.iter().any(|s| match s {
+        Stmt::Tcgen05MmaPair { .. } => true,
+        Stmt::If { then, els, .. } => {
+            has_two_block_product(&then.0) || has_two_block_product(&els.0)
+        }
+        Stmt::For { body, .. } | Stmt::While { body, .. } => has_two_block_product(&body.0),
+        _ => false,
+    })
 }
 
 /// The kernel body cut at its top-level `Device` and `Cluster` barriers (a `Cluster` barrier is spelled as a barrier of the
