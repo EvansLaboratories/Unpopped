@@ -10,8 +10,8 @@
 //! default and set through the `with_*` builders, so a backend that sets nothing is unchanged. Nothing here is part of
 //! the kernel's revision hash: the emitter-set fields follow from the source text the emitter wrote.
 
-use crate::capability::TargetCapabilities;
-use crate::exec::{Extent, LaunchShape, MemorySpace};
+use crate::capability::{DeviceLimits, TargetCapabilities};
+use crate::exec::{Extent, LaunchShape, MemorySpace, SubgroupSize};
 use crate::kernel::{KernelFn, Param, ParamKind};
 use unpopped_vocab::ElementKind;
 
@@ -444,7 +444,7 @@ pub enum SharedSizeError {
     OverLimit {
         /// Static plus dynamic `Shared` bytes.
         bytes: u64,
-        /// [`TargetCapabilities::max_shared_mem_per_block`].
+        /// [`TargetCapabilities::max_shared_mem_per_block`], or [`DeviceLimits::max_shared_bytes`].
         limit: u32,
     },
 }
@@ -592,6 +592,121 @@ pub fn check_launch_limits(
         }
     }
     Ok(threads)
+}
+
+/// Why a kernel does not fit a device ([`check_device_limits`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DeviceLimitError {
+    /// The kernel has no launch shape, so there is no block to size.
+    NoLaunch,
+    /// A block axis is zero: the block has no thread.
+    EmptyBlock,
+    /// A block extent is above the device's limit for that axis.
+    OverAxis {
+        /// The axis: 0, 1 or 2.
+        axis: usize,
+        /// The kernel's block extent on it.
+        extent: u32,
+        /// [`DeviceLimits::max_block`] on it.
+        limit: u32,
+    },
+    /// The threads of a block do not fit `u64`.
+    Overflow,
+    /// The block has more threads than the device allows.
+    OverInvocations {
+        /// Threads in the block (the product of the three axes).
+        invocations: u64,
+        /// [`DeviceLimits::max_invocations`].
+        limit: u32,
+    },
+    /// No subgroup size is both required by the kernel and offered by the device.
+    NoCommonSubgroupSize {
+        /// The range the kernel requires.
+        kernel: SubgroupSize,
+        /// [`DeviceLimits::subgroup`].
+        device: SubgroupSize,
+    },
+    /// The `Shared` memory could not be sized, or is above [`DeviceLimits::max_shared_bytes`].
+    Shared(SharedSizeError),
+}
+
+/// What [`check_device_limits`] measured about a kernel that fits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DeviceFit {
+    /// Threads per block.
+    pub invocations: u64,
+    /// `Shared` bytes per block ([`shared_bytes`]).
+    pub shared_bytes: u64,
+    /// When the kernel requires a subgroup size: the overlap of its range with the device's. The launcher has to run a
+    /// size the device offers inside it; this check does not know which sizes between the two ends exist. `None` when the
+    /// kernel has no requirement.
+    pub subgroup: Option<SubgroupSize>,
+}
+
+/// Does `kernel` fit one block of the device? Checks each block axis, the threads per block, a required subgroup size range
+/// and the `Shared` memory (`dynamic_counts` as in [`shared_bytes`]), in that order, and reports the first that fails.
+///
+/// Not checked: the grid and cluster limits, and the padding a driver may add between `Shared` allocations.
+///
+/// # Errors
+/// [`DeviceLimitError`].
+pub fn check_device_limits(
+    kernel: &KernelFn,
+    dynamic_counts: &[u64],
+    device: &DeviceLimits,
+) -> Result<DeviceFit, DeviceLimitError> {
+    let launch = kernel.launch.as_ref().ok_or(DeviceLimitError::NoLaunch)?;
+    if launch.block.contains(&0) {
+        return Err(DeviceLimitError::EmptyBlock);
+    }
+    for (axis, (&extent, &limit)) in launch.block.iter().zip(&device.max_block).enumerate() {
+        if extent > limit {
+            return Err(DeviceLimitError::OverAxis {
+                axis,
+                extent,
+                limit,
+            });
+        }
+    }
+    let invocations = launch
+        .block
+        .iter()
+        .try_fold(1u64, |acc, &d| acc.checked_mul(u64::from(d)))
+        .ok_or(DeviceLimitError::Overflow)?;
+    if invocations > u64::from(device.max_invocations) {
+        return Err(DeviceLimitError::OverInvocations {
+            invocations,
+            limit: device.max_invocations,
+        });
+    }
+    let subgroup = match launch.subgroup {
+        None => None,
+        Some(want) => {
+            let min = want.min.max(device.subgroup.min);
+            let max = want.max.min(device.subgroup.max);
+            if min > max {
+                return Err(DeviceLimitError::NoCommonSubgroupSize {
+                    kernel: want,
+                    device: device.subgroup,
+                });
+            }
+            Some(SubgroupSize::new(min, max))
+        }
+    };
+    let bytes = shared_bytes(kernel, dynamic_counts).map_err(DeviceLimitError::Shared)?;
+    if bytes > u64::from(device.max_shared_bytes) {
+        return Err(DeviceLimitError::Shared(SharedSizeError::OverLimit {
+            bytes,
+            limit: device.max_shared_bytes,
+        }));
+    }
+    Ok(DeviceFit {
+        invocations,
+        shared_bytes: bytes,
+        subgroup,
+    })
 }
 
 /// **The U23 patent guard, as a compile-time check** (`docs/PATENT-SWEEP.md`, U23 section; PM 2026-11-17). `Param`,
