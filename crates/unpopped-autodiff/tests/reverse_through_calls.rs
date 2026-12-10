@@ -253,7 +253,40 @@ fn buffers_passed_to_a_callee() {
         ],
         result: None,
     };
-    check(&Module::new(vec![entry(0, vec![pass]), callee]));
+    check(&Module::new(vec![entry(0, vec![pass]), callee.clone()]));
+
+    // The same through a function in between, which holds the two buffers in yet another order.
+    let outer = |callee, buffers: [u32; 2]| Stmt::Call {
+        callee,
+        args: vec![
+            CallArg::Buffer(buffers[0]),
+            CallArg::Scalar(local(0)),
+            CallArg::Buffer(buffers[1]),
+        ],
+        result: None,
+    };
+    let between = KernelFn::new(
+        "between",
+        K::F64,
+        vec![
+            Param::buffer("from", K::F64, BufferRole::Read, Some(1)),
+            Param::scalar("s", K::F64, 0),
+            Param::buffer("to", K::F64, BufferRole::Write, Some(1)),
+        ],
+        vec![LocalDecl::scalar(K::F64)],
+        Block(vec![outer(2, [2, 0])]),
+    );
+    let mut caller = entry(0, vec![]);
+    caller.body.0.push(Stmt::Call {
+        callee: 1,
+        args: vec![
+            CallArg::Buffer(0),
+            CallArg::Scalar(local(1)),
+            CallArg::Buffer(1),
+        ],
+        result: None,
+    });
+    check(&Module::new(vec![caller, between, callee]));
 }
 
 #[test]
