@@ -376,7 +376,7 @@ pub(super) fn bind_explicit(params: &[TParam], given: &[String]) -> Option<Vec<(
                 Some(a) => format!("({})", bare(a)),
                 None => p.default.clone()?,
             };
-            Some((p.name.clone(), v))
+            Some((p.name.clone(), p.value_text(v)))
         })
         .collect()
 }
