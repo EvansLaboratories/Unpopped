@@ -1,7 +1,7 @@
 [package]
 name = "unpopped-autodiff"
 version = "0.91.0"
-description = "Forward-mode automatic differentiation of Unpopped kernels: a source-to-source transformation that returns a kernel computing the original values and their tangents."
+description = "Automatic differentiation of Unpopped kernels, forward and reverse: a source-to-source transformation that returns a kernel computing the original values and their derivatives."
 readme = "README.md"
 edition.workspace = true
 rust-version.workspace = true
