@@ -353,6 +353,11 @@ impl Emitter<'_> {
                     "a two-block tcgen05.mma (Tcgen05MmaPair, cta_group::2) is lowered by an NVIDIA emitter only",
                 ));
             }
+            Stmt::Tcgen05Cp { .. } => {
+                return Err(refuse(
+                    "tcgen05.cp (Tcgen05Cp) is lowered by an NVIDIA emitter only",
+                ));
+            }
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }

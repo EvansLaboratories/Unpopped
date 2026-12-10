@@ -491,6 +491,7 @@ impl Walk<'_> {
             | Stmt::GridDepLaunchDependents
             | Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05MmaPair { .. }
+            | Stmt::Tcgen05Cp { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
             | Stmt::Tcgen05Alloc { .. }
