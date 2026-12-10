@@ -2664,7 +2664,8 @@ pub enum KernelError {
         /// What is wrong.
         what: &'static str,
     },
-    /// A `Barrier` whose scope is not `Subgroup` or `Block`.
+    /// A `Barrier` or collective at a scope it does not admit (a `Warpgroup` `Barrier` must be `Full`, in a launch of whole
+    /// warpgroups).
     BadBarrierScope,
     /// A `Barrier` under control that may differ between the threads of its scope. The rule is
     /// conservative (decision D-R4-5): it rejects some uniform programs.

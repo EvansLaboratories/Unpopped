@@ -331,6 +331,14 @@ impl<'a> Machine<'a> {
             Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } | Stmt::StoreAggregate { .. } => {
                 return Err(KernelTrap::Unsupported("an unresolved aggregate statement"));
             }
+            Stmt::Barrier {
+                scope: Scope::Warpgroup,
+                ..
+            } => {
+                return Err(KernelTrap::Unsupported(
+                    "a Warpgroup Barrier is lowered only by an NVIDIA emitter",
+                ));
+            }
             Stmt::Barrier { scope, .. } => {
                 return Ok(Some(Stop::Barrier {
                     scope: *scope,

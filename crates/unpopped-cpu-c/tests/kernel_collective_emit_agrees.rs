@@ -302,3 +302,16 @@ fn the_forms_only_an_nvidia_emitter_lowers_are_refused_by_name() {
         assert!(format!("{refused:?}").contains(name), "{refused:?}");
     }
 }
+
+#[test]
+fn a_warpgroup_barrier_is_refused_by_name() {
+    let mut k = kernel(CollectiveKind::MatchAny, Scope::Subgroup, I32, U32)
+        .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
+    k.body.0.insert(1, Stmt::barrier(Scope::Warpgroup));
+    assert_eq!(check_kernel(&k), Ok(()));
+    let refused = CpuC.lower_kernel(&k).expect_err("a Warpgroup barrier");
+    assert!(
+        format!("{refused:?}").contains("Warpgroup Barrier"),
+        "{refused:?}"
+    );
+}
