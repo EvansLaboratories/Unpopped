@@ -43,7 +43,12 @@ parameters in `wrt`. Parameter `kernel.params.len() + i` of the result belongs t
 It covers a kernel that is one thread running `Let`, `Assign`, `Load`, `Store`, `If` and `For` on float and integer
 buffers, with the same types and expressions as forward mode. The gradient is the one of the arms that ran. A `For`
 needs integer constants as its bounds, and the loops of one nest may make at most 65536 passes together. A launched
-kernel, a kernel with allocations, `While`, early exits, calls, collectives and read-write float buffers are refused.
+kernel, a kernel with allocations, `While`, early exits, collectives and read-write float buffers are refused.
+
+`reverse_module(&module, entry, &wrt)` does the same for a kernel that calls other functions of its module. The result
+is one function: each call is replaced by the body of its callee, so a call costs what its body costs. A callee must
+have the caller's compute type. Recursive functions, callees with allocations, allocations passed to a call and more
+than 1024 calls after inlining are refused.
 
 A kernel with a loop gets `Private` allocations that hold what each pass keeps, one element for each pass. The oracle
 runs a kernel with allocations only under `run_launch`, so it needs a one-thread launch there.
