@@ -54,6 +54,7 @@ fn statements(s: &Shape, mutant: Mutant) -> Vec<Stmt> {
         src: at(buffer),
         elements_per_row: ld(cols),
         origin: [u(origin), u(origin)],
+        transpose: false,
     };
     let c_stmt = if mutant == Mutant::NoAccumulator {
         Stmt::TileFill {
@@ -83,6 +84,7 @@ fn statements(s: &Shape, mutant: Mutant) -> Vec<Stmt> {
             dst: at(3),
             elements_per_row: ld(s.n),
             origin: [u(1), u(1)],
+            transpose: false,
         },
     ]
 }

@@ -15,6 +15,37 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.88.0` — **BREAKING**: an approximate cosine's bound is now reported as unknown
+
+`contract::ulp_bound` and `ulp_bound_measured_for` report an unknown bound (`f64::INFINITY`, the answer a non-CUDA target already gets) for a body holding an approximate cosine (`Qualified(Cos)` with `approx` set). `precision_of` therefore reports `("approximate", None)` and `oracle::required_fidelity` returns `None`. The plain cosine (2 ulps) and every other rating are unchanged. Test: `approx_cos_bound_unknown.rs`.
+
+Such a count now declines with `NotYetLifted`, and the message names the literal. A plain decimal count, and `0` itself, lift. Test: `a_leading_zero_cp_async_count_declines_and_names_the_literal` in `kernel_body_decode.rs`.
+
+`lift_scan` and `lift_reduction` now lift an ascending loop only when its condition is `i < bound` or `bound > i` with `bound` one operand (a name, a literal, a member or a call, parenthesised or not). A loop such as `i < k - 1`, `i <= k`, `i < k / 2` or `i != k` declines. Tests: `reduce_scan_loop_steps.rs`.
+
+`lift_scan` and `lift_reduction` read a loop's direction, step, start and bound shape, and no more: a descending loop's start name (`k - 1`) and an ascending loop's bound are not compared with the row's extent, which is not known when the loop is lifted. The rustdoc on `consecutive_loop` and the ROADMAP U77 row now say so. No behaviour change.
+
+---
+
+## `0.87.0` — **BREAKING**: `TileLoad` and `TileStore` gain `transpose`
+
+`Stmt::TileLoad` and `Stmt::TileStore` gain `transpose: bool` (serde default false, omitted when false, so a document written before the field loads unchanged). With it set, tile element `(r, c)` is read from (written to) `src + (origin[0] + c) * elements_per_row + origin[1] + r`, i.e. the source or destination region with its axes swapped; the accesses are the same logged loads and stores at other offsets. Oracle and IR only; serial C still declines the tile statements. Every full `TileLoad` or `TileStore` literal needs `transpose: false`. Verified by four new tests in `kernel_tile.rs` (a square transposed load, a non-square one feeding a product, a transposed store, the serde shape); with the swap removed from the oracle the first three fail.
+
+---
+
+## `0.86.0` — **BREAKING**: `Tcgen05Mma::block_scale`, block-scaled `tcgen05.mma` in the oracle
+
+`Stmt::Tcgen05Mma` gains `block_scale: Option<Tcgen05BlockScale>` (new types `Tcgen05BlockScale` and `Tcgen05ScaleKind`): the
+`.kind::mxf8f6f4` (`K = 32`, one `ue8m0` scale per row), `.kind::mxf4` (`K = 64`, packed FP4, two scales) and
+`.kind::mxf4nvf4` (`K = 64`, two or four scales, `ue8m0` or `ue4m3`) products, with the scale matrices read from tensor memory
+at the word and byte the PTX ISA 9.5 figures give (`SFA_ID`, `SFB_ID`, lane `l` of column `c` is row or column `32 c + l`). The
+oracle traps `TmemMisuse` when the scale of `B` is not duplicated to all four 32-lane partitions. Not built: the 128-lane
+`sm_107f` layout, the `K = 96` and `K = 128/256` block forms, `ue5m3`, `m = 64`, six-bit types. IR and oracle only; serial C
+refuses. Checked by `kernel_tcgen05_block_scaled.rs` against a reference written from the figures; five seeded mutations of the
+scale read (chunk index, column, byte offset, partition check) each turn it red.
+
+---
+
 ## `0.85.0` — **BREAKING**: `Access::Im2Col` and `Schedule::Im2Col` pad each side of an axis separately
 
 The `pad` field of both is now `pad_lo` and `pad_hi`, matching `Access::Window` and KISS `padding_lo`/`padding_hi`

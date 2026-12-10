@@ -15,7 +15,7 @@ use super::kernel_eval::{KernelTrap, Machine};
 use super::kernel_wgmma::ReadMark;
 use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
-use crate::kernel::{Place, Stmt};
+use crate::kernel::{Place, Stmt, Tcgen05BlockScale, Tcgen05ScaleKind};
 use unpopped_vocab::ElementKind;
 
 /// Lanes of tensor memory, rows of `A` and of `D`.
@@ -151,6 +151,113 @@ impl Machine<'_> {
         Ok(out)
     }
 
+    /// The `rows` rows of 64 `F4E2M1` elements of the tile at `place`, a `U8` `Shared` allocation holding 32 bytes per row
+    /// with no padding (`.kind::mxf4`, `.kind::mxf4nvf4`: PTX ISA 9.5 9.7.18.10.4.6): element `k` of a row is nibble `k % 2`
+    /// (0 = low) of byte `k / 2`.
+    fn tcgen05_tile_f4_packed(
+        &mut self,
+        place: &Place,
+        rows: usize,
+    ) -> Result<Vec<Vec<Val>>, KernelTrap> {
+        let Place::Alloc { alloc, index } = place else {
+            return Err(KernelTrap::Unsupported(
+                "a tcgen05 tile that is not an allocation place",
+            ));
+        };
+        let first = self.wgmma_int(index)?;
+        let mut out = Vec::with_capacity(rows);
+        for r in 0..rows {
+            let mut row = Vec::with_capacity(64);
+            for k in 0..64usize {
+                let at_i = first + (r * 32 + k / 2) as i128;
+                let at = ScalarExpr::ConstInt(at_i, ElementKind::I64);
+                let byte = self.alloc_load(*alloc, &at)?.f64() as u64;
+                self.require_proxy_fenced(*alloc, at_i as usize)?;
+                self.mark_tcgen05_read(*alloc, at_i as usize);
+                let bits = if k % 2 == 0 {
+                    byte & 0xf
+                } else {
+                    (byte >> 4) & 0xf
+                };
+                row.push(Val::Float(crate::cast_ref::decode_mx(
+                    u128::from(bits),
+                    2,
+                    1,
+                )));
+            }
+            out.push(row);
+        }
+        Ok(out)
+    }
+
+    /// The 32-bit word at tensor-memory `(lane, column)` of the allocation `alloc` (`cols` columns).
+    fn tmem_word(
+        &mut self,
+        alloc: u32,
+        cols: usize,
+        lane: usize,
+        col: usize,
+    ) -> Result<u32, KernelTrap> {
+        Ok(match self.alloc_load(alloc, &cell(lane * cols + col))? {
+            Val::Float(f) => (f as f32).to_bits(),
+            // the bits of a 32-bit cell, as the interpreter stores a `Tensor` element it has not typed
+            Val::Raw(bits, _) => bits as u32,
+            v => v.f64() as i64 as u32,
+        })
+    }
+
+    /// The scale factors of `count` rows of `A` (`is_a`) or columns of `B`: `count` vectors of `bs.vec` values, from the
+    /// words laid out as [`Tcgen05BlockScale`] says. For `B` the four 32-lane partitions must hold the same bytes.
+    fn tcgen05_scales(
+        &mut self,
+        bs: &Tcgen05BlockScale,
+        is_a: bool,
+        count: usize,
+    ) -> Result<Vec<Vec<f64>>, KernelTrap> {
+        let (alloc, col_expr, id) = if is_a {
+            (bs.sfa, &bs.sfa_col, bs.sfa_id)
+        } else {
+            (bs.sfb, &bs.sfb_col, bs.sfb_id)
+        };
+        self.require_tmem(alloc)?;
+        let cols = self.tmem_columns(alloc);
+        let words = count.div_ceil(32);
+        let col0 = usize::try_from(self.wgmma_int(col_expr)?)
+            .ok()
+            .filter(|c| c + words <= cols)
+            .ok_or(KernelTrap::AllocOutOfBounds { alloc })?;
+        let used_mask = (0..bs.vec).fold(0u32, |m, c| m | (0xFF << (8 * (id + c))));
+        let decode = |byte: u32| {
+            if bs.scale_ty == ElementKind::F8UE4M3 {
+                crate::cast_ref::decode_ue4m3(u128::from(byte))
+            } else {
+                crate::cast_ref::decode_e8m0(u128::from(byte))
+            }
+        };
+        let mut out = Vec::with_capacity(count);
+        for i in 0..count {
+            let (lane, col) = (i % 32, col0 + i / 32);
+            let w = self.tmem_word(alloc, cols, lane, col)?;
+            if !is_a {
+                for part in 1..4 {
+                    if self.tmem_word(alloc, cols, 32 * part + lane, col)? & used_mask
+                        != w & used_mask
+                    {
+                        return Err(KernelTrap::TmemMisuse {
+                            what: "a block-scale factor of B that is not duplicated to all four 32-lane partitions",
+                        });
+                    }
+                }
+            }
+            out.push(
+                (0..bs.vec)
+                    .map(|c| decode((w >> (8 * (id + c))) & 0xFF))
+                    .collect(),
+            );
+        }
+        Ok(out)
+    }
+
     /// Run a `Tcgen05Mma`: `D` of `n` columns from `d_col` of the tensor allocation `d`.
     pub(super) fn tcgen05_mma(&mut self, st: &Stmt) -> Result<(), KernelTrap> {
         let Stmt::Tcgen05Mma {
@@ -170,6 +277,7 @@ impl Machine<'_> {
             negate_b,
             b_ty,
             disable_output_lane,
+            block_scale,
             ..
         } = st
         else {
@@ -189,7 +297,13 @@ impl Machine<'_> {
         // `.kind::f8f6f4` takes K = 32 per instruction, the 16-bit kinds 16, `.kind::tf32` 8 (PTX ISA 9.5 Table 50)
         let bt = b_ty.unwrap_or(*ab);
         let narrow = *ab == unpopped_vocab::ElementKind::F32;
-        let k = if narrow {
+        let packed = matches!(
+            block_scale.as_ref().map(|s| s.kind),
+            Some(Tcgen05ScaleKind::Mxf4 | Tcgen05ScaleKind::Mxf4Nvf4)
+        );
+        let k = if packed {
+            64
+        } else if narrow {
             8
         } else if matches!(
             ab,
@@ -200,15 +314,28 @@ impl Machine<'_> {
             32
         };
         let fp4 = |t: &unpopped_vocab::ElementKind| *t == unpopped_vocab::ElementKind::F4E2M1;
-        let a = if fp4(ab) {
+        let a = if packed {
+            self.tcgen05_tile_f4_packed(a, *rows as usize)?
+        } else if fp4(ab) {
             self.tcgen05_tile_f4(a, *rows as usize)?
         } else {
             self.tcgen05_tile(a, *rows as usize, a_layout, k)?
         };
-        let b = if fp4(&bt) {
+        let b = if packed {
+            self.tcgen05_tile_f4_packed(b, n)?
+        } else if fp4(&bt) {
             self.tcgen05_tile_f4(b, n)?
         } else {
             self.tcgen05_tile(b, n, b_layout, k)?
+        };
+        // block scaling: one scale per chunk of `K / vec` elements of a row of A and a column of B (PTX ISA 9.5 9.7.18.10.7)
+        let scales = match block_scale {
+            Some(bs) => Some((
+                self.tcgen05_scales(bs, true, *rows as usize)?,
+                self.tcgen05_scales(bs, false, n)?,
+                k / bs.vec as usize,
+            )),
+            None => None,
         };
         for (m, arow) in a.iter().enumerate() {
             for (j, brow) in b.iter().enumerate() {
@@ -234,10 +361,12 @@ impl Machine<'_> {
                 };
                 // `tf32` operands are rounded before the product (`cvt.rna.tf32.f32`)
                 let operand = |v: &Val| if narrow { tf32(v.f64()) } else { v.f64() };
-                let sum = arow
-                    .iter()
-                    .zip(brow)
-                    .fold(c, |s, (x, y)| s + sign * (operand(x) * operand(y)));
+                let sum = arow.iter().zip(brow).enumerate().fold(c, |s, (i, (x, y))| {
+                    let scale = scales
+                        .as_ref()
+                        .map_or(1.0, |(sa, sb, chunk)| sa[m][i / chunk] * sb[j][i / chunk]);
+                    s + sign * scale * (operand(x) * operand(y))
+                });
                 let out = if *acc == unpopped_vocab::ElementKind::I32 {
                     // exact in `f64`; the `.s32` accumulator wraps (this statement carries no saturate bit)
                     Val::Int(i128::from(sum as i64 as i32))

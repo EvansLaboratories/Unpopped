@@ -102,15 +102,19 @@ pub(crate) fn scan_direction(store: Node, update: Node, src: &str) -> Option<(bo
 }
 
 /// Whether `for_node` counts down, for a loop that steps by one from an end of the range: up from
-/// `0`, or down from `<name> - 1` to `0`. Anything else is `None`. The upper bound of an ascending
-/// loop is not checked here, nor is the name a descending loop starts from.
+/// `0` while `i < bound` (or `bound > i`), or down from `<name> - 1` to `0`. Anything else is
+/// `None`. A bound is one operand with no arithmetic outside parentheses; the name a descending
+/// loop starts from is not checked, and neither the bound nor the start is tied to the row's extent.
 pub(crate) fn consecutive_loop(for_node: Node, src: &str) -> Option<bool> {
     let (var, down) = unit_step(for_node, src)?;
     let start = loop_start(for_node, &var, src)?;
-    if !down {
-        return (start == "0").then_some(false);
-    }
     let cond = squeezed(for_node.child_by_field_name("condition"), src);
+    if !down {
+        let below = cond
+            .strip_prefix(&format!("{var}<"))
+            .or_else(|| cond.strip_suffix(&format!(">{var}")));
+        return (start == "0" && below.is_some_and(is_operand)).then_some(false);
+    }
     let to_zero = cond == format!("{var}>=0") || cond == format!("0<={var}");
     (to_zero && start.strip_suffix("-1").is_some_and(is_name)).then_some(true)
 }
@@ -130,6 +134,24 @@ fn loop_start(for_node: Node, var: &str, src: &str) -> Option<String> {
     };
     (squeezed(node.child_by_field_name(target), src) == var)
         .then(|| squeezed(node.child_by_field_name(value), src))
+}
+
+/// Whether `text` is one operand: nothing but parentheses can hold an operator.
+fn is_operand(text: &str) -> bool {
+    let mut depth = 0u32;
+    for c in text.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '<' | '>' | '=' | '!' | '?' | ','
+                if depth == 0 =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    !text.is_empty()
 }
 
 /// Whether `text` is one identifier or integer literal.

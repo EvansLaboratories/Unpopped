@@ -111,3 +111,33 @@ fn an_assigned_start_is_read_like_a_declared_one() {
     assert!(lift("long i; for (i = 0; i < k; ++i)", true).is_ok());
     assert!(lift("long i; for (i = 1; i < k; ++i)", true).is_err());
 }
+
+#[test]
+fn an_ascending_loop_that_stops_short_of_its_bound_declines() {
+    for cond in [
+        "i < k - 1",
+        "i <= k",
+        "i < k / 2",
+        "i < 2 * k",
+        "i != k",
+        "i < k + 1",
+    ] {
+        let head = format!("for (long i = 0; {cond}; ++i)");
+        for scan in [true, false] {
+            assert!(lift(&head, scan).is_err(), "{cond}, scan={scan}");
+        }
+    }
+}
+
+#[test]
+fn an_ascending_loop_to_a_single_operand_bound_lifts() {
+    let plain = lift("for (long i = 0; i < k; ++i)", true).expect("i < k");
+    for cond in ["k > i", "i < (k)", "i < get_global_size(0)", "i < 128"] {
+        let head = format!("for (long i = 0; {cond}; ++i)");
+        assert!(lift(&head, true).is_ok(), "{cond}");
+    }
+    assert_eq!(
+        lift("for (long i = 0; k > i; ++i)", true).expect("flipped"),
+        plain
+    );
+}

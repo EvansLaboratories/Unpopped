@@ -29,6 +29,7 @@ fn mma(n: u32, k: u32, allocs: [AllocDecl; 4]) -> KernelFn {
         src: at(d),
         elements_per_row: u(per_row.into()),
         origin: [u(0), u(0)],
+        transpose: false,
     };
     let body = vec![
         load(0, k),
@@ -45,6 +46,7 @@ fn mma(n: u32, k: u32, allocs: [AllocDecl; 4]) -> KernelFn {
             dst: at(3),
             elements_per_row: u(n.into()),
             origin: [u(0), u(0)],
+            transpose: false,
         },
     ];
     let params = ["a", "b", "c", "d"]
@@ -159,6 +161,7 @@ fn the_forms_ptx_does_not_name_are_refused() {
         dst: at(3),
         elements_per_row: u(2),
         origin: [u(0), u(0)],
+        transpose: false,
     };
     let got = why(&stored);
     assert!(got.contains("sub-byte tile"), "{got}");

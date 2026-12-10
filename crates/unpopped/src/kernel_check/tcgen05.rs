@@ -7,7 +7,9 @@
 use super::wgmma::{MAX_DESCRIPTOR_OFFSET, check_layout, check_tile, is_mn_major};
 use super::{Scope, check_expr};
 use crate::exec::{Extent, MemorySpace};
-use crate::kernel::{KernelError, KernelFn, OperandLayout, Stmt};
+use crate::kernel::{
+    KernelError, KernelFn, OperandLayout, Stmt, Tcgen05BlockScale, Tcgen05ScaleKind,
+};
 use crate::types::{self, Ty};
 use unpopped_vocab::ElementKind;
 
@@ -61,6 +63,9 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
         m,
         d_lane,
         b_ty,
+        negate_a,
+        negate_b,
+        block_scale,
         ..
     } = st
     else {
@@ -155,7 +160,86 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     check_layout(k, a, a_layout, *m as usize, max_lbo, bytes(*ab)).map_err(refuse)?;
     check_layout(k, b, b_layout, *n as usize, max_lbo, bytes(bt)).map_err(refuse)?;
     check_int(k, d_col, sc)?;
-    check_int(k, scale_d, sc)
+    check_int(k, scale_d, sc)?;
+    if let Some(bs) = block_scale {
+        check_block_scale(
+            k,
+            bs,
+            (*ab, bt),
+            (*acc, *m, *negate_a || *negate_b, a_layout, b_layout),
+            sc,
+        )?;
+    }
+    Ok(())
+}
+
+/// The block-scaled operands (PTX ISA 9.5 9.7.18.10.7, Tables 70 and 71; see [`Tcgen05BlockScale`]).
+fn check_block_scale(
+    k: &KernelFn,
+    bs: &Tcgen05BlockScale,
+    (ab, bt): (ElementKind, ElementKind),
+    (acc, m, negated, a_layout, b_layout): (ElementKind, u32, bool, &OperandLayout, &OperandLayout),
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let fp4 = |t: ElementKind| t == ElementKind::F4E2M1;
+    let fp8 = |t: ElementKind| matches!(t, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
+    let (types_ok, vec_ok, scale_ok) = match bs.kind {
+        Tcgen05ScaleKind::Mxf8f6f4 => (
+            (fp4(ab) || fp8(ab)) && (fp4(bt) || fp8(bt)),
+            bs.vec == 1,
+            bs.scale_ty == ElementKind::F8E8M0,
+        ),
+        Tcgen05ScaleKind::Mxf4 => (
+            fp4(ab) && fp4(bt),
+            bs.vec == 2,
+            bs.scale_ty == ElementKind::F8E8M0,
+        ),
+        Tcgen05ScaleKind::Mxf4Nvf4 => (
+            fp4(ab) && fp4(bt),
+            matches!(bs.vec, 2 | 4),
+            matches!(bs.scale_ty, ElementKind::F8E8M0 | ElementKind::F8UE4M3),
+        ),
+    };
+    if !types_ok {
+        return Err(refuse(
+            "block-scaled operand types other than FP4 or 8-bit floats (.kind::mxf8f6f4) or FP4 (.kind::mxf4, .kind::mxf4nvf4)",
+        ));
+    }
+    if !vec_ok {
+        return Err(refuse(
+            "a scale_vec that Table 70 does not give the kind (mxf8f6f4: 1X; mxf4: 2X; mxf4nvf4: 2X or 4X)",
+        ));
+    }
+    if !scale_ok {
+        return Err(refuse(
+            "a scale type that Table 71 does not give the kind (ue8m0; ue4m3 for mxf4nvf4 only)",
+        ));
+    }
+    // SFA_ID / SFB_ID: a byte offset for 1X, a half-word offset (0 or 2) for 2X, and 0 for 4X (PTX ISA 9.5 9.7.18.10.7.3-5)
+    let id_ok = |id: u32| match bs.vec {
+        1 => id < 4,
+        2 => id == 0 || id == 2,
+        _ => id == 0,
+    };
+    if !id_ok(bs.sfa_id) || !id_ok(bs.sfb_id) {
+        return Err(refuse(
+            "a scale factor ID outside the range for the scale_vec (1X: 0 to 3; 2X: 0 or 2; 4X: 0)",
+        ));
+    }
+    if acc != ElementKind::F32 || negated || m != 128 {
+        return Err(refuse(
+            "a block-scaled product with an accumulator other than f32, a negated operand, or m other than 128",
+        ));
+    }
+    if *a_layout != OperandLayout::RowMajor || *b_layout != OperandLayout::RowMajor {
+        return Err(refuse(
+            "a block-scaled product with a canonical tile layout",
+        ));
+    }
+    check_tmem(k, bs.sfa)?;
+    check_tmem(k, bs.sfb)?;
+    check_int(k, &bs.sfa_col, sc)?;
+    check_int(k, &bs.sfb_col, sc)
 }
 
 fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {

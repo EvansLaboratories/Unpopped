@@ -886,6 +886,7 @@ fn tile_load() -> KernelFn {
             src: alloc_at(1, u(0)),
             elements_per_row: u(4),
             origin: [u(0), u(0)],
+            transpose: false,
         }],
     )
 }
@@ -923,6 +924,7 @@ fn tile_store() -> KernelFn {
             dst: alloc_at(1, u(0)),
             elements_per_row: u(4),
             origin: [u(0), u(0)],
+            transpose: false,
         }],
     )
 }
@@ -1009,6 +1011,7 @@ fn tcgen05_mma() -> KernelFn {
             negate_a: false,
             negate_b: false,
             disable_output_lane: [0; 4],
+            block_scale: None,
         }])],
     )
     .with_launch(warpgroup())

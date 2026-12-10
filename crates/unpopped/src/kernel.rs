@@ -605,6 +605,54 @@ pub enum SampleAddress {
     Wrap,
 }
 
+/// Which block-scaled `.kind` a [`Stmt::Tcgen05Mma`] runs (PTX ISA 9.5 9.7.18.10.7, Tables 70 and 71).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Tcgen05ScaleKind {
+    /// `.kind::mxf8f6f4`: `K` is 32, `scale_vec::1X` (`.block32`), the scale type `F8E8M0`; the operands are 8-bit floats or
+    /// FP4 in the padded 16-byte slots a `CopyUnpack` writes, as for the unscaled `.kind::f8f6f4`.
+    Mxf8f6f4,
+    /// `.kind::mxf4`: `K` is 64, FP4 `A` and `B` packed two to a byte with no padding (PTX ISA 9.5 9.7.18.10.4.6),
+    /// `scale_vec::2X` (`.block32`), the scale type `F8E8M0`.
+    Mxf4,
+    /// `.kind::mxf4nvf4`: `K` is 64, packed FP4 as [`Tcgen05ScaleKind::Mxf4`], `scale_vec::2X` (`.block32`, scale `F8E8M0` or
+    /// `F8UE4M3`) or `scale_vec::4X` (`.block16`, the same two scale types).
+    Mxf4Nvf4,
+}
+
+/// The block-scaling operands of a [`Stmt::Tcgen05Mma`] (PTX ISA 9.5 9.7.18.10.7): `D = (A * scale_A) . (B * scale_B) + D`,
+/// the scale matrices living in tensor memory. Each row of `A` and each column of `B` is cut into `vec` chunks of
+/// `K / vec` elements and chunk `c` of a row (column) is multiplied by the row's (column's) scale `c`.
+///
+/// **Layout read from Figures 237, 239, 241, 257, 258 and 259 (the 32-lane form; the `sm_107f` 128-lane form and the
+/// `K = 96`, `K = 128/256` block forms are not modelled):** tensor-memory word `(lane l, column sfa_col + c)` holds the
+/// scale of row `32 c + l` of `A` (`c` in 0..4, so lanes 32 and up hold nothing the instruction reads) and word
+/// `(lane l, column sfb_col + c)` the scale of column `32 c + l` of `B` (`c` in 0..8, `n / 32` rounded up columns). Within
+/// a word the scales of a row are `vec` consecutive bytes from byte `sfa_id` (`sfb_id`): `sfa_id` is 0 to 3 for `vec = 1`,
+/// 0 or 2 for `vec = 2` and 0 for `vec = 4`. The scale of `B` "needs to be duplicated to all 32 lane partitions" (PTX): the
+/// oracle traps `KernelTrap::TmemMisuse` when the four partitions of a word it reads differ.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tcgen05BlockScale {
+    /// The `.kind`.
+    pub kind: Tcgen05ScaleKind,
+    /// Scale factors per row of `A` and per column of `B`: 1, 2 or 4 (`.scale_vec::1X`, `2X`, `4X`).
+    pub vec: u32,
+    /// The scale type: `F8E8M0` (`.ue8m0`) or `F8UE4M3` (`.ue4m3`, `.kind::mxf4nvf4` only).
+    #[serde(with = "crate::text::ek")]
+    pub scale_ty: ElementKind,
+    /// The `Tensor` allocation (index into [`KernelFn::allocs`], 32-bit elements) holding the scale of `A`.
+    pub sfa: u32,
+    /// The first column of the scale of `A` in `sfa`. An integer expression.
+    pub sfa_col: ScalarExpr,
+    /// The byte offset of the scale of `A` in its tensor-memory word (`SFA_ID`).
+    pub sfa_id: u32,
+    /// The `Tensor` allocation holding the scale of `B`.
+    pub sfb: u32,
+    /// The first column of the scale of `B` in `sfb`. An integer expression.
+    pub sfb_col: ScalarExpr,
+    /// The byte offset of the scale of `B` in its word (`SFB_ID`).
+    pub sfb_id: u32,
+}
+
 /// A statement. Exhaustive on purpose: a new statement breaks every consumer at compile time,
 /// as a new `ScalarExpr` node does.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1033,12 +1081,13 @@ pub enum Stmt {
     /// `Place::Logical`; its index names the element the offsets count from). Every element is an ordinary logged load. A
     /// tile is held by the whole subgroup and no element of it is addressable, so the statement is reached in uniform control
     /// (a divergent one is `BarrierDivergent`) and every lane of the subgroup executes it identically. The element type of
-    /// `src` is the tile's.
+    /// `src` is the tile's. With `transpose` the tile is read from the source's other axis order: element `(r, c)` is the
+    /// element at `src + (origin[0] + c) * elements_per_row + origin[1] + r`, so the source region is `cols x rows`. It is
+    /// the same logged loads at different offsets; nothing is stored transposed.
     ///
     /// **Patent:** lifted by CireSnave 2026-11-26 (board 519 B) as his risk call: the PM did not support it with a reading; not
     /// a clearance; no attorney; the Intel/NVIDIA tile-instruction method and medium claims (US11086623B2 = app 16/487,787,
-    /// US11288069B2 = 16/487,755, US10884734B2 = 16/459,191) remain NEEDS MORE as read. There is no `transpose` option and no
-    /// transpose statement: US12405770B2 claims 8 and 15 are NEEDS MORE against one (findings, `docs/PATENT-SWEEP.md`).
+    /// US11288069B2 = 16/487,755, US10884734B2 = 16/459,191) remain NEEDS MORE as read.
     TileLoad {
         /// The tile (index into [`KernelFn::allocs`], a [`MemorySpace::Tile`] allocation).
         d: u32,
@@ -1048,6 +1097,9 @@ pub enum Stmt {
         elements_per_row: ScalarExpr,
         /// The row and the column of the source the tile starts at.
         origin: [ScalarExpr; 2],
+        /// Read the source with its axes swapped (see above). `false` (the default) is the plain load.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        transpose: bool,
     },
     /// `d = a * b + c` over tiles: `a` is `m x k`, `b` is `k x n`, `c` and `d` are `m x n` (`d` may be `c`). The element of
     /// `D` is the sum of `C` and the `k` products, the products exact, summed in ascending `k` and rounded **once** to the
@@ -1078,7 +1130,8 @@ pub enum Stmt {
     /// Store the tile `a` to `dst`, the inverse of [`Stmt::TileLoad`]: element `(r, c)` goes to `dst + (origin[0] + r) *
     /// elements_per_row + origin[1] + c`. The subgroup's first lane performs the writes (one logged writer, as on hardware
     /// where one operation stores the tile); uniform control. Every element of the tile must have been written (by a load,
-    /// a fill or an MMA). The tile patent text on [`Stmt::TileLoad`] applies.
+    /// a fill or an MMA). The tile patent text on [`Stmt::TileLoad`] applies. With `transpose` element `(r, c)` goes to
+    /// `dst + (origin[0] + c) * elements_per_row + origin[1] + r`, so the destination region is `cols x rows`.
     TileStore {
         /// The tile.
         a: u32,
@@ -1088,6 +1141,9 @@ pub enum Stmt {
         elements_per_row: ScalarExpr,
         /// The row and the column of the destination the tile starts at.
         origin: [ScalarExpr; 2],
+        /// Write the destination with its axes swapped (see above). `false` (the default) is the plain store.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        transpose: bool,
     },
     /// Declare `local` (`F32`) as a filtered read of an `F32` buffer parameter of rank 1 or 2 whose role is `Read`.
     ///
@@ -1270,7 +1326,8 @@ pub enum Stmt {
     /// by the issuing thread, so a thread that reads `D` without an acquire that follows a [`Stmt::Tcgen05Commit`] is a
     /// `DataRace`. **Not modelled, and so not to be counted as covered:** instruction and shared-memory descriptors and
     /// swizzle modes (no ISA text was read), `tcgen05.alloc`/`dealloc` (the allocation is static), tensor-memory `A`,
-    /// `cta_group::2` pairs, transposed operands, 8-bit/`tf32`/sparse/block-scaled kinds, half-precision accumulate,
+    /// `cta_group::2` pairs, transposed operands, sparse kinds, the block-scaled forms that [`Tcgen05BlockScale`] lists as not built,
+    /// half-precision accumulate,
     /// `tcgen05.st`/`cp`/`shift`, and ordering of an in-flight product against a later product.
     ///
     /// **Patent:** see `docs/PATENT-SWEEP.md` (U7 S5 section): this describes the published instruction behaviour and
@@ -1342,6 +1399,12 @@ pub enum Stmt {
         /// lane.
         #[serde(default)]
         disable_output_lane: [u32; 4],
+        /// The block-scaled form (`.block_scale`, PTX ISA 9.5 9.7.18.10.7): `None` (the default) is the unscaled instruction.
+        /// With `Some`, `ab` and `b_ty` are FP4 (`F4E2M1`) or, for `Mxf8f6f4`, an 8-bit float as well; `K` is 32 (`Mxf8f6f4`)
+        /// or 64 (`Mxf4`, `Mxf4Nvf4`); `acc` is `F32`; no negation, MN-major layout, `m = 64` or output-lane disable. See
+        /// [`Tcgen05BlockScale`] for what is modelled.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        block_scale: Option<Tcgen05BlockScale>,
     },
     /// `tcgen05.alloc.cta_group::1` (ROADMAP U8c slice 4): allocate `ncols` columns of tensor memory, the whole of the
     /// declared `Tensor` allocation `d` (`128 * ncols` elements). PTX ISA 9.5 9.7.18.1.2 and 9.7.18.7.1: "The unit of
