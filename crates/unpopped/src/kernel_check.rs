@@ -1052,6 +1052,18 @@ fn check_stmt(
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
         Stmt::Trap => {}
         Stmt::Sleep { nanos } => check_sleep(k, nanos, sc)?,
+        Stmt::ReadCounter { counter, result } => {
+            if k.launch.is_none() {
+                return Err(KernelError::ExecWithoutLaunch);
+            }
+            declare(
+                k,
+                *result,
+                Ty::Scalar(counter.result_type()),
+                sc,
+                declared_here,
+            )?;
+        }
         Stmt::Sample { .. } => sample::check_sample(k, st, sc, declared_here)?,
         Stmt::MatVec { .. } | Stmt::OuterAccumulate { .. } => matvec::check_matvec(k, st, sc)?,
         Stmt::Print { parts } => check_print(k, parts, sc)?,

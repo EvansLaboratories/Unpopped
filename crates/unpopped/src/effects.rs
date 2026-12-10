@@ -285,6 +285,7 @@ impl<'a> Walk<'a> {
         match st {
             Stmt::Trap => self.out.traps = true,
             Stmt::Sleep { nanos } => self.pure_calls(nanos),
+            Stmt::ReadCounter { .. } => {}
             Stmt::LetGroup { value, .. } | Stmt::AssignGroup { value, .. } => {
                 self.pure_calls(value);
             }
