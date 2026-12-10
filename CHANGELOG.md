@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.88.1` — docs: notes consolidated; affected versions of the 0.81.3 constant fixes
+
+Per-item notes now live in `docs/PATENT-SWEEP.md` and the crate documentation. Comments and documents only.
+
+Affected versions of what 0.81.3 fixed, wrong values returned: unsigned constant operations in float kernels in the oracle, 0.78.3 to 0.81.2; array sizes from constant locals in the converter, 0.56.12 to 0.81.2; some signed literals and enumerator initialisers in the converter, in versions from 0.56.12 to 0.81.2 (it varies by expression).
+
+---
+
 ## `0.88.0` — **BREAKING**: an approximate cosine's bound is now reported as unknown
 
 `contract::ulp_bound` and `ulp_bound_measured_for` report an unknown bound (`f64::INFINITY`, the answer a non-CUDA target already gets) for a body holding an approximate cosine (`Qualified(Cos)` with `approx` set). `precision_of` therefore reports `("approximate", None)` and `oracle::required_fidelity` returns `None`. The plain cosine (2 ulps) and every other rating are unchanged. Test: `approx_cos_bound_unknown.rs`.
