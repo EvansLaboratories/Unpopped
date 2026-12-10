@@ -275,6 +275,9 @@ impl<'a> Machine<'a> {
             | Stmt::MbarArrive { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::MbarCompleteTx { .. }
+            | Stmt::MbarExpectTx { .. }
+            | Stmt::MbarTestWait { .. }
+            | Stmt::MbarInitFence
             | Stmt::MbarWait { .. } => return self.mbar_stmt(st, stack),
             Stmt::MatrixStore { .. } => {
                 return Ok(Some(Stop::MatrixStore {

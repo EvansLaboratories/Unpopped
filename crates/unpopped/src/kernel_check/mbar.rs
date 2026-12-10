@@ -124,7 +124,10 @@ pub(super) fn check_mbar(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Kern
         Stmt::MbarArrive { bar, tx } => (bar, tx.iter().collect()),
         Stmt::Tcgen05Commit { bar } => (bar, vec![]),
         Stmt::MbarCompleteTx { bar, bytes } => (bar, vec![bytes]),
-        Stmt::MbarWait { bar, parity } => (bar, vec![parity]),
+        Stmt::MbarWait { bar, parity } | Stmt::MbarTestWait { bar, parity, .. } => {
+            (bar, vec![parity])
+        }
+        Stmt::MbarExpectTx { bar, bytes } => (bar, vec![bytes]),
         _ => unreachable!("check_mbar is called for an mbarrier statement"),
     };
     let Place::Alloc { alloc, .. } = bar else {
