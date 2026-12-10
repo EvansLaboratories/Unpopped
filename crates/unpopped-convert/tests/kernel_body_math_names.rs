@@ -3,7 +3,7 @@
 //! Baracuda kernels). The walker now also reads the `double` spellings of the table's functions and the exact `f`/plain spellings of
 //! `expm1`, `log2`, `log10`, `log1p`, the inverse and hyperbolic trigonometry, `cbrt`, `erf`, `erfc`, `lgamma`, and `rint`/`nearbyint`
 //! (round to nearest even, as `UnaryOp::Round`). The `f` spellings compute at `float`, the others at the argument's type (an integer
-//! argument of a `double` function is promoted to `double`). `round`/`roundf` lift as `RoundAway` (ties away from zero, U44); `__sinf` still declines.
+//! argument of a `double` function is promoted to `double`). `round`/`roundf` lift as `RoundAway` (ties away from zero, U44); `__tanf` still declines.
 //! Oracle runs against Rust references.
 
 use unpopped::exec::LaunchShape;
@@ -90,7 +90,7 @@ fn rint_rounds_half_to_even_and_round_is_half_away_from_zero() {
     // `round` is `RoundAway` since the U44 libm set (ties away from zero: 1, 2, 3), never `rint`'s op
     assert_eq!(run_f32(&src("roundf"), &x), vec![1.0, 2.0, 3.0]);
     assert_eq!(run_f32(&src("round"), &x), vec![1.0, 2.0, 3.0]);
-    for name in ["__sinf", "erfx"] {
+    for name in ["__tanf", "erfx"] {
         let r = lift(&src(name));
         assert!(
             matches!(r, Err(KernelLiftError::NotYetLifted { .. })),

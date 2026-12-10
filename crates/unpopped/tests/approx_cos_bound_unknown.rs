@@ -30,6 +30,16 @@ fn an_approximate_cosine_has_no_finite_bound() {
 }
 
 #[test]
+fn an_approximate_sine_has_no_finite_bound() {
+    assert!(ulp_bound(&approx(unary(UnaryOp::Sin)), &key()).is_infinite());
+    let nested = ScalarExpr::Add(
+        Box::new(unary(UnaryOp::Exp)),
+        Box::new(approx(unary(UnaryOp::Sin))),
+    );
+    assert!(ulp_bound(&nested, &key()).is_infinite());
+}
+
+#[test]
 fn it_stays_unknown_inside_a_larger_body() {
     let body = ScalarExpr::Add(
         Box::new(unary(UnaryOp::Exp)),

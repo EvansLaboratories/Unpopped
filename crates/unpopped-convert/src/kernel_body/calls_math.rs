@@ -21,7 +21,7 @@ impl<'s, 't> Walker<'s, 't> {
     /// and the `f` and plain forms of `log1p`, `expm1`, `log2`, `log10`, the inverse and hyperbolic trigonometry, `cbrt`, `erf`, `erfc`,
     /// `lgamma`, and `rint`/`nearbyint`, which round to nearest even like `UnaryOp::Round`), and the libm set of U44: `round`/`roundf` is
     /// [`UnaryOp::RoundAway`] (ties **away** from zero, never `Round`, which is `rint`), with `erfinv`, `erfcinv`, `erfcx`, `normcdf`,
-    /// `normcdfinv`, `tgamma`, `sinpi`, `cospi`, `j0`, `j1`, `y0`, `y1` and `cyl_bessel_i0`/`i1`. The fast-math `__sinf` family is not here.
+    /// `normcdfinv`, `tgamma`, `sinpi`, `cospi`, `j0`, `j1`, `y0`, `y1` and `cyl_bessel_i0`/`i1`. The fast-math `__sinf` family is not here (see `fast_math`).
     pub(super) fn unary_op(&self, name: &str) -> Option<UnaryOp> {
         if let Some(op) = (self.unary_fn)(name) {
             return Some(op);

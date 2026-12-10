@@ -105,7 +105,7 @@ The backward kernels are unassessed.
 > `fast_math`) now lifts `__expf`, `__exp10f`, `__log2f`, `__logf`, `__log10f` and `__fdividef` as the hardware sequences they
 > are, each wrapped in `Qualified(.., Numerics { approx: true })` (`__expf(x)` is `ex2.approx(x * log2 e)`): the numerics-changing
 > marker is present, as rule 2 asks. The exact-spelling hint of §4.3 is NOT carried, so a CUDA re-emit does not reproduce the
-> token `__expf`. `lift.rs`/`convert.rs` `unary_fn` still refuse. `__powf` lifts as two approximate nodes with no spelling; `__sinf`, `__cosf`, `__tanf` have no approximate form
+> token `__expf`. `lift.rs`/`convert.rs` `unary_fn` still refuse. `__powf` lifts as two approximate nodes with no spelling; `__cosf` and `__sinf` have since gained an approximate form; `__tanf` has none
 > in the IR and still refuse (`tests/kernel_body_calls.rs`).
 
 `crates/unpopped/src/lift.rs:436-440`:

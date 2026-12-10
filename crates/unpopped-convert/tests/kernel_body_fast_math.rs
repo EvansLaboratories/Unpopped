@@ -78,7 +78,7 @@ fn the_lowering_is_the_approximate_hardware_form() {
 fn a_wrong_argument_count_or_a_name_not_in_the_set_declines() {
     assert!(lift(&one("__expf(in[0], in[1])")).is_err());
     assert!(lift(&one("__fdividef(in[0])")).is_err());
-    assert!(lift(&one("__sinf(in[0])")).is_err());
+    assert!(lift(&one("__tanf(in[0])")).is_err());
 }
 
 /// Every spelling carried by a `Qualified` node of `e`, outermost first.

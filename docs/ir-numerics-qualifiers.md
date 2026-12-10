@@ -185,6 +185,8 @@ change, since every lane's tests are written against this reference.
 - f64 `ftz` (no target form, a typed refusal); f64 `approx` (no ulp bound is defined at f64, ROADMAP U43b);
   the emitter spellings of an f64 directed rounding (`__dadd_rn`/`__dmul_rn`/`__ddiv_rn`/`__dsqrt_rn`/`__fma_rn`:
   ROADMAP U43b), and of a half one. An emitter without them declines by name.
+- `Cos` and `Sin` take `approx` with no ulp bound (`ulp_bound` reports unknown); their reference check is absolute, on
+  `[-pi, pi]` only.
 - Qualifiers on `Unary` ops other than the table (`Exp`, `Sin`, `Tanh`...): `Exp`/`Log`/`Sin`/`Cos`
   have `approx` forms (`__expf`, `__sinf`) whose error is absolute near zeros and large arguments
   and cannot be stated in the section 5 shape; they wait for a bound each, with the domain, from the
