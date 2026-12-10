@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// A value and its element type.
+type Typed = (ScalarExpr, E);
+
 impl<'s, 't> Walker<'s, 't> {
     pub(super) fn block_of(&mut self, n: Node<'_>) -> R<Block> {
         self.scopes.push(HashMap::new());
@@ -276,12 +279,13 @@ impl<'s, 't> Walker<'s, 't> {
     /// [`Self::compound`] where the caller says whether the target is a `bool`.
     fn compound_as(
         &self,
-        (old, ty): (ScalarExpr, E),
+        target: Typed,
         op: &str,
-        rhs: (ScalarExpr, E),
+        rhs: Typed,
         boolean: bool,
         at: Node<'_>,
     ) -> R<ScalarExpr> {
+        let (old, ty) = target;
         if op.is_empty() {
             return self.convert_c(rhs.0, (rhs.1, ty), boolean, at);
         }
