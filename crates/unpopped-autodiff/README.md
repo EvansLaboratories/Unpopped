@@ -53,6 +53,22 @@ than 1024 calls after inlining are refused.
 A kernel with a loop gets `Private` allocations that hold what each pass keeps, one element for each pass. The oracle
 runs a kernel with allocations only under `run_launch`, so it needs a one-thread launch there.
 
+## Custom derivatives
+
+A `CustomDerivative` supplies the derivative of one function of a module, in either mode or both.
+`forward_module_with` and `reverse_module_with` then use it for every call of that function, and run the function's body
+only for its values. Nothing checks that it is the derivative of that body.
+
+```text
+f        (a, b)             -> (u, v)
+forward  (a, b, da, db)     -> (u, v, du, dv)
+reverse  (a, b, u_bar, v_bar) -> (a_bar, b_bar)
+```
+
+All three take scalar parameters only and have the same compute type. Integer parameters and values are passed on but
+have no tangent or adjoint. In reverse mode the function and its derivative are both inlined,
+so each may use only `Let`, `Assign`, `If`, `For` and calls.
+
 ## Preconditions
 
 Each tangent buffer must be distinct storage from every other argument. At a point where a function is not

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Reverse mode through a [`Module`]: every call is first replaced by the body of its callee, over new locals, so the
-//! reverse sweep sees one function and needs no rule of its own for a call.
+//! reverse sweep sees one function and needs no rule of its own for a call. A call of a function with a custom reverse
+//! derivative stays one step: its body and the derivative are both inlined, but set aside for the two sweeps.
 
 use std::convert::Infallible;
 
@@ -10,7 +11,9 @@ use unpopped::kernel::{
 };
 use unpopped::types::map_children;
 
-use crate::reverse::{reverse, unsupported};
+use crate::custom::{self, CustomDerivative};
+use crate::floats::has_tangent;
+use crate::reverse::{transform, unsupported};
 use crate::{AutodiffError, variant_name};
 
 /// The most calls that may be inlined. Functions that each call the next one twice double the count at every level.
@@ -26,7 +29,22 @@ const MOST_CALLS: u32 = 1 << 10;
 /// An [`AutodiffError`] naming what cannot be differentiated. Recursive functions, callees with allocations or early
 /// returns, and more than 1024 calls after inlining are refused.
 pub fn reverse_module(m: &Module, entry: u32, wrt: &[usize]) -> Result<KernelFn, AutodiffError> {
+    reverse_module_with(m, entry, wrt, &[])
+}
+
+/// [`reverse_module`], using the reverse derivatives in `custom` for the functions they name.
+///
+/// # Errors
+///
+/// As [`reverse_module`], and [`AutodiffError::CustomDerivative`] for an entry of `custom` that cannot be used.
+pub fn reverse_module_with(
+    m: &Module,
+    entry: u32,
+    wrt: &[usize],
+    custom: &[CustomDerivative],
+) -> Result<KernelFn, AutodiffError> {
     check_module(m, entry).map_err(AutodiffError::Invalid)?;
+    custom::check(m, entry, custom)?;
     let source = m.fns[entry as usize].resolve_aggregates().into_owned();
     if source.max_depth.is_some() {
         return Err(unsupported("a recursive function"));
@@ -35,6 +53,8 @@ pub fn reverse_module(m: &Module, entry: u32, wrt: &[usize]) -> Result<KernelFn,
         module: m,
         locals: source.locals.clone(),
         calls: 0,
+        rules: custom,
+        custom: Vec::new(),
     };
     let frame = Frame {
         base: 0,
@@ -44,7 +64,20 @@ pub fn reverse_module(m: &Module, entry: u32, wrt: &[usize]) -> Result<KernelFn,
     let mut flat = source;
     flat.body = body;
     flat.locals = inliner.locals;
-    reverse(&flat, wrt)
+    transform(flat, wrt, &inliner.custom)
+}
+
+/// A call whose reverse derivative the author supplied.
+#[derive(Clone)]
+pub(crate) struct Custom {
+    /// The forward sweep: the callee's body, inlined.
+    pub(crate) primal: Block,
+    /// For each float value of the callee: its local, and the local the derivative reads its adjoint from.
+    pub(crate) seeds: Vec<(u32, u32)>,
+    /// The reverse sweep: the derivative's body, inlined.
+    pub(crate) backward: Block,
+    /// For each float argument: the local holding it, and the local the derivative leaves its adjoint in.
+    pub(crate) gradients: Vec<(u32, u32)>,
 }
 
 /// Where the names of one function being inlined end up in the result.
@@ -84,6 +117,10 @@ impl Frame {
 
 struct Inliner<'a> {
     module: &'a Module,
+    /// The custom derivatives still to be applied: none while inlining something that is not differentiated.
+    rules: &'a [CustomDerivative],
+    /// The calls that use one, in the order their placeholders name them.
+    custom: Vec<Custom>,
     /// The locals of the result.
     locals: Vec<LocalDecl>,
     /// How many calls have been inlined.
@@ -167,6 +204,9 @@ impl Inliner<'_> {
         results: &[u32],
         out: &mut Vec<Stmt>,
     ) -> Result<(), AutodiffError> {
+        if let Some(derivative) = custom::reverse_of(self.rules, callee) {
+            return self.custom_call((caller, at), (callee, derivative), (args, results), out);
+        }
         let f = self.callee(caller, callee)?;
         let mut inner = Frame {
             base: self.locals.len() as u32,
@@ -201,6 +241,98 @@ impl Inliner<'_> {
             });
         }
         Ok(())
+    }
+
+    /// Append a placeholder for a call of `callee`, whose reverse derivative is function `derivative`, between copies
+    /// of its arguments and the bindings of its results.
+    fn custom_call(
+        &mut self,
+        (caller, at): (&KernelFn, &Frame),
+        (callee, derivative): (u32, u32),
+        (args, results): (&[CallArg], &[u32]),
+        out: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
+        let f = self.callee(caller, callee)?;
+        let d = self.callee(caller, derivative)?;
+        // The derivative reads the arguments as they were passed, so they are held where the callee cannot assign them.
+        let mut held = Vec::new();
+        for (param, arg) in f.params.iter().zip(args) {
+            let (ParamKind::Scalar { local, .. }, CallArg::Scalar(e)) = (&param.kind, arg) else {
+                return Err(unsupported("reverse mode of this form of call argument"));
+            };
+            let copy = self.fresh(f.locals[*local as usize]);
+            out.push(Stmt::Let {
+                local: copy,
+                init: at.expr(e),
+            });
+            held.push((copy, f.locals[*local as usize].elem));
+        }
+        let rules = std::mem::take(&mut self.rules);
+        let arguments: Vec<u32> = held.iter().map(|&(local, _)| local).collect();
+        let (primal, values) = self.body(&f, &arguments)?;
+        let mut seeds = Vec::new();
+        for (value, src) in values.iter().zip(f.all_results()) {
+            let decl = f.locals[src as usize];
+            if has_tangent(decl.elem) {
+                seeds.push((*value, self.fresh(decl)));
+            }
+        }
+        let mut inputs = arguments;
+        inputs.extend(seeds.iter().map(|&(_, seed)| seed));
+        let (backward, gradients) = self.body(&d, &inputs)?;
+        self.rules = rules;
+        let floats = held.iter().filter(|&&(_, elem)| has_tangent(elem));
+        let gradients = floats.map(|&(local, _)| local).zip(gradients).collect();
+        out.push(Stmt::Call {
+            callee: self.custom.len() as u32,
+            args: Vec::new(),
+            result: None,
+        });
+        self.custom.push(Custom {
+            primal,
+            seeds,
+            backward,
+            gradients,
+        });
+        for (&dst, src) in results.iter().zip(values) {
+            out.push(Stmt::Let {
+                local: at.local(dst),
+                init: E::Local(src),
+            });
+        }
+        Ok(())
+    }
+
+    /// The body of `f`, a function of scalar parameters, inlined with its parameters set to the locals `arguments`; and
+    /// the locals that then hold what it returns.
+    fn body(
+        &mut self,
+        f: &KernelFn,
+        arguments: &[u32],
+    ) -> Result<(Block, Vec<u32>), AutodiffError> {
+        let frame = Frame {
+            base: self.locals.len() as u32,
+            buffers: Vec::new(),
+        };
+        self.locals.extend_from_slice(&f.locals);
+        let mut out = Vec::new();
+        for (param, &argument) in f.params.iter().zip(arguments) {
+            let ParamKind::Scalar { local, .. } = param.kind else {
+                return Err(unsupported("reverse mode of this form of call argument"));
+            };
+            out.push(Stmt::Let {
+                local: frame.local(local),
+                init: E::Local(argument),
+            });
+        }
+        out.extend(self.block(f, &frame, &f.body)?.0);
+        let results = f.all_results().map(|l| frame.local(l)).collect();
+        Ok((Block(out), results))
+    }
+
+    fn fresh(&mut self, decl: LocalDecl) -> u32 {
+        self.locals.push(decl);
+        (self.locals.len() - 1) as u32
     }
 
     /// Function `callee`, if it can be inlined into `caller`.

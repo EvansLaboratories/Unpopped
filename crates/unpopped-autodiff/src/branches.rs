@@ -10,6 +10,7 @@ use unpopped::kernel::{Block, KernelFn, Stmt};
 use unpopped_vocab::ElementKind;
 
 use crate::floats::{constant_in, has_tangent};
+use crate::inline::Custom;
 use crate::loops::{Kept, Loop, check_counters};
 use crate::reverse::{bound, defined, unsupported};
 use crate::{AutodiffError, Tangents, add_local};
@@ -134,6 +135,8 @@ pub(crate) enum Step {
     },
     /// A `For`.
     Loop(Box<Loop>),
+    /// A call with a custom derivative.
+    Custom(Box<Custom>),
 }
 
 /// Where the forward sweep is.
@@ -147,6 +150,8 @@ pub(crate) struct Nest {
 
 pub(crate) struct Forward<'a> {
     rules: &'a Tangents,
+    /// What each `Call` in the function stands for.
+    custom: &'a [Custom],
     pub(crate) out: &'a mut KernelFn,
     /// Declarations, at the top, of the values kept from inside a branch and of the pass counts of loops.
     pub(crate) kept: Vec<Stmt>,
@@ -157,11 +162,12 @@ impl<'a> Forward<'a> {
     /// each loop counter.
     pub(crate) fn run(
         k: &KernelFn,
-        rules: &'a Tangents,
+        (rules, custom): (&'a Tangents, &'a [Custom]),
         out: &'a mut KernelFn,
     ) -> Result<(Vec<Stmt>, Vec<Step>), AutodiffError> {
         let mut sweep = Self {
             rules,
+            custom,
             out,
             kept: Vec::new(),
         };
@@ -185,6 +191,12 @@ impl<'a> Forward<'a> {
             }
             if let Stmt::For { .. } = s {
                 steps.push(self.looped(s, nest, &mut body)?);
+                continue;
+            }
+            if let Stmt::Call { callee, .. } = s {
+                let custom = &self.custom[*callee as usize];
+                body.extend_from_slice(&custom.primal.0);
+                steps.push(Step::Custom(Box::new(custom.clone())));
                 continue;
             }
             let saved = match s {
