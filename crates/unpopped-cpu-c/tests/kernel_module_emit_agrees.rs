@@ -437,6 +437,80 @@ fn a_lone_launched_kernel_gets_no_array_shape_declarations() {
     assert!(!g.source.contains("ash0"), "and nothing more");
 }
 
+/// `put(t)`: `t[0] = ThreadIdx.x + 1`, `t[1] = 7`: each thread writes the same two slots of its own array.
+fn put_own() -> KernelFn {
+    let v = ScalarExpr::Add(Box::new(f32_of(id(ExecId::ThreadIdx(0)))), Box::new(f(1.0)));
+    let body = vec![
+        Stmt::Store {
+            place: at(0, 0),
+            value: v,
+        },
+        Stmt::Store {
+            place: at(0, 1),
+            value: f(7.0),
+        },
+    ];
+    kernel("put_own", vec![rw("t")], 0, body)
+}
+
+/// `take(t, out)`: `out[ThreadIdx.x] = t[0] * 100 + t[1]`.
+fn take_own() -> KernelFn {
+    let hundred = ScalarExpr::Mul(Box::new(ScalarExpr::Local(0)), Box::new(f(100.0)));
+    let body = vec![
+        Stmt::Load {
+            local: 0,
+            place: at(0, 0),
+        },
+        Stmt::Load {
+            local: 1,
+            place: at(0, 1),
+        },
+        Stmt::Store {
+            place: Place::Logical {
+                buffer: 1,
+                coords: vec![id(ExecId::ThreadIdx(0))],
+            },
+            value: ScalarExpr::Add(Box::new(hundred), Box::new(ScalarExpr::Local(1))),
+        },
+    ];
+    kernel("take_own", vec![rw("t"), rw("out")], 2, body)
+}
+
+/// A `Private` array of two, behind a `Shared` decoy: written in one callee and read in another across an
+/// entry barrier, so every thread's writes happen before any thread's read.
+fn private_module() -> Module {
+    let mine = AllocDecl::new("mine", MemorySpace::Private, F32, Extent::Static(2));
+    let body = vec![
+        call(1, vec![CallArg::Alloc(1)], None),
+        Stmt::Barrier {
+            scope: Scope::Block,
+            kind: BarrierKind::Full,
+        },
+        call(2, vec![CallArg::Alloc(1), CallArg::Buffer(0)], None),
+    ];
+    let main = kernel("main", vec![rw("out")], 0, body)
+        .with_launch(LaunchShape::new([8, 1, 1], [1, 1, 1]))
+        .with_allocs(vec![shared8(), mine]);
+    Module::new(vec![main, put_own(), take_own()])
+}
+
+#[test]
+fn a_private_array_passed_to_a_callee_is_the_calling_threads_own() {
+    agree_module("m_private_array", &private_module(), vec![buf(&[0.0; 8])]);
+}
+
+#[test]
+fn seeded_mutants_of_the_private_pass_through_are_noticed() {
+    let m = private_module();
+    let buffers = || vec![buf(&[0.0; 8])];
+    // every thread is handed thread 0's slice
+    let one = |s: String| s.replace("sh1 + (long long)t * 2", "sh1");
+    assert!(caught("mut_priv_slice", &m, buffers(), one), "slice");
+    // the slices overlap: the stride between threads is one element, not the extent
+    let overlap = |s: String| s.replace("sh1 + (long long)t * 2", "sh1 + (long long)t * 1");
+    assert!(caught("mut_priv_step", &m, buffers(), overlap), "step");
+}
+
 /// Whether the differential notices `mutate` applied to the generated C.
 fn caught(tag: &str, m: &Module, args: Vec<KernelArg>, mutate: fn(String) -> String) -> bool {
     std::panic::catch_unwind(|| agree_mutated(tag, m, args, mutate)).is_err()

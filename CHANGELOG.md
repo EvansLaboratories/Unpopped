@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.90.1` — a `Private` array passed to a callee is spelled in C
+
+`unpopped_cpu_c::lower_module` declined a `CallArg::Alloc` naming a `Private` allocation, which `check_module` admits and the oracle
+runs. It now passes the calling thread's slice of the array, with the same one-dimensional shape and stride a `Shared` array gets.
+Compiled and run against `run_launch_module`, with two seeded mutants of the slice offset caught
+(`kernel_module_emit_agrees.rs`).
+
+---
+
 ## `0.90.0` — **BREAKING**: `Stmt::LetGroup`, `AssignGroup` and `StoreAggregate` move a whole aggregate in one statement (Slang union row 36)
 
 Three new statements (`Stmt` is exhaustive, so a consumer that matches it needs an arm), the `AggregateMember` type and `KernelError::AggregateStatement`. `LetGroup` declares every local of a `LocalGroup` from one aggregate value; `AssignGroup` replaces it, reading every leaf before writing any, so a swap swaps; `StoreAggregate` writes leaf `i` to byte `byte_offset + members[i].offset` (a `U32` offset; separate, non-atomic writes; padding untouched). `KernelFn::resolve_aggregates` rewrites them into `Let`, `Assign` and `Store`, adding temporaries only when the value reads the group, so the oracle evaluates nothing new; `unpopped-cpu-c` refuses one it is handed unresolved. There is no whole-aggregate load. Tests: `tests/kernel_aggregate_statements.rs`.
