@@ -63,7 +63,7 @@ fn every_dtype_with_a_c_spelling_has_a_real_symbol_tag() {
 /// The wildcard's current occupants, pinned so the set is a decision rather than
 /// an accident.
 ///
-/// These fourteen are **unreachable through the documented path** (none has a
+/// These fifteen are **unreachable through the documented path** (none has a
 /// `scalar_ctype` spelling). Pinned because if one later gains a C spelling, the
 /// test above fires — and this one tells the next reader which dtypes were
 /// deliberately left in the wildcard and why.
@@ -96,6 +96,8 @@ fn the_wildcard_holds_exactly_the_dtypes_with_no_c_spelling() {
             ElementKind::U256,
             ElementKind::F8E3M4,
             ElementKind::F8UE4M3,
+            // Reserved (KISS-CLASSIFY-6.1-0021): recognized, never lowered.
+            ElementKind::Fp8E4M3B15,
         ],
         "the wildcard set moved. The MX scales (F8E8M0/F8E6M2) are sibling operands \
          rather than element compute dtypes, and the fnuz pair is reserved, the MX element formats (F4E2M1/F6E2M3/F6E3M2) are storage only — none \

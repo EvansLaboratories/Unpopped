@@ -2703,8 +2703,8 @@ impl Frame {
 pub const fn dtype_storage_bits(dt: ElementKind) -> u32 {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
-        F8UE4M3, F16, F32, F32Strict, F64, F128, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2, Fp8E5M2FNUZ, I4,
-        I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        F8UE4M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2,
+        Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
     };
     match dt {
         B1 => 1,
@@ -2716,7 +2716,7 @@ pub const fn dtype_storage_bits(dt: ElementKind) -> u32 {
         // same — a reserved dtype is still a known dtype, and answering "how wide
         // is it" is not the same as agreeing to compute with it.
         I8 | U8 | Bool | Fp8E4M3FN | Fp8E5M2 | Fp8E4M3FNUZ | Fp8E5M2FNUZ | F8E8M0 | F8E6M2
-        | F8E3M4 | F8UE4M3 => 8,
+        | F8E3M4 | F8UE4M3 | Fp8E4M3B15 => 8,
         F16 | Bf16 | I16 | U16 => 16,
         // U32: 4-byte index dtype (the `indices` operand's vec-width side-channel;
         // never a compute operand). Same width class as I32.
@@ -2744,12 +2744,14 @@ fn dtype_size_bytes(dt: ElementKind) -> Option<u32> {
 pub const fn dtype_numeric_kind(dt: ElementKind) -> &'static str {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
-        F8UE4M3, F16, F32, F32Strict, F64, F128, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2, Fp8E5M2FNUZ, I4,
-        I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        F8UE4M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2,
+        Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
     };
     match dt {
         F16 | Bf16 | F32 | F32Strict | F64 | Fp8E4M3FN | Fp8E4M3FNUZ | Fp8E5M2 | Fp8E5M2FNUZ
-        | F8E8M0 | F8E6M2 | F4E2M1 | F6E2M3 | F6E3M2 | F128 | F8E3M4 | F8UE4M3 => "float",
+        | F8E8M0 | F8E6M2 | F4E2M1 | F6E2M3 | F6E3M2 | F128 | F8E3M4 | F8UE4M3 | Fp8E4M3B15 => {
+            "float"
+        }
         I8 | I16 | I32 | I64 | I4 | I128 | I256 => "int",
         U8 | U16 | U32 | U64 | U4 | B1 | U128 | U256 => "uint",
         Bool => "bool",
@@ -4437,8 +4439,8 @@ pub const fn dtype_token(v: ElementKind) -> &'static str {
 const fn dtype_code(v: ElementKind) -> &'static str {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
-        F8UE4M3, F16, F32, F32Strict, F64, F128, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2, Fp8E5M2FNUZ, I4,
-        I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        F8UE4M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2,
+        Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
     };
     match v {
         F16 => "f16",
@@ -4474,6 +4476,8 @@ const fn dtype_code(v: ElementKind) -> &'static str {
         F8E8M0 => "f8e8m0",
         F8E6M2 => "f8e6m2",
         Fp8E5M2FNUZ => "f8e5m2fnuz",
+        // RESERVED (KISS-CLASSIFY §6.1-0021): spelled so a reader recognizes it.
+        Fp8E4M3B15 => "f8e4m3b15",
         I16 => "i16",
         U16 => "u16",
         U64 => "u64",
@@ -4811,8 +4815,8 @@ fn parse_acc_mp(field: &str, compute: ElementKind) -> Result<AccMp, TokenDecline
 fn dtype_from_code(s: &str) -> Option<ElementKind> {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
-        F8UE4M3, F16, F32, F64, F128, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2, Fp8E5M2FNUZ, I4, I8, I16,
-        I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        F8UE4M3, F16, F32, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2, Fp8E5M2FNUZ, I4,
+        I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
     };
     Some(match s {
         "f16" => F16,
@@ -4837,6 +4841,7 @@ fn dtype_from_code(s: &str) -> Option<ElementKind> {
         "f8e8m0" => F8E8M0,
         "f8e6m2" => F8E6M2,
         "f8e5m2fnuz" => Fp8E5M2FNUZ,
+        "f8e4m3b15" => Fp8E4M3B15,
         "f4e2m1" => F4E2M1,
         "f6e2m3" => F6E2M3,
         "f6e3m2" => F6E3M2,
@@ -5734,6 +5739,7 @@ mod codec_and_helper_pins {
             Fp8E4M3FNUZ,
             Fp8E5M2,
             Fp8E5M2FNUZ,
+            Fp8E4M3B15,
         ] {
             assert_eq!(dtype_from_code(dtype_code(dt)), Some(dt), "{dt:?}");
         }
