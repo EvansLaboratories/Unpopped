@@ -102,7 +102,10 @@ impl<'s, 't> Walker<'s, 't> {
         };
         Some((|| {
             let (e, from) = self.expr(*x)?;
-            Ok((self.convert(e, from, to, *x)?, to))
+            Ok((
+                self.convert_c(e, (from, to), self.is_bool_name(name), *x)?,
+                to,
+            ))
         })())
     }
 
@@ -244,7 +247,8 @@ impl<'s, 't> Walker<'s, 't> {
             .map_or(name, str::trim);
         if let (Ok(to), 1) = (self.ctype(cast_to), args.len()) {
             let (v, from) = self.expr(args[0])?;
-            return Ok((self.convert(v, from, to, n)?, to));
+            let boolean = self.is_bool_name(cast_to);
+            return Ok((self.convert_c(v, (from, to), boolean, n)?, to));
         }
         if matches!(name, "min" | "max") && args.len() == 2 {
             return self.min_max(n, name == "min", args[0], args[1]);

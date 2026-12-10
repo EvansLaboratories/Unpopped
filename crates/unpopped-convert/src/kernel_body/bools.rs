@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! C's `bool`, which the walker holds as a byte (`U8`). A conversion **to** `bool` is `!= 0`, not a truncation, so the walker
+//! records which locals, allocations and buffers the source declared `bool` and normalises every value that goes into one.
+
+use super::*;
+use unpopped::kernel::Place;
+
+/// What the source declared `bool`, by id.
+#[derive(Default)]
+pub(super) struct Bools {
+    pub(super) locals: HashSet<u32>,
+    pub(super) allocs: HashSet<u32>,
+    pub(super) buffers: HashSet<u32>,
+    /// Whether the function being inlined returns `bool`.
+    pub(super) returning: bool,
+}
+
+impl<'s, 't> Walker<'s, 't> {
+    /// Whether a written type name is `bool`, through the aliases in scope.
+    pub(super) fn is_bool_name(&self, written: &str) -> bool {
+        let name = written.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.resolve_alias_text(&name) == "bool"
+    }
+
+    /// Whether the declaration (or parameter, or field) that `n` is part of has the type `bool`.
+    pub(super) fn declared_bool(&self, n: Node<'_>) -> bool {
+        std::iter::successors(Some(n), |x| x.parent())
+            .find_map(|x| x.child_by_field_name("type"))
+            .is_some_and(|t| self.is_bool_name(text(t, self.src)))
+    }
+
+    /// Records which of a plain parameter list's positions are declared `bool` (a `bool*` is a buffer of them).
+    pub(super) fn mark_bool_parameters(&mut self, plist: Node<'_>) {
+        let mut c = plist.walk();
+        let declared = plist
+            .named_children(&mut c)
+            .filter(|p| p.kind() != "comment");
+        for (i, p) in (0u32..).zip(declared) {
+            if self.declared_bool(p) {
+                self.bools.buffers.insert(i);
+            }
+        }
+    }
+
+    /// Whether a store through `place` writes a `bool` element.
+    pub(super) fn is_bool_place(&self, place: &Place) -> bool {
+        match place {
+            Place::Logical { buffer, .. } => self.bools.buffers.contains(buffer),
+            Place::Alloc { alloc, .. } => self.bools.allocs.contains(alloc),
+            _ => false,
+        }
+    }
+
+    /// `e` of type `from` as the C type that `to` stands for; `boolean` says that type is `bool`.
+    pub(super) fn convert_c(
+        &self,
+        e: ScalarExpr,
+        (from, to): (E, E),
+        boolean: bool,
+        at: Node<'_>,
+    ) -> R<ScalarExpr> {
+        if boolean {
+            self.truth_byte(e, from, at)
+        } else {
+            self.convert(e, from, to, at)
+        }
+    }
+
+    /// `(bool)e`: `e != 0` as a byte.
+    pub(super) fn truth_byte(&self, e: ScalarExpr, et: E, at: Node<'_>) -> R<ScalarExpr> {
+        // `e != 0` is the compute type's 1 or 0 (a comparison), cast to a byte. Not a `Select` of two byte
+        // constants: an integer `Select` with a float-typed condition passes `check_kernel` but the oracle
+        // refuses it ("comparison of a non-integer operand").
+        let zero = self.zero_of(et, at)?;
+        let nonzero = ScalarExpr::Binary(BinaryOp::CmpNe, Box::new(e), Box::new(zero));
+        // the comparison is 0 or 1 at the compute type: from a float it narrows to a byte exactly, from an integer it
+        // wraps (the oracle's integer evaluator reads only a wrapping cast)
+        let int_compute = int_range(self.compute).is_some();
+        Ok(ScalarExpr::Cast(
+            Box::new(nonzero),
+            CastSpec {
+                to: E::U8,
+                round: if int_compute {
+                    RoundMode::NearestEven
+                } else {
+                    RoundMode::TowardZero
+                },
+                sat: if int_compute {
+                    Saturation::Wrap
+                } else {
+                    Saturation::Clamp
+                },
+            },
+        ))
+    }
+}

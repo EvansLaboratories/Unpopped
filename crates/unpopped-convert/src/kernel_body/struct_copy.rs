@@ -36,9 +36,13 @@ impl<'s, 't> Walker<'s, 't> {
             return self.not_yet(e, format!("the field `{path}`: only scalar, pointer and struct fields take a brace element"));
         };
         let (v, vt) = self.expr(e)?;
-        let v = self.convert(v, vt, t, e)?;
+        let boolean = self.is_bool_name(&f.ty);
+        let v = self.convert_c(v, (vt, t), boolean, e)?;
         out.append(&mut self.hoisted);
         let local = self.new_local(t);
+        if boolean {
+            self.bools.locals.insert(local);
+        }
         out.push(Stmt::Let { local, init: v });
         Ok(Sym::Scalar(local, t, Fixed::No))
     }
@@ -60,6 +64,9 @@ impl<'s, 't> Walker<'s, 't> {
             Extent::Static(n),
         ));
         let alloc = u32::try_from(self.allocs.len() - 1).unwrap_or(u32::MAX);
+        if self.bools.allocs.contains(&a) {
+            self.bools.allocs.insert(alloc);
+        }
         self.copy_array(alloc, a, e, out)?;
         Ok(Sym::Alloc(alloc, e))
     }
@@ -79,6 +86,9 @@ impl<'s, 't> Walker<'s, 't> {
             let copy = match s {
                 Sym::Scalar(l, t, _) => {
                     let local = self.new_local(*t);
+                    if self.bools.locals.contains(l) {
+                        self.bools.locals.insert(local);
+                    }
                     out.push(Stmt::Let {
                         local,
                         init: ScalarExpr::Local(*l),

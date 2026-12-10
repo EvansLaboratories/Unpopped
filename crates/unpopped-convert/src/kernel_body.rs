@@ -85,6 +85,7 @@ impl std::error::Error for KernelLiftError {}
 mod aliases;
 mod asm;
 mod asm_mma;
+mod bools;
 mod context;
 pub use context::{FieldLayout, LiftContext, StructLayout};
 mod calls;
@@ -416,6 +417,8 @@ struct Walker<'s, 't> {
     /// loop may unroll over. Keyed by the local's id, so a shadowing name cannot pick up another's value.
     known: HashMap<u32, i128>,
     allocs: Vec<AllocDecl>,
+    /// What the source declared `bool` (see `bools.rs`).
+    bools: bools::Bools,
     /// A `#pragma unroll` read and not yet given to a loop (it applies to the very next statement only).
     pending_unroll: Unroll,
     /// The frontend's math-call tables (`Frontend::unary_fn`, `binary_fn`).
@@ -459,6 +462,7 @@ impl<'s, 't> Walker<'s, 't> {
             consts: HashMap::new(),
             known: HashMap::new(),
             allocs: Vec::new(),
+            bools: bools::Bools::default(),
             pending_unroll: Unroll::None,
             unary_fn: |_| None,
             binary_fn: |_| None,

@@ -40,7 +40,8 @@ impl<'s, 't> Walker<'s, 't> {
             (Some(v), E::I32 | E::I64 | E::U32 | E::U64) => ScalarExpr::ConstInt(v, t),
             _ => e,
         };
-        Ok(Some((self.convert(e, t, to, at)?, to)))
+        let boolean = self.is_bool_name(&tyname);
+        Ok(Some((self.convert_c(e, (t, to), boolean, at)?, to)))
     }
 
     /// A literal as its own C type, with no requirement that it be the kernel's compute type (the declared type converts it).
@@ -214,6 +215,9 @@ impl<'s, 't> Walker<'s, 't> {
                 Extent::Static(count),
             ));
             let index = u32::try_from(self.allocs.len() - 1).unwrap_or(u32::MAX);
+            if self.declared_bool(n) {
+                self.bools.allocs.insert(index);
+            }
             self.scopes
                 .last_mut()
                 .expect("a scope is open")

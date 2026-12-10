@@ -239,7 +239,27 @@ impl<'s, 't> Walker<'s, 't> {
             lambda,
             exits,
         };
-        self.run_inlined(body, ret_ty, mode, bound, out)
+        let returns_bool = self.returns_bool(func);
+        let outer = std::mem::replace(&mut self.bools.returning, returns_bool);
+        let r = self.run_inlined(body, ret_ty, mode, bound, out);
+        self.bools.returning = outer;
+        r
+    }
+
+    /// Whether the function or lambda is declared to return `bool`.
+    fn returns_bool(&self, func: Node<'_>) -> bool {
+        let ty = if func.kind() == "lambda_expression" {
+            func.child_by_field_name("declarator")
+                .and_then(|d| {
+                    d.named_children(&mut d.walk())
+                        .find(|k| k.kind() == "trailing_return_type")
+                })
+                .and_then(|t| t.named_child(0))
+                .and_then(|td| td.child_by_field_name("type"))
+        } else {
+            func.child_by_field_name("type")
+        };
+        ty.is_some_and(|t| self.is_bool_name(text(t, self.src)))
     }
 
     /// `void` is `None`; otherwise the element type.
@@ -310,7 +330,7 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let pname = text(id, self.src).to_string();
         match kind {
-            Bind::Value(t) => self.bind_value(pname, t, arg, out),
+            Bind::Value(t) => self.bind_value(pname, (t, self.declared_bool(p)), arg, out),
             Bind::Reference(t) => self.bind_reference(pname, t, arg, out),
         }
     }
@@ -580,14 +600,17 @@ impl<'s, 't> Walker<'s, 't> {
     fn bind_value(
         &mut self,
         pname: String,
-        t: E,
+        (t, boolean): (E, bool),
         arg: Node<'_>,
         out: &mut Vec<Stmt>,
     ) -> R<(String, Sym)> {
         let (v, vt) = self.expr(arg)?;
-        let v = self.convert(v, vt, t, arg)?;
+        let v = self.convert_c(v, (vt, t), boolean, arg)?;
         out.append(&mut self.hoisted);
         let local = self.new_local(t);
+        if boolean {
+            self.bools.locals.insert(local);
+        }
         out.push(Stmt::Let { local, init: v });
         Ok((pname, Sym::Scalar(local, t, Fixed::No)))
     }

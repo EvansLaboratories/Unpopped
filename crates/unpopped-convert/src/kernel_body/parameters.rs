@@ -36,6 +36,7 @@ impl<'s, 't> Walker<'s, 't> {
             // the resources are the parameters; the entry's own parameters are execution ids (bound below)
             self.entry_resources(m, f)?
         } else {
+            self.mark_bool_parameters(plist);
             self.plain_parameters(plist)?
         };
         self.compute = pick_compute(&raw);
