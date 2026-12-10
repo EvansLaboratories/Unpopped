@@ -1125,6 +1125,10 @@ pub enum Stmt {
     /// `src` is the tile's. With `transpose` the tile is read from the source's other axis order: element `(r, c)` is the
     /// element at `src + (origin[0] + c) * elements_per_row + origin[1] + r`, so the source region is `cols x rows`. It is
     /// the same logged loads at different offsets; nothing is stored transposed.
+    ///
+    /// Every tile statement also takes a [`MemorySpace::WorkgroupTile`], with the block in the subgroup's place. For
+    /// either kind the operands must be the same for every holder of the tile, and no holder may have returned
+    /// (`KernelError::Tile`).
     TileLoad {
         /// The tile (index into [`KernelFn::allocs`], a [`MemorySpace::Tile`] allocation).
         d: u32,

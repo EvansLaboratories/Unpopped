@@ -432,7 +432,9 @@ impl ThreadCtx<'_> {
                 Some(o) => self.peers.get_ref(o).shared[alloc as usize].as_ref(),
                 None => self.block.shared[alloc as usize].as_ref(),
             },
-            MemorySpace::Private | MemorySpace::Tile => self.private[alloc as usize].as_ref(),
+            MemorySpace::Private | MemorySpace::Tile | MemorySpace::WorkgroupTile => {
+                self.private[alloc as usize].as_ref()
+            }
             MemorySpace::Global => self.scratch[alloc as usize].as_ref(),
         }
     }
@@ -446,7 +448,9 @@ impl ThreadCtx<'_> {
                 Some(o) => self.peers.get(o).shared[alloc as usize].as_mut(),
                 None => self.block.shared[alloc as usize].as_mut(),
             },
-            MemorySpace::Private | MemorySpace::Tile => self.private[alloc as usize].as_mut(),
+            MemorySpace::Private | MemorySpace::Tile | MemorySpace::WorkgroupTile => {
+                self.private[alloc as usize].as_mut()
+            }
             MemorySpace::Global => self.scratch[alloc as usize].as_mut(),
         }
     }

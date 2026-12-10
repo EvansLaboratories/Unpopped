@@ -924,6 +924,10 @@ fn alloc_fits(
     let ((ce, cr, cn), (e, space)) = (callee, alloc);
     if ce != e {
         Some("an allocation of a different element type than its parameter")
+    } else if space.is_tile() {
+        Some("a tile passed to a callee, which would reach it with ordinary accesses")
+    } else if space == MemorySpace::Tensor {
+        Some("tensor memory passed to a callee, which would reach it with ordinary accesses")
     } else if space == MemorySpace::Constant && cr.writes() {
         Some("a Constant allocation passed to a callee that writes it")
     } else if cn != Some(1) {
@@ -1800,7 +1804,7 @@ fn check_alloc_raw_place(
                 what: "an ordinary access to tensor memory",
             });
         }
-        MemorySpace::Tile => {
+        MemorySpace::Tile | MemorySpace::WorkgroupTile => {
             return Err(KernelError::Tile {
                 alloc,
                 why: "an ordinary access to a Tile (only the tile statements reach one)",
@@ -1880,7 +1884,7 @@ fn check_alloc_place(
             what: "an ordinary access to tensor memory",
         });
     }
-    if a.space == MemorySpace::Tile {
+    if a.space.is_tile() {
         return Err(KernelError::Tile {
             alloc,
             why: "an ordinary access to a Tile (only the tile statements reach one)",
