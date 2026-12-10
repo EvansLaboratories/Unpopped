@@ -101,7 +101,7 @@ fn assigning(block: Block, moved: &BTreeSet<u32>, k: &mut KernelFn) -> Block {
 /// What the reverse sweep undoes.
 pub(crate) enum Step {
     /// A statement, and the local holding the value an assignment replaced.
-    One(Stmt, Option<u32>),
+    One(Box<Stmt>, Option<u32>),
     /// An `If`, and the local holding its condition.
     Branch {
         cond: u32,
@@ -155,7 +155,7 @@ impl<'a> Forward<'a> {
                 _ => None,
             };
             body.push(s.clone());
-            steps.push(Step::One(s.clone(), saved));
+            steps.push(Step::One(Box::new(s.clone()), saved));
         }
         Ok((Block(body), steps))
     }
