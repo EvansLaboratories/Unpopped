@@ -6,11 +6,13 @@ mod branches;
 mod calls;
 mod expr;
 mod floats;
+mod inline;
 mod loops;
 mod memory;
 mod reverse;
 
 pub use calls::forward_module;
+pub use inline::reverse_module;
 pub use reverse::reverse;
 
 use std::fmt;
