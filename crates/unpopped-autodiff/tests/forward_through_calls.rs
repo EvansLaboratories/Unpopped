@@ -2,7 +2,6 @@
 //! The tangent `unpopped_autodiff::forward_module` computes through calls must match a central difference of the
 //! original module, both run by the oracle.
 
-use unpopped::exec::{AllocDecl, Extent, MemorySpace};
 use unpopped::ir::{ScalarExpr as E, UnaryOp};
 use unpopped::kernel::{
     Block, BufferRole, CallArg, GroupKind, KernelFn, LocalDecl, LocalGroup, Module, Param, Place,
@@ -342,34 +341,5 @@ fn recursion_is_refused() {
     assert!(matches!(
         forward_module(&Module::new(vec![caller, again]), 0, &[0]),
         Err(AutodiffError::Unsupported(what)) if what == "a recursive function"
-    ));
-}
-
-#[test]
-fn a_floating_point_allocation_passed_to_a_callee_is_refused() {
-    let reads = KernelFn::new(
-        "reads",
-        K::F64,
-        vec![Param::buffer("from", K::F64, BufferRole::Read, Some(1))],
-        vec![LocalDecl::scalar(K::F64)],
-        Block(vec![load(0, 0, 0)]),
-    );
-    let caller = entry(
-        0,
-        vec![Stmt::Call {
-            callee: 1,
-            args: vec![CallArg::Alloc(0)],
-            result: None,
-        }],
-    )
-    .with_allocs(vec![AllocDecl::new(
-        "a",
-        MemorySpace::Private,
-        K::F64,
-        Extent::Static(1),
-    )]);
-    assert!(matches!(
-        forward_module(&Module::new(vec![caller, reads]), 0, &[0]),
-        Err(AutodiffError::Unsupported(what)) if what.contains("allocation")
     ));
 }

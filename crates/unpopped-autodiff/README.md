@@ -9,7 +9,10 @@ input tangents (the direction) and reads the output tangents.
 
 ## What is covered
 
-- `F32` and `F64` kernels whose floating-point locals and buffers all have the kernel's compute type.
+- `F32` and `F64` kernels whose floating-point locals, buffers and allocations all have the kernel's compute type.
+- Each `Private`, `Shared` or `Global` floating-point allocation gets a tangent allocation; a `Constant` one has
+  derivative zero, as does an initial value that is never overwritten.
+- The `Sum` reduction collective: its tangent is the sum of the tangents. Other collectives are refused.
 - `Let`, `Assign`, `Load`, `Store`, the masked load and store, `If`, `For`, `While`, and statements that carry no
   value (barriers, fences, `Break`, `Continue`, `Return`, traps, prints, hints). Aggregates are resolved first.
 - Arithmetic, `Fma`, `Select`, `Max`, `Min`, `Pow`, conversions from integers, and the smooth unary functions.
@@ -20,8 +23,8 @@ input tangents (the direction) and reads the output tangents.
 `forward_module(&module, entry, &wrt)` does the same for a kernel that calls other functions of its module (`Call`
 and `CallTuple`). Function 0 of the result is the derivative of the entry. Each call becomes a call of a derivative of
 the callee, which computes the values and their tangents together: it takes the original arguments, then the tangent
-arguments, and returns the original values, then the tangent of each floating-point one. Recursive functions, and a
-floating-point allocation passed to a call, are refused.
+arguments, and returns the original values, then the tangent of each floating-point one. An allocation passed to a
+call is passed with its tangent. Recursive functions are refused.
 
 Anything else is refused by name with `AutodiffError`; no derivative is silently dropped. Every read-write
 floating-point buffer must be listed in `wrt`, because a value stored there and read back would lose its tangent.

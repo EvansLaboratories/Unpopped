@@ -4,15 +4,16 @@
 
 mod calls;
 mod expr;
+mod memory;
 
 pub use calls::forward_module;
 
 use std::fmt;
 
-use unpopped::ir::ScalarExpr;
+use unpopped::ir::{ReduceOp, ScalarExpr};
 use unpopped::kernel::{
-    Block, BufferRole, KernelError, KernelFn, LocalDecl, Module, Param, ParamKind, Place, Stmt,
-    check_kernel,
+    Block, BufferRole, CollectiveKind, KernelError, KernelFn, LocalDecl, Module, Param, ParamKind,
+    Place, Stmt, check_kernel,
 };
 use unpopped_vocab::ElementKind;
 
@@ -26,7 +27,7 @@ pub enum AutodiffError {
     Invalid(KernelError),
     /// The compute type is not `F32` or `F64`.
     ComputeType(ElementKind),
-    /// A local or buffer has a floating-point type other than the compute type, or is a packed float.
+    /// A local, buffer or allocation has a floating-point type other than the compute type, or is a packed float.
     MixedFloat(String),
     /// An entry of `wrt` names no differentiable parameter, or names one twice.
     Parameter(usize),
@@ -94,6 +95,8 @@ pub(crate) struct Tangents {
     buffers: Vec<Option<u32>>,
     /// Element type of each original parameter that is a buffer.
     elems: Vec<Option<ElementKind>>,
+    /// Element type and tangent allocation of each original allocation.
+    pub(crate) allocs: Vec<(ElementKind, Option<u32>)>,
 }
 
 /// The kernel that computes `kernel` and its derivative along the parameters `wrt` (indices into `kernel.params`).
@@ -122,8 +125,10 @@ fn declare(k: &KernelFn, wrt: &[usize], out: &mut KernelFn) -> Result<Tangents, 
         locals: vec![None; k.locals.len()],
         buffers: vec![None; k.params.len()],
         elems: k.params.iter().map(buffer_elem).collect(),
+        allocs: Vec::new(),
     };
     check_types(k, wrt)?;
+    t.allocs = memory::declare_allocs(k, out)?;
     let scalar_params: Vec<u32> = k.params.iter().flat_map(scalar_locals).collect();
     for (i, decl) in k.locals.iter().enumerate() {
         if decl.elem == k.compute && !scalar_params.contains(&(i as u32)) {
@@ -206,6 +211,23 @@ fn add_tangent_param(
     Ok(())
 }
 
+/// Whether `s` computes no value, so that it has no tangent.
+fn carries_no_value(s: &Stmt) -> bool {
+    matches!(
+        s,
+        Stmt::Barrier { .. }
+            | Stmt::Fence { .. }
+            | Stmt::Break
+            | Stmt::Continue
+            | Stmt::Return
+            | Stmt::Trap
+            | Stmt::Print { .. }
+            | Stmt::Sleep { .. }
+            | Stmt::Assume { .. }
+            | Stmt::ScheduleHint { .. }
+    )
+}
+
 impl Tangents {
     /// Each statement of `block`, preceded by the statement that computes its tangent. The tangent comes first because
     /// it reads the values the locals held before the statement.
@@ -247,6 +269,10 @@ impl Tangents {
             Stmt::MaskedStore { place, value, mask } => {
                 self.store(place, value, Some(mask), out)?;
             }
+            Stmt::Collective {
+                kind: CollectiveKind::Reduce(ReduceOp::Sum),
+                ..
+            } => self.sum_reduction(s, out)?,
             // These are replaced by their derivative rather than preceded by it.
             Stmt::If { .. }
             | Stmt::For { .. }
@@ -256,16 +282,7 @@ impl Tangents {
                 out.push(self.replaced(s, body)?);
                 return Ok(());
             }
-            Stmt::Barrier { .. }
-            | Stmt::Fence { .. }
-            | Stmt::Break
-            | Stmt::Continue
-            | Stmt::Return
-            | Stmt::Trap
-            | Stmt::Print { .. }
-            | Stmt::Sleep { .. }
-            | Stmt::Assume { .. }
-            | Stmt::ScheduleHint { .. } => {}
+            other if carries_no_value(other) => {}
             other => return Err(AutodiffError::Unsupported(variant_name(other))),
         }
         out.push(s.clone());
@@ -313,37 +330,27 @@ impl Tangents {
         Ok(s)
     }
 
+    /// The sum of the tangents: the derivative of a sum reduction over the same group.
+    fn sum_reduction(&self, s: &Stmt, out: &mut Vec<Stmt>) -> Result<(), AutodiffError> {
+        let mut tangent = s.clone();
+        let Stmt::Collective { value, result, .. } = &mut tangent else {
+            return Ok(());
+        };
+        let Some(d) = self.local(*result) else {
+            return Ok(());
+        };
+        *value = self.or_zero(value)?;
+        *result = d;
+        out.push(tangent);
+        Ok(())
+    }
+
     fn local(&self, local: u32) -> Option<u32> {
         self.locals.get(local as usize).copied().flatten()
     }
 
     fn or_zero(&self, e: &ScalarExpr) -> Result<ScalarExpr, AutodiffError> {
         Ok(self.derivative(e)?.unwrap_or(ScalarExpr::Const(0.0)))
-    }
-
-    /// The tangent of a place a float is loaded from: `None` where the buffer is not differentiated.
-    fn tangent_place(&self, place: &Place) -> Result<Option<Place>, AutodiffError> {
-        let Place::Logical { buffer, coords } = place else {
-            let what = format!("a {} place holding a float", variant_name(place));
-            return Err(AutodiffError::Unsupported(what));
-        };
-        let tangent = self.buffers.get(*buffer as usize).copied().flatten();
-        Ok(tangent.map(|buffer| Place::Logical {
-            buffer,
-            coords: coords.clone(),
-        }))
-    }
-
-    /// The tangent of a place a statement writes: `None` where nothing needs writing (an integer buffer, or a
-    /// write-only buffer that is not differentiated).
-    fn stored(&self, place: &Place) -> Result<Option<Place>, AutodiffError> {
-        if let Place::Logical { buffer, .. } = place {
-            let elem = self.elems.get(*buffer as usize).copied().flatten();
-            if elem.is_some_and(is_integer) {
-                return Ok(None);
-            }
-        }
-        self.tangent_place(place)
     }
 
     fn load(&self, local: u32, place: &Place, out: &mut Vec<Stmt>) -> Result<(), AutodiffError> {

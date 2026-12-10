@@ -7,7 +7,7 @@ use unpopped::kernel::{
     CallArg, KernelFn, LocalDecl, Module, Param, ParamKind, Stmt, check_module,
 };
 
-use crate::{AutodiffError, Tangents, add_local, declare, is_integer, variant_name};
+use crate::{AutodiffError, Tangents, add_local, declare, variant_name};
 
 /// The functions of the produced module, in the order of their indices: which source function each is the derivative
 /// of, and which of its parameters are differentiated. Index 0 is the entry.
@@ -45,8 +45,8 @@ pub(crate) struct Body<'a> {
 ///
 /// Function 0 of the result is the derivative of the entry, with parameters as [`crate::forward`] lays them out. The
 /// other functions are derivatives of its callees: their original parameters, then one tangent for each compute-type
-/// scalar parameter and each buffer parameter that receives a differentiated buffer, then one for each compute-type
-/// struct field; they return the original values, then the tangent of each compute-type one.
+/// scalar parameter and each buffer parameter that receives a differentiated buffer or a written allocation, then one
+/// for each compute-type struct field; they return the original values, then the tangent of each compute-type one.
 ///
 /// # Errors
 ///
@@ -206,9 +206,8 @@ impl Tangents {
                 (ParamKind::Buffer { elem, .. }, CallArg::Buffer(b)) if *elem == f.compute => {
                     self.buffers[*b as usize].map(CallArg::Buffer)
                 }
-                (ParamKind::Buffer { elem, .. }, CallArg::Alloc(_)) if !is_integer(*elem) => {
-                    let what = "a floating-point allocation passed to a call";
-                    return Err(AutodiffError::Unsupported(what.into()));
+                (ParamKind::Buffer { elem, .. }, CallArg::Alloc(a)) if *elem == f.compute => {
+                    self.allocs[*a as usize].1.map(CallArg::Alloc)
                 }
                 (ParamKind::Scalar { ty, .. }, CallArg::Scalar(e)) if *ty == f.compute => {
                     Some(CallArg::Scalar(self.or_zero(e)?))
