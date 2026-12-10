@@ -112,8 +112,8 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "declared MSRV: $v"
       - run: rustup toolchain install ${{ steps.msrv.outputs.version }} --profile minimal
-      - run: cargo +${{ steps.msrv.outputs.version }} build -p unpopped -p unpopped-vocab -p unpopped-cpu-c
-      - run: cargo +${{ steps.msrv.outputs.version }} test -p unpopped-vocab -p unpopped-cpu-c
+      - run: cargo +${{ steps.msrv.outputs.version }} build -p unpopped -p unpopped-vocab -p unpopped-cpu-c -p unpopped-autodiff
+      - run: cargo +${{ steps.msrv.outputs.version }} test -p unpopped-vocab -p unpopped-cpu-c -p unpopped-autodiff
       # `unpopped-convert` declares its own, higher MSRV; build it with the version its manifest names.
       - run: |
           v=$(grep -m1 '^rust-version' crates/unpopped-convert/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')

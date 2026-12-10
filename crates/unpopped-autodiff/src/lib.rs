@@ -1,0 +1,369 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **Forward-mode automatic differentiation** of a kernel-layer function (union row Slang 49; design decision D3: a
+//! transformation over the kernel layer, not an IR node). See the crate README for what is covered.
+
+mod expr;
+
+use std::fmt;
+
+use unpopped::ir::ScalarExpr;
+use unpopped::kernel::{
+    Block, BufferRole, KernelError, KernelFn, LocalDecl, Param, ParamKind, Place, Stmt,
+    check_kernel,
+};
+use unpopped_vocab::ElementKind;
+
+/// Why a kernel was not differentiated.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum AutodiffError {
+    /// The input, or the produced kernel, fails [`check_kernel`].
+    Invalid(KernelError),
+    /// The compute type is not `F32` or `F64`.
+    ComputeType(ElementKind),
+    /// A local or buffer has a floating-point type other than the compute type, or is a packed float.
+    MixedFloat(String),
+    /// An entry of `wrt` names no differentiable parameter, or names one twice.
+    Parameter(usize),
+    /// A read-write floating-point buffer is not listed in `wrt`.
+    InactiveReadWrite(usize),
+    /// A statement, expression or place this transformation does not differentiate.
+    Unsupported(String),
+}
+
+impl fmt::Display for AutodiffError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(e) => write!(f, "invalid kernel: {e:?}"),
+            Self::ComputeType(k) => write!(f, "compute type {k:?} is not F32 or F64"),
+            Self::MixedFloat(what) => write!(f, "{what} is not of the compute type"),
+            Self::Parameter(i) => write!(f, "parameter {i} cannot be differentiated here"),
+            Self::InactiveReadWrite(i) => {
+                write!(f, "read-write buffer {i} must be differentiated")
+            }
+            Self::Unsupported(what) => write!(f, "{what} is not differentiated"),
+        }
+    }
+}
+
+impl std::error::Error for AutodiffError {}
+
+/// Integer and boolean types: their values have no derivative.
+pub(crate) fn is_integer(k: ElementKind) -> bool {
+    use ElementKind as K;
+    matches!(
+        k,
+        K::I4
+            | K::I8
+            | K::I16
+            | K::I32
+            | K::I64
+            | K::I128
+            | K::I256
+            | K::U4
+            | K::U8
+            | K::U16
+            | K::U32
+            | K::U64
+            | K::U128
+            | K::U256
+            | K::Bool
+            | K::B1
+    )
+}
+
+/// The name of the variant `value` debug-prints as.
+pub(crate) fn variant_name(value: &impl fmt::Debug) -> String {
+    format!("{value:?}")
+        .chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .collect()
+}
+
+/// Where each tangent lives in the produced kernel.
+pub(crate) struct Tangents {
+    pub(crate) compute: ElementKind,
+    /// Tangent local of each original local; `None` for integers and inactive float scalar parameters.
+    pub(crate) locals: Vec<Option<u32>>,
+    /// Tangent buffer parameter of each original parameter.
+    buffers: Vec<Option<u32>>,
+    /// Element type of each original parameter that is a buffer.
+    elems: Vec<Option<ElementKind>>,
+}
+
+/// The kernel that computes `kernel` and its derivative along the parameters `wrt` (indices into `kernel.params`).
+///
+/// Parameter `kernel.params.len() + i` of the result is the tangent of parameter `wrt[i]`.
+///
+/// # Errors
+///
+/// An [`AutodiffError`] naming what cannot be differentiated.
+pub fn forward(kernel: &KernelFn, wrt: &[usize]) -> Result<KernelFn, AutodiffError> {
+    check_kernel(kernel).map_err(AutodiffError::Invalid)?;
+    let source = kernel.resolve_aggregates().into_owned();
+    if !matches!(source.compute, ElementKind::F32 | ElementKind::F64) {
+        return Err(AutodiffError::ComputeType(source.compute));
+    }
+    if source.result.is_some() || !source.results.is_empty() {
+        return Err(AutodiffError::Unsupported(
+            "a function with a result".into(),
+        ));
+    }
+    let mut out = source.clone();
+    let tangents = declare(&source, wrt, &mut out)?;
+    out.name = format!("{}_fwd", source.name);
+    out.body = tangents.block(&source.body)?;
+    check_kernel(&out).map_err(AutodiffError::Invalid)?;
+    Ok(out)
+}
+
+/// Add the tangent locals and parameters to `out`.
+fn declare(k: &KernelFn, wrt: &[usize], out: &mut KernelFn) -> Result<Tangents, AutodiffError> {
+    let mut t = Tangents {
+        compute: k.compute,
+        locals: vec![None; k.locals.len()],
+        buffers: vec![None; k.params.len()],
+        elems: k.params.iter().map(buffer_elem).collect(),
+    };
+    check_types(k, wrt)?;
+    let scalar_params: Vec<u32> = k.params.iter().flat_map(scalar_locals).collect();
+    for (i, decl) in k.locals.iter().enumerate() {
+        if decl.elem == k.compute && !scalar_params.contains(&(i as u32)) {
+            t.locals[i] = Some(add_local(out, k.compute));
+        }
+    }
+    for &p in wrt {
+        add_tangent_param(k, p, &mut t, out)?;
+    }
+    Ok(t)
+}
+
+fn check_types(k: &KernelFn, wrt: &[usize]) -> Result<(), AutodiffError> {
+    for (i, d) in k.locals.iter().enumerate() {
+        let float = !is_integer(d.elem);
+        if float && (d.elem != k.compute || d.lanes != 1 || d.pointer.is_some()) {
+            return Err(AutodiffError::MixedFloat(format!("local {i}")));
+        }
+    }
+    for (i, p) in k.params.iter().enumerate() {
+        let ParamKind::Buffer { elem, role, .. } = &p.kind else {
+            continue;
+        };
+        if !is_integer(*elem) && *elem != k.compute {
+            return Err(AutodiffError::MixedFloat(format!("buffer {i}")));
+        }
+        if !is_integer(*elem) && *role == BufferRole::ReadWrite && !wrt.contains(&i) {
+            return Err(AutodiffError::InactiveReadWrite(i));
+        }
+    }
+    Ok(())
+}
+
+fn buffer_elem(p: &Param) -> Option<ElementKind> {
+    match p.kind {
+        ParamKind::Buffer { elem, .. } => Some(elem),
+        _ => None,
+    }
+}
+
+/// The locals a parameter binds.
+fn scalar_locals(p: &Param) -> Vec<u32> {
+    match &p.kind {
+        ParamKind::Scalar { local, .. } => vec![*local],
+        ParamKind::Struct { fields } => fields.iter().map(|f| f.local).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn add_local(out: &mut KernelFn, elem: ElementKind) -> u32 {
+    out.locals.push(LocalDecl::scalar(elem));
+    (out.locals.len() - 1) as u32
+}
+
+fn add_tangent_param(
+    k: &KernelFn,
+    p: usize,
+    t: &mut Tangents,
+    out: &mut KernelFn,
+) -> Result<(), AutodiffError> {
+    let bad = AutodiffError::Parameter(p);
+    let Some(param) = k.params.get(p) else {
+        return Err(bad);
+    };
+    let name = format!("d_{}", param.name);
+    match &param.kind {
+        ParamKind::Buffer { elem, role, rank } if *elem == k.compute && t.buffers[p].is_none() => {
+            t.buffers[p] = Some(out.params.len() as u32);
+            out.params.push(Param::buffer(name, *elem, *role, *rank));
+        }
+        ParamKind::Scalar { ty, local }
+            if *ty == k.compute && t.locals[*local as usize].is_none() =>
+        {
+            let tangent = add_local(out, *ty);
+            t.locals[*local as usize] = Some(tangent);
+            out.params.push(Param::scalar(name, *ty, tangent));
+        }
+        _ => return Err(bad),
+    }
+    Ok(())
+}
+
+impl Tangents {
+    /// Each statement of `block`, preceded by the statement that computes its tangent. The tangent comes first because
+    /// it reads the values the locals held before the statement.
+    fn block(&self, block: &Block) -> Result<Block, AutodiffError> {
+        let mut out = Vec::new();
+        for s in &block.0 {
+            self.statement(s, &mut out)?;
+        }
+        Ok(Block(out))
+    }
+
+    fn statement(&self, s: &Stmt, out: &mut Vec<Stmt>) -> Result<(), AutodiffError> {
+        match s {
+            Stmt::Let { local, init } => {
+                if let Some(d) = self.local(*local) {
+                    let init = self.or_zero(init)?;
+                    out.push(Stmt::Let { local: d, init });
+                }
+            }
+            Stmt::Assign { local, value } => {
+                if let Some(d) = self.local(*local) {
+                    let value = self.or_zero(value)?;
+                    out.push(Stmt::Assign { local: d, value });
+                }
+            }
+            Stmt::Load { local, place } => self.load(*local, place, out)?,
+            Stmt::MaskedLoad {
+                local,
+                place,
+                mask,
+                fill,
+            } => self.masked_load(*local, place, (mask, fill), out)?,
+            Stmt::Store { place, value } => {
+                if let Some(place) = self.stored(place)? {
+                    let value = self.or_zero(value)?;
+                    out.push(Stmt::Store { place, value });
+                }
+            }
+            Stmt::MaskedStore { place, value, mask } => {
+                if let Some(place) = self.stored(place)? {
+                    out.push(Stmt::MaskedStore {
+                        place,
+                        value: self.or_zero(value)?,
+                        mask: mask.clone(),
+                    });
+                }
+            }
+            Stmt::If { .. } | Stmt::For { .. } | Stmt::While { .. } => {
+                out.push(self.control(s)?);
+                return Ok(());
+            }
+            Stmt::Barrier { .. }
+            | Stmt::Fence { .. }
+            | Stmt::Break
+            | Stmt::Continue
+            | Stmt::Return
+            | Stmt::Trap
+            | Stmt::Print { .. }
+            | Stmt::Sleep { .. }
+            | Stmt::Assume { .. }
+            | Stmt::ScheduleHint { .. } => {}
+            other => return Err(AutodiffError::Unsupported(variant_name(other))),
+        }
+        out.push(s.clone());
+        Ok(())
+    }
+
+    /// A control statement with its blocks differentiated; conditions and bounds are unchanged.
+    fn control(&self, s: &Stmt) -> Result<Stmt, AutodiffError> {
+        let mut s = s.clone();
+        match &mut s {
+            Stmt::If { then, els, .. } => {
+                *then = self.block(then)?;
+                *els = self.block(els)?;
+            }
+            Stmt::For { body, .. } | Stmt::While { body, .. } => *body = self.block(body)?,
+            _ => {}
+        }
+        Ok(s)
+    }
+
+    fn local(&self, local: u32) -> Option<u32> {
+        self.locals.get(local as usize).copied().flatten()
+    }
+
+    fn or_zero(&self, e: &ScalarExpr) -> Result<ScalarExpr, AutodiffError> {
+        Ok(self.derivative(e)?.unwrap_or(ScalarExpr::Const(0.0)))
+    }
+
+    /// The tangent of a place a float is loaded from: `None` where the buffer is not differentiated.
+    fn tangent_place(&self, place: &Place) -> Result<Option<Place>, AutodiffError> {
+        let Place::Logical { buffer, coords } = place else {
+            let what = format!("a {} place holding a float", variant_name(place));
+            return Err(AutodiffError::Unsupported(what));
+        };
+        let tangent = self.buffers.get(*buffer as usize).copied().flatten();
+        Ok(tangent.map(|buffer| Place::Logical {
+            buffer,
+            coords: coords.clone(),
+        }))
+    }
+
+    /// The tangent of a place a statement writes: `None` where nothing needs writing (an integer buffer, or a
+    /// write-only buffer that is not differentiated).
+    fn stored(&self, place: &Place) -> Result<Option<Place>, AutodiffError> {
+        if let Place::Logical { buffer, .. } = place {
+            let elem = self.elems.get(*buffer as usize).copied().flatten();
+            if elem.is_some_and(is_integer) {
+                return Ok(None);
+            }
+        }
+        self.tangent_place(place)
+    }
+
+    fn load(&self, local: u32, place: &Place, out: &mut Vec<Stmt>) -> Result<(), AutodiffError> {
+        let Some(d) = self.local(local) else {
+            return Ok(());
+        };
+        out.push(match self.tangent_place(place)? {
+            Some(place) => Stmt::Load { local: d, place },
+            None => Stmt::Let {
+                local: d,
+                init: ScalarExpr::Const(0.0),
+            },
+        });
+        Ok(())
+    }
+
+    fn masked_load(
+        &self,
+        local: u32,
+        place: &Place,
+        (mask, fill): (&ScalarExpr, &ScalarExpr),
+        out: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
+        let Some(d) = self.local(local) else {
+            return Ok(());
+        };
+        let fill = self.or_zero(fill)?;
+        out.push(match self.tangent_place(place)? {
+            Some(place) => Stmt::MaskedLoad {
+                local: d,
+                place,
+                mask: mask.clone(),
+                fill,
+            },
+            // An inactive buffer: the tangent is zero where it is read, and the fill's tangent elsewhere.
+            None => Stmt::Let {
+                local: d,
+                init: ScalarExpr::Select(
+                    Box::new(mask.clone()),
+                    Box::new(ScalarExpr::Const(0.0)),
+                    Box::new(fill),
+                ),
+            },
+        });
+        Ok(())
+    }
+}

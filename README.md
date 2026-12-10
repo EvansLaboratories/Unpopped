@@ -16,6 +16,7 @@ Unpopped. Unpopped depends on no backend, no driver, and no vendor crate.
 |---|---|---|
 | [`unpopped`](crates/unpopped) | published (version: crates.io) | The generator: the neutral IR, the transform pipeline, the `Backend` and `Compiler` traits, a portable-C99 reference backend, and the CPU oracle. |
 | [`unpopped-vocab`](crates/unpopped-vocab) | published (version: crates.io) | The driver-free classifier vocabulary: dtype hierarchy, `DeviceRepr`, dispatch tags, the `StructureKey` classifier key, dispatch tables. |
+| [`unpopped-autodiff`](crates/unpopped-autodiff) | not yet released | Forward-mode automatic differentiation of kernels, as a source-to-source transformation. |
 
 ## Emitters
 
