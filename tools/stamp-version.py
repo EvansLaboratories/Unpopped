@@ -8,7 +8,7 @@ A PR branch adds only its own files plus a CHANGELOG fragment (`changelog.d/<top
 `changelog.d/README.md`) and never edits `CHANGELOG.md`, a `Cargo.toml` version, `Cargo.lock` or the cpu-c README
 version. When the PM allocates the number, anyone runs this script, which
 
- 1. sets the version in the root `Cargo.toml` path-dependency lines, each crate's `[package]` version, the four
+ 1. sets the version in the root `Cargo.toml` path-dependency lines, each crate's `[package]` version, the
     `unpopped*` entries of `Cargo.lock` and the `=X.Y.Z` pins of `crates/unpopped-cpu-c/README.md`;
  2. turns the fragments into one `## `<version>` - <kind>` entry above the newest CHANGELOG entry;
  3. deletes the fragments it used.
@@ -22,7 +22,7 @@ import os
 import re
 import sys
 
-CRATES = ["unpopped", "unpopped-conformance", "unpopped-convert", "unpopped-cpu-c", "unpopped-vocab"]
+CRATES = ["unpopped", "unpopped-autodiff", "unpopped-conformance", "unpopped-convert", "unpopped-cpu-c", "unpopped-vocab"]
 EM = "—"
 
 

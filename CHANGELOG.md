@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.90.2` — new crate `unpopped-autodiff`, forward-mode differentiation of a kernel (Slang union row 49, first slice)
+
+`unpopped_autodiff::forward(&kernel, &wrt)` returns a kernel that computes the original values and their derivative along the parameters in `wrt`, with one tangent parameter appended for each. It covers `F32`/`F64` kernels of `Let`, `Assign`, `Load`, `Store`, the masked forms, `If`, `For` and `While`, arithmetic and the smooth unary functions; everything else is refused by name. Reverse mode is not built. Tests compare the tangents with central differences of the original kernel under the oracle (`tests/forward_matches_differences.rs`).
+
+---
+
 ## `0.90.1` — a `Private` array passed to a callee is spelled in C
 
 `unpopped_cpu_c::lower_module` declined a `CallArg::Alloc` naming a `Private` allocation, which `check_module` admits and the oracle
