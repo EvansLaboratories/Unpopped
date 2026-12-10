@@ -281,29 +281,31 @@ fn a_call_in_a_loop() {
     );
 }
 
-/// The callee overwrites its parameter; the reverse derivative must still see the argument it was passed.
+/// The caller overwrites an argument after the call; the reverse derivative must still see the value it was passed.
 #[test]
-fn a_callee_that_assigns_its_parameter() {
-    let mut square = function(2, vec![mul(local(0), local(1))], 1);
-    square.body.0.insert(
-        0,
-        Stmt::Assign {
-            local: 0,
-            value: mul(local(0), local(0)),
-        },
-    );
-    // d(a * a * b) = 2ab da + a * a db
-    let reverse = function(
-        3,
+fn an_argument_assigned_after_the_call() {
+    let caller = entry(
+        1,
         vec![
-            mul(local(2), mul(E::Const(2.0), mul(local(0), local(1)))),
-            mul(local(2), mul(local(0), local(0))),
+            call(1, [local(0), local(1)], &[2]),
+            Stmt::Assign {
+                local: 0,
+                value: mul(local(0), local(0)),
+            },
+            store(1, 0, local(2)),
+            store(1, 1, local(0)),
         ],
-        2,
     );
-    let m = Module::new(vec![one_call(), square, reverse]);
+    let m = Module::new(vec![caller, product(), product_reverse(1.0)]);
     let custom = [CustomDerivative::new(1).with_reverse(2)];
-    close(&pulled(&m, &custom).1, &pulled(&m, &[]).1);
+    let gradient = pulled(&m, &custom).1;
+    close(
+        &gradient,
+        &[
+            SEED[0] * X[0].cos() * X[1] + SEED[1] * 2.0 * X[0],
+            SEED[0] * X[0].sin(),
+        ],
+    );
 }
 
 #[test]

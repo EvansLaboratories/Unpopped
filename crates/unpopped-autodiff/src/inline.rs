@@ -10,6 +10,7 @@ use unpopped::kernel::{
     Block, CallArg, KernelFn, LocalDecl, Module, ParamKind, Place, Stmt, check_module,
 };
 use unpopped::types::map_children;
+use unpopped_vocab::ElementKind;
 
 use crate::custom::{self, CustomDerivative};
 use crate::floats::has_tangent;
@@ -254,19 +255,7 @@ impl Inliner<'_> {
     ) -> Result<(), AutodiffError> {
         let f = self.callee(caller, callee)?;
         let d = self.callee(caller, derivative)?;
-        // The derivative reads the arguments as they were passed, so they are held where the callee cannot assign them.
-        let mut held = Vec::new();
-        for (param, arg) in f.params.iter().zip(args) {
-            let (ParamKind::Scalar { local, .. }, CallArg::Scalar(e)) = (&param.kind, arg) else {
-                return Err(unsupported("reverse mode of this form of call argument"));
-            };
-            let copy = self.fresh(f.locals[*local as usize]);
-            out.push(Stmt::Let {
-                local: copy,
-                init: at.expr(e),
-            });
-            held.push((copy, f.locals[*local as usize].elem));
-        }
+        let held = self.hold(at, &f, args, out)?;
         let rules = std::mem::take(&mut self.rules);
         let arguments: Vec<u32> = held.iter().map(|&(local, _)| local).collect();
         let (primal, values) = self.body(&f, &arguments)?;
@@ -301,6 +290,31 @@ impl Inliner<'_> {
             });
         }
         Ok(())
+    }
+
+    /// Copy the arguments of a call of `f` into new locals: the derivative reads them as they were passed, so they are
+    /// held where nothing assigns them again. Returns each local with its type.
+    fn hold(
+        &mut self,
+        at: &Frame,
+        f: &KernelFn,
+        args: &[CallArg],
+        out: &mut Vec<Stmt>,
+    ) -> Result<Vec<(u32, ElementKind)>, AutodiffError> {
+        let mut held = Vec::new();
+        for (param, arg) in f.params.iter().zip(args) {
+            let (ParamKind::Scalar { local, .. }, CallArg::Scalar(e)) = (&param.kind, arg) else {
+                return Err(unsupported("reverse mode of this form of call argument"));
+            };
+            let decl = f.locals[*local as usize];
+            let copy = self.fresh(decl);
+            out.push(Stmt::Let {
+                local: copy,
+                init: at.expr(e),
+            });
+            held.push((copy, decl.elem));
+        }
+        Ok(held)
     }
 
     /// The body of `f`, a function of scalar parameters, inlined with its parameters set to the locals `arguments`; and
