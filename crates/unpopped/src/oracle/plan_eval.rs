@@ -184,7 +184,12 @@ pub fn evaluate(
 ) -> Vec<TypedBuffer> {
     assert_layout_view_extents(plan, operands);
     match plan.access {
-        Access::Elementwise => eval_elementwise(plan, operands, inputs, params),
+        Access::Elementwise => {
+            let zeroed = (0..plan.n_outputs as usize)
+                .map(|j| alloc_output(plan, operands, plan.n_inputs as usize, j))
+                .collect();
+            eval_elementwise(plan, operands, inputs, params, zeroed)
+        }
         Access::Reduction { .. } => vec![eval_reduction(plan, operands, inputs, params)],
         Access::RowReduce { .. } => vec![eval_row_reduce(plan, operands, inputs, params)],
         Access::Scan { .. } => vec![eval_scan(plan, operands, inputs, params)],
@@ -193,6 +198,48 @@ pub fn evaluate(
         Access::Contraction { .. } => vec![eval_contraction(plan, operands, inputs, params)],
         Access::RowSort { .. } => eval_row_sort(plan, operands, inputs),
     }
+}
+
+/// [`evaluate`] for an elementwise plan, writing into `outputs` as the caller filled them instead of
+/// into zeroed buffers. A cell the plan does not store keeps its value: a gather's
+/// [`OobPolicy::Skip`](crate::ir::OobPolicy::Skip) (where `ZeroFill` writes zero), and every cell a
+/// scatter does not target. A scatter's add, max or min combines with the value already there.
+///
+/// # Panics
+/// If `plan` is not [`Access::Elementwise`], if `outputs` does not hold one buffer per output with
+/// that output's dtype, shape, strides, byte length and a zero `base_offset`, and wherever
+/// [`evaluate`] panics.
+#[must_use]
+pub fn evaluate_onto(
+    plan: &KernelPlan<'_>,
+    operands: &[OperandDesc],
+    inputs: &[TypedBuffer],
+    params: &[f64],
+    outputs: Vec<TypedBuffer>,
+) -> Vec<TypedBuffer> {
+    assert_layout_view_extents(plan, operands);
+    assert!(
+        matches!(plan.access, Access::Elementwise),
+        "oracle: evaluate_onto takes an elementwise plan only"
+    );
+    let n_outputs = plan.n_outputs as usize;
+    assert_eq!(
+        outputs.len(),
+        n_outputs,
+        "oracle: evaluate_onto needs one buffer per output"
+    );
+    for (j, got) in outputs.iter().enumerate() {
+        let want = alloc_output(plan, operands, plan.n_inputs as usize, j);
+        assert!(
+            got.dtype == want.dtype
+                && got.shape == want.shape
+                && got.strides == want.strides
+                && got.base_offset == 0
+                && got.bytes.len() == want.bytes.len(),
+            "oracle: evaluate_onto output {j} does not have the plan's dtype and layout"
+        );
+    }
+    eval_elementwise(plan, operands, inputs, params, outputs)
 }
 
 // ===========================================================================
@@ -315,6 +362,7 @@ pub(super) fn eval_elementwise(
     operands: &[OperandDesc],
     inputs: &[TypedBuffer],
     params: &[f64],
+    mut outs: Vec<TypedBuffer>,
 ) -> Vec<TypedBuffer> {
     let n_in = plan.n_inputs as usize;
     let rank = plan.key.rank as usize;
@@ -322,9 +370,6 @@ pub(super) fn eval_elementwise(
     let out0 = &operands[n_in];
 
     let bodies = plan.output_bodies();
-    let mut outs: Vec<TypedBuffer> = (0..n_outputs)
-        .map(|j| alloc_output(plan, operands, n_in, j))
-        .collect();
 
     // A GATHER is `Access::Elementwise` with one data-dependent read address —
     // the plan gate admits it nowhere else — so it belongs in this walk rather
@@ -339,11 +384,11 @@ pub(super) fn eval_elementwise(
     //
     // **Two semantics worth stating rather than leaving to the reader:**
     //
-    // 1. The destination starts ZEROED (`alloc_output`). That is right for
-    //    `AtomicAdd` — scatter-add accumulates into zero — and it is a real
+    // 1. Under `evaluate` the destination starts ZEROED (`alloc_output`). That is
+    //    right for `AtomicAdd` — scatter-add accumulates into zero — and it is a real
     //    assumption for `AtomicMax`/`Min`, where an all-negative source would
-    //    max against the 0 that was already there. A kernel whose caller
-    //    pre-initialises the destination differently will differ, and correctly.
+    //    max against the 0 that was already there. A caller that pre-initialises
+    //    the destination differently uses `evaluate_onto`.
     // 2. `Assign` with DUPLICATE indices is last-writer-wins with no defined
     //    order on device. This walks the iteration space in order, so it
     //    produces ONE valid outcome, not THE outcome. Compare against it only on

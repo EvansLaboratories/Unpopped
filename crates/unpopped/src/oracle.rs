@@ -157,6 +157,7 @@ pub use self::fidelity::compare_for_plan_within;
 pub use self::fidelity::required_fidelity;
 pub use self::fidelity::required_fidelity_with_exactness;
 pub use self::plan_eval::evaluate;
+pub use self::plan_eval::evaluate_onto;
 
 #[cfg(test)]
 use self::buffers::*;
@@ -1146,13 +1147,9 @@ mod tests {
 
     /// `Clamp` pins out-of-range indices to the ends, in BOTH directions.
     ///
-    /// ⚠️ `Skip` and `ZeroFill` are NOT distinguishable here and that is a
-    /// property of the oracle rather than of the semantics: `alloc_output`
-    /// zeroes the destination, so "leave the cell alone" and "write zero"
-    /// produce the same bytes. On device they differ whenever the caller
-    /// pre-filled the buffer. **Recorded rather than tested, because a test
-    /// asserting they agree would be asserting the oracle's limitation as if it
-    /// were the contract.**
+    /// `Skip` and `ZeroFill` give the same bytes under `evaluate`, which starts
+    /// from a zeroed destination; `tests/oracle_evaluate_onto.rs` tells them apart
+    /// from a pre-filled one.
     #[test]
     fn gather_clamp_pins_both_ends_and_negative_counts_as_out_of_range() {
         let d = desc(&[1, 4], &[4, 1], ElementKind::F32);
