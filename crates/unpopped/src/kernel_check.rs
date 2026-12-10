@@ -693,8 +693,14 @@ fn check_sync_stmt(
         Stmt::MbarInit { .. }
         | Stmt::MbarArrive { .. }
         | Stmt::MbarCompleteTx { .. }
+        | Stmt::MbarExpectTx { .. }
         | Stmt::Tcgen05Commit { .. }
         | Stmt::MbarWait { .. } => mbar::check_mbar(k, st, sc)?,
+        Stmt::MbarTestWait { result, .. } => {
+            mbar::check_mbar(k, st, sc)?;
+            declare(k, *result, Ty::Scalar(ElementKind::Bool), sc, declared_here)?;
+        }
+        Stmt::MbarInitFence => {}
         Stmt::MatrixStore { .. } => matrix::check_matrix_store(k, st, sc)?,
         Stmt::CopyAsync { .. } | Stmt::AsyncCommit | Stmt::AsyncWait { .. } => {
             async_copy::check_async(k, st, sc)?;
@@ -1008,6 +1014,9 @@ fn check_stmt(
         | Stmt::MbarInit { .. }
         | Stmt::MbarArrive { .. }
         | Stmt::MbarCompleteTx { .. }
+        | Stmt::MbarExpectTx { .. }
+        | Stmt::MbarTestWait { .. }
+        | Stmt::MbarInitFence
         | Stmt::MbarWait { .. }
         | Stmt::MatrixStore { .. }
         | Stmt::TileLoad { .. }

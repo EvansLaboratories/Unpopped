@@ -388,11 +388,13 @@ impl<'a> Walk<'a> {
             }
             Stmt::MbarArrive { bar, .. }
             | Stmt::MbarCompleteTx { bar, .. }
+            | Stmt::MbarExpectTx { bar, .. }
             | Stmt::Tcgen05Commit { bar } => {
                 self.rmw(bar);
                 self.out.ordering = true;
             }
-            Stmt::MbarWait { bar, .. } => {
+            Stmt::MbarInitFence => self.out.ordering = true,
+            Stmt::MbarWait { bar, .. } | Stmt::MbarTestWait { bar, .. } => {
                 self.read(bar);
                 self.atomic(bar);
                 self.out.ordering = true;
