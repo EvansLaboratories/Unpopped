@@ -1530,16 +1530,16 @@ pub fn ulp_bound_measured_for(
             f64::INFINITY
         };
     }
-    // The bound of an approximate cosine is reported as unknown, the same answer a non-CUDA target gets: the vendor states
-    // its error as an absolute figure, not in ulps.
-    if holds_approx_cos(e) {
+    // The bound of an approximate cosine or sine is reported as unknown, the same answer a non-CUDA target gets: no ulp
+    // figure is stated for either.
+    if holds_approx_trig(e) {
         return f64::INFINITY;
     }
     ulp_sum(e, dtype)
 }
 
-/// Whether `e` holds a [`ScalarExpr::Qualified`] cosine with `approx` set, anywhere in the body.
-fn holds_approx_cos(e: &ScalarExpr) -> bool {
+/// Whether `e` holds a [`ScalarExpr::Qualified`] cosine or sine with `approx` set, anywhere in the body.
+fn holds_approx_trig(e: &ScalarExpr) -> bool {
     match e {
         ScalarExpr::Input(_)
         | ScalarExpr::Const(_)
@@ -1555,20 +1555,21 @@ fn holds_approx_cos(e: &ScalarExpr) -> bool {
         | ScalarExpr::Bitcast(x, _)
         | ScalarExpr::Extract(x, _)
         | ScalarExpr::Field(x, _)
-        | ScalarExpr::BitcastPacked(x, ..) => holds_approx_cos(x),
+        | ScalarExpr::BitcastPacked(x, ..) => holds_approx_trig(x),
         ScalarExpr::Binary(_, a, b)
         | ScalarExpr::Add(a, b)
         | ScalarExpr::Sub(a, b)
         | ScalarExpr::Mul(a, b)
-        | ScalarExpr::Div(a, b) => holds_approx_cos(a) || holds_approx_cos(b),
+        | ScalarExpr::Div(a, b) => holds_approx_trig(a) || holds_approx_trig(b),
         ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) => {
-            holds_approx_cos(c) || holds_approx_cos(a) || holds_approx_cos(b)
+            holds_approx_trig(c) || holds_approx_trig(a) || holds_approx_trig(b)
         }
         ScalarExpr::Pack(xs)
         | ScalarExpr::Aggregate(xs)
-        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().any(holds_approx_cos),
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().any(holds_approx_trig),
         ScalarExpr::Qualified(x, n) => {
-            (n.approx && matches!(**x, ScalarExpr::Unary(UnaryOp::Cos, _))) || holds_approx_cos(x)
+            (n.approx && matches!(**x, ScalarExpr::Unary(UnaryOp::Cos | UnaryOp::Sin, _)))
+                || holds_approx_trig(x)
         }
     }
 }

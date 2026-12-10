@@ -20,6 +20,11 @@ pub const APPROX_ULP: f64 = 4.0;
 /// bounds tested, not guaranteed. Outside the interval nothing is promised.
 pub const COS_APPROX_ABS: f64 = 4.179_981_8e-7;
 
+/// The absolute tolerance [`approx_within`] applies to an `approx` `Sin`, for an operand in `[-pi, pi]` only. It is this
+/// crate's tolerance, set equal to [`COS_APPROX_ABS`]; it is not a vendor figure for `__sinf`. Outside the interval nothing
+/// is promised.
+pub const SIN_APPROX_ABS: f64 = COS_APPROX_ABS;
+
 /// `Log2`'s absolute floor: near `log2(1) = 0` no hardware approximation meets an
 /// ulp bound, so the bound is `max(4 ulp, 2^-20)`.
 pub const LOG2_ABS_FLOOR: f64 = 1.0 / 1_048_576.0;
@@ -46,8 +51,8 @@ fn exponent(x: f32) -> i32 {
 /// result"; the caller restricts to it. Outside it (`exact` zero, subnormal,
 /// infinite or NaN) nothing is promised and this returns `true`, which is why a
 /// backend test must also run inputs that land IN the domain (its control).
-/// `Cos` is bounded absolutely ([`COS_APPROX_ABS`]) and its domain is also "operand in `[-pi, pi]`", which this function
-/// cannot see: the caller restricts to it.
+/// `Cos` and `Sin` are bounded absolutely ([`COS_APPROX_ABS`], [`SIN_APPROX_ABS`]) and their domain is also "operand in
+/// `[-pi, pi]`", which this function cannot see: the caller restricts to it.
 #[must_use]
 pub fn approx_within(op: QualOp, got: f32, exact: f32) -> bool {
     if !exact.is_normal() {
@@ -60,6 +65,9 @@ pub fn approx_within(op: QualOp, got: f32, exact: f32) -> bool {
     let mut bound = APPROX_ULP * ulp;
     if op == QualOp::Cos {
         return (f64::from(got) - f64::from(exact)).abs() <= COS_APPROX_ABS;
+    }
+    if op == QualOp::Sin {
+        return (f64::from(got) - f64::from(exact)).abs() <= SIN_APPROX_ABS;
     }
     if op == QualOp::Log2 {
         bound = bound.max(LOG2_ABS_FLOOR);
@@ -262,5 +270,6 @@ fn nearest(op: QualOp, a: &[f32]) -> f32 {
         QualOp::Exp2 => f64::from(a[0]).exp2() as f32,
         QualOp::Log2 => f64::from(a[0]).log2() as f32,
         QualOp::Cos => f64::from(a[0]).cos() as f32,
+        QualOp::Sin => f64::from(a[0]).sin() as f32,
     }
 }
