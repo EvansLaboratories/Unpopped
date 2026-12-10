@@ -1,6 +1,6 @@
 [package]
 name = "unpopped-autodiff"
-version = "0.90.1"
+version = "0.90.2"
 description = "Forward-mode automatic differentiation of Unpopped kernels: a source-to-source transformation that returns a kernel computing the original values and their tangents."
 readme = "README.md"
 edition.workspace = true
