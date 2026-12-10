@@ -140,7 +140,7 @@ impl Forward<'_> {
             MemorySpace::Private,
             elem,
             // An allocation cannot be empty, even for a loop that makes no pass.
-            Extent::Static(most.max(1).into()),
+            Extent::Static(most.max(1)),
         ));
         body.push(Stmt::Store {
             place: element(alloc, pass),
