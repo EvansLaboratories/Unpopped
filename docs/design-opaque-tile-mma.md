@@ -61,6 +61,6 @@ New `Stmt` variants (4: `TileLoad`, `TileMma`, `TileStore`, `TileFill`; `TileMap
 
 ## 6. Patent line
 
-None of the 38 PATENT rows of the union re-score names Apple or Metal simdgroup matrices, and `docs/PATENT-SWEEP.md` records only Apple's unified-IR and language-library families (hits 1, 13, 14, "outside as read": graphics operations in the IR, shaders in the binary, a pre-compiled library), none about matrix operations. No search was run for this note: it is a design, not a build. Before building, a patent sub-lane search for "simdgroup matrix multiply accumulate" and "tile load store opaque matrix fragment" is read-only work and is proposed as the first slice. Read-only; never "clear".
+None of the 38 PATENT rows of the union re-score names Apple or Metal simdgroup matrices, and `docs/PATENT-SWEEP.md` records only Apple's unified-IR and language-library families, none about matrix operations. No search was run for this note: it is a design, not a build. Before building, a patent sub-lane search for "simdgroup matrix multiply accumulate" and "tile load store opaque matrix fragment" is read-only work and is proposed as the first slice. Read-only; never "clear".
 
 — lane: unpopped

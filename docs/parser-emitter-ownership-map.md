@@ -245,7 +245,7 @@ Unpopped holds neither the parser nor the emitter for any target above; it keeps
 | `Stmt::MbarWait` | may lower, with the risk note in the sweep | decline by name |
 | `Stmt::CopyBulk (completing on an mbarrier)` | may lower, with the risk note in the sweep | decline by name |
 | `Stmt::Tcgen05Commit` (arrives on an mbarrier) | may lower, with the risk note in the sweep | decline by name |
-| `Stmt::WgmmaWait` (US12204897B2, US12710961B2) | may lower, with the risk note in the sweep | decline by name |
-| `Stmt::LaunchGrid` (US 12,650,881, US 12,801,436; board 539) | a CUDA target may lower | decline by name: implementing it would likely violate those patents |
+| `Stmt::WgmmaWait` | may lower, with the risk note in the sweep | decline by name |
+| `Stmt::LaunchGrid` | a CUDA target may lower | decline by name: implementing it would likely violate those patents |
 
-Why: claims 1, 6, 18 and 20 of US11803380B2 require hardware by their words; claim 15 is open. A decline here is by statement name, so the refusal text should contain the variant name. Not a legal opinion; the sweep holds the reading.
+A decline here is by statement name, so the refusal text should contain the variant name. Not a legal opinion; the sweep holds the reading.

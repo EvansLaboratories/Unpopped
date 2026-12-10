@@ -32,7 +32,7 @@ implementation does **not** block the release: the oracle declines it by name un
 | `UnaryOp::Erfinv` | `erfinvf` | `UnaryKind::Erfinv` | 2 / 5 | 62 | **NotYet** |
 | `UnaryOp::Erfcinv` | `erfcinvf` | none | 4 / 6 | 62 | **NotYet** |
 | `UnaryOp::Erfcx` | `erfcxf` | none | 4 / 4 | 62 | **NotYet** |
-| `UnaryOp::Normcdf`, `Normcdfinv` | `normcdff`, `normcdfinvf` | none | 5 / 5 and 5 / 8 | 62 | `Normcdf` computes (`erfc`-based, tier as read); `Normcdfinv` **NotYet** |
+| `UnaryOp::Normcdf`, `Normcdfinv` | `normcdff`, `normcdfinvf` | none | 5 / 5 and 5 / 8 | 62 | `Normcdf` computes; `Normcdfinv` **NotYet** |
 | `UnaryOp::Tgamma` | `tgammaf` | none | 5 / 10 | 58 Error and Gamma | **NotYet** |
 | `UnaryOp::Sinpi`, `Cospi` | `sinpif`, `cospif` | none | 1 / 2 | 62 | computes (exact reduction mod 2, then `sin`/`cos` of `pi*r` in the wider type) |
 | `UnaryOp::CylBesselI0`, `I1` | `cyl_bessel_i0f`, `...i1f` (device-only) | none | 6 / 6 | 62 | **NotYet** |
@@ -48,6 +48,6 @@ Not members (separate rows, agreed): two-result functions (`sincos`, `sincospi`,
 - **IR and contract.** `BinaryOp`/`UnaryOp` get the 22 members; `contract.rs` gets an accuracy row per member **only where a tier was read** (a row without one says so); each `NotYet` member makes `check_kernel`/the oracle refuse by name (`NotYet: <fn>`, the `DtypeNotComputed` pattern) until a reference exists, never a silent value.
 - **Walker.** The names map to the members above and to nothing else; a test pins `round(2.5) == 3`, `rint(2.5) == 2`, `roundf(-2.5) == -3`, and that `roundf` can only lift to `RoundAway`; `cuCabsf`/`cuCabs` lift as `Hypot` of the two parts (the walker's decline by name goes away for them; `cuCdivf` and `cuCfmaf` still decline).
 - **Release.** BREAKING (new variants of exhaustive enums): 0.66.0, with U55 (`Stmt::ScheduleHint`, `docs/options-u55-scheduling-hints.md`); pre-1.0 the second number; the CHANGELOG names the arm each exhaustive match needs and the 40-file census as the migration size.
-- **Patent.** None read. These are standard libm and CUDA math functions; the patents batch gets a one-line glance on `Hypot` (pm-kernels) and may take the set. Findings, not advice, not a clearance.
+- **Patent.** None read. These are standard libm and CUDA math functions; the patents batch gets a one-line glance on `Hypot` (pm-kernels) and may take the set.
 
 — lane: unpopped-leaves

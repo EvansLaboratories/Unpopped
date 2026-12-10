@@ -5,8 +5,7 @@
 //! The producer waits the slot's `empty` barrier (but for the first fill), writes the slot, and arrives at `full`; the consumer
 //! waits `full`, reads the slot, arrives at `empty`, and stores `out[i] = 2 * slot + 1`. Waits use the phase parity of the round.
 //! The barriers are initialised, arrived at and waited on as separate statements; no arrival carries a transaction count, and
-//! the scope is one block (`docs/PATENT-SWEEP.md`, barrier chart #442: the re-read triggers for an arrival fused with a
-//! transaction count, a barrier with a reduction or scan, and divergence compaction are not exercised here).
+//! the scope is one block.
 
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{BinaryOp, ScalarExpr};

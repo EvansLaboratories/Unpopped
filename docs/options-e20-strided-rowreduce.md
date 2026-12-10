@@ -33,6 +33,4 @@ For a `Scan` off the innermost axis the same table holds per scanned axis; it is
 
 Whether baracuda wants the slice (it is the only consumer: 8 files), and whether the transposed form should follow with a second stride. Both are the consumer's to ask; this note records what each costs.
 
-Patent: no hardware mechanism; an addressing rule over views. Findings, not advice, not a clearance.
-
 — lane: unpopped-leaves

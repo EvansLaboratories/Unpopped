@@ -41,13 +41,13 @@ Also stale, no status effect: the doc comment of `Stmt::Barrier` (`kernel.rs` li
 
 ## 2. Rows still not a full Yes at b21af35c (65)
 
-PRs = estimated ~150k-diff-character PRs for the Unpopped lane. "with #n" = shares one implementation. Blocker wording for PATENT follows the brief ("outside as read" / "NOT CLEARED"); "no row" = no U-number in ROADMAP 6.7.
+PRs = estimated ~150k-diff-character PRs for the Unpopped lane. "with #n" = shares one implementation. Blocker wording for PATENT follows the brief; "no row" = no U-number in ROADMAP 6.7.
 
 | # | Capability | IR | ORACLE | What is missing | Blocker | PRs |
 |---|---|---|---|---|---|---|
 | 1 | global pointers, `__restrict__` | Partial | No | restrict is emitter-set interface data (`BufferGuarantee::restrict`); no IR alias fact, no oracle check of a violation | READY, no row | 1 |
 | 4 | `__constant__`, `__grid_constant__` | Partial | Partial | initializer on `AllocDecl` (grid-constant structs done) | TRIGGER: U40 "scheduled on demand; a lifted kernel or a lane needs a table" | 1-2 |
-| 7 | tensor memory | Partial | Yes | `tcgen05.alloc/dealloc`, `st`, `cp`, `shift`, other `ld` shapes | PATENT: U7 S5 section, "outside as read" for the read claims, US10338919B2/WO2018217360A1/US12499052 claims unread, NOT CLEARED; re-read before alloc modelling | with #41 |
+| 7 | tensor memory | Partial | Yes | `tcgen05.alloc/dealloc`, `st`, `cp`, `shift`, other `ld` shapes | - | with #41 |
 | 8 | managed/unified memory | No | n-a | `__managed__` is a host allocation attribute | OUTSCOPE: host allocation, not a kernel body concern | 0 |
 | 9 | cache-policy / L2 residency | Partial | Yes | `createpolicy`, `prefetch`, `ld`/`st` cache hints (CopyAsync only today) | READY, no row (U13 built the CopyAsync part) | 1 |
 | 11 | thread-block clusters | Partial | Yes | cluster rank/dims leaves (rank is `BlockIdx` arithmetic) | READY, no row | 1 |
@@ -57,7 +57,7 @@ PRs = estimated ~150k-diff-character PRs for the Unpopped lane. "with #n" = shar
 | 16 | programmatic dependent launch | Partial | Partial | cross-grid prerequisite rule; oracle has one launch | OUTSCOPE: the edge is a host stream/graph property (`kernel.rs` doc on `GridDepWait`); 1-2 PRs only if a multi-grid oracle is wanted | 0 |
 | 17 | dynamic parallelism | No | n-a | device-side launch statement and nested-grid oracle | DECISION: union member vs scope, no ROADMAP row, no options note | 3 |
 | 20 | `__syncwarp(mask)` | Partial | Yes | lane mask on the `Subgroup` barrier | READY, no row | 1 |
-| 21 | mbarrier / `cuda::barrier` | Partial | Yes | arrive_and_drop, non-blocking try_wait; completion function (held: US11803380B2 claim 15 open, PATENT-SWEEP "Publish-prep searches") | READY, no row (U8c) | 1 |
+| 21 | mbarrier / `cuda::barrier` | Partial | Yes | arrive_and_drop, non-blocking try_wait; completion function | READY, no row (U8c) | 1 |
 | 24 | fences | Partial | Yes | `fence.proxy.async`, `.tensormap`, `tcgen05.fence` (only scope+order) | READY, no row | 1 |
 | 25 | async groups | Partial | Yes | bulk groups (`cp.async.bulk.commit_group/wait_group`); cp.async and wgmma groups done | TRIGGER: U8c "Baracuda's sm_90 emitter asks, or a descriptor operand kind lands" | with #46 |
 | 26 | `cuda::pipeline` object | Partial | Yes | acquire/release/roles/`quit` object (a recipe runs) | DECISION: PM 2026-11-04 Q1-Q6 ruled pipelines recipes, "stage objects stay a recipe" (U8 S4, U13); needs a reversal | 2 |
@@ -70,7 +70,7 @@ PRs = estimated ~150k-diff-character PRs for the Unpopped lane. "with #n" = shar
 | 37 | `mma.sync` PTX | Partial | Yes | m16n8k8 tf32, fp8, f16-accumulate, k64 atoms | READY: U7 | with #36 |
 | 38 | `mma.sp` | Partial | Yes | PTX `mma.sp` lane tables, `ordered_metadata` | TRIGGER: U7 S3 / U8b "second independent lane-table source" | 1 |
 | 39 | ldmatrix/stmatrix/movmatrix | Partial | Yes | `movmatrix`; second source for the b16 8x8 distribution | TRIGGER: U8b "a second independent lane-table source is found" | 1 |
-| 40 | `wgmma.mma_async` | Partial | Yes | descriptors, swizzle, register-A, transposed, 8-bit/tf32/sparse, f16 acc, `wgmma.fence` | PATENT: U7 S4 section, US20230289398A1 outside as read, US12204897B2/US12710961B2 NEEDS REVIEW (ruled note + decline), US12020035B2/US20230315655A1 unread, NOT CLEARED; re-read trigger descriptor/swizzle | 2-3 |
+| 40 | `wgmma.mma_async` | Partial | Yes | descriptors, swizzle, register-A, transposed, 8-bit/tf32/sparse, f16 acc, `wgmma.fence` | - | 2-3 |
 | 41 | `tcgen05.mma` | Partial | Yes | descriptors, swizzle, alloc, TMEM-A, `cta_group::2`, `.sp`/`.ws`, 8-bit/tf32/block-scaled kinds | PATENT: U7 S5 section (as #7) | 3 |
 | 42 | block-scaled MMA | Partial | Yes | PTX `.kind::mxf4nvf4`/`scale_vec` constructor, checked scale lane table | TRIGGER: U7 S3 "no PTX sparse/scaled constructor until its lane tables are checked against a second source" | 1 |
 | 44 | higher-rank/mixed-dtype/multi-K contractions | Partial | Yes | plan-layer `Access::Contraction` generalisation (kernel layer only today); pointer-array needs U9c | DECISION: D2 (Fuel/KISS), U9 "plan-layer generalization (B) stays held on D2" | 3 |
@@ -78,7 +78,7 @@ PRs = estimated ~150k-diff-character PRs for the Unpopped lane. "with #n" = shar
 | 47 | TMA multicast, smem-to-smem cluster copy | No | n-a | multicast mask on a bulk copy; shared::cluster copy | TRIGGER: U8c | 1 |
 | 48 | tensor maps | No | n-a | descriptor operand kind (`ParamKind` has Buffer/Scalar/Struct only), encode, `tensormap.replace` | TRIGGER: U8c "or a descriptor operand kind lands" | 2 |
 | 49 | swizzle modes | Partial | Yes | swizzle as a `Place` addressing mode; TMA swizzle enum goes with #48 | READY, no row | 1 |
-| 50 | vectorized access | Partial | Partial | vector load/store statement; packed locals | PATENT: U15 section, "NOT CLEARED, UNREAD" (US11262989B2, US9052888B2, WO2013070616A1 claims first) before any vector load/store lowering | 2 |
+| 50 | vectorized access | Partial | Partial | vector load/store statement; packed locals | - | 2 |
 | 51 | `red.async`, `multimem`, `st.async` | Partial | Yes | `red.async`/`st.async` (multimem done) | READY, no row (extends U12) | 1-2 |
 | 54 | hierarchical layouts | Partial | Yes | `View::Layout` over nested layouts (nested is declined) | READY, no row | 1 |
 | 55 | row/col operand layout for MMA | Partial | Yes | operand major-ness on `Access::Contraction` | DECISION: D2 (as #44) | with #44 |
@@ -93,7 +93,7 @@ PRs = estimated ~150k-diff-character PRs for the Unpopped lane. "with #n" = shar
 | 70 | `cuda::atomic` load/store acquire/release | Partial | Yes | atomic load and store statements (only RMW and CAS carry order/scope) | READY, no row | with #69 |
 | 72 | fp32 atomic add denormal flush | No | n-a | a numerics note/flag on atomic combine (grep `denormal|flush` in kernel.rs = 0) | READY, no row | with #69 |
 | 75 | recursion, templates, `constexpr` | Partial | Yes | recursion is refused by design (`KernelError::CallCycle`, `tests/kernel_call_tuple.rs`); templates/constexpr are frontend-resolved | DECISION: recursion unruled; U19 Q2 option B (compile-time evaluator) pending | 2 |
-| 76 | pointer arithmetic / aliasing | Partial | Yes | pointer values (`Place::Ptr`), alias analysis | PATENT: U9c section, "no claim found; NOT CLEARED", re-read before a pointer-valued type (EP2659362A2); ROADMAP U9c trigger already met | 3 |
+| 76 | pointer arithmetic / aliasing | Partial | Yes | pointer values (`Place::Ptr`), alias analysis | - | 3 |
 | 77 | `#pragma unroll`, `__noinline__` | Partial | Yes | `__noinline__` hint | READY, no row | 1 |
 | 78 | multi-stage software pipelining | Partial | Yes | `Schedule::Pipelined` / stages as a node (recipe runs) | DECISION: recipe ruling (U8 S4); P9 parked | with #26 |
 | 79 | warp specialization, `setmaxnreg` | Partial | Yes | `setmaxnreg`; role node (recipe runs) | TRIGGER: as #15 | with #15 |
@@ -126,12 +126,12 @@ Order: READY themes first (no external wait, best rows per PR), then themes a PM
 | 4 | Numerics gaps: U43 F64/half qualifiers, U37 exact-spelling hint, U42 F64 ratings, fast-math mode, `cvt.pack`, integer bit ops | 82, 83, 85, 86, 87, 88 | READY | 7 | rows already on ROADMAP (U37, U42, U43) |
 | 5 | MMA atom data (wmma and extra PTX shapes) | 36, 37 | READY | 2 | data tables checked against PTX, as `tests/mma_atoms.rs` does |
 | 6 | Layout/oracle odds and ends: nested `View::Layout`, swizzle `Place` mode, E8M0 oracle decode, block sort, `red.async` | 54, 49, 60, 35, 51 | READY | 5-6 | independent, each M or smaller |
-| 7 | Tensor-map/TMA (descriptor operand kind, `cp.async.bulk.tensor`, multicast, bulk groups) | 25, 46, 47, 48 | TRIGGER (U8c) | 4 | waits on Baracuda's sm_90 emitter; re-read US12645455B2 before a prefetch statement |
+| 7 | Tensor-map/TMA (descriptor operand kind, `cp.async.bulk.tensor`, multicast, bulk groups) | 25, 46, 47, 48 | TRIGGER (U8c) | 4 | waits on Baracuda's sm_90 emitter. |
 | 8 | MMA flags needing a second lane-table source | 38, 39, 42 | TRIGGER (U7 S3, U8b) | 3 | clears together; the source is the trigger |
 | 9 | Warp roles launch attribute | 15, 79 | TRIGGER | 1 | cheap once a backend asks |
 | 10 | Constants and packed locals | 4, 59 | TRIGGER (U40, U15) | 2-3 | both parked on "no consumer" |
 | 11 | Warpgroup / TMEM completion (descriptors, swizzle, alloc, CTA pairs) | 7, 40, 41 | PATENT (U7 S4, S5) | 5-6 | needs the unread adjacent claims read first |
-| 12 | Vector load/store and pointer values | 50, 76 | PATENT (U15, U9c) | 5 | needs claims read of US11262989B2, US9052888B2, WO2013070616A1 and a re-read for a pointer type |
+| 12 | Vector load/store and pointer values | 50, 76 | PATENT (U15, U9c) | 5 | - |
 | 13 | Plan-layer contraction and schedule language (per-operand dtype, multi-K, k_split, tile hierarchy, persistent/stream-K, pipeline object) | 44, 55, 81, 80, 13, 26, 78 | DECISION (D2, P9, U8 S4) | 10-11 | the largest block; none starts without a ruling |
 | 14 | Recursion, device launch, special registers, device effects | 75, 17, 90, 91, 93 | DECISION | 7 | scope questions first |
 | 15 | KISS element rows (fp4/fp6 buffers, wide dtypes, interleave layouts) | 56, 61, 62, 64, 65 | LANE (KISS) | 5 | KISS writes the rows |

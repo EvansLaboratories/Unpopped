@@ -5,10 +5,6 @@
 //! **Source.** PTX ISA 9.5 section 9.7.16.5.9 (text of the public PDF, outside every repo): the `.e4m3`/`.e5m2` rows share the
 //! `.u8`/`.s8` tables, A Figure 87 p. 568 (its column formula continues on p. 569), B Figure 88 p. 570, C Figure 89 p. 571; the `f32.e5m2.e4m3.f32` form
 //! is an instruction example in section 9.7.16.5.14. Single source: CUTLASS was not read for this shape.
-//!
-//! **Patent column** (`docs/PATENT-SWEEP.md`): US12314717B2, the 4x element-size method claim: applies 519 B; wrapper read
-//! 2026-11-27; not a clearance; no attorney; findings not advice. Re-read triggers: a new continuation of 17/516,023; any
-//! feature that decodes an instruction word with operand-register fields; any change in 519.
 
 use unpopped_vocab::ElementKind::{self, F32, Fp8E4M3FN as E4, Fp8E5M2 as E5};
 

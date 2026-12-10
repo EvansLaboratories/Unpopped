@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Device-side launch (ROADMAP U49): `Stmt::LaunchGrid`
 
-Built 2026-12-02 on CireSnave's board 539 ruling, verbatim: *"539: CDP2 is a feature built into CUDA by Nvidia.  As such, using that feature with CUDA on Nvidia devices should be considered allowed.  However, you are right to be concerned about lowering it to other targets.  Lets include it but, as we have done with other Nvidia-only features, add a note to other emitter creators that implementing it for non-CUDA targets would likely violate that patent."* The PM ruled it **launch only, no parent wait**. Patent chart and guard: `docs/PATENT-SWEEP.md`, "U49 guard" (findings, not a clearance).
+Built 2026-12-02 on CireSnave's board 539 ruling, verbatim: *"539: CDP2 is a feature built into CUDA by Nvidia.  As such, using that feature with CUDA on Nvidia devices should be considered allowed.  However, you are right to be concerned about lowering it to other targets.  Lets include it but, as we have done with other Nvidia-only features, add a note to other emitter creators that implementing it for non-CUDA targets would likely violate that patent."* The PM ruled it **launch only, no parent wait**.
 
 ## What the CUDA documentation says
 

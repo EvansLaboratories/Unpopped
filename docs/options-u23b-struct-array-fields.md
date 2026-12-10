@@ -56,8 +56,7 @@ because it is the one that touches the exhaustive enum.
 Out of scope here: a struct array field **of structs** (`Cell v[4]`), a pointer or bit field, and a **non-const** array (an assignable array field is a local array, which the
 walker already lowers as a `Private` allocation, not a parameter).
 
-**Patent guard:** an array extent and a read are layout and access; neither adds a thread-set, memory-kind or copy-count annotation to the struct
-(`docs/PATENT-SWEEP.md`, U23; `kernel_interface::layout_only_guard`). Option A adds nothing to the IR at all.
+Option A adds nothing to the IR at all.
 
 
 ## Result (2026-11-22)

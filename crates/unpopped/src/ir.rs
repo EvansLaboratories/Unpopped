@@ -604,8 +604,8 @@ pub enum UnaryOp {
     /// operand's type (at `I8` the value is at most 8). Source: PTX ISA `clz.b32`/`clz.b64`; CUDA `__clz`/`__clzll`
     /// (`__clz(0) == 32`). A signed operand counts its pattern, so a negative value gives 0.
     ///
-    /// **Patent guard (`docs/PATENT-SWEEP.md`, popcount and count-leading-zeros):** a SIMT or vector spelling of this
-    /// operation, a vector popcount, or a popcount followed by a compare needs a patent read before an emitter adds it.
+    /// **Guard (`docs/PATENT-SWEEP.md`, popcount and count-leading-zeros):** a SIMT or vector spelling of this
+    /// operation, a vector popcount, or a popcount followed by a compare is held until reviewed.
     Clz,
     /// Bit reversal of the operand's `w`-bit pattern: bit `i` moves to bit `w - 1 - i`. Integer operands only; the result has
     /// the operand's type (a signed operand is read and returned as its pattern). Source: PTX ISA `brev.b32`/`brev.b64`; CUDA

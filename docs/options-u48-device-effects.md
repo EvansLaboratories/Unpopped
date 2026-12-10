@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Options: device-side effects (ROADMAP U48, PM Q8 ruled A)
 
-Written 2026-11-28 by `unpopped-leaves` (pm-kernels: "U48 note first"). **Options only: no code.** Patent status (unpopped-patents-2, 2026-11-28, `lane/patents-2-b3`; **findings not advice, not a clearance**, outside as read where stated): **(b) `nanosleep` US10817295B2, (c) `trap` US8522000B2, (d) `printf` US8752018B2 are outside as read; (a) the hardware-register reads (`%smid`, `clock64`, `%globaltimer`, cluster registers) are NOT CLEARED (search null, unread): (a) is HELD and not designed beyond what is below.**
+Written 2026-11-28 by `unpopped-leaves` (pm-kernels: "U48 note first"). **Options only: no code.**
 
 ## What exists
 

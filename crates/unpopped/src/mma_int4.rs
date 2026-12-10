@@ -7,11 +7,6 @@
 //! 573-574, C Figure 95 p. 575); `m16n8k64` section 9.7.16.5.11 (A Figure 96 pp. 578-579, B Figures 97, 98 pp. 579-581, C
 //! Figure 99 p. 582). Shapes in section 9.7.16.1 Table 44 pp. 510-511. Single source: CUTLASS was not read for these shapes.
 //! Each of `A` and `B` is `.s4` or `.u4` independently, so every shape has the four signedness pairings.
-//!
-//! **Patent column** (`docs/PATENT-SWEEP.md`): US12314717B2, the element-size method claim, applied to the narrow integer
-//! atoms as to the 8-bit ones: applies 519 B; wrapper read 2026-11-27; not a clearance; no attorney; findings not advice.
-//! Re-read triggers: a new continuation of 17/516,023; any feature that decodes an instruction word with operand-register
-//! fields; any change in 519.
 
 use unpopped_vocab::ElementKind::{self, I4, I32, U4};
 use unpopped_vocab::layout_algebra::Layout;

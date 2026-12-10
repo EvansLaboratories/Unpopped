@@ -4,8 +4,7 @@
 //! `32r..32r+31`, low to high (PTX ISA 9.5 s9.7.16.5), so `A` and `B` are the `U32` word fragments `Stmt::Mma` takes.
 //! No new statement and no `Popc` spelling.
 //!
-//! Patent column (`docs/PATENT-SWEEP.md`): outside as read for the b1 mma atom; the packed/vector popc statement stays
-//! held; findings not advice.
+//! The packed/vector popc statement is held.
 
 use super::asm::Operand;
 use super::{R, Sym, Walker, text};

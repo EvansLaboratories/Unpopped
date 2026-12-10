@@ -35,6 +35,4 @@ The IR **has** a cluster scope and cluster dimensions: `Scope::Cluster` is named
 
 Build the two **additive** rows when asked, in this order: `.async.global` (admit `Global` and track it; one slice) and the opposite hazard (one oracle rule). Batch the uni-directional forms into the next breaking release only if a consumer needs a cluster-scope proxy release/acquire (TMA multicast kernels would). Record `.alias` as a documented no-op, and hold tensormap and fabric by the existing conditions. **Decision for the PM:** which additive slices to schedule, and whether the uni-directional forms are wanted before a consumer asks.
 
-Patent: reads of public ISA text and no code; the tensormap row is held by the patent conditions already on record (no tensor-map object). Findings, not advice, not a clearance.
-
 — lane: unpopped-leaves

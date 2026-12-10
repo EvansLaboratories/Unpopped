@@ -27,10 +27,6 @@
 //! so the scale of row `m` and block `kb` is held by the lanes `gid = m % 8`, `lane % 2 = m / 8` (both lanes of the pair
 //! `lane / 2 % 2`), and the scale of column `n` by the lanes `gid = n`, every `lane % 4`. Whether the hardware's
 //! `byte-id`/`thread-id` selectors other than 0 move these is not modelled (selectors fixed at 0, as CUTLASS uses them).
-//!
-//! **Patent column** (`docs/PATENT-SWEEP.md`): US12314717B2, the element-size method claim (fp8/fp6/fp4 inputs): applies 519
-//! B; wrapper read 2026-11-27; not a clearance; no attorney; findings not advice. Re-read triggers: a new continuation of
-//! 17/516,023; any feature that decodes an instruction word with operand-register fields; any change in 519.
 
 use unpopped_vocab::ElementKind::{
     self, F4E2M1, F6E2M3, F6E3M2, F8E8M0, F8UE4M3, F32, Fp8E4M3FN, Fp8E5M2,

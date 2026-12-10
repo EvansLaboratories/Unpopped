@@ -9,10 +9,6 @@
 //! lists `.e3m2`, `.e2m3`, `.e2m1`, not built here). `A` and `B` are typed separately. Second source: CUTLASS
 //! `mma_traits_sm80.hpp` (`SM80_16x8x32_S32{S8U8,U8S8,U8U8}S32_TN`) and `mma_traits_sm89.hpp`
 //! (`SM89_16x8x32_F32E4M3E5M2F32_TN` and the other pairings), `main` 5c179ede, 2026-11-25.
-//!
-//! **Patent column** (`docs/PATENT-SWEEP.md`): US12314717B2, the 4x element-size method claim: applies 519 B; wrapper read
-//! 2026-11-27; not a clearance; no attorney; findings not advice. Re-read triggers: a new continuation of 17/516,023; any
-//! feature that decodes an instruction word with operand-register fields; any change in 519.
 
 use unpopped_vocab::ElementKind;
 

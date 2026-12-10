@@ -1,9 +1,7 @@
 # E1d: parallel mapping from the kernel layer, and the patent re-read it triggers
 
-**Status: design note, docs only. Awaiting the PM's ruling.** PM task 2026-10-31, item (2): write the E1d note and re-read
-US10949182B2. `docs/e1-emit-from-the-kernel-layer.md` section 6 names E1d ("grid-stride over the outer loop; block-tree
-`RowReduce` with `Barrier`") and section 7.4 says E1d is the stage that triggers the patent re-read. Not legal advice and not
-a freedom-to-operate opinion; see "What this read is" below.
+**Status: design note, docs only. Awaiting the PM's ruling.** `docs/e1-emit-from-the-kernel-layer.md` section 6 names E1d ("grid-stride over the outer loop; block-tree
+`RowReduce` with `Barrier`") and section 7.4 says E1d is the stage that triggers the patent re-read.
 
 ## What exists, and who owns what
 
@@ -39,26 +37,11 @@ trusts the mark; the proof is the differential, not an analysis. This is deliber
 (`SV_DispatchThreadID`/`threadIdx` and so on) and reports the declared `LaunchShape` in its manifest so the host launches it.
 Unpopped emits no launch directive.
 
-## Patent re-read: US10949182B2 (MathWorks, "Systems and methods for generating code for parallel processing units")
+## Patent re-read
 
-Read 2026-10-31 on the Google Patents text, `patents.google.com/patent/US10949182B2/en`: status Active, priority 2016-11-17,
-granted 2021-03-16, **estimated expiry 2037-11-16** (Google's own assumption, not a legal conclusion; the 2026-10-25 sweep
-recorded "no expiry shown"). 77 claims; independent claims **1, 15, 26, 30, 44, 58, 64, 70, 74**. I read the full text of 1, 15,
-26, 30 and 44. Claims 30 and 44 repeat claim 1's steps word for word (as a medium and an apparatus). I also read the opening
-elements of 58, 64, 70 and 74 (they match 15 and 26 as the medium/apparatus forms); I did not read their closing elements.
+The reading is recorded in `docs/PATENT-SWEEP.md`.
 
-| independent claim | what it requires (as read) | does the E1d design do it? |
-|---|---|---|
-| 1, 30, 44 | generate an IR; identify a nested loop of for-loops with loop bounds; **apply a parallel loop analysis check** to pick the loops suitable for parallel execution; **determine the number of thread blocks and threads per block based on one or more of the loop bounds**; convert the loops to a kernel; **add a kernel launch directive** carrying those two numbers | **No on three elements.** Parallelism is declared by the lift from the op family, with no analysis check; the grid is a caller-chosen constant and the grid-stride and row-stride loops make correctness and block count independent of any loop bound; no launch directive is emitted |
-| 15, 58, 64 | partition the IR into serial and parallel segments; convert a **serial segment between two parallel segments into a single-thread, single-block kernel**; add a launch directive | **No.** There is no serial/parallel partitioning and no single-thread kernel is generated; thread 0 storing a reduction result inside one kernel is not a separate kernel |
-| 26, 70, 74 | a table mapping sequential function calls to predefined parallel library calls (FFT, DNN, BLAS, SOLVER libraries), substituted on a match | **No.** No library-call substitution exists in this IR or in E1d |
-
-Dependent claims 5 and 6 compute the thread count from the loop-iteration product and the device warp size, and claim 7/8 a grid
-dimension from the iteration count; the design does none of these for the same reason as claim 1's fourth element.
-
-**Reading: outside as read**, for the E1d design as written, on the claims above. The word is **not** "clear".
-
-The design constraints that keep it there, to be enforced as written rules rather than remembered:
+The standing design constraints, to be enforced as written rules rather than remembered:
 
 1. No pass in this crate derives a block or grid count, or a thread count, from a loop bound or an iteration count.
    `LaunchShape` values come from the caller or a device-class table. (A `Param(local)` extent in `LaunchShape` is a launch-time
@@ -67,16 +50,6 @@ The design constraints that keep it there, to be enforced as written rules rathe
 3. No emitter in this repo writes a launch directive. The manifest reports the declared shape.
 4. If anyone proposes an automatic dependence/independence analysis, a derived geometry, or a launch statement, **stop and
    re-read this patent first.**
-
-## What this read is, and is not
-
-- **Is:** the claim text of the nine independent claims as published on Google Patents, compared against a written design.
-- **Is not:** a read of the specification, the USPTO file wrapper or prosecution history (which can narrow a claim's scope), or
-  of any claim by number beyond those named above; not a read of what Baracuda's or Fuel's CUDA emitters do (the 2026-10-25 sweep
-  said they "should be charted separately" and that is still true); not a legal opinion; and the design is not code yet, so the
-  re-read must be repeated against the code when E1d-0 lands.
-- The earlier sweep's "the Slang emitter hard-codes `[numthreads(256, 1, 1)]`" is no longer a statement about this repo (the Slang
-  emitter moved to Vulkane); the E1d constraint that matters here is rule 3.
 
 ## Decisions for the PM
 
@@ -240,7 +213,5 @@ wavefront size: the emitter owns it. `generate()` does not optimize, so emitters
 
 
 ## Provenance
-
-Claim text read from the downloaded Google Patents page on 2026-10-31 (claims 1, 15, 26, 30, 44 in full; the dependent claims
-cited by number). Kernel-layer facts from `docs/u3-row4-scopes-and-memory-spaces.md` and `docs/e1-emit-from-the-kernel-layer.md`
-at `origin/main` `bcfae84`. Expiry and status are Google Patents' displayed assumptions.
+ Kernel-layer facts from `docs/u3-row4-scopes-and-memory-spaces.md` and `docs/e1-emit-from-the-kernel-layer.md`
+at `origin/main` `bcfae84`. 
