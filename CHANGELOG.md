@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.91.0` — **BREAKING**: `QualOp::Sin`, an approximate sine; `__sinf` lifts
+
+`QualOp` gains the variant `Sin` (the enum is exhaustive, so a `match` on it needs the new arm) and `ApproxSpelling` gains
+`Sinf`. The C-family kernel-body walker lifts `__sinf(x)` as an `approx` sine that records its spelling. `ulp_bound` reports
+an approximate sine as unknown. `approx_within` checks it with the absolute tolerance `numerics::SIN_APPROX_ABS`, for an
+operand in `[-pi, pi]` only; that is this crate's tolerance, not a vendor figure. `unpopped-cpu-c` declines it by name.
+
+---
+
 ## `0.90.2` — new crate `unpopped-autodiff`, forward-mode differentiation of a kernel (Slang union row 49, first slice)
 
 `unpopped_autodiff::forward(&kernel, &wrt)` returns a kernel that computes the original values and their derivative along the parameters in `wrt`, with one tangent parameter appended for each. It covers `F32`/`F64` kernels of `Let`, `Assign`, `Load`, `Store`, the masked forms, `If`, `For` and `While`, arithmetic and the smooth unary functions; everything else is refused by name. Reverse mode is not built. Tests compare the tangents with central differences of the original kernel under the oracle (`tests/forward_matches_differences.rs`).

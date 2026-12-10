@@ -137,8 +137,8 @@ impl Default for Numerics {
 /// The walker lifts `__expf(x)` to `ex2.approx(x * log2 e)` (a `Qualified(Exp2, approx)` over `x * log2 e`), so the token
 /// `__expf` is gone from the IR; this names it. A re-emit for a CUDA target that finds the node's operand and any surrounding scale
 /// exactly as the walker built them may print the token; in every other case (a hand-built node, an edited operand, another
-/// target) it prints the exact function or the `ex2.approx` sequence, never the token. `__sinf` and `__tanf`
-/// have no approximate form in the IR; `__powf` lifts as two approximate nodes and records no spelling.
+/// target) it prints the exact function or the `ex2.approx` sequence, never the token. `__tanf`
+/// has no approximate form in the IR; `__powf` lifts as two approximate nodes and records no spelling.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum ApproxSpelling {
@@ -156,6 +156,8 @@ pub enum ApproxSpelling {
     Fdividef,
     /// `__cosf`: `Cos`.
     Cosf,
+    /// `__sinf`: `Sin`.
+    Sinf,
 }
 
 impl ApproxSpelling {
@@ -170,6 +172,7 @@ impl ApproxSpelling {
             Self::Log10f => "__log10f",
             Self::Fdividef => "__fdividef",
             Self::Cosf => "__cosf",
+            Self::Sinf => "__sinf",
         }
     }
 
@@ -181,6 +184,7 @@ impl ApproxSpelling {
             Self::Log2f | Self::Logf | Self::Log10f => QualOp::Log2,
             Self::Fdividef => QualOp::Div,
             Self::Cosf => QualOp::Cos,
+            Self::Sinf => QualOp::Sin,
         }
     }
 }
@@ -212,6 +216,9 @@ pub enum QualOp {
     /// ([`crate::numerics::COS_APPROX_ABS`]: the CUDA Programming Guide lists 2^-21.41 (v13.5) and 2^-21.19 (v10.2 and
     /// earlier); the larger is used).
     Cos,
+    /// Sine (radians). Marked `approx`, its ulp bound is unknown; the reference check applies an absolute tolerance on
+    /// `[-pi, pi]` only ([`crate::numerics::SIN_APPROX_ABS`]).
+    Sin,
 }
 
 impl QualOp {
@@ -246,6 +253,7 @@ impl QualOp {
                 | QualOp::Exp2
                 | QualOp::Log2
                 | QualOp::Cos
+                | QualOp::Sin
         )
     }
 
@@ -264,6 +272,7 @@ impl QualOp {
             ScalarExpr::Unary(UnaryOp::Exp2, x) => (QualOp::Exp2, vec![x]),
             ScalarExpr::Unary(UnaryOp::Log2, x) => (QualOp::Log2, vec![x]),
             ScalarExpr::Unary(UnaryOp::Cos, x) => (QualOp::Cos, vec![x]),
+            ScalarExpr::Unary(UnaryOp::Sin, x) => (QualOp::Sin, vec![x]),
             _ => return None,
         })
     }
@@ -283,6 +292,7 @@ impl QualOp {
             DagNode::Unary(UnaryOp::Exp2, x) => (QualOp::Exp2, vec![x]),
             DagNode::Unary(UnaryOp::Log2, x) => (QualOp::Log2, vec![x]),
             DagNode::Unary(UnaryOp::Cos, x) => (QualOp::Cos, vec![x]),
+            DagNode::Unary(UnaryOp::Sin, x) => (QualOp::Sin, vec![x]),
             _ => return None,
         })
     }

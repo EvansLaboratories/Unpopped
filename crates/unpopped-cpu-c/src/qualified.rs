@@ -74,6 +74,7 @@ pub(crate) fn cpu_qualified(
     let a: Vec<String> = operands.iter().map(flush).collect();
     let body = match op {
         QualOp::Cos => return decline("cpu_c does not spell a Qualified Cos".to_string()),
+        QualOp::Sin => return decline("cpu_c does not spell a Qualified Sin".to_string()),
         QualOp::Add => format!("({} + {})", a[0], a[1]),
         QualOp::Sub => format!("({} - {})", a[0], a[1]),
         QualOp::Mul => format!("({} * {})", a[0], a[1]),
