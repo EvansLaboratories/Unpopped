@@ -84,42 +84,44 @@ fn slope(k: &KernelFn, ty: K, x: f64) -> f64 {
     output_tangent(&args)
 }
 
+/// The unary functions, each differentiated at 0.4.
+const UNARY: [UnaryOp; 30] = [
+    UnaryOp::Neg,
+    UnaryOp::Abs,
+    UnaryOp::Sqr,
+    UnaryOp::Sqrt,
+    UnaryOp::Rsqrt,
+    UnaryOp::Cbrt,
+    UnaryOp::Recip,
+    UnaryOp::Exp,
+    UnaryOp::Exp2,
+    UnaryOp::Expm1,
+    UnaryOp::Log,
+    UnaryOp::Log2,
+    UnaryOp::Log10,
+    UnaryOp::Log1p,
+    UnaryOp::Sin,
+    UnaryOp::Cos,
+    UnaryOp::Tan,
+    UnaryOp::Sinh,
+    UnaryOp::Cosh,
+    UnaryOp::Tanh,
+    UnaryOp::Asin,
+    UnaryOp::Acos,
+    UnaryOp::Atan,
+    UnaryOp::Asinh,
+    UnaryOp::Atanh,
+    UnaryOp::Sigmoid,
+    UnaryOp::Relu,
+    UnaryOp::Silu,
+    UnaryOp::Erf,
+    UnaryOp::Erfc,
+];
+
 /// Every unary function and the binary ones whose derivative formulas hold constants, with a point inside the domain.
 fn formulas() -> Vec<(E, f64)> {
     use UnaryOp as U;
-    let unary = [
-        U::Neg,
-        U::Abs,
-        U::Sqr,
-        U::Sqrt,
-        U::Rsqrt,
-        U::Cbrt,
-        U::Recip,
-        U::Exp,
-        U::Exp2,
-        U::Expm1,
-        U::Log,
-        U::Log2,
-        U::Log10,
-        U::Log1p,
-        U::Sin,
-        U::Cos,
-        U::Tan,
-        U::Sinh,
-        U::Cosh,
-        U::Tanh,
-        U::Asin,
-        U::Acos,
-        U::Atan,
-        U::Asinh,
-        U::Atanh,
-        U::Sigmoid,
-        U::Relu,
-        U::Silu,
-        U::Erf,
-        U::Erfc,
-    ];
-    let mut all: Vec<(E, f64)> = unary
+    let mut all: Vec<(E, f64)> = UNARY
         .iter()
         .map(|op| (E::Unary(*op, boxed(x())), 0.4))
         .collect();
