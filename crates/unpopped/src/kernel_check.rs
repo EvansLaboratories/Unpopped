@@ -1065,7 +1065,9 @@ fn check_schedule_hint(hint: crate::kernel::ScheduleHint, sc: &Scope) -> Result<
         H::GroupBarrier { size: 0, .. } => {
             "a scheduling group has at least one instruction (size >= 1)"
         }
-        H::Loop { .. } if sc.loop_depth == 0 => "a loop hint stands in the body of a loop",
+        H::Loop { .. } | H::LoopWarpSpecialize if sc.loop_depth == 0 => {
+            "a loop hint stands in the body of a loop"
+        }
         H::Loop {
             stages: Some(0), ..
         } => "a loop has at least one pipeline stage",

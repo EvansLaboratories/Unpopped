@@ -15,6 +15,20 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.89.0` — **BREAKING**: `ElementKind::Fp8E4M3B15`, the reserved dtype `f8e4m3b15` (KISS-CLASSIFY-6.1-0021; Triton union row 35)
+
+`Cargo.lock` takes `serde`, `serde_core` and `serde_derive` 1.0.230; 1.0.229 is yanked.
+
+Test-only; no library code changed. `tests/kernel_aggregate_in_memory.rs` writes a `{ u32, u64, u32 }` struct to a byte buffer field by field (`ScalarExpr::Field` of an `Aggregate`, one of them chosen by a `Select` of two) through `Place::Raw` at the offsets `block_layout::member_offsets` derives, reads one back through locals, and compares every word, padding included, with values worked by hand. So an aggregate in memory is expressible today; there is still no aggregate-typed local and no one statement that stores a whole aggregate.
+
+`ElementKind` gains `Fp8E4M3B15` (Triton `float8e4b15`: FP8 E4M3 with exponent bias 15), token `f8e4m3b15`, appended after `F8UE4M3` as KISS orders it. It is **reserved**, on the same terms as `Fp8E4M3FNUZ`: recognized on parse and distinguished from an unknown token, a typed decline in any `structure_key` dtype position, refused by the plan gate, declined by `unpopped-cpu-c`. `ElementKind::ALL` grows from 35 to 36 entries (35 distinct tokens, `F32Strict` still folds to `f32`). The enum is exhaustive on purpose, so a downstream `match` on `ElementKind` no longer compiles until it names the new variant.
+
+The vendored KISS `dtype_manifest.json` and `structure_key_vectors.json` are re-taken verbatim from KISS `cc436a2` (0.25.0): each `git hash-object` equals the KISS blob, 0 CR bytes; `kiss/README.md` and the length and FNV pins in `kiss_byte_match.rs` name the commit. `kiss_dtype_manifest.rs` pins the new spelling by identity and counts 35 §6.1 rows. Reserved means no computation semantics: no oracle size, no emitter carrier, no cast.
+
+`ScheduleHint::LoopWarpSpecialize` marks the innermost enclosing `For` or `While` as warp-specialized (Triton `tl.range(warp_specialize=True)`). It states no partition, warp count or register budget and changes no result: the oracle and `unpopped-cpu-c` ignore it, and no emitter lowers it. `check_kernel` refuses it outside a loop with `KernelError::ScheduleHint`, as it does `Loop`. It is a variant of its own so `ScheduleHint::Loop` keeps its fields; `ScheduleHint` is `non_exhaustive`, so this is additive. With 0.81.2's `Loop` attributes this closes the loop-attribute list of row 43. Tests in `tests/schedule_hint.rs`: it passes the check, runs to the same result as an unhinted loop, round-trips through serde, and is refused outside a loop.
+
+---
+
 ## `0.88.1` — docs: notes consolidated; affected versions of the 0.81.3 constant fixes
 
 Per-item notes now live in `docs/PATENT-SWEEP.md` and the crate documentation. Comments and documents only.
