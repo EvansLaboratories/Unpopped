@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.89.1` — refactor: smaller C-family walker function (U39)
+
+`cp_async_copy` in `unpopped-convert` is under 50 code lines. No behaviour change.
+
+A field array size, a `memcpy` byte count, a `#pragma unroll` count and a tile width written as `0x8`, `0b1000` or `0'10`
+now lift as the C++ value; before, they declined. A separator that is not between two digits, a digit outside the radix or
+a signed count still declines. Oracle runs: `kernel_body_count_literals.rs` (field sizes and `memcpy` counts).
+
+---
+
 ## `0.89.0` — **BREAKING**: `ElementKind::Fp8E4M3B15`, the reserved dtype `f8e4m3b15` (KISS-CLASSIFY-6.1-0021; Triton union row 35)
 
 `Cargo.lock` takes `serde`, `serde_core` and `serde_derive` 1.0.230; 1.0.229 is yanked.
