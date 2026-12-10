@@ -517,7 +517,7 @@ impl<'s, 't> Walker<'s, 't> {
             if op == "-" {
                 (v, t) = self.negated(v, t, r)?;
             }
-            Ok((self.convert(v, t, to, n)?, to))
+            Ok((self.convert_c(v, (t, to), self.is_bool_name(name), n)?, to))
         })())
     }
 
@@ -577,8 +577,9 @@ impl<'s, 't> Walker<'s, 't> {
             return self.not_yet(n, "a cast of an unexpected shape");
         };
         let to = self.type_of(ty.child_by_field_name("type"), ty)?;
+        let boolean = self.declared_bool(ty);
         let (e, from) = self.expr(v)?;
-        Ok((self.convert(e, from, to, n)?, to))
+        Ok((self.convert_c(e, (from, to), boolean, n)?, to))
     }
 }
 

@@ -29,7 +29,21 @@ pub(super) fn decline<T>(what: String) -> Res<T> {
 pub(super) struct TParam {
     pub(super) name: String,
     pub(super) is_type: bool,
+    /// A non-type parameter declared `bool`.
+    pub(super) is_bool: bool,
     pub(super) default: Option<String>,
+}
+
+impl TParam {
+    /// The text substituted for this parameter given `written`: an integer literal for a `bool` parameter is `true` or
+    /// `false`, as C++ converts it (textual substitution would keep the number).
+    pub(super) fn value_text(&self, written: String) -> String {
+        let bare = written.trim_matches(|c: char| c == '(' || c == ')' || c == ' ');
+        match bare.parse::<i128>() {
+            Ok(v) if self.is_bool => (v != 0).to_string(),
+            _ => written,
+        }
+    }
 }
 
 /// The kernel's `template<...>` parameters, or `None` for a function that is not directly under a template declaration.
@@ -62,22 +76,26 @@ pub(super) fn params_of_decl<'t>(
                 name.map(|name| TParam {
                     name,
                     is_type: true,
+                    is_bool: false,
                     default: None,
                 })
             }
             "optional_type_parameter_declaration" => field("name").map(|name| TParam {
                 name,
                 is_type: true,
+                is_bool: false,
                 default: field("default_type"),
             }),
             "parameter_declaration" => field("declarator").map(|name| TParam {
                 name,
                 is_type: false,
+                is_bool: field("type").as_deref() == Some("bool"),
                 default: None,
             }),
             "optional_parameter_declaration" => field("declarator").map(|name| TParam {
                 name,
                 is_type: false,
+                is_bool: field("type").as_deref() == Some("bool"),
                 default: field("default_value"),
             }),
             other => return decline(format!("the template parameter form `{other}`")),
@@ -122,7 +140,7 @@ fn resolve(params: &[TParam], ctx: &LiftContext, kernel: &str) -> Res<Vec<(Strin
                 .map(|(_, v)| format!("({v})"))
         };
         match given.or_else(|| p.default.clone()) {
-            Some(v) => out.push((p.name.clone(), v)),
+            Some(v) => out.push((p.name.clone(), p.value_text(v))),
             None => {
                 let how = if p.is_type { "with_type" } else { "with_const" };
                 return decline(format!(

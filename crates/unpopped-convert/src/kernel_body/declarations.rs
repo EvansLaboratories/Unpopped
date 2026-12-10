@@ -123,6 +123,9 @@ impl<'s, 't> Walker<'s, 't> {
                 Extent::Static(1),
             ));
             let index = u32::try_from(self.allocs.len() - 1).unwrap_or(u32::MAX);
+            if self.declared_bool(n) {
+                self.bools.allocs.insert(index);
+            }
             self.scopes
                 .last_mut()
                 .expect("a scope is open")
@@ -198,13 +201,14 @@ impl<'s, 't> Walker<'s, 't> {
         declared: Option<E>,
         value: Option<Node<'_>>,
     ) -> R<(E, ScalarExpr)> {
-        let is_bool = n
-            .child_by_field_name("type")
-            .is_some_and(|t| text(t, self.src) == "bool");
+        let is_bool = self.declared_bool(n);
         let mut ty = declared.unwrap_or(E::I32);
         let e = match value {
             // `bool b = e;` is `e != 0`: normalised, so a value other than 0 or 1 still gives 1
-            Some(v) if is_bool => self.bool_normalised(v)?,
+            Some(v) if is_bool => {
+                let (e, et) = self.expr(v)?;
+                self.truth_byte(e, et, v)?
+            }
             Some(v) => {
                 let (e, et) = self.expr(v)?;
                 if declared.is_none() {
@@ -218,35 +222,6 @@ impl<'s, 't> Walker<'s, 't> {
             None => self.zero_of(ty, d)?,
         };
         Ok((ty, e))
-    }
-
-    /// `bool b = v;` is `v != 0`, normalised so a value other than 0 or 1 still gives 1.
-    fn bool_normalised(&mut self, v: Node<'_>) -> R<ScalarExpr> {
-        // `e != 0` is the compute type's 1 or 0 (a comparison), cast to a byte. Not a `Select` of two byte
-        // constants: an integer `Select` with a float-typed condition passes `check_kernel` but the oracle
-        // refuses it ("comparison of a non-integer operand").
-        let (e, et) = self.expr(v)?;
-        let zero = self.zero_of(et, v)?;
-        let nonzero = ScalarExpr::Binary(BinaryOp::CmpNe, Box::new(e), Box::new(zero));
-        // the comparison is 0 or 1 at the compute type: from a float it narrows to a byte exactly, from an integer it
-        // wraps (the oracle's integer evaluator reads only a wrapping cast)
-        let int_compute = int_range(self.compute).is_some();
-        Ok(ScalarExpr::Cast(
-            Box::new(nonzero),
-            CastSpec {
-                to: E::U8,
-                round: if int_compute {
-                    RoundMode::NearestEven
-                } else {
-                    RoundMode::TowardZero
-                },
-                sat: if int_compute {
-                    Saturation::Wrap
-                } else {
-                    Saturation::Clamp
-                },
-            },
-        ))
     }
 
     /// Binds a scalar declarator's name: in memory when its address escapes, else a `Let` local.
@@ -267,10 +242,18 @@ impl<'s, 't> Walker<'s, 't> {
         {
             self.flush(out);
             self.vector_alloc_declaration(text(id, self.src), (ty, 1), vec![e], out)?;
+            if self.declared_bool(n)
+                && let Some(Sym::VecAlloc(alloc, ..)) = self.lookup(text(id, self.src))
+            {
+                self.bools.allocs.insert(alloc);
+            }
             return Ok(());
         }
         self.flush(out);
         let local = self.new_local(ty);
+        if self.declared_bool(n) {
+            self.bools.locals.insert(local);
+        }
         self.scopes.last_mut().expect("a scope is open").insert(
             text(id, self.src).to_string(),
             Sym::Scalar(local, ty, Fixed::No),
@@ -335,7 +318,8 @@ impl<'s, 't> Walker<'s, 't> {
         }
         for (i, el) in els.into_iter().enumerate() {
             let (v, vt) = self.expr(el)?;
-            let value = self.convert(v, vt, ty, el)?;
+            let boolean = self.bools.allocs.contains(&alloc);
+            let value = self.convert_c(v, (vt, ty), boolean, el)?;
             self.flush(out);
             out.push(Stmt::Store {
                 place: Place::Alloc {
@@ -422,6 +406,7 @@ impl<'s, 't> Walker<'s, 't> {
         out: &mut Vec<Stmt>,
     ) -> R<()> {
         let (ty, space, lanes) = kind;
+        let boolean = self.declared_bool(d);
         // `T name[N] = { ... }`: a private array with an initialiser list
         let (d, init) = if d.kind() == "init_declarator" {
             let inner = d.child_by_field_name("declarator").unwrap_or(d);
@@ -441,6 +426,9 @@ impl<'s, 't> Walker<'s, 't> {
         let index = u32::try_from(self.allocs.len() - 1).unwrap_or(u32::MAX);
         if dims.len() > 1 {
             self.alloc_dims.insert(index, dims);
+        }
+        if boolean {
+            self.bools.allocs.insert(index);
         }
         let sym = array_symbol(index, ty, lanes);
         self.scopes

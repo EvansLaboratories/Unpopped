@@ -125,6 +125,9 @@ impl<'s, 't> Walker<'s, 't> {
         let res = match ret_ty {
             Some(t) => {
                 let l = self.new_local(t);
+                if self.bools.returning {
+                    self.bools.locals.insert(l);
+                }
                 out.push(Stmt::Let {
                     local: l,
                     init: self.zero_of(t, body)?,
@@ -202,7 +205,8 @@ impl<'s, 't> Walker<'s, 't> {
         match (res, r.named_child(0)) {
             (Some((local, ty)), Some(v)) => {
                 let (e, et) = self.expr(v)?;
-                let value = self.convert(e, et, ty, v)?;
+                let boolean = self.bools.locals.contains(&local);
+                let value = self.convert_c(e, (et, ty), boolean, v)?;
                 out.append(&mut self.hoisted);
                 out.push(Stmt::Assign { local, value });
             }
@@ -345,7 +349,8 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(());
         };
         let (e, et) = self.expr(v)?;
-        let value = self.convert(e, et, ty, v)?;
+        let boolean = self.bools.locals.contains(&local);
+        let value = self.convert_c(e, (et, ty), boolean, v)?;
         out.append(&mut self.hoisted);
         out.push(Stmt::Assign { local, value });
         Ok(())

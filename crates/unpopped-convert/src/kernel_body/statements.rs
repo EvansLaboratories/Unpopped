@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// A value and its element type.
+type Typed = (ScalarExpr, E);
+
 impl<'s, 't> Walker<'s, 't> {
     pub(super) fn block_of(&mut self, n: Node<'_>) -> R<Block> {
         self.scopes.push(HashMap::new());
@@ -159,11 +162,12 @@ impl<'s, 't> Walker<'s, 't> {
     ) -> R<()> {
         // a scalar kept in memory (its address is taken): a store, a read-modify-write for `+=`
         let (r, rt) = self.expr(rhs)?;
+        let boolean = self.bools.allocs.contains(&alloc);
         let value = if op.is_empty() {
-            self.convert(r, rt, elem, rhs)?
+            self.convert_c(r, (rt, elem), boolean, rhs)?
         } else {
             let cur = self.vecalloc_lanes(alloc, (elem, 1))[0].clone();
-            self.compound(cur, elem, op, (r, rt), lhs)?
+            self.compound_as((cur, elem), op, (r, rt), boolean, lhs)?
         };
         self.flush(out);
         out.push(Stmt::Store {
@@ -243,15 +247,16 @@ impl<'s, 't> Walker<'s, 't> {
         out: &mut Vec<Stmt>,
     ) -> R<()> {
         let (r, rt) = self.expr(rhs)?;
+        let boolean = self.is_bool_place(&place);
         let value = if op.is_empty() {
-            self.convert(r, rt, elem, rhs)?
+            self.convert_c(r, (rt, elem), boolean, rhs)?
         } else {
             let local = self.new_local(elem);
             self.hoisted.push(Stmt::Load {
                 local,
                 place: place.clone(),
             });
-            self.compound(ScalarExpr::Local(local), elem, op, (r, rt), lhs)?
+            self.compound_as((ScalarExpr::Local(local), elem), op, (r, rt), boolean, lhs)?
         };
         self.flush(out);
         out.push(Stmt::Store { place, value });
@@ -267,11 +272,25 @@ impl<'s, 't> Walker<'s, 't> {
         rhs: (ScalarExpr, E),
         at: Node<'_>,
     ) -> R<ScalarExpr> {
+        let boolean = matches!(&old, ScalarExpr::Local(l) if self.bools.locals.contains(l));
+        self.compound_as((old, ty), op, rhs, boolean, at)
+    }
+
+    /// [`Self::compound`] where the caller says whether the target is a `bool`.
+    fn compound_as(
+        &self,
+        target: Typed,
+        op: &str,
+        rhs: Typed,
+        boolean: bool,
+        at: Node<'_>,
+    ) -> R<ScalarExpr> {
+        let (old, ty) = target;
         if op.is_empty() {
-            return self.convert(rhs.0, rhs.1, ty, at);
+            return self.convert_c(rhs.0, (rhs.1, ty), boolean, at);
         }
         let (v, vt) = self.binary(op, (old, ty), rhs, at)?;
-        self.convert(v, vt, ty, at)
+        self.convert_c(v, (vt, ty), boolean, at)
     }
 
     pub(super) fn update(&mut self, n: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {

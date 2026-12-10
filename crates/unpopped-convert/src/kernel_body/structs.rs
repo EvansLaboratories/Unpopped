@@ -271,9 +271,13 @@ impl<'s, 't> Walker<'s, 't> {
             Ok(e) => e,
             Err(why) => return self.not_yet(at, format!("the field `{path}`: {why}")),
         };
+        let boolean = self.is_bool_name(&f.ty);
         match f.array.clone() {
             None => {
                 let local = self.new_local(e);
+                if boolean {
+                    self.bools.locals.insert(local);
+                }
                 out.push(Stmt::Let {
                     local,
                     init: self.zero_of(e, at)?,
@@ -297,6 +301,9 @@ impl<'s, 't> Walker<'s, 't> {
                     Extent::Static(n),
                 ));
                 let alloc = u32::try_from(self.allocs.len() - 1).unwrap_or(u32::MAX);
+                if boolean {
+                    self.bools.allocs.insert(alloc);
+                }
                 self.zero_fill(alloc, e, n, at, out)?;
                 Ok(Sym::Alloc(alloc, e))
             }
