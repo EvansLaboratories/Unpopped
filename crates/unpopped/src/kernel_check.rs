@@ -949,6 +949,17 @@ fn check_stmt(
         Stmt::Load { local, place } => check_load(k, *local, place, sc, declared_here)?,
         Stmt::MulticastLoadReduce { .. } => check_multicast_load_reduce(k, st, sc, declared_here)?,
         Stmt::Assign { local, value } => check_assign(k, *local, value, sc)?,
+        // a well-formed one was rewritten away by `resolve_aggregates` before this walk
+        Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } => {
+            return Err(KernelError::AggregateStatement {
+                why: "no such group, or not an aggregate with one leaf per local of it",
+            });
+        }
+        Stmt::StoreAggregate { .. } => {
+            return Err(KernelError::AggregateStatement {
+                why: "not an aggregate with one leaf per member, and at least one member",
+            });
+        }
         Stmt::Store { place, value } => check_store(k, place, value, sc)?,
         Stmt::MaskedLoad {
             local,

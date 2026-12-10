@@ -4,13 +4,18 @@
 //!
 //! The rewrite covers the value of a `Let`, `Assign`, `Store` or `MaskedStore`, an `If` condition and the by-value arguments of
 //! a `Call`, `CallTuple` or `ExternCall`. An aggregate anywhere else (an index, a loop bound, a mask) stays where it is and type
-//! inference refuses it. There is no aggregate local, no whole-aggregate assignment and no memory layout for one: an aggregate
-//! is held as a [`LocalGroup`](crate::kernel::LocalGroup) of locals, and is stored or loaded field by field.
+//! inference refuses it. An aggregate is held as a [`LocalGroup`] of locals: `Stmt::LetGroup`, `Stmt::AssignGroup` and
+//! `Stmt::StoreAggregate` move a whole one and are rewritten here into one scalar statement per leaf. A malformed one is left
+//! in place for the checker to refuse. There is no whole-aggregate load: that is one `Load` per member.
 
 use std::borrow::Cow;
 
+use unpopped_vocab::ElementKind;
+
 use crate::ir::ScalarExpr;
-use crate::kernel::{Block, CallArg, GroupKind, KernelFn, Stmt};
+use crate::kernel::{
+    AggregateMember, Block, CallArg, GroupKind, KernelFn, LocalDecl, LocalGroup, Place, Stmt,
+};
 use crate::types::map_children;
 
 impl KernelFn {
@@ -19,11 +24,17 @@ impl KernelFn {
     #[must_use]
     pub fn resolve_aggregates(&self) -> Cow<'_, Self> {
         let mut body = self.body.clone();
-        if !block(&mut body) {
+        let mut locals = Locals {
+            groups: &self.groups,
+            decls: self.locals.clone(),
+        };
+        if !block(&mut body, &mut locals) {
             return Cow::Borrowed(self);
         }
+        let decls = locals.decls;
         let mut out = self.clone();
         out.body = body;
+        out.locals = decls;
         Cow::Owned(out)
     }
 
@@ -108,15 +119,154 @@ fn args(list: &mut [CallArg]) -> bool {
     changed
 }
 
-fn block(b: &mut Block) -> bool {
-    let mut changed = false;
-    for st in &mut b.0 {
-        changed |= statement(st);
+/// The groups of the function being rewritten, and its locals, which gain the temporaries.
+struct Locals<'a> {
+    groups: &'a [LocalGroup],
+    decls: Vec<LocalDecl>,
+}
+
+/// The fields of `e` when it is an aggregate, or a `Select` of two with as many fields each.
+fn fields(e: &ScalarExpr) -> Option<Vec<ScalarExpr>> {
+    match e {
+        ScalarExpr::Aggregate(f) => Some(f.clone()),
+        ScalarExpr::Select(c, a, b) => {
+            let (a, b) = (fields(a)?, fields(b)?);
+            (a.len() == b.len()).then(|| {
+                a.into_iter()
+                    .zip(b)
+                    .map(|(a, b)| ScalarExpr::Select(c.clone(), Box::new(a), Box::new(b)))
+                    .collect()
+            })
+        }
+        _ => None,
     }
+}
+
+/// The scalar leaves of the aggregate `e`, in field order; `None` when `e` is not an aggregate.
+fn leaves(e: &ScalarExpr) -> Option<Vec<ScalarExpr>> {
+    let mut out = Vec::new();
+    for f in fields(e)? {
+        match leaves(&f) {
+            Some(inner) => out.extend(inner),
+            None => out.push(f),
+        }
+    }
+    Some(out)
+}
+
+/// Whether `e` reads one of `locals`.
+fn reads(e: &ScalarExpr, locals: &[u32]) -> bool {
+    if let ScalarExpr::Local(l) = e {
+        return locals.contains(l);
+    }
+    let mut found = false;
+    let _ = map_children::<()>(e, &mut |c| {
+        found |= reads(c, locals);
+        Ok(c.clone())
+    });
+    found
+}
+
+/// The scalar statements for a `LetGroup` (`declare`) or an `AssignGroup`. When a leaf reads the group, every leaf goes
+/// through a temporary first.
+fn group_statements(
+    locals: &mut Locals<'_>,
+    group: u32,
+    value: &ScalarExpr,
+    declare: bool,
+) -> Option<Vec<Stmt>> {
+    let members = &locals.groups.get(group as usize)?.locals;
+    let values = leaves(value)?;
+    if values.len() != members.len() || members.is_empty() {
+        return None;
+    }
+    let set = |local, value| match declare {
+        true => Stmt::Let { local, init: value },
+        false => Stmt::Assign { local, value },
+    };
+    if !values.iter().any(|v| reads(v, members)) {
+        return Some(
+            members
+                .iter()
+                .zip(values)
+                .map(|(&l, v)| set(l, v))
+                .collect(),
+        );
+    }
+    let mut first = Vec::with_capacity(values.len());
+    let mut then = Vec::with_capacity(values.len());
+    for (&member, init) in members.iter().zip(values) {
+        let decl = *locals.decls.get(member as usize)?;
+        let temp = locals.decls.len() as u32;
+        locals.decls.push(decl);
+        first.push(Stmt::Let { local: temp, init });
+        then.push(set(member, ScalarExpr::Local(temp)));
+    }
+    first.extend(then);
+    Some(first)
+}
+
+/// The stores of a `StoreAggregate`.
+fn store_statements(
+    buffer: u32,
+    byte_offset: &ScalarExpr,
+    members: &[AggregateMember],
+    value: &ScalarExpr,
+) -> Option<Vec<Stmt>> {
+    let values = leaves(value)?;
+    if values.len() != members.len() || members.is_empty() {
+        return None;
+    }
+    let stores = members.iter().zip(values).map(|(m, value)| {
+        let at = ScalarExpr::ConstInt(i128::from(m.offset), ElementKind::U32);
+        Stmt::Store {
+            place: Place::Raw {
+                buffer,
+                byte_offset: ScalarExpr::Add(Box::new(byte_offset.clone()), Box::new(at)),
+                elem: m.elem,
+            },
+            value,
+        }
+    });
+    Some(stores.collect())
+}
+
+/// What replaces a whole-aggregate statement; `None` for any other, and for a malformed one.
+fn expand(st: &Stmt, locals: &mut Locals<'_>) -> Option<Vec<Stmt>> {
+    match st {
+        Stmt::LetGroup { group, value } => group_statements(locals, *group, value, true),
+        Stmt::AssignGroup { group, value } => group_statements(locals, *group, value, false),
+        Stmt::StoreAggregate {
+            buffer,
+            byte_offset,
+            members,
+            value,
+        } => store_statements(*buffer, byte_offset, members, value),
+        _ => None,
+    }
+}
+
+fn block(b: &mut Block, locals: &mut Locals<'_>) -> bool {
+    let mut changed = false;
+    let mut out = Vec::with_capacity(b.0.len());
+    for mut st in std::mem::take(&mut b.0) {
+        changed |= statement(&mut st, locals);
+        match expand(&st, locals) {
+            Some(mut scalar) => {
+                changed = true;
+                for s in &mut scalar {
+                    statement(s, locals);
+                }
+                out.append(&mut scalar);
+            }
+            None => out.push(st),
+        }
+    }
+    b.0 = out;
     changed
 }
 
-fn statement(st: &mut Stmt) -> bool {
+fn statement(st: &mut Stmt, locals: &mut Locals<'_>) -> bool {
     match st {
         Stmt::Let { init: e, .. }
         | Stmt::Assign { value: e, .. }
@@ -124,8 +274,12 @@ fn statement(st: &mut Stmt) -> bool {
         | Stmt::MaskedStore { value: e, .. } => rewrite(e),
         Stmt::If {
             cond, then, els, ..
-        } => rewrite(cond) | block(then) | block(els),
-        Stmt::For { body, .. } | Stmt::While { body, .. } => block(body),
+        } => rewrite(cond) | block(then, locals) | block(els, locals),
+        Stmt::For { body, .. } | Stmt::While { body, .. } => block(body, locals),
+        Stmt::LetGroup { value, .. } | Stmt::AssignGroup { value, .. } => rewrite(value),
+        Stmt::StoreAggregate {
+            byte_offset, value, ..
+        } => rewrite(byte_offset) | rewrite(value),
         Stmt::Call { args: a, .. } | Stmt::CallTuple { args: a, .. } => args(a),
         Stmt::ExternCall { args: a, .. } => {
             let mut changed = false;

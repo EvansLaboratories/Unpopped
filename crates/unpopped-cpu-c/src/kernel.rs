@@ -254,6 +254,11 @@ impl Emitter<'_> {
             Stmt::Break | Stmt::Continue => self.escape(matches!(s, Stmt::Break))?,
             Stmt::Return => self.ret()?,
             Stmt::Trap => self.line("return 3;"),
+            Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } | Stmt::StoreAggregate { .. } => {
+                return Err(refuse(
+                    "a whole-aggregate statement: call KernelFn::resolve_aggregates first",
+                ));
+            }
             // no duration is promised, so the serial C does not wait
             Stmt::Sleep { .. } => {}
             Stmt::Print { .. } => {
