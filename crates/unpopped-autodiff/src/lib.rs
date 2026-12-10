@@ -240,20 +240,9 @@ impl Tangents {
                 mask,
                 fill,
             } => self.masked_load(*local, place, (mask, fill), out)?,
-            Stmt::Store { place, value } => {
-                if let Some(place) = self.stored(place)? {
-                    let value = self.or_zero(value)?;
-                    out.push(Stmt::Store { place, value });
-                }
-            }
+            Stmt::Store { place, value } => self.store(place, value, None, out)?,
             Stmt::MaskedStore { place, value, mask } => {
-                if let Some(place) = self.stored(place)? {
-                    out.push(Stmt::MaskedStore {
-                        place,
-                        value: self.or_zero(value)?,
-                        mask: mask.clone(),
-                    });
-                }
+                self.store(place, value, Some(mask), out)?;
             }
             Stmt::If { .. } | Stmt::For { .. } | Stmt::While { .. } => {
                 out.push(self.control(s)?);
@@ -272,6 +261,29 @@ impl Tangents {
             other => return Err(AutodiffError::Unsupported(variant_name(other))),
         }
         out.push(s.clone());
+        Ok(())
+    }
+
+    /// The tangent of a store, under the same mask if it has one.
+    fn store(
+        &self,
+        place: &Place,
+        value: &ScalarExpr,
+        mask: Option<&ScalarExpr>,
+        out: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
+        let Some(place) = self.stored(place)? else {
+            return Ok(());
+        };
+        let value = self.or_zero(value)?;
+        out.push(match mask {
+            Some(mask) => Stmt::MaskedStore {
+                place,
+                value,
+                mask: mask.clone(),
+            },
+            None => Stmt::Store { place, value },
+        });
         Ok(())
     }
 
