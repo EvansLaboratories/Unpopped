@@ -247,8 +247,8 @@ fn another_reduction_is_refused() {
 }
 
 #[test]
-fn an_array_of_another_float_type_is_refused() {
-    let narrow = AllocDecl::new("a", MemorySpace::Private, K::F32, Extent::Static(2));
+fn an_array_of_a_float_type_with_no_tangent_is_refused() {
+    let narrow = AllocDecl::new("a", MemorySpace::Private, K::Fp8E5M2, Extent::Static(2));
     assert!(matches!(
         forward(&kernel(narrow, Vec::new()), &[0]),
         Err(AutodiffError::MixedFloat(what)) if what == "allocation 0"

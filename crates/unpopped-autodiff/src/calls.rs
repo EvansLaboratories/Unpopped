@@ -7,6 +7,7 @@ use unpopped::kernel::{
     CallArg, KernelFn, LocalDecl, Module, Param, ParamKind, Stmt, check_module,
 };
 
+use crate::floats::has_tangent;
 use crate::{AutodiffError, Tangents, add_local, declare, variant_name};
 
 /// The functions of the produced module, in the order of their indices: which source function each is the derivative
@@ -44,9 +45,9 @@ pub(crate) struct Body<'a> {
 /// The module that computes function `entry` of `m` and its derivative along the parameters `wrt` of that function.
 ///
 /// Function 0 of the result is the derivative of the entry, with parameters as [`crate::forward`] lays them out. The
-/// other functions are derivatives of its callees: their original parameters, then one tangent for each compute-type
-/// scalar parameter and each buffer parameter that receives a differentiated buffer or a written allocation, then one
-/// for each compute-type struct field; they return the original values, then the tangent of each compute-type one.
+/// other functions are derivatives of its callees: their original parameters, then one tangent for each float scalar
+/// parameter and each buffer parameter that receives a differentiated buffer or a written allocation, then one for each
+/// float struct field; they return the original values, then the tangent of each float one.
 ///
 /// # Errors
 ///
@@ -113,14 +114,14 @@ pub(crate) fn function(
     Ok(out)
 }
 
-/// One scalar tangent parameter for each compute-type field of each struct parameter.
+/// One scalar tangent parameter for each float field of each struct parameter.
 fn struct_tangents(source: &KernelFn, t: &mut Tangents, out: &mut KernelFn) {
     for p in &source.params {
         let ParamKind::Struct { fields } = &p.kind else {
             continue;
         };
         for (j, field) in fields.iter().enumerate() {
-            if field.ty != source.compute {
+            if !has_tangent(field.ty) {
                 continue;
             }
             let tangent = add_local(out, field.ty);
@@ -203,13 +204,13 @@ impl Tangents {
         let mut out = Vec::new();
         for (p, (arg, param)) in args.iter().zip(&f.params).enumerate() {
             let tangent = match (&param.kind, arg) {
-                (ParamKind::Buffer { elem, .. }, CallArg::Buffer(b)) if *elem == f.compute => {
+                (ParamKind::Buffer { elem, .. }, CallArg::Buffer(b)) if has_tangent(*elem) => {
                     self.buffers[*b as usize].map(CallArg::Buffer)
                 }
-                (ParamKind::Buffer { elem, .. }, CallArg::Alloc(a)) if *elem == f.compute => {
+                (ParamKind::Buffer { elem, .. }, CallArg::Alloc(a)) if has_tangent(*elem) => {
                     self.allocs[*a as usize].1.map(CallArg::Alloc)
                 }
-                (ParamKind::Scalar { ty, .. }, CallArg::Scalar(e)) if *ty == f.compute => {
+                (ParamKind::Scalar { ty, .. }, CallArg::Scalar(e)) if has_tangent(*ty) => {
                     Some(CallArg::Scalar(self.or_zero(e)?))
                 }
                 _ => None,
@@ -222,7 +223,7 @@ impl Tangents {
         Ok((active, out))
     }
 
-    /// The tangent arguments of the compute-type struct fields, in the order [`struct_tangents`] declares them.
+    /// The tangent arguments of the float struct fields, in the order [`struct_tangents`] declares them.
     fn struct_args(
         &self,
         f: &KernelFn,
@@ -235,7 +236,7 @@ impl Tangents {
                 continue;
             };
             for (j, field) in fields.iter().enumerate() {
-                if field.ty != f.compute {
+                if !has_tangent(field.ty) {
                     continue;
                 }
                 let value = match arg {
@@ -253,7 +254,7 @@ impl Tangents {
     }
 
     /// Complete `results` to one local per value the callee's derivative returns: a new local for each value the
-    /// caller does not take, then the tangent of each compute-type value.
+    /// caller does not take, then the tangent of each float value.
     fn result_locals(&self, f: &KernelFn, results: &mut Vec<u32>, locals: &mut Vec<LocalDecl>) {
         let mut fresh = |decl: &LocalDecl| {
             locals.push(*decl);
@@ -264,7 +265,7 @@ impl Tangents {
             results.push(fresh(decl));
         }
         for (i, decl) in values.iter().enumerate() {
-            if decl.elem != f.compute {
+            if !has_tangent(decl.elem) {
                 continue;
             }
             let tangent = self.local(results[i]).unwrap_or_else(|| fresh(decl));

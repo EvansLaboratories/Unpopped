@@ -5,6 +5,7 @@ use unpopped::exec::MemorySpace;
 use unpopped::kernel::{KernelFn, Place};
 use unpopped_vocab::ElementKind;
 
+use crate::floats::has_tangent;
 use crate::{AutodiffError, Tangents, is_integer, variant_name};
 
 /// Add to `out` a tangent allocation for each floating-point allocation of `k` that a program can write. A `Constant`
@@ -16,7 +17,7 @@ pub(crate) fn declare_allocs(
     let mut allocs = Vec::new();
     for (i, a) in k.allocs.iter().enumerate() {
         let float = !is_integer(a.elem);
-        if float && a.elem != k.compute {
+        if float && !has_tangent(a.elem) {
             return Err(AutodiffError::MixedFloat(format!("allocation {i}")));
         }
         let written = matches!(

@@ -9,13 +9,15 @@ input tangents (the direction) and reads the output tangents.
 
 ## What is covered
 
-- `F32` and `F64` kernels whose floating-point locals, buffers and allocations all have the kernel's compute type.
+- Kernels whose compute type is `F32` or `F64`. Locals, buffers and allocations may be `F16`, `Bf16`, `F32` or `F64`,
+  mixed in one kernel; a tangent has the type of its value. A callee must have the caller's compute type.
 - Each `Private`, `Shared` or `Global` floating-point allocation gets a tangent allocation; a `Constant` one has
   derivative zero, as does an initial value that is never overwritten.
 - The `Sum` reduction collective: its tangent is the sum of the tangents. Other collectives are refused.
 - `Let`, `Assign`, `Load`, `Store`, the masked load and store, `If`, `For`, `While`, and statements that carry no
   value (barriers, fences, `Break`, `Continue`, `Return`, traps, prints, hints). Aggregates are resolved first.
-- Arithmetic, `Fma`, `Select`, `Max`, `Min`, `Pow`, conversions from integers, and the smooth unary functions.
+- Arithmetic, `Fma`, `Select`, `Max`, `Min`, `Pow`, conversions from integers and between those four float types (not
+  saturating ones), and the smooth unary functions.
   Piecewise-constant functions have derivative zero.
 
 ## Calls
