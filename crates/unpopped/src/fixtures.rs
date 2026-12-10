@@ -24,10 +24,10 @@
 use crate::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
-    AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg, CollectiveKind, Effects, ExternDecl,
-    KernelError, KernelFn, LaunchStream, LocalDecl, MemoryOrder, Module, OperandLayout, Param,
-    ParamKind, Place, PrintPart, PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt, TargetBody,
-    Unroll, check_kernel,
+    AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg, CollectiveKind,
+    Effects, ExternDecl, GroupKind, KernelError, KernelFn, LaunchStream, LocalDecl, LocalGroup,
+    MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase, PtrExpr,
+    SampleAddress, SampleFilter, Stmt, TargetBody, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -104,6 +104,9 @@ variants! {
     Load { .. },
     Assign { .. },
     Store { .. },
+    LetGroup { .. },
+    AssignGroup { .. },
+    StoreAggregate { .. },
     MaskedLoad { .. },
     MaskedStore { .. },
     SetPtr { .. },
@@ -611,6 +614,53 @@ fn print() -> KernelFn {
         }],
     )
     .with_launch(block32())
+}
+
+/// A kernel with one group, `pair`, of two `U32` locals.
+fn pair_kernel(name: &str, body: Vec<Stmt>) -> KernelFn {
+    let kind = GroupKind::Struct {
+        field_names: vec!["x".into(), "y".into()],
+    };
+    f32_kernel(name, &[U32, U32], body).with_group(LocalGroup::new("pair", kind, vec![0, 1]))
+}
+
+fn pair(x: i64, y: i64) -> ScalarExpr {
+    ScalarExpr::Aggregate(vec![u(x), u(y)])
+}
+
+/// `LetGroup`: declares both locals of the group.
+fn let_group() -> KernelFn {
+    let value = pair(1, 2);
+    pair_kernel("let_group", vec![Stmt::LetGroup { group: 0, value }])
+}
+
+/// `AssignGroup`: a declared group is replaced.
+fn assign_group() -> KernelFn {
+    let value = pair(1, 2);
+    pair_kernel(
+        "assign_group",
+        vec![
+            Stmt::LetGroup { group: 0, value },
+            Stmt::AssignGroup {
+                group: 0,
+                value: pair(3, 4),
+            },
+        ],
+    )
+}
+
+/// `StoreAggregate`: two `U32` members written to the buffer.
+fn store_aggregate() -> KernelFn {
+    f32_kernel(
+        "store_aggregate",
+        &[],
+        vec![Stmt::StoreAggregate {
+            buffer: 0,
+            byte_offset: u(0),
+            members: vec![AggregateMember::new(0, U32), AggregateMember::new(4, U32)],
+            value: pair(1, 2),
+        }],
+    )
 }
 
 /// `Sleep`: each thread asks to pause for its own index in nanoseconds.
@@ -1296,6 +1346,9 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Load", k(load())),
         ("Assign", k(assign())),
         ("Store", k(store())),
+        ("LetGroup", k(let_group())),
+        ("AssignGroup", k(assign_group())),
+        ("StoreAggregate", k(store_aggregate())),
         ("MaskedLoad", k(masked_load())),
         ("MaskedStore", k(masked_store())),
         ("SetPtr", k(set_ptr())),
@@ -1662,8 +1715,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 61 variants on this base
-        assert_eq!(ALL.len(), 61, "the Stmt variants this list was written for");
+        // the positive control: the enum has 64 variants on this base
+        assert_eq!(ALL.len(), 64, "the Stmt variants this list was written for");
     }
 
     #[test]

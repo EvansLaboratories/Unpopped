@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.90.0` — **BREAKING**: `Stmt::LetGroup`, `AssignGroup` and `StoreAggregate` move a whole aggregate in one statement (Slang union row 36)
+
+Three new statements (`Stmt` is exhaustive, so a consumer that matches it needs an arm), the `AggregateMember` type and `KernelError::AggregateStatement`. `LetGroup` declares every local of a `LocalGroup` from one aggregate value; `AssignGroup` replaces it, reading every leaf before writing any, so a swap swaps; `StoreAggregate` writes leaf `i` to byte `byte_offset + members[i].offset` (a `U32` offset; separate, non-atomic writes; padding untouched). `KernelFn::resolve_aggregates` rewrites them into `Let`, `Assign` and `Store`, adding temporaries only when the value reads the group, so the oracle evaluates nothing new; `unpopped-cpu-c` refuses one it is handed unresolved. There is no whole-aggregate load. Tests: `tests/kernel_aggregate_statements.rs`.
+
+---
+
 ## `0.89.2` — `oracle::evaluate_onto`, the oracle over a pre-filled destination (E11)
 
 Added `oracle::evaluate_onto(plan, operands, inputs, params, outputs)`: `evaluate` for an elementwise plan, writing into

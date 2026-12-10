@@ -328,6 +328,9 @@ impl<'a> Machine<'a> {
                 kind: BarrierKind::NamedArrive { id, count },
                 ..
             } => return self.named_barrier(*id, *count, false),
+            Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } | Stmt::StoreAggregate { .. } => {
+                return Err(KernelTrap::Unsupported("an unresolved aggregate statement"));
+            }
             Stmt::Barrier { scope, .. } => {
                 return Ok(Some(Stop::Barrier {
                     scope: *scope,

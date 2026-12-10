@@ -379,6 +379,9 @@ impl<'a> Machine<'a> {
             Stmt::Collective { .. } | Stmt::CollectiveTuple { .. } => {
                 return Err(KernelTrap::Unsupported("Collective"));
             }
+            Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } | Stmt::StoreAggregate { .. } => {
+                return Err(KernelTrap::Unsupported("an unresolved aggregate statement"));
+            }
             Stmt::Mma { .. } => return Err(KernelTrap::Unsupported("Mma")),
             Stmt::TileLoad { .. }
             | Stmt::TileMma { .. }

@@ -426,6 +426,10 @@ impl Walk<'_> {
             | Stmt::Assume { .. }
             | Stmt::Trap
             | Stmt::Sleep { .. }
+            // `check_block` refuses one that was not rewritten into scalar statements
+            | Stmt::LetGroup { .. }
+            | Stmt::AssignGroup { .. }
+            | Stmt::StoreAggregate { .. }
             | Stmt::Print { .. }
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }

@@ -653,6 +653,25 @@ pub struct Tcgen05BlockScale {
     pub sfb_id: u32,
 }
 
+/// Where one leaf of a [`Stmt::StoreAggregate`] goes.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AggregateMember {
+    /// Bytes from the start of the aggregate.
+    pub offset: u32,
+    /// The element type written there.
+    #[serde(with = "crate::text::ek")]
+    pub elem: ElementKind,
+}
+
+impl AggregateMember {
+    /// A member of type `elem` at byte `offset`.
+    #[must_use]
+    pub fn new(offset: u32, elem: ElementKind) -> Self {
+        Self { offset, elem }
+    }
+}
+
 /// A statement. Exhaustive on purpose: a new statement breaks every consumer at compile time,
 /// as a new `ScalarExpr` node does.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -691,6 +710,37 @@ pub enum Stmt {
         /// Where to write.
         place: Place,
         /// The value (the buffer's element type).
+        value: ScalarExpr,
+    },
+    /// Declare every local of group `group` from the aggregate `value` (ROADMAP U52, shape A1): its leaves, in order,
+    /// initialize [`LocalGroup::locals`]. [`KernelFn::resolve_aggregates`] rewrites this into one [`Stmt::Let`] per
+    /// local; `check_kernel` refuses a group the function has not, or a value with another number of leaves.
+    LetGroup {
+        /// Index into [`KernelFn::groups`].
+        group: u32,
+        /// An [`ScalarExpr::Aggregate`], or a `Select` of two.
+        value: ScalarExpr,
+    },
+    /// Replace the value of the declared group `group`. Every leaf of `value` is evaluated before any local is written,
+    /// so a value that reads the group (a swap of two fields) sees the old one. Rewritten as [`Stmt::LetGroup`] is.
+    AssignGroup {
+        /// Index into [`KernelFn::groups`].
+        group: u32,
+        /// An [`ScalarExpr::Aggregate`], or a `Select` of two.
+        value: ScalarExpr,
+    },
+    /// Write the aggregate `value` to buffer `buffer`: leaf `i` goes to byte `byte_offset + members[i].offset` as a
+    /// `members[i].elem`. `byte_offset` is a `U32`. The writes are separate, in member order, **not atomic**, and
+    /// padding is not touched. `crate::block_layout::member_offsets` derives the offsets of a layout rule.
+    /// [`KernelFn::resolve_aggregates`] rewrites this into one [`Stmt::Store`] to a [`Place::Raw`] per member.
+    StoreAggregate {
+        /// The buffer parameter.
+        buffer: u32,
+        /// Where the aggregate starts, in bytes.
+        byte_offset: ScalarExpr,
+        /// One per leaf of `value`.
+        members: Vec<AggregateMember>,
+        /// An [`ScalarExpr::Aggregate`], or a `Select` of two.
         value: ScalarExpr,
     },
     /// Declare `local` as the element at `place` where `mask != 0`, and as `fill` where it is zero (ROADMAP R5.7 C4;
@@ -2534,6 +2584,13 @@ pub enum KernelError {
     LocalGroup {
         /// The group's index in [`KernelFn::groups`].
         group: u32,
+        /// The rule, in words.
+        why: &'static str,
+    },
+    /// A [`Stmt::LetGroup`], [`Stmt::AssignGroup`] or [`Stmt::StoreAggregate`] that
+    /// [`KernelFn::resolve_aggregates`] cannot rewrite: the group does not exist, or the value is not an aggregate with
+    /// one leaf per local of the group (per member of the store, of which there is at least one).
+    AggregateStatement {
         /// The rule, in words.
         why: &'static str,
     },

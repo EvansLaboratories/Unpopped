@@ -285,6 +285,19 @@ impl<'a> Walk<'a> {
         match st {
             Stmt::Trap => self.out.traps = true,
             Stmt::Sleep { nanos } => self.pure_calls(nanos),
+            Stmt::LetGroup { value, .. } | Stmt::AssignGroup { value, .. } => {
+                self.pure_calls(value);
+            }
+            Stmt::StoreAggregate {
+                buffer,
+                byte_offset,
+                value,
+                ..
+            } => {
+                self.out.writes.insert(Storage::Buffer(*buffer));
+                self.pure_calls(byte_offset);
+                self.pure_calls(value);
+            }
             Stmt::Print { parts } => {
                 self.out.prints = true;
                 for part in parts {
