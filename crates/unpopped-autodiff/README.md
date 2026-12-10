@@ -40,9 +40,13 @@ parameters in `wrt`. Parameter `kernel.params.len() + i` of the result belongs t
   the kernel leaves zero in each element it stores. For an input the gradient is added to what is there.
 - for a float scalar, a write-only one-element buffer that receives the gradient.
 
-It covers a kernel that is one thread running `Let`, `Assign`, `Load`, `Store` and `If` on float and integer buffers,
-with the same types and expressions as forward mode. The gradient is the one of the arms that ran. A launched kernel,
-allocations, loops, early exits, calls, collectives and read-write float buffers are refused.
+It covers a kernel that is one thread running `Let`, `Assign`, `Load`, `Store`, `If` and `For` on float and integer
+buffers, with the same types and expressions as forward mode. The gradient is the one of the arms that ran. A `For`
+needs integer constants as its bounds, and the loops of one nest may make at most 65536 passes together. A launched
+kernel, a kernel with allocations, `While`, early exits, calls, collectives and read-write float buffers are refused.
+
+A kernel with a loop gets `Private` allocations that hold what each pass keeps, one element for each pass. The oracle
+runs a kernel with allocations only under `run_launch`, so it needs a one-thread launch there.
 
 ## Preconditions
 
