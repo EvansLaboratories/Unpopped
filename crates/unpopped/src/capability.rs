@@ -62,6 +62,7 @@
 //! not announce itself — a tile sized against the wrong shared-memory limit
 //! still compiles, still runs, and is merely slower or illegal.
 
+use crate::exec::SubgroupSize;
 use unpopped_vocab::{TargetId, VecWidth};
 
 /// The resource limits a schedule chooser needs, for one target.
@@ -262,6 +263,47 @@ impl TargetCapabilities {
             return 0;
         }
         (self.max_warps_per_sm / warps).min(self.max_blocks_per_sm)
+    }
+}
+
+/// The limits a launch has to fit on one device, in terms every target reports.
+///
+/// [`TargetCapabilities`] also carries per-SM figures (registers, resident warps and blocks) that a Vulkan device does not
+/// report, so [`TargetCapabilities::from_queried`] cannot be filled there. This type holds only what a launch is refused
+/// for, queried off the live device; check a kernel against it with
+/// [`check_device_limits`](crate::kernel_interface::check_device_limits). It is for deciding what to run: no builder picks
+/// a launch shape from it.
+///
+/// On Vulkan the four values are `maxComputeWorkGroupSize`, `maxComputeWorkGroupInvocations`,
+/// `maxComputeSharedMemorySize` and `minSubgroupSize..=maxSubgroupSize`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DeviceLimits {
+    /// Largest block / workgroup extent on each axis.
+    pub max_block: [u32; 3],
+    /// Largest number of threads / invocations in one block (the product of the three extents).
+    pub max_invocations: u32,
+    /// Bytes of shared / workgroup memory one block may hold.
+    pub max_shared_bytes: u32,
+    /// The subgroup sizes the device can run, smallest to largest. A device with one size has `min == max`.
+    pub subgroup: SubgroupSize,
+}
+
+impl DeviceLimits {
+    /// Build from values a caller queried off a live device.
+    #[must_use]
+    pub const fn new(
+        max_block: [u32; 3],
+        max_invocations: u32,
+        max_shared_bytes: u32,
+        subgroup: SubgroupSize,
+    ) -> Self {
+        Self {
+            max_block,
+            max_invocations,
+            max_shared_bytes,
+            subgroup,
+        }
     }
 }
 

@@ -269,3 +269,98 @@ fn a_launch_is_checked_against_the_targets_thread_and_subgroup_limits() {
     sg.subgroup = Some(SubgroupSize::new(16, 64));
     assert_eq!(check_launch_limits(&kernel().with_launch(sg), &t), Ok(64));
 }
+
+#[test]
+fn a_kernel_is_checked_against_a_devices_limits() {
+    use unpopped::capability::DeviceLimits;
+    use unpopped::kernel_interface::{DeviceLimitError, SharedSizeError, check_device_limits};
+    // every limit differs from every other, so a check that reads the wrong field or axis gives a different answer
+    let d = DeviceLimits::new([128, 96, 32], 256, 1000, SubgroupSize::new(8, 32));
+    let with = |block: [u32; 3]| kernel().with_launch(LaunchShape::new(block, [1, 1, 1]));
+    // `tile` n f32, `fixed` 16 u32, `halves` m f16: 4n + 64 + 2m bytes. n = 200, m = 68 is exactly 1000.
+    let fit = check_device_limits(&with([64, 2, 1]), &[200, 68], &d).expect("fits");
+    assert_eq!(
+        (fit.invocations, fit.shared_bytes, fit.subgroup),
+        (128, 1000, None)
+    );
+    assert_eq!(
+        check_device_limits(&with([64, 2, 1]), &[200, 69], &d),
+        Err(DeviceLimitError::Shared(SharedSizeError::OverLimit {
+            bytes: 1002,
+            limit: 1000
+        }))
+    );
+    assert_eq!(
+        check_device_limits(&with([64, 2, 1]), &[200], &d),
+        Err(DeviceLimitError::Shared(
+            SharedSizeError::DynamicCountMissing {
+                alloc: "halves".into()
+            }
+        ))
+    );
+
+    let mut none = kernel();
+    none.launch = None;
+    assert_eq!(
+        check_device_limits(&none, &[0, 0], &d),
+        Err(DeviceLimitError::NoLaunch)
+    );
+    assert_eq!(
+        check_device_limits(&with([4, 0, 1]), &[0, 0], &d),
+        Err(DeviceLimitError::EmptyBlock)
+    );
+    // each axis at its own limit passes, one over is named
+    for (axis, limit) in [(0, 128), (1, 96), (2, 32)] {
+        let mut block = [1, 1, 1];
+        block[axis] = limit;
+        assert!(check_device_limits(&with(block), &[0, 0], &d).is_ok());
+        block[axis] = limit + 1;
+        assert_eq!(
+            check_device_limits(&with(block), &[0, 0], &d),
+            Err(DeviceLimitError::OverAxis {
+                axis,
+                extent: limit + 1,
+                limit
+            })
+        );
+    }
+    // inside every axis limit, 256 threads passes and 257 does not
+    assert!(check_device_limits(&with([128, 2, 1]), &[0, 0], &d).is_ok());
+    assert_eq!(
+        check_device_limits(
+            &with([1, 1, 1]).with_launch(LaunchShape::new([128, 3, 1], [1, 1, 1])),
+            &[0, 0],
+            &d
+        ),
+        Err(DeviceLimitError::OverInvocations {
+            invocations: 384,
+            limit: 256
+        })
+    );
+    // the product of three u32 extents can pass u64
+    let huge = DeviceLimits::new([u32::MAX; 3], u32::MAX, 1000, SubgroupSize::new(8, 32));
+    assert_eq!(
+        check_device_limits(&with([u32::MAX; 3]), &[0, 0], &huge),
+        Err(DeviceLimitError::Overflow)
+    );
+
+    let sub = |min, max| {
+        let mut l = LaunchShape::new([64, 1, 1], [1, 1, 1]);
+        l.subgroup = Some(SubgroupSize::new(min, max));
+        check_device_limits(&kernel().with_launch(l), &[0, 0], &d).map(|f| f.subgroup)
+    };
+    // the answer is the overlap, from whichever side is narrower; touching ends overlap
+    assert_eq!(sub(4, 16), Ok(Some(SubgroupSize::new(8, 16))));
+    assert_eq!(sub(16, 64), Ok(Some(SubgroupSize::new(16, 32))));
+    assert_eq!(sub(32, 64), Ok(Some(SubgroupSize::new(32, 32))));
+    assert_eq!(sub(4, 8), Ok(Some(SubgroupSize::new(8, 8))));
+    for (min, max) in [(64, 64), (4, 4)] {
+        assert_eq!(
+            sub(min, max),
+            Err(DeviceLimitError::NoCommonSubgroupSize {
+                kernel: SubgroupSize::new(min, max),
+                device: d.subgroup
+            })
+        );
+    }
+}
