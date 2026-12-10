@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **Forward-mode automatic differentiation** of a kernel-layer function (union row Slang 49; design decision D3: a
+//! **Automatic differentiation**, forward and reverse, of a kernel-layer function (union row Slang 49; design decision D3: a
 //! transformation over the kernel layer, not an IR node). See the crate README for what is covered.
 
 mod calls;
 mod expr;
 mod floats;
 mod memory;
+mod reverse;
 
 pub use calls::forward_module;
+pub use reverse::reverse;
 
 use std::fmt;
 

@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Reverse mode over a straight-line kernel: the original statements run first, then their adjoints, last one first.
+//!
+//! A local that is assigned again keeps its earlier value in a copy, and the reverse sweep puts it back when it passes
+//! that assignment, so every adjoint reads the values its statement read. The partial derivatives come from the forward
+//! rules, with the tangent of one local set to one, so the two modes share every formula.
+
+use unpopped::ir::ScalarExpr as E;
+use unpopped::kernel::{
+    Block, BufferRole, KernelFn, LocalDecl, Param, ParamKind, Place, Stmt, check_kernel,
+};
+use unpopped_vocab::ElementKind;
+
+use crate::floats::{has_tangent, rounded};
+use crate::{AutodiffError, Tangents, add_local, check_types, local_ty, variant_name};
+
+/// The kernel that computes `kernel` and then the gradient with respect to the parameters `wrt` (indices into
+/// `kernel.params`), for a kernel that is one thread running `Let`, `Assign`, `Load` and `Store`.
+///
+/// Parameter `kernel.params.len() + i` of the result belongs to parameter `wrt[i]`:
+///
+/// - for a buffer, a read-write adjoint buffer of the same type and rank. For an output the caller puts the seed there,
+///   and the kernel leaves zero in each element it stores. For an input the gradient is added to what is there.
+/// - for a float scalar, a write-only one-element buffer that receives the gradient.
+///
+/// Each adjoint buffer must be distinct storage from every other argument.
+///
+/// # Errors
+///
+/// An [`AutodiffError`] naming what cannot be differentiated.
+pub fn reverse(kernel: &KernelFn, wrt: &[usize]) -> Result<KernelFn, AutodiffError> {
+    check_kernel(kernel).map_err(AutodiffError::Invalid)?;
+    let source = kernel.resolve_aggregates().into_owned();
+    check_supported(&source, wrt)?;
+    let mut out = source.clone();
+    let mut sweep = Reverse::declare(&source, wrt, &mut out)?;
+    let (mut body, saved) = forward_sweep(&source, &mut out);
+    sweep.start(&mut out, &mut body);
+    for (s, saved) in source.body.0.iter().zip(saved).rev() {
+        sweep.statement(s, saved, &mut out, &mut body)?;
+    }
+    sweep.scalar_gradients(&mut body);
+    out.body = Block(body);
+    out.name = format!("{}_rev", source.name);
+    check_kernel(&out).map_err(AutodiffError::Invalid)?;
+    Ok(out)
+}
+
+fn unsupported(what: impl Into<String>) -> AutodiffError {
+    AutodiffError::Unsupported(what.into())
+}
+
+fn check_supported(k: &KernelFn, wrt: &[usize]) -> Result<(), AutodiffError> {
+    if !matches!(k.compute, ElementKind::F32 | ElementKind::F64) {
+        return Err(AutodiffError::ComputeType(k.compute));
+    }
+    if k.launch.is_some() {
+        return Err(unsupported("reverse mode of a launched kernel"));
+    }
+    if !k.allocs.is_empty() {
+        return Err(unsupported("reverse mode of a kernel with allocations"));
+    }
+    if k.all_results().next().is_some() {
+        return Err(unsupported("a function with a result"));
+    }
+    check_types(k, wrt)?;
+    for s in &k.body.0 {
+        match s {
+            Stmt::Let { .. } | Stmt::Assign { .. } => {}
+            Stmt::Load {
+                place: Place::Logical { .. },
+                ..
+            }
+            | Stmt::Store {
+                place: Place::Logical { .. },
+                ..
+            } => {}
+            other => {
+                let what = format!("reverse mode of this {} statement", variant_name(other));
+                return Err(unsupported(what));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The local a statement gives a value.
+fn defined(s: &Stmt) -> Option<u32> {
+    match s {
+        Stmt::Let { local, .. } | Stmt::Assign { local, .. } | Stmt::Load { local, .. } => {
+            Some(*local)
+        }
+        _ => None,
+    }
+}
+
+/// The original statements, each assignment preceded by a copy of the value it replaces (`Let` and `Load` declare their
+/// local, so only `Assign` replaces one). Returns them and, for each original statement, the local holding that copy.
+fn forward_sweep(k: &KernelFn, out: &mut KernelFn) -> (Vec<Stmt>, Vec<Option<u32>>) {
+    let mut body = Vec::new();
+    let mut saved = Vec::new();
+    for s in &k.body.0 {
+        let copy = match s {
+            Stmt::Assign { local, .. } => {
+                let elem = k.locals[*local as usize].elem;
+                Some(bound(elem, E::Local(*local), out, &mut body))
+            }
+            _ => None,
+        };
+        body.push(s.clone());
+        saved.push(copy);
+    }
+    (body, saved)
+}
+
+/// A new local of type `elem`, set to `init`.
+fn bound(elem: ElementKind, init: E, out: &mut KernelFn, body: &mut Vec<Stmt>) -> u32 {
+    let local = add_local(out, elem);
+    body.push(Stmt::Let { local, init });
+    local
+}
+
+struct Reverse {
+    /// The forward rules. Its tangent map is empty except while one partial derivative is being taken.
+    rules: Tangents,
+    decls: Vec<LocalDecl>,
+    /// Adjoint local of each original float local.
+    adjoints: Vec<Option<u32>>,
+    /// Adjoint buffer parameter of each original buffer parameter in `wrt`.
+    buffers: Vec<Option<u32>>,
+    /// For each scalar parameter in `wrt`: its gradient buffer and its local.
+    scalars: Vec<(u32, u32)>,
+    /// A local holding one, for each float type in use.
+    ones: Vec<(ElementKind, u32)>,
+}
+
+impl Reverse {
+    fn declare(k: &KernelFn, wrt: &[usize], out: &mut KernelFn) -> Result<Self, AutodiffError> {
+        let mut sweep = Self {
+            rules: Tangents {
+                compute: k.compute,
+                tys: k.locals.iter().map(local_ty).collect(),
+                locals: vec![None; k.locals.len()],
+                buffers: Vec::new(),
+                elems: Vec::new(),
+                allocs: Vec::new(),
+            },
+            decls: k.locals.clone(),
+            adjoints: vec![None; k.locals.len()],
+            buffers: vec![None; k.params.len()],
+            scalars: Vec::new(),
+            ones: Vec::new(),
+        };
+        for (i, &p) in wrt.iter().enumerate() {
+            if wrt[..i].contains(&p) {
+                return Err(AutodiffError::Parameter(p));
+            }
+            sweep.adjoint_param(k, p, out)?;
+        }
+        Ok(sweep)
+    }
+
+    fn adjoint_param(
+        &mut self,
+        k: &KernelFn,
+        p: usize,
+        out: &mut KernelFn,
+    ) -> Result<(), AutodiffError> {
+        let Some(param) = k.params.get(p) else {
+            return Err(AutodiffError::Parameter(p));
+        };
+        let name = format!("d_{}", param.name);
+        let index = out.params.len() as u32;
+        match &param.kind {
+            ParamKind::Buffer { elem, role, rank } if has_tangent(*elem) => {
+                if *role == BufferRole::ReadWrite {
+                    return Err(unsupported("reverse mode of a read-write float buffer"));
+                }
+                self.buffers[p] = Some(index);
+                out.params
+                    .push(Param::buffer(name, *elem, BufferRole::ReadWrite, *rank));
+            }
+            ParamKind::Scalar { ty, local } if has_tangent(*ty) => {
+                self.scalars.push((index, *local));
+                out.params
+                    .push(Param::buffer(name, *ty, BufferRole::Write, Some(1)));
+            }
+            _ => return Err(AutodiffError::Parameter(p)),
+        }
+        Ok(())
+    }
+
+    /// Set every adjoint to zero.
+    fn start(&mut self, out: &mut KernelFn, body: &mut Vec<Stmt>) {
+        for i in 0..self.decls.len() {
+            let elem = self.decls[i].elem;
+            if !has_tangent(elem) {
+                continue;
+            }
+            if !self.ones.iter().any(|(k, _)| *k == elem) {
+                let one = bound(elem, self.rules.constant(1.0, elem), out, body);
+                self.ones.push((elem, one));
+            }
+            let zero = self.rules.constant(0.0, elem);
+            self.adjoints[i] = Some(bound(elem, zero, out, body));
+        }
+    }
+
+    /// The adjoint of one statement. `saved` holds the value its local had before it.
+    fn statement(
+        &mut self,
+        s: &Stmt,
+        saved: Option<u32>,
+        out: &mut KernelFn,
+        body: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
+        if let Stmt::Store { place, value } = s {
+            return self.store(place, value, out, body);
+        }
+        let Some(v) = defined(s) else {
+            return Ok(());
+        };
+        // Take the adjoint of the new value, leaving zero for the value it replaced.
+        let taken = self.adjoints[v as usize].map(|bar| {
+            let elem = self.decls[v as usize].elem;
+            let taken = bound(elem, E::Local(bar), out, body);
+            body.push(Stmt::Assign {
+                local: bar,
+                value: self.rules.constant(0.0, elem),
+            });
+            (taken, elem)
+        });
+        if let Some(saved) = saved {
+            body.push(Stmt::Assign {
+                local: v,
+                value: E::Local(saved),
+            });
+        }
+        let Some(taken) = taken else {
+            return Ok(());
+        };
+        match s {
+            Stmt::Let { init: value, .. } | Stmt::Assign { value, .. } => {
+                self.propagate(value, taken, body)
+            }
+            Stmt::Load { place, .. } => {
+                self.accumulate(place, taken, out, body);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The adjoint buffer element that belongs to `place`.
+    fn adjoint_place(&self, place: &Place) -> Option<Place> {
+        let Place::Logical { buffer, coords } = place else {
+            return None;
+        };
+        let buffer = self.buffers.get(*buffer as usize).copied().flatten()?;
+        Some(Place::Logical {
+            buffer,
+            coords: coords.clone(),
+        })
+    }
+
+    /// Add the adjoint of a loaded value to the element it was loaded from.
+    fn accumulate(
+        &self,
+        place: &Place,
+        (taken, elem): (u32, ElementKind),
+        out: &mut KernelFn,
+        body: &mut Vec<Stmt>,
+    ) {
+        let Some(place) = self.adjoint_place(place) else {
+            return;
+        };
+        let old = add_local(out, elem);
+        body.push(Stmt::Load {
+            local: old,
+            place: place.clone(),
+        });
+        body.push(Stmt::Store {
+            place,
+            value: E::Add(Box::new(E::Local(old)), Box::new(E::Local(taken))),
+        });
+    }
+
+    /// A store takes the adjoint of the element it overwrote, and passes it to what was stored.
+    fn store(
+        &mut self,
+        place: &Place,
+        value: &E,
+        out: &mut KernelFn,
+        body: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
+        let Some(place) = self.adjoint_place(place) else {
+            return Ok(());
+        };
+        let elem = self.rules.ty_of(value)?;
+        let taken = add_local(out, elem);
+        body.push(Stmt::Load {
+            local: taken,
+            place: place.clone(),
+        });
+        body.push(Stmt::Store {
+            place,
+            value: self.rules.constant(0.0, elem),
+        });
+        self.propagate(value, (taken, elem), body)
+    }
+
+    /// For each float local `u` that `e` reads, add `taken * de/du` to the adjoint of `u`.
+    fn propagate(
+        &mut self,
+        e: &E,
+        (taken, from): (u32, ElementKind),
+        body: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
+        for u in 0..self.decls.len() {
+            let Some(bar) = self.adjoints[u] else {
+                continue;
+            };
+            let to = self.decls[u].elem;
+            let one = self.ones.iter().find(|(k, _)| *k == to).map(|(_, l)| *l);
+            self.rules.locals[u] = one;
+            let partial = self.rules.derivative(e);
+            self.rules.locals[u] = None;
+            let Some(partial) = partial? else {
+                continue;
+            };
+            let mut term = E::Mul(Box::new(E::Local(taken)), Box::new(partial));
+            if from != to {
+                term = E::Cast(Box::new(term), rounded(to));
+            }
+            body.push(Stmt::Assign {
+                local: bar,
+                value: E::Add(Box::new(E::Local(bar)), Box::new(term)),
+            });
+        }
+        Ok(())
+    }
+
+    fn scalar_gradients(&self, body: &mut Vec<Stmt>) {
+        for &(buffer, local) in &self.scalars {
+            let Some(bar) = self.adjoints[local as usize] else {
+                continue;
+            };
+            body.push(Stmt::Store {
+                place: Place::Logical {
+                    buffer,
+                    coords: vec![E::ConstInt(0, ElementKind::U32)],
+                },
+                value: E::Local(bar),
+            });
+        }
+    }
+}

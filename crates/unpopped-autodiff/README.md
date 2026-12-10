@@ -1,13 +1,13 @@
 # unpopped-autodiff
 
-Forward-mode automatic differentiation for [Unpopped](https://github.com/EvansLaboratories/Unpopped) kernels.
+Forward- and reverse-mode automatic differentiation for [Unpopped](https://github.com/EvansLaboratories/Unpopped) kernels.
 
 `forward(&kernel, &wrt)` returns a kernel that computes what the original computes and, beside it, the directional
 derivative with respect to the parameters listed in `wrt`. The result has one extra parameter for each entry of `wrt`,
 appended in that order: a tangent buffer (same element type, role and rank) or a tangent scalar. The caller fills the
 input tangents (the direction) and reads the output tangents.
 
-## What is covered
+## What forward mode covers
 
 - Kernels whose compute type is `F32` or `F64`. Locals, buffers and allocations may be `F16`, `Bf16`, `F32` or `F64`,
   mixed in one kernel; a tangent has the type of its value. A callee must have the caller's compute type.
@@ -31,7 +31,18 @@ call is passed with its tangent. Recursive functions are refused.
 Anything else is refused by name with `AutodiffError`; no derivative is silently dropped. Every read-write
 floating-point buffer must be listed in `wrt`, because a value stored there and read back would lose its tangent.
 
-Reverse mode is not built.
+## Reverse mode
+
+`reverse(&kernel, &wrt)` returns a kernel that runs the original and then computes the gradient with respect to the
+parameters in `wrt`. Parameter `kernel.params.len() + i` of the result belongs to `wrt[i]`:
+
+- for a buffer, a read-write adjoint buffer of the same type and rank. For an output the caller puts the seed there, and
+  the kernel leaves zero in each element it stores. For an input the gradient is added to what is there.
+- for a float scalar, a write-only one-element buffer that receives the gradient.
+
+It covers a kernel that is one thread running `Let`, `Assign`, `Load` and `Store` on float and integer buffers, with the
+same types and expressions as forward mode. A launched kernel, allocations, branches, loops, calls, collectives and
+read-write float buffers are refused.
 
 ## Preconditions
 

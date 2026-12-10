@@ -15,7 +15,7 @@ pub(crate) fn has_tangent(k: ElementKind) -> bool {
 }
 
 /// The conversion that carries a tangent to the float type `to`.
-fn rounded(to: ElementKind) -> CastSpec {
+pub(crate) fn rounded(to: ElementKind) -> CastSpec {
     CastSpec {
         to,
         round: RoundMode::NearestEven,
