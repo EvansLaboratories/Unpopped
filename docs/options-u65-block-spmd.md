@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Options: `ProgramModel` and the `BlockSpmd` lowering (ROADMAP U65)
 
-Written 2026-11-29 by `unpopped-leaves` at pm-kernels' [TASK] `e20-and-the-rest`: **the design note now, no code; the patent read comes first** (a sub-lane read, routed by pm-kernels: it is in the patents batch with US12650881B2's spec read, U48(a) and U15). Source: `docs/options-u3-remainder.md` R4 (D6 ruled that `BlockSpmd` lowers to `ThreadSpmd` inside Unpopped; "when a consumer needs it" stays the rule, re-dispositioned 2026-11-26 as unblocked work ranked lower).
+Written 2026-11-29 by `unpopped-leaves` at pm-kernels' [TASK] `e20-and-the-rest`: **the design note now, no code; the patent read comes first**. Source: `docs/options-u3-remainder.md` R4 (D6 ruled that `BlockSpmd` lowers to `ThreadSpmd` inside Unpopped; "when a consumer needs it" stays the rule, re-dispositioned 2026-11-26 as unblocked work ranked lower).
 
 ## What the model is
 
@@ -24,10 +24,10 @@ No emitter changes in A or B (the output is an ordinary `KernelFn`); every emitt
 
 ## Recommendation
 
-A now (it needs no read: a field), B **after the patent read**, as a sub-lane's first slice: layout assignment for one blocked layout, element-wise ops, masked load and store, and an axis `sum` with a stated tree order, differential-tested; `dot` and layout conversion declined by name. Do not build B before the read. **PM ruling on patents batch 4 (2026-11-29): the design note now; code only after a SECOND independent read of the block-level-program-model class. Batch 5's second read found US8321849B2 (Nvidia, a PTX patent, active, expires 2031): NEEDS MORE, so U65 CODE STAYS HELD (design note only); the PM weighs the wider point (the shipped per-thread kernel IR maps on that patent's face; its specification is unread).**, and then only the additive `KernelFn::program_model` and a thread-loop lowering. batch 4 read US20190278593A1 (a polyhedral representation of the DAG): **outside as read x1; the class is not cleared**, and the PR that carries code must say exactly that.
+A now (it needs no read: a field), B **after the patent read**, as a sub-lane's first slice: layout assignment for one blocked layout, element-wise ops, masked load and store, and an axis `sum` with a stated tree order, differential-tested; `dot` and layout conversion declined by name. Do not build B before the read. **PM ruling on patents batch 4 (2026-11-29): the design note now; code only after a SECOND independent read of the block-level-program-model class.
 
 ## Patent
 
-The read is routed (pm-kernels, the patents batch). The row's view: a thread-loop serialisation of a block-level model describes no hardware mechanism, and nothing is charted yet. **No read exists for this row; this note builds nothing.** Findings, not advice, not a clearance.
+The read is routed (pm-kernels, the patents batch). The row's view: a thread-loop serialisation of a block-level model describes no hardware mechanism, and nothing is charted yet. **No read exists for this row; this note builds nothing.**
 
 — lane: unpopped-leaves

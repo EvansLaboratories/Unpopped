@@ -10,8 +10,7 @@
 //!
 //! The geometry follows the DeepSeek-V3 report's fine-grained quantization (arXiv:2412.19437, section 3.3.2) and CUTLASS's
 //! blockwise-scaled GEMM example; UNVERIFIED against either's source. The hold on 4x-ratio matrix kernels does not apply (scalar
-//! loops, no matrix atom); where the patent is cited: US12314717B2, method claim, "findings not advice", lifted by the PM
-//! 2026-11-27 under board 519 B, not a clearance, no attorney.
+//! loops, no matrix atom).
 
 use unpopped::exec::{ExecId, LaunchShape};
 use unpopped::ir::{CastSpec, RoundMode, Saturation, ScalarExpr};

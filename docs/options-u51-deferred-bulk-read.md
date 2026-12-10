@@ -22,6 +22,4 @@ A `CopyBulk` is `cp.async.bulk`: an **async-proxy read** of a global source, com
 
 **B first.** It is additive, it changes no existing output, it reuses the machinery #559 and #566 built, and it catches the hazard an author can actually write (a store to the source before the copy's barrier completes). Build A only when a test needs the destination to reflect a racy source write (none does today). The retire hook needs one fact B must establish first: **when a bulk copy completes** in the oracle's barrier model (the phase flip of its `mbarrier`, with the arrivals counted), since the copy is today complete at issue; that is the one design question the slice answers before any code.
 
-Patent: a bookkeeping rule in the test oracle over public ISA text; the proxy-fence notes of patents batches 3 to 6 hold nothing on it. Findings, not advice, not a clearance.
-
 — lane: unpopped-leaves

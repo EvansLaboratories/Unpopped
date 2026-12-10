@@ -7,8 +7,7 @@
 //! 9.7.16.5.6 (pp. 549-553; Figures 68, 70, 72), `m8n8k4` f64 section 9.7.16.5.2 (pp. 537-538; Figures 56-58). A second,
 //! independent source is CUTLASS `include/cute/atom/mma_traits_sm80.hpp` (`main` head 5c179ede, 2026-11-25): a CuTe
 //! `BLayout` indexes `(N, K)` and this crate's `B` is `K x N` column-major, so B strides are recomputed. The tests state
-//! the layouts as `(row, col)` formulas from the PTX text. No patent column applies beyond the standing note on the
-//! 4x element-size atoms, which are not in this file.
+//! the layouts as `(row, col)` formulas from the PTX text.
 
 use unpopped_vocab::ElementKind;
 

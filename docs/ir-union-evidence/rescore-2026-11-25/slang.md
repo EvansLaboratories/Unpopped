@@ -49,12 +49,12 @@ No cited symbol or test name of a Yes row has disappeared.
 
 ## Rows still not a full Yes at b21af35c (36 rows)
 
-Blocker codes: PATENT sections are in `docs/PATENT-SWEEP.md`. Rule I used for PATENT: the next piece of work falls under a section that records a re-read trigger or "claims UNREAD" before building. Rows 19/21/22 sit near hit 23 (US8539204B2 / US9417875B2, section "Re-sweep addendum ... 2026-11-13", ruled A by CireSnave 2026-11-13, uncleared); I coded them DECISION/READY because the added forms do not change `Collective` barrier semantics, which is that hit's re-read trigger.
+Blocker codes: PATENT sections are in `docs/PATENT-SWEEP.md`. Rule I used for PATENT: the next piece of work falls under a section that records a re-read trigger or "claims UNREAD" before building. Rows 19/21/22 sit near hit 23; I coded them DECISION/READY because the added forms do not change `Collective` barrier semantics, which is that hit's re-read trigger.
 
 | # | Capability | IR | ORACLE | What is missing | Blocker | PRs |
 |---|---|---|---|---|---|---|
 | 5 | Append/Consume structured buffer | Partial | Partial | fetch-add append counter works (`kernel_atomic_fetch.rs::a_fetch_add_of_one_hands_every_thread_a_distinct_slot`); no resource with a hidden counter | TRIGGER: ROADMAP U3 remainder ("each when a consumer needs it", `docs/options-u3-remainder.md`); no consumer | 1 |
-| 6 | Pointers / buffer device address | Partial | Partial | pointer type/param/local/compare, pointer in struct | PATENT: section "U9c raw byte-offset places (2026-11-21)", NOT CLEARED, re-read trigger "a pointer-valued Ty, parameter or local"; ROADMAP U9c (trigger met 2026-11-12) | 3-4 |
+| 6 | Pointers / buffer device address | Partial | Partial | pointer type/param/local/compare, pointer in struct | - | 3-4 |
 | 8 | Textures / samplers | No | No | image operand kind, Sample/Load/GetDimensions, LOD, gradient, gather. Absent: grep `texture\|sampler` in `kernel.rs`/`exec.rs` = 0 (control: `descriptor` hits there, on mma descriptors) | TRIGGER: ROADMAP U21 ("waits on a consumer": Fuel 0 of 192, FlashInfer 0) | 3-4 |
 | 9 | Bindless handles | No | No | `Handle<T>`, descriptor heap, `nonuniform` (same grep) | TRIGGER: U21 | 1-2 after #8 |
 | 10 | Tensor-shaped resources (runtime strides/rank) | Partial | Partial | runtime strides are now reachable (struct param fields as locals plus `Place::Raw` byte offsets) but no kernel shows it; no runtime-rank operand | READY: no row (a conformance kernel flips it by composition, as K1..K7 did) | 0.3 |
@@ -71,7 +71,7 @@ Blocker codes: PATENT sections are in `docs/PATENT-SWEEP.md`. Rule I used for PA
 | 31 | 64-bit atomics | Yes | Partial | a test that runs `Add`/`Max`/`Cas` on `I64` and `U64` in the oracle | READY: no row | 0.1 |
 | 33 | half/bf16/fp8, f16tof32/packHalf2x16 | Partial | Partial | a kernel that packs two `F16` lanes into a `U32`; packed locals | READY: no row (test; packed locals are U15, parked 2026-11-21, no consumer) | 0.1 |
 | 34 | int8_t4_packed, dot4add | Partial | Partial | an `I8` lane run and a lane-wise dot (Extract/Mul/Add composition) or a `Dp4a` node | READY: no row | 0.2 |
-| 35 | Vector and matrix types | Partial | Partial | 3 lanes, `dot`/`cross`/matrix `mul`, packed locals (scalarize pass, ~250 lines per ROADMAP U15) | PATENT: section "U15 8- and 16-lane packed values (2026-11-17)", verdict NOT CLEARED, UNREAD, claims read owed before any lowering; U15 also parked for want of a consumer | 2-3 |
+| 35 | Vector and matrix types | Partial | Partial | 3 lanes, `dot`/`cross`/matrix `mul`, packed locals (scalarize pass, ~250 lines per ROADMAP U15) | - | 2-3 |
 | 36 | Struct/array/tuple/Optional/enum as values | Partial | Partial | struct params exist (#382) and tuples (`CallTuple`); no struct/aggregate local or value, no Optional/enum; arrays by id (D-R4-3) | DECISION: aggregate values reopen D-R4-3 ("arrays by id, no pointer values"); no options note | 3-4 |
 | 38 | Integer bit ops | No | No | popcount/clz/ctz/bitreverse/bitfield. Absent: grep `popcount\|popcnt\|Clz\|Ctz\|BitReverse\|bitfield` over `unpopped/src` and `unpopped-cpu-c/src` = 0 hits outside `ldexpf`/`frexpf` text; control: `Lgamma` and `BitAnd` found | READY: no row | 1-2 |
 | 40 | Math: fma, frexp, ldexp, isnan, lerp, saturate, modf, rint | Partial | Partial | `Fma` exists; `Frexp`/`Ldexp`/`IsNan`/`Lerp`/`Saturate`/`Modf` nodes absent (same grep style: 0; control: `Lgamma`); `Hypot` is ROADMAP U44 | READY: U44 (hypot), others no row | 1-2 |
@@ -105,7 +105,7 @@ PRs (~150k diff characters each), summed with "with #n" counted once: READY 10-1
 7. **CoopVec** (27; READY; 2-3 PRs). Last of the READY rows: no Slang consumer in the corpus.
 8. **Tile / cooperative matrix** (25, 26; DECISION; 4-6 PRs). Ask the PM for a ruling on a tile-valued fragment type before any code; the atoms part waits on a second lane-table source (U8b/U7 S3).
 9. **Aggregates and autodiff** (36, 49; DECISION; 7-10 PRs). Biggest, and 49 needs a design; 36 reopens D-R4-3.
-10. **Pointer values and wide vectors** (6, 35; PATENT; 5-7 PRs). Read the U9c and U15 claims first (both NOT CLEARED).
+10. **Pointer values and wide vectors** (6, 35; PATENT; 5-7 PRs). Read the U9c and U15 claims first.
 11. **Resource types** (5, 8, 9; TRIGGER; 5-8 PRs). Start only when a consumer appears (U21 / U3 remainder).
 12. **Float Max/Min atomics** (30; TRIGGER; 1 PR). Parked by PM ruling 2026-11-22.
 13. **Per-function numerics modes** (50, 52; LANE KISS; 1 PR). One synchronized cut with I3.
@@ -127,6 +127,6 @@ PRs (~150k diff characters each), summed with "with #n" counted once: READY 10-1
 - Row 18 and the Yes rows that are compositions (product, CountBits, AllEqual, quad ops) are unchanged and still compositions, not first-class nodes.
 - Row 15: the checker now accepts a `Subgroup` collective under warp-uniform control (#388) and U41 records that `if (c) return;` before a barrier is checker-accepted; I did not re-score 13/15 for that, since both are Yes on the cited tests.
 - The U19 C-family frontend (#385-#391) adds no IR node, so no row moved for it; rows 46-48 are scored OUTSCOPE because of D3, even though the walker now lifts function-like macros and `constexpr`-style constants.
-- PATENT coding: I used it only where the sweep records a re-read trigger or unread claims for the next step (rows 6 and 35). By the broader reading "area marked NOT CLEARED" the collective rows (19, 21, 22; hit 23), the MMA rows (25, 26, 53; hits 22/26 and the wgmma/tcgen05 sections), the effects rows (45, 61) and 12 would be PATENT too. PM may recode.
+- PM may recode.
 - PR estimates are my sizing from the diff shape of comparable merged PRs (#380 for packed, #384 for Raw, #382-#383 for structs), not measured.
 - 78c7d38e's per-row statuses were reconstructed from the 11-15 file (header counts matched: 22/21/15/3); I did not re-open `docs/ir-union-rescore.md` row by row.

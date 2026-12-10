@@ -3,7 +3,7 @@
 //! holds fragment elements `32r..32r+31`, low to high (PTX ISA 9.5 s9.7.16.5.13). The value check runs the lifted kernel on
 //! the oracle against the same atom's fragments counted by a triple loop over the logical matrices.
 //!
-//! Patent column: outside as read for the b1 mma atom; the packed/vector popc statement stays held; findings not advice.
+//! The packed/vector popc statement is held.
 
 use unpopped::exec::LaunchShape;
 use unpopped::kernel::{KernelFn, Stmt};

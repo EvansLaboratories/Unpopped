@@ -9,12 +9,7 @@
 //! 101 p. 585, C Figure 102 p. 585); 9.7.16.5.13 `m16n8k256` (A Figure 103 p. 586, B Figures 104 and 105 pp. 588-589, C
 //! Figure 106). Formulas read from the page text; the figures are cited by number.
 //!
-//! **Patent column** (`docs/PATENT-SWEEP.md`): outside as read for the b1 mma atom (US10452398B2 cl 1: per-field vector
-//! popcount decoder, packed destination register: the atom accumulates popc into one s32 per C element); the packed/vector
-//! popc statement stays held; findings not advice. 519 B: lifted by CireSnave 2026-11-26 (board 519 B) as his risk call:
-//! the PM did not support it with a reading; not a clearance; no attorney; the Intel/NVIDIA tile-instruction method and
-//! medium claims (US11086623B2 = 16/487,787, US11288069B2 = 16/487,755, US10884734B2 = 16/459,191) remain NEEDS MORE as
-//! read. US12314717B2: applies 519 B; wrapper read 2026-11-27; not a clearance; no attorney; findings not advice.
+//! The packed/vector popc statement is held.
 
 use unpopped_vocab::ElementKind::{B1, I32};
 

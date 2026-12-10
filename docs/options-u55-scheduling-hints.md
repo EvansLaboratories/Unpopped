@@ -40,6 +40,6 @@ runs on the oracle to the same bytes as without it (both options of the mask); `
 
 ## Patent
 
-**No patent search has been run for this row.** The carrier is a statement with no semantics and no hardware; but the hint's *lowering* names an AMD-specific scheduling intrinsic, and the AMD ISA and patents are the patent lane's to read (this lane does not open AMD documentation). Before any emitter lowers a hint, the patents lane reads the relevant AMD scheduling claims; the IR carrier itself needs none beyond that note. Findings, not advice, not a clearance.
+The carrier is a statement with no semantics and no hardware; but the hint's *lowering* names an AMD-specific scheduling intrinsic, and the AMD ISA and patents are the patent lane's to read (this lane does not open AMD documentation). Before any emitter lowers a hint, the patents lane reads the relevant AMD scheduling claims; the IR carrier itself needs none beyond that note.
 
 — lane: unpopped-leaves

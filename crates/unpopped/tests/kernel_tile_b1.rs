@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **1-bit `TileMma`** (ROADMAP U75, statement only; lowering held on a patent read): `B1` operand tiles carrying `and` or
+//! **1-bit `TileMma`** (ROADMAP U75, statement only; lowering held): `B1` operand tiles carrying `and` or
 //! `xor`, the set bits of the combined row and column counted one pair at a time into an `S32` sum with `C` (PTX ISA 9.5
 //! section 9.7.16.4.5, `wmma.mma.{and,xor}.popc` `m8n8k128`).
 

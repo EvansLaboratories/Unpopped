@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **The NVIDIA `mma.sync.aligned.m8n8k16` integer atoms (s8, u8, mixed) of ROADMAP U7 theme 3 put every fragment element
 //! where the PTX ISA says** and run through the oracle. Layout: `(row, col)` formulas from PTX ISA 9.5 section 9.7.16.5.3
-//! (A Figure 59 pp. 539-540, B Figure 60 pp. 540-541, C Figure 61 p. 542). Patent column: US12314717B2, applies 519 B;
-//! wrapper read 2026-11-27; not a clearance; no attorney; findings not advice.
+//! (A Figure 59 pp. 539-540, B Figure 60 pp. 540-541, C Figure 61 p. 542).
 
 use unpopped::mma::MmaAtom;
 use unpopped_vocab::ElementKind::{I8, I32, U8};

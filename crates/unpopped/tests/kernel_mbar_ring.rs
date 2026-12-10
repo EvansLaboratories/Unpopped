@@ -4,7 +4,7 @@
 //! flips twice. The result is compared with `2 * x + 1` over ordinary, NaN and all-negative corpora. A consumer that reads the
 //! wrong item counter fails by value; a consumer that reads the slot being refilled is a data race, and a consumer that never
 //! releases a slot, or a producer that refills without waiting, deadlocks: those are typed traps, pinned as such. In-block roles, separate init/arrive/wait
-//! statements, no transaction count (see `support/mbar_ring.rs` for the patent-chart line).
+//! statements, no transaction count (see `support/mbar_ring.rs` for the barrier shapes used).
 
 use unpopped::kernel::check_kernel;
 use unpopped::oracle::TypedBuffer;

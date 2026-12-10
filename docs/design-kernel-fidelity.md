@@ -34,7 +34,7 @@ KISS answered (2026-11-26, `kiss`, `origin/main@153c09a5`): `Guarantees.math_fid
 ## 5. Rules and scope
 
 * **IR / oracle:** no new statement or expression; the oracle is the reference and is `Exact` by definition. No change to the op-layer entry points or their tests.
-* **Patent:** nothing describes a hardware mechanism or claims an implementation; it records what a measurement found. Nothing to add to `docs/PATENT-SWEEP.md`.
+* Nothing to add to `docs/PATENT-SWEEP.md`.
 * **Provenance:** the Metal measurement is vulkane's, cited to vulkane; KISS-OPS-6.17-0002 and contract 6.8 are KISS's, quoted verbatim from the vendored corpus when the row is built (this note quotes them as `kiss` and pm-kernels reported them).
 * **Not in scope:** run-to-run determinism (`VariantFidelity`, plan layer); accuracy bands for `approx` ops (U42, U37); per-operation rounding evaluation (U45).
 

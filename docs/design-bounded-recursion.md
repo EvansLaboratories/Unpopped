@@ -30,6 +30,6 @@ Additive in the type system (a field and a trap variant on `non_exhaustive` type
 
 ## Patent
 
-None of the five reads of the U49 family recites recursion: the open limb of US12650881B2 is a barrier holding the parent thread arrays until the child grids complete, plus a cache-store step, and the parent application US20200151016A1's claim 1 launches a child thread **within a second multiprocessor**; a function calling itself on the calling thread has neither a second multiprocessor nor a child grid. **That is the reading of this lane, not a read of the claims**: the file wrappers are unread, the family is "needs more", and this note is **not a clearance**. The row stays held until pm-kernels and CireSnave decide board 530 (option C builds this half only). Findings, not advice.
+The row stays held until pm-kernels and CireSnave decide board 530 (option C builds this half only).
 
 — lane: unpopped-leaves

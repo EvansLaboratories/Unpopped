@@ -189,9 +189,7 @@ thing to batch and the adopters (Baracuda, Fuel) re-vendor once. The honest cost
 
 ## 7. Release gates attached to this row
 
-- **Patent hits 19 and 20** (`PATENT-SWEEP.md`, "not covered: U3 not built"): the independent claims of
-  US10726606, USPTO 12412230 (variant selection) and WO2013070636A1, US20100122264A1 (address spaces) are
-  read before PR 1 merges to a release. This lane's earlier sweeps read abstracts and summaries, not claim
+- This lane's earlier sweeps read abstracts and summaries, not claim
   text; this one reads claims. Verdict goes in `PATENT-SWEEP.md` in PR 1.
 - **Adopters** (Baracuda, Fuel) are told at PR 1's [READY]; they re-vendor for the breaking variant.
 - **No `Frontend`/`Backend` trait item** is added by any PR above; the seam hold is respected.

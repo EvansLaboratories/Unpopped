@@ -1,6 +1,6 @@
 # Design note: oracle storage for `F6E2M3` and `F6E3M2` (no code)
 
-Status: **option A accepted by `unpopped` 2026-11-28.** The build follows in its own PR. Sources: PTX ISA 9.5 section 5.2.3 (p. 43) and the `mma.m16n8k32` fragment tables (Figures 91, 93, 94, 95, pp. 573-577), text read, figures cited by number; single source. KISS-CLASSIFY section 6.1 through `crates/unpopped-vocab/kiss/dtype_manifest.json` (`f6e2m3`, `f6e3m2`: `storage_bits` 6). Patent column: applies 519 B (`docs/PATENT-SWEEP.md`); this note enables atoms that carry the US12314717B2 wording (wrapper read 2026-11-27; not a clearance; no attorney; findings not advice).
+Status: **option A accepted by `unpopped` 2026-11-28.** The build follows in its own PR. Sources: PTX ISA 9.5 section 5.2.3 (p. 43) and the `mma.m16n8k32` fragment tables (Figures 91, 93, 94, 95, pp. 573-577), text read, figures cited by number; single source. KISS-CLASSIFY section 6.1 through `crates/unpopped-vocab/kiss/dtype_manifest.json` (`f6e2m3`, `f6e3m2`: `storage_bits` 6).
 
 ## 1. The gap
 
@@ -24,7 +24,7 @@ KISS keeps `storage_bits` 6 as the **dtype's identity** (the structure key does 
 
 ## 4. Not changed
 
-No new `Stmt`, `ScalarExpr` or `ElementKind`; no packed or vector popc statement; the plan gate and every emitter keep refusing F6 as a compute dtype (`plan/dtype_float.rs`, `contract.rs`); the 519 B and US12314717B2 wording stays on the atoms this enables, none is added here. The cpu-c emitter's `F6` refusal is untouched.
+No new `Stmt`, `ScalarExpr` or `ElementKind`; no packed or vector popc statement; the plan gate and every emitter keep refusing F6 as a compute dtype (`plan/dtype_float.rs`, `contract.rs`). The cpu-c emitter's `F6` refusal is untouched.
 
 ## 5. Decided (`unpopped`, 2026-11-28)
 

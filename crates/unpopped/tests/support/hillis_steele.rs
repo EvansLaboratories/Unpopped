@@ -4,9 +4,7 @@
 //! `docs/ir-union-evidence/conformance-idiom-gaps-2026-11-27.md`). A block of 64 threads is two groups of 32; group 0 syncs on
 //! named barrier 1 and group 1 on barrier 2, each with count 32, so neither group waits for the other. Each step `d` in 1, 2, 4,
 //! 8, 16: read `s[i - d]` (zero for the first `d` lanes of the group), sync, add into `s[i]`, sync. Block-scope named barriers
-//! only (`bar.sync`, arrive and wait together); no `bar.arrive`, no cluster scope, no fused transaction count. The block
-//! scope and the barrier statements are `docs/PATENT-SWEEP.md` barrier chart (#442) territory: outside as read, not a
-//! clearance; its re-read triggers (a barrier with a reduction or scan, divergence compaction) are not exercised, since the
+//! only (`bar.sync`, arrive and wait together); no `bar.arrive`, no cluster scope, no fused transaction count. The
 //! scan here is ordinary shared-memory loads, adds and stores between barriers.
 
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};

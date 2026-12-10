@@ -2,8 +2,7 @@
 //! **The 4x element-size NVIDIA `mma.sync.aligned.m16n8k32` atoms (u8, mixed s8/u8, fp8) of ROADMAP U7 theme 3 put every
 //! fragment element where the PTX ISA says** and run through the oracle. Layout: `(row, col)` formulas from PTX ISA 9.5
 //! section 9.7.16.5.10 (pp. 572-576, Figures 91, 93, 95); second source CUTLASS `mma_traits_sm80.hpp` and
-//! `mma_traits_sm89.hpp` (`main` 5c179ede). Patent column: US12314717B2, applies 519 B; wrapper read 2026-11-27; not a
-//! clearance; no attorney; findings not advice.
+//! `mma_traits_sm89.hpp` (`main` 5c179ede).
 
 use unpopped::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
