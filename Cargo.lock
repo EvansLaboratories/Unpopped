@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "unpopped-autodiff"
-version = "0.90.0"
+version = "0.90.1"
 dependencies = [
  "unpopped",
  "unpopped-vocab",

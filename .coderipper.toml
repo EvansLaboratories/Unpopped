@@ -71,6 +71,13 @@ paths = ["crates/unpopped-convert"]
 role = "adapter"
 volatility = "volatile"
 
+# Automatic differentiation: a kernel-to-kernel transformation. It depends on the core and the vocabulary; nothing depends on it.
+[[architecture.component]]
+name = "autodiff"
+paths = ["crates/unpopped-autodiff"]
+role = "adapter"
+volatility = "volatile"
+
 # The conformance suite: tests that read the other crates and are read by none.
 [[architecture.component]]
 name = "conformance"
@@ -104,7 +111,7 @@ components = ["core-lift"]
 
 [[architecture.layer]]
 name = "emitters"
-components = ["emitters", "convert"]
+components = ["emitters", "convert", "autodiff"]
 
 [[architecture.layer]]
 name = "verification"
@@ -143,6 +150,11 @@ reason = "an emitter crate lowers the core's plan through the core's Backend tra
 from = "convert"
 to = "unpopped"
 reason = "the source walkers lift into the core's IR; the core never depends on them"
+
+[[architecture.allow]]
+from = "autodiff"
+to = "unpopped"
+reason = "the transformation reads and writes the core's kernel IR; the core never depends on it"
 
 [[architecture.allow]]
 from = "conformance"
