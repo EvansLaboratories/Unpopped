@@ -286,3 +286,19 @@ fn the_c_combine_is_what_the_differential_is_sensitive_to() {
         );
     }
 }
+
+#[test]
+fn the_forms_only_an_nvidia_emitter_lowers_are_refused_by_name() {
+    for (kind, name) in [
+        (CollectiveKind::MatchAll, "CollectiveKind::MatchAll"),
+        (
+            CollectiveKind::Vote(VoteKind::BallotWord(1)),
+            "VoteKind::BallotWord",
+        ),
+    ] {
+        let k = kernel(kind, Scope::Subgroup, I32, U32);
+        assert_eq!(check_kernel(&k), Ok(()), "{name}");
+        let refused = CpuC.lower_kernel(&k).expect_err(name);
+        assert!(format!("{refused:?}").contains(name), "{refused:?}");
+    }
+}

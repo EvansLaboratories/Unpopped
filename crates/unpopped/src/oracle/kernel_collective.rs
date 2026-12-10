@@ -366,6 +366,16 @@ impl Machine<'_> {
                 (Plan::Shuffle(*mode), self.eval_expr(operand)?.i128())
             }
             CollectiveKind::Broadcast { lane } => (Plan::Broadcast, self.eval_expr(lane)?.i128()),
+            CollectiveKind::Vote(VoteKind::BallotWord(_)) => {
+                return Err(KernelTrap::Unsupported(
+                    "VoteKind::BallotWord is lowered only by an NVIDIA emitter",
+                ));
+            }
+            CollectiveKind::MatchAll => {
+                return Err(KernelTrap::Unsupported(
+                    "CollectiveKind::MatchAll is lowered only by an NVIDIA emitter",
+                ));
+            }
             CollectiveKind::Vote(v) => (Plan::Vote(*v), 0),
             CollectiveKind::MatchAny => (Plan::MatchAny, 0),
             CollectiveKind::Reduce(op) => (Plan::Reduce(*op), 0),
