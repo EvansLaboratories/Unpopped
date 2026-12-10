@@ -1,3 +1,0 @@
-kind: `unpopped-autodiff` differentiates functions that mix float types (Slang union row 49)
----
-`forward` and `forward_module` accept `F16`, `Bf16`, `F32` and `F64` locals, buffers, allocations, parameters and results together in one function; the compute type is still `F32` or `F64`. A tangent has the type of its value, a float-to-float `Cast` converts the tangent too, and the constants in derivative formulas are made in the operation's type (an `F64` constant in an `F32` function is spelled by its bits, so it is not rounded to `F32` first). Saturating conversions and conversions to other float types are refused where they carry a derivative. Tests run every formula in both widths under the oracle and require the same slope (`tests/forward_mixed_floats.rs`).
