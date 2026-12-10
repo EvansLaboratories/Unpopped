@@ -15,6 +15,14 @@ input tangents (the direction) and reads the output tangents.
 - Arithmetic, `Fma`, `Select`, `Max`, `Min`, `Pow`, conversions from integers, and the smooth unary functions.
   Piecewise-constant functions have derivative zero.
 
+## Calls
+
+`forward_module(&module, entry, &wrt)` does the same for a kernel that calls other functions of its module (`Call`
+and `CallTuple`). Function 0 of the result is the derivative of the entry. Each call becomes a call of a derivative of
+the callee, which computes the values and their tangents together: it takes the original arguments, then the tangent
+arguments, and returns the original values, then the tangent of each floating-point one. Recursive functions, and a
+floating-point allocation passed to a call, are refused.
+
 Anything else is refused by name with `AutodiffError`; no derivative is silently dropped. Every read-write
 floating-point buffer must be listed in `wrt`, because a value stored there and read back would lose its tangent.
 

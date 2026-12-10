@@ -2,16 +2,21 @@
 //! **Forward-mode automatic differentiation** of a kernel-layer function (union row Slang 49; design decision D3: a
 //! transformation over the kernel layer, not an IR node). See the crate README for what is covered.
 
+mod calls;
 mod expr;
+
+pub use calls::forward_module;
 
 use std::fmt;
 
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{
-    Block, BufferRole, KernelError, KernelFn, LocalDecl, Param, ParamKind, Place, Stmt,
+    Block, BufferRole, KernelError, KernelFn, LocalDecl, Module, Param, ParamKind, Place, Stmt,
     check_kernel,
 };
 use unpopped_vocab::ElementKind;
+
+use calls::Body;
 
 /// Why a kernel was not differentiated.
 #[derive(Debug)]
@@ -101,18 +106,11 @@ pub(crate) struct Tangents {
 pub fn forward(kernel: &KernelFn, wrt: &[usize]) -> Result<KernelFn, AutodiffError> {
     check_kernel(kernel).map_err(AutodiffError::Invalid)?;
     let source = kernel.resolve_aggregates().into_owned();
-    if !matches!(source.compute, ElementKind::F32 | ElementKind::F64) {
-        return Err(AutodiffError::ComputeType(source.compute));
-    }
-    if source.result.is_some() || !source.results.is_empty() {
-        return Err(AutodiffError::Unsupported(
-            "a function with a result".into(),
-        ));
-    }
-    let mut out = source.clone();
-    let tangents = declare(&source, wrt, &mut out)?;
+    // `check_kernel` refuses a call, so nothing here reads the module or asks for a callee.
+    let module = Module::new(Vec::new());
+    let mut variants = calls::Variants::default();
+    let mut out = calls::function(&module, &source, wrt, (false, &mut variants))?;
     out.name = format!("{}_fwd", source.name);
-    out.body = tangents.block(&source.body)?;
     check_kernel(&out).map_err(AutodiffError::Invalid)?;
     Ok(out)
 }
@@ -211,15 +209,20 @@ fn add_tangent_param(
 impl Tangents {
     /// Each statement of `block`, preceded by the statement that computes its tangent. The tangent comes first because
     /// it reads the values the locals held before the statement.
-    fn block(&self, block: &Block) -> Result<Block, AutodiffError> {
+    fn block(&self, block: &Block, body: &mut Body<'_>) -> Result<Block, AutodiffError> {
         let mut out = Vec::new();
         for s in &block.0 {
-            self.statement(s, &mut out)?;
+            self.statement(s, body, &mut out)?;
         }
         Ok(Block(out))
     }
 
-    fn statement(&self, s: &Stmt, out: &mut Vec<Stmt>) -> Result<(), AutodiffError> {
+    fn statement(
+        &self,
+        s: &Stmt,
+        body: &mut Body<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
         match s {
             Stmt::Let { local, init } => {
                 if let Some(d) = self.local(*local) {
@@ -244,8 +247,13 @@ impl Tangents {
             Stmt::MaskedStore { place, value, mask } => {
                 self.store(place, value, Some(mask), out)?;
             }
-            Stmt::If { .. } | Stmt::For { .. } | Stmt::While { .. } => {
-                out.push(self.control(s)?);
+            // These are replaced by their derivative rather than preceded by it.
+            Stmt::If { .. }
+            | Stmt::For { .. }
+            | Stmt::While { .. }
+            | Stmt::Call { .. }
+            | Stmt::CallTuple { .. } => {
+                out.push(self.replaced(s, body)?);
                 return Ok(());
             }
             Stmt::Barrier { .. }
@@ -287,15 +295,19 @@ impl Tangents {
         Ok(())
     }
 
-    /// A control statement with its blocks differentiated; conditions and bounds are unchanged.
-    fn control(&self, s: &Stmt) -> Result<Stmt, AutodiffError> {
+    /// A control statement with its blocks differentiated (conditions and bounds are unchanged), or a call of the
+    /// callee's derivative.
+    fn replaced(&self, s: &Stmt, body: &mut Body<'_>) -> Result<Stmt, AutodiffError> {
         let mut s = s.clone();
         match &mut s {
             Stmt::If { then, els, .. } => {
-                *then = self.block(then)?;
-                *els = self.block(els)?;
+                *then = self.block(then, body)?;
+                *els = self.block(els, body)?;
             }
-            Stmt::For { body, .. } | Stmt::While { body, .. } => *body = self.block(body)?,
+            Stmt::For { body: inner, .. } | Stmt::While { body: inner, .. } => {
+                *inner = self.block(inner, body)?;
+            }
+            Stmt::Call { .. } | Stmt::CallTuple { .. } => return self.call_statement(&s, body),
             _ => {}
         }
         Ok(s)
