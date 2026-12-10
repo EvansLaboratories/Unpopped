@@ -658,43 +658,11 @@ pub fn check_device_limits(
     device: &DeviceLimits,
 ) -> Result<DeviceFit, DeviceLimitError> {
     let launch = kernel.launch.as_ref().ok_or(DeviceLimitError::NoLaunch)?;
-    if launch.block.contains(&0) {
-        return Err(DeviceLimitError::EmptyBlock);
-    }
-    for (axis, (&extent, &limit)) in launch.block.iter().zip(&device.max_block).enumerate() {
-        if extent > limit {
-            return Err(DeviceLimitError::OverAxis {
-                axis,
-                extent,
-                limit,
-            });
-        }
-    }
-    let invocations = launch
-        .block
-        .iter()
-        .try_fold(1u64, |acc, &d| acc.checked_mul(u64::from(d)))
-        .ok_or(DeviceLimitError::Overflow)?;
-    if invocations > u64::from(device.max_invocations) {
-        return Err(DeviceLimitError::OverInvocations {
-            invocations,
-            limit: device.max_invocations,
-        });
-    }
-    let subgroup = match launch.subgroup {
-        None => None,
-        Some(want) => {
-            let min = want.min.max(device.subgroup.min);
-            let max = want.max.min(device.subgroup.max);
-            if min > max {
-                return Err(DeviceLimitError::NoCommonSubgroupSize {
-                    kernel: want,
-                    device: device.subgroup,
-                });
-            }
-            Some(SubgroupSize::new(min, max))
-        }
-    };
+    let invocations = device_block_invocations(launch.block, device)?;
+    let subgroup = launch
+        .subgroup
+        .map(|want| common_subgroup(want, device.subgroup))
+        .transpose()?;
     let bytes = shared_bytes(kernel, dynamic_counts).map_err(DeviceLimitError::Shared)?;
     if bytes > u64::from(device.max_shared_bytes) {
         return Err(DeviceLimitError::Shared(SharedSizeError::OverLimit {
@@ -707,6 +675,49 @@ pub fn check_device_limits(
         shared_bytes: bytes,
         subgroup,
     })
+}
+
+/// The threads of a `block` that is inside the device's per-axis and total limits.
+fn device_block_invocations(
+    block: [u32; 3],
+    device: &DeviceLimits,
+) -> Result<u64, DeviceLimitError> {
+    if block.contains(&0) {
+        return Err(DeviceLimitError::EmptyBlock);
+    }
+    for (axis, (&extent, &limit)) in block.iter().zip(&device.max_block).enumerate() {
+        if extent > limit {
+            return Err(DeviceLimitError::OverAxis {
+                axis,
+                extent,
+                limit,
+            });
+        }
+    }
+    let invocations = block
+        .iter()
+        .try_fold(1u64, |acc, &d| acc.checked_mul(u64::from(d)))
+        .ok_or(DeviceLimitError::Overflow)?;
+    if invocations > u64::from(device.max_invocations) {
+        return Err(DeviceLimitError::OverInvocations {
+            invocations,
+            limit: device.max_invocations,
+        });
+    }
+    Ok(invocations)
+}
+
+/// The overlap of the range a kernel requires with the range a device offers.
+fn common_subgroup(
+    kernel: SubgroupSize,
+    device: SubgroupSize,
+) -> Result<SubgroupSize, DeviceLimitError> {
+    let min = kernel.min.max(device.min);
+    let max = kernel.max.min(device.max);
+    if min > max {
+        return Err(DeviceLimitError::NoCommonSubgroupSize { kernel, device });
+    }
+    Ok(SubgroupSize::new(min, max))
 }
 
 /// **The U23 patent guard, as a compile-time check** (`docs/PATENT-SWEEP.md`, U23 section; PM 2026-11-17). `Param`,
