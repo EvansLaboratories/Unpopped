@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Reverse mode: the original statements run first, then their adjoints, last one first. An `If` is reversed by an `If`
-//! on the value its condition had.
+//! on the value its condition had, and a `For` by a loop that goes through its passes from the last to the first.
 //!
 //! A local that is assigned again keeps its earlier value in a copy, and the reverse sweep puts it back when it passes
 //! that assignment, so every adjoint reads the values its statement read. The partial derivatives come from the forward
@@ -14,10 +14,15 @@ use unpopped_vocab::ElementKind;
 
 use crate::branches::{Forward, Step, hoist};
 use crate::floats::{has_tangent, rounded};
+use crate::loops::{Kept, backwards};
 use crate::{AutodiffError, Tangents, add_local, check_types, local_ty, variant_name};
 
 /// The kernel that computes `kernel` and then the gradient with respect to the parameters `wrt` (indices into
-/// `kernel.params`), for a kernel that is one thread running `Let`, `Assign`, `Load`, `Store` and `If`.
+/// `kernel.params`), for a kernel that is one thread running `Let`, `Assign`, `Load`, `Store`, `If` and `For` with
+/// integer constants as its bounds.
+///
+/// A kernel with a loop gets `Private` allocations that hold what each pass keeps. The oracle runs a kernel with
+/// allocations only under `run_launch`, so it needs a one-thread launch there.
 ///
 /// Parameter `kernel.params.len() + i` of the result belongs to parameter `wrt[i]`:
 ///
@@ -84,6 +89,7 @@ fn check_block(block: &Block) -> Result<(), AutodiffError> {
                 check_block(then)?;
                 check_block(els)?;
             }
+            Stmt::For { body, .. } => check_block(body)?,
             other => {
                 let what = format!("reverse mode of this {} statement", variant_name(other));
                 return Err(unsupported(what));
@@ -206,13 +212,19 @@ impl Reverse {
         for step in steps.iter().rev() {
             match step {
                 Step::One(s, saved) => self.statement(s, *saved, out, body)?,
+                Step::Loop(lp) => {
+                    let mut undo = Vec::new();
+                    self.steps(&lp.body, out, &mut undo)?;
+                    body.push(backwards(lp, undo, out));
+                }
                 Step::Branch { cond, then, els } => {
+                    let cond = cond.fetch(out, body);
                     let mut taken = Vec::new();
                     self.steps(then, out, &mut taken)?;
                     let mut other = Vec::new();
                     self.steps(els, out, &mut other)?;
                     body.push(Stmt::If {
-                        cond: E::Local(*cond),
+                        cond: E::Local(cond),
                         then: Block(taken),
                         els: Block(other),
                     });
@@ -222,11 +234,11 @@ impl Reverse {
         Ok(())
     }
 
-    /// The adjoint of one statement. `saved` holds the value its local had before it.
+    /// The adjoint of one statement. `saved` is the value its local had before it.
     fn statement(
         &mut self,
         s: &Stmt,
-        saved: Option<u32>,
+        saved: Option<Kept>,
         out: &mut KernelFn,
         body: &mut Vec<Stmt>,
     ) -> Result<(), AutodiffError> {
@@ -247,6 +259,7 @@ impl Reverse {
             (taken, elem)
         });
         if let Some(saved) = saved {
+            let saved = saved.fetch(out, body);
             body.push(Stmt::Assign {
                 local: v,
                 value: E::Local(saved),

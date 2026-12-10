@@ -6,6 +6,7 @@ mod branches;
 mod calls;
 mod expr;
 mod floats;
+mod loops;
 mod memory;
 mod reverse;
 
