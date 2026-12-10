@@ -38,13 +38,18 @@ impl Tangents {
     /// The value `v` as an expression of type `ty`. `Const` has the compute type, so another type needs a conversion;
     /// an `F64` constant is spelled by its bits, because in an `F32` function a conversion would round it first.
     pub(crate) fn constant(&self, v: f64, ty: ElementKind) -> E {
-        if ty == self.compute {
-            E::Const(v)
-        } else if ty == ElementKind::F64 {
-            let bits = E::ConstInt(i128::from(v.to_bits()), ElementKind::U64);
-            E::Bitcast(Box::new(bits), ty)
-        } else {
-            E::Cast(Box::new(E::Const(v)), rounded(ty))
-        }
+        constant_in(self.compute, v, ty)
+    }
+}
+
+/// The value `v` of float type `ty`, in a kernel whose compute type is `compute`.
+pub(crate) fn constant_in(compute: ElementKind, v: f64, ty: ElementKind) -> E {
+    if ty == compute {
+        E::Const(v)
+    } else if ty == ElementKind::F64 {
+        let bits = E::ConstInt(i128::from(v.to_bits()), ElementKind::U64);
+        E::Bitcast(Box::new(bits), ty)
+    } else {
+        E::Cast(Box::new(E::Const(v)), rounded(ty))
     }
 }

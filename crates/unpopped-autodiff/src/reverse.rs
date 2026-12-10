@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Reverse mode over a straight-line kernel: the original statements run first, then their adjoints, last one first.
+//! Reverse mode: the original statements run first, then their adjoints, last one first. An `If` is reversed by an `If`
+//! on the value its condition had.
 //!
 //! A local that is assigned again keeps its earlier value in a copy, and the reverse sweep puts it back when it passes
 //! that assignment, so every adjoint reads the values its statement read. The partial derivatives come from the forward
@@ -11,11 +12,12 @@ use unpopped::kernel::{
 };
 use unpopped_vocab::ElementKind;
 
+use crate::branches::{Forward, Step, hoist};
 use crate::floats::{has_tangent, rounded};
 use crate::{AutodiffError, Tangents, add_local, check_types, local_ty, variant_name};
 
 /// The kernel that computes `kernel` and then the gradient with respect to the parameters `wrt` (indices into
-/// `kernel.params`), for a kernel that is one thread running `Let`, `Assign`, `Load` and `Store`.
+/// `kernel.params`), for a kernel that is one thread running `Let`, `Assign`, `Load`, `Store` and `If`.
 ///
 /// Parameter `kernel.params.len() + i` of the result belongs to parameter `wrt[i]`:
 ///
@@ -32,13 +34,12 @@ pub fn reverse(kernel: &KernelFn, wrt: &[usize]) -> Result<KernelFn, AutodiffErr
     check_kernel(kernel).map_err(AutodiffError::Invalid)?;
     let source = kernel.resolve_aggregates().into_owned();
     check_supported(&source, wrt)?;
+    let source = hoist(source)?;
     let mut out = source.clone();
     let mut sweep = Reverse::declare(&source, wrt, &mut out)?;
-    let (mut body, saved) = forward_sweep(&source, &mut out);
+    let (mut body, steps) = Forward::run(&source, &sweep.rules, &mut out)?;
     sweep.start(&mut out, &mut body);
-    for (s, saved) in source.body.0.iter().zip(saved).rev() {
-        sweep.statement(s, saved, &mut out, &mut body)?;
-    }
+    sweep.steps(&steps, &mut out, &mut body)?;
     sweep.scalar_gradients(&mut body);
     out.body = Block(body);
     out.name = format!("{}_rev", source.name);
@@ -46,7 +47,7 @@ pub fn reverse(kernel: &KernelFn, wrt: &[usize]) -> Result<KernelFn, AutodiffErr
     Ok(out)
 }
 
-fn unsupported(what: impl Into<String>) -> AutodiffError {
+pub(crate) fn unsupported(what: impl Into<String>) -> AutodiffError {
     AutodiffError::Unsupported(what.into())
 }
 
@@ -64,7 +65,11 @@ fn check_supported(k: &KernelFn, wrt: &[usize]) -> Result<(), AutodiffError> {
         return Err(unsupported("a function with a result"));
     }
     check_types(k, wrt)?;
-    for s in &k.body.0 {
+    check_block(&k.body)
+}
+
+fn check_block(block: &Block) -> Result<(), AutodiffError> {
+    for s in &block.0 {
         match s {
             Stmt::Let { .. } | Stmt::Assign { .. } => {}
             Stmt::Load {
@@ -75,6 +80,10 @@ fn check_supported(k: &KernelFn, wrt: &[usize]) -> Result<(), AutodiffError> {
                 place: Place::Logical { .. },
                 ..
             } => {}
+            Stmt::If { then, els, .. } => {
+                check_block(then)?;
+                check_block(els)?;
+            }
             other => {
                 let what = format!("reverse mode of this {} statement", variant_name(other));
                 return Err(unsupported(what));
@@ -85,7 +94,7 @@ fn check_supported(k: &KernelFn, wrt: &[usize]) -> Result<(), AutodiffError> {
 }
 
 /// The local a statement gives a value.
-fn defined(s: &Stmt) -> Option<u32> {
+pub(crate) fn defined(s: &Stmt) -> Option<u32> {
     match s {
         Stmt::Let { local, .. } | Stmt::Assign { local, .. } | Stmt::Load { local, .. } => {
             Some(*local)
@@ -94,27 +103,8 @@ fn defined(s: &Stmt) -> Option<u32> {
     }
 }
 
-/// The original statements, each assignment preceded by a copy of the value it replaces (`Let` and `Load` declare their
-/// local, so only `Assign` replaces one). Returns them and, for each original statement, the local holding that copy.
-fn forward_sweep(k: &KernelFn, out: &mut KernelFn) -> (Vec<Stmt>, Vec<Option<u32>>) {
-    let mut body = Vec::new();
-    let mut saved = Vec::new();
-    for s in &k.body.0 {
-        let copy = match s {
-            Stmt::Assign { local, .. } => {
-                let elem = k.locals[*local as usize].elem;
-                Some(bound(elem, E::Local(*local), out, &mut body))
-            }
-            _ => None,
-        };
-        body.push(s.clone());
-        saved.push(copy);
-    }
-    (body, saved)
-}
-
 /// A new local of type `elem`, set to `init`.
-fn bound(elem: ElementKind, init: E, out: &mut KernelFn, body: &mut Vec<Stmt>) -> u32 {
+pub(crate) fn bound(elem: ElementKind, init: E, out: &mut KernelFn, body: &mut Vec<Stmt>) -> u32 {
     let local = add_local(out, elem);
     body.push(Stmt::Let { local, init });
     local
@@ -204,6 +194,32 @@ impl Reverse {
             let zero = self.rules.constant(0.0, elem);
             self.adjoints[i] = Some(bound(elem, zero, out, body));
         }
+    }
+
+    /// The adjoints of `steps`, last one first.
+    fn steps(
+        &mut self,
+        steps: &[Step],
+        out: &mut KernelFn,
+        body: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
+        for step in steps.iter().rev() {
+            match step {
+                Step::One(s, saved) => self.statement(s, *saved, out, body)?,
+                Step::Branch { cond, then, els } => {
+                    let mut taken = Vec::new();
+                    self.steps(then, out, &mut taken)?;
+                    let mut other = Vec::new();
+                    self.steps(els, out, &mut other)?;
+                    body.push(Stmt::If {
+                        cond: E::Local(*cond),
+                        then: Block(taken),
+                        els: Block(other),
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The adjoint of one statement. `saved` holds the value its local had before it.

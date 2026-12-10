@@ -2,6 +2,7 @@
 //! **Automatic differentiation**, forward and reverse, of a kernel-layer function (union row Slang 49; design decision D3: a
 //! transformation over the kernel layer, not an IR node). See the crate README for what is covered.
 
+mod branches;
 mod calls;
 mod expr;
 mod floats;

@@ -222,13 +222,17 @@ fn a_store_over_a_store_drops_the_earlier_one() {
 
 #[test]
 fn the_gradient_agrees_with_central_differences() {
-    let k = reassigning();
+    assert_central_differences(&reassigning());
+}
+
+fn assert_central_differences(k: &KernelFn) {
     let run = |x: &[f64]| {
         let mut args = [buffer(K::F64, x), buffer(K::F64, &[0.0; 3])];
-        run_kernel(&k, &mut args).expect("runs");
+        run_kernel(k, &mut args).expect("runs");
+        // An element the kernel never stores stays zero, so it adds nothing.
         dot(&values(&args[1]), &SEED)
     };
-    let (_, gradient) = pulled(&k, K::F64);
+    let (_, gradient) = pulled(k, K::F64);
     let h = 1e-6;
     for i in 0..3 {
         let (mut up, mut down) = (X, X);
@@ -295,18 +299,15 @@ fn a_scalar_parameter_gets_its_gradient() {
 
 #[test]
 fn what_reverse_mode_does_not_cover_is_refused() {
-    let branch = kernel(
-        K::F64,
-        1,
-        vec![Stmt::If {
-            cond: E::Binary(BinaryOp::CmpGt, boxed(E::Const(1.0)), boxed(E::Const(0.0))),
-            then: Block(vec![]),
-            els: Block(vec![]),
-        }],
-    );
+    // A loop, also inside a branch.
+    let looping = Stmt::While {
+        cond: greater(E::Const(0.0), E::Const(1.0)),
+        body: Block(vec![]),
+    };
+    let nested = kernel(K::F64, 1, vec![when(0.0, vec![looping], vec![])]);
     assert!(matches!(
-        reverse(&branch, &[0, 1]),
-        Err(AutodiffError::Unsupported(what)) if what.contains("If")
+        reverse(&nested, &[0, 1]),
+        Err(AutodiffError::Unsupported(what)) if what.contains("While")
     ));
     let k = one_formula(K::F64, local(0));
     assert!(matches!(
@@ -327,4 +328,76 @@ fn what_reverse_mode_does_not_cover_is_refused() {
         reverse(&read_write, &[0]),
         Err(AutodiffError::InactiveReadWrite(1))
     ));
+}
+
+fn greater(a: E, b: E) -> E {
+    E::Binary(BinaryOp::CmpGt, boxed(a), boxed(b))
+}
+
+/// `if threshold > 0`, on a constant, for the cases that only need a branch.
+fn when(threshold: f64, then: Vec<Stmt>, els: Vec<Stmt>) -> Stmt {
+    branch(greater(E::Const(threshold), E::Const(0.0)), then, els)
+}
+
+fn branch(cond: E, then: Vec<Stmt>, els: Vec<Stmt>) -> Stmt {
+    Stmt::If {
+        cond,
+        then: Block(then),
+        els: Block(els),
+    }
+}
+
+/// A branch on `x[0] > limit` that changes the local its condition reads, declares a local in each arm (one of them by a
+/// load), nests a second branch, and stores from inside.
+fn branching((limit, offset): (f64, f64)) -> KernelFn {
+    let inner = branch(
+        greater(add(local(0), E::Const(offset)), local(2)),
+        vec![
+            set(2, add(local(2), E::Const(1.0))),
+            store(2, mul(local(2), local(0))),
+        ],
+        vec![store(2, mul(local(2), local(1)))],
+    );
+    let then = vec![
+        set(0, mul(local(0), local(1))),
+        bind(2, un(UnaryOp::Sin, local(0))),
+        inner,
+        set(1, add(local(1), local(2))),
+    ];
+    let els = vec![load(2, 2), set(1, mul(local(1), local(2)))];
+    kernel(
+        K::F64,
+        3,
+        vec![
+            load(0, 0),
+            load(1, 1),
+            branch(greater(local(0), E::Const(limit)), then, els),
+            // The same local is declared again by a later branch, and once more outside any.
+            when(
+                1.0,
+                vec![bind(2, mul(local(0), local(0))), store(1, local(2))],
+                vec![],
+            ),
+            bind(2, mul(local(1), local(1))),
+            store(0, add(mul(local(1), local(0)), local(2))),
+        ],
+    )
+}
+
+/// `x[0]` is 0.4. The first two take the outer `then` arm, which lowers local 0 to 0.28, below the limit it was tested
+/// against, and take the two arms of the inner branch; the third takes the outer `else` arm.
+const CASES: [(f64, f64); 3] = [(0.35, 0.0), (0.35, -1.0), (2.0, 0.0)];
+
+#[test]
+fn a_branch_is_differentiated_along_the_arm_that_ran() {
+    for case in CASES {
+        assert_transposes(&format!("{case:?}"), &branching(case), K::F64, 1e-12);
+    }
+}
+
+#[test]
+fn the_gradient_through_a_branch_agrees_with_central_differences() {
+    for case in CASES {
+        assert_central_differences(&branching(case));
+    }
 }

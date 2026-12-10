@@ -40,9 +40,9 @@ parameters in `wrt`. Parameter `kernel.params.len() + i` of the result belongs t
   the kernel leaves zero in each element it stores. For an input the gradient is added to what is there.
 - for a float scalar, a write-only one-element buffer that receives the gradient.
 
-It covers a kernel that is one thread running `Let`, `Assign`, `Load` and `Store` on float and integer buffers, with the
-same types and expressions as forward mode. A launched kernel, allocations, branches, loops, calls, collectives and
-read-write float buffers are refused.
+It covers a kernel that is one thread running `Let`, `Assign`, `Load`, `Store` and `If` on float and integer buffers,
+with the same types and expressions as forward mode. The gradient is the one of the arms that ran. A launched kernel,
+allocations, loops, early exits, calls, collectives and read-write float buffers are refused.
 
 ## Preconditions
 
