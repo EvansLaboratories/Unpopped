@@ -363,6 +363,8 @@ impl<'a> Machine<'a> {
             | Stmt::Load { .. }
             | Stmt::MaskedLoad { .. }
             | Stmt::Sample { .. }
+            | Stmt::BindlessLoad { .. }
+            | Stmt::BindlessStore { .. }
             | Stmt::Assign { .. }
             | Stmt::Store { .. }
             | Stmt::MaskedStore { .. }
@@ -522,6 +524,28 @@ impl<'a> Machine<'a> {
                     self.settle(*local, f)
                 };
                 self.locals[*local as usize] = Some(v);
+            }
+            Stmt::BindlessLoad {
+                local,
+                table,
+                handle,
+                coords,
+                ..
+            } => {
+                let place = self.bindless_place(table, handle, coords)?;
+                let v = self.load(&place)?;
+                self.locals[*local as usize] = Some(v);
+            }
+            Stmt::BindlessStore {
+                table,
+                handle,
+                coords,
+                value,
+                ..
+            } => {
+                let place = self.bindless_place(table, handle, coords)?;
+                let v = self.eval_expr(value)?;
+                self.store(&place, v)?;
             }
             Stmt::Sample {
                 local,

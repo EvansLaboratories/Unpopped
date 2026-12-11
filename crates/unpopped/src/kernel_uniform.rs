@@ -453,6 +453,7 @@ impl Walk<'_> {
             | Stmt::MarkedLoad { .. }
             | Stmt::MaskedLoad { .. }
             | Stmt::Sample { .. }
+            | Stmt::BindlessLoad { .. }
             | Stmt::Assign { .. }
             | Stmt::AtomicRmw { .. }
             | Stmt::AtomicCas { .. }
@@ -467,6 +468,9 @@ impl Walk<'_> {
             Stmt::If { .. } | Stmt::For { .. } | Stmt::While { .. } => {
                 self.control(st, div, poisoned)?;
             }
+            Stmt::BindlessStore {
+                handle, nonuniform, ..
+            } => self.handle_site(handle, *nonuniform)?,
             Stmt::Store { .. }
             | Stmt::MarkedStore { .. }
             | Stmt::SetPtr { .. }
@@ -582,6 +586,20 @@ impl Walk<'_> {
                     || self.expr_lane(fill);
                 self.mark_by(*local, block, lane);
             }
+            Stmt::BindlessLoad {
+                local,
+                table,
+                handle,
+                coords,
+                nonuniform,
+            } => {
+                self.handle_site(handle, *nonuniform)?;
+                let written = table.iter().any(|b| !self.read_only(*b));
+                let block = written || self.expr(handle) || coords.iter().any(|c| self.expr(c));
+                let lane =
+                    written || self.expr_lane(handle) || coords.iter().any(|c| self.expr_lane(c));
+                self.mark_by(*local, block, lane);
+            }
             Stmt::Sample {
                 local,
                 buffer,
@@ -643,6 +661,16 @@ impl Walk<'_> {
             // whether the phase has completed depends on when this thread asks
             Stmt::MbarTestWait { result, .. } => self.mark(*result),
             _ => unreachable!("defines is called for local-defining statements only"),
+        }
+        Ok(())
+    }
+
+    /// A bindless handle not marked `nonuniform` is the same in every lane of a subgroup.
+    fn handle_site(&self, handle: &ScalarExpr, nonuniform: bool) -> Result<(), KernelError> {
+        if self.check && !nonuniform && self.expr_lane(handle) {
+            return Err(KernelError::TypeMismatch {
+                what: "a bindless handle that may differ between the lanes of a subgroup, without `nonuniform`",
+            });
         }
         Ok(())
     }
@@ -784,6 +812,7 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             | Stmt::MarkedLoad { local, .. }
             | Stmt::MaskedLoad { local, .. }
             | Stmt::Sample { local, .. }
+            | Stmt::BindlessLoad { local, .. }
             | Stmt::Assign { local, .. }
             | Stmt::MulticastLoadReduce { local, .. } => one(*local, defs),
             Stmt::Collective { result, .. } | Stmt::ReadCounter { result, .. } => {

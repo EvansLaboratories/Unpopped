@@ -3,6 +3,7 @@
 //! `kernel.rs` so neither file outgrows the size the analysers accept.
 
 mod async_copy;
+mod bindless;
 mod collective;
 mod extern_call;
 mod launch_grid;
@@ -1081,6 +1082,9 @@ fn check_stmt(
             )?;
         }
         Stmt::Sample { .. } => sample::check_sample(k, st, sc, declared_here)?,
+        Stmt::BindlessLoad { .. } | Stmt::BindlessStore { .. } => {
+            bindless::check_bindless(k, st, sc, declared_here)?;
+        }
         Stmt::MatVec { .. } | Stmt::OuterAccumulate { .. } => matvec::check_matvec(k, st, sc)?,
         Stmt::Print { parts } => check_print(k, parts, sc)?,
         Stmt::ScheduleHint { hint } => check_schedule_hint(*hint, sc)?,

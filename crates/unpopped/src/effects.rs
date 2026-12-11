@@ -326,6 +326,37 @@ impl<'a> Walk<'a> {
             Stmt::Store { place, .. }
             | Stmt::MarkedStore { place, .. }
             | Stmt::MaskedStore { place, .. } => self.write(place),
+            // which entry is used is not known here, so every one is
+            Stmt::BindlessLoad {
+                table,
+                handle,
+                coords,
+                ..
+            } => {
+                self.pure_calls(handle);
+                for &buffer in table {
+                    self.read(&Place::Logical {
+                        buffer,
+                        coords: coords.clone(),
+                    });
+                }
+            }
+            Stmt::BindlessStore {
+                table,
+                handle,
+                coords,
+                value,
+                ..
+            } => {
+                self.pure_calls(handle);
+                self.pure_calls(value);
+                for &buffer in table {
+                    self.write(&Place::Logical {
+                        buffer,
+                        coords: coords.clone(),
+                    });
+                }
+            }
             Stmt::Sample { buffer, coords, .. } => self.read(&Place::Logical {
                 buffer: *buffer,
                 coords: coords.clone(),

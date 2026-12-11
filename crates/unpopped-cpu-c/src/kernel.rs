@@ -269,6 +269,9 @@ impl Emitter<'_> {
                 return Err(refuse("a Print: the serial C has no output channel (U48)"));
             }
             Stmt::Sample { .. } => return Err(refuse("a Sample: no lowering yet")),
+            Stmt::BindlessLoad { .. } | Stmt::BindlessStore { .. } => {
+                return Err(refuse("a bindless access: no lowering yet"));
+            }
             Stmt::MatVec { .. } | Stmt::OuterAccumulate { .. } => {
                 return Err(refuse("a matrix-vector statement: no lowering yet"));
             }
