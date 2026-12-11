@@ -63,6 +63,9 @@ fn walk(
     entry: bool,
     site: Option<&Stmt>,
 ) -> Result<bool, KernelError> {
+    let across = syncs_across_blocks(&k.body, externs, cross_callees);
+    let beyond = |s: &Scope| matches!(s, Scope::Device | Scope::System);
+    let clustered = clustered(k);
     let mut w = Walk {
         site,
         site_seen: false,
@@ -70,7 +73,13 @@ fn walk(
         barrier_callees,
         externs,
         entry,
-        device: syncs_across_blocks(&k.body, externs, cross_callees),
+        // a work request in a clustered launch is itself a rendezvous of the cluster's blocks
+        device: across || (clustered && holds_work_request(&k.body)),
+        grant_differs: if clustered {
+            syncs_at(&k.body, externs, cross_callees, &beyond)
+        } else {
+            across
+        },
         divergent: vec![false; k.locals.len()],
         lane: vec![false; k.locals.len()],
         tid_like: vec![false; k.locals.len()],
@@ -147,7 +156,17 @@ pub(crate) fn syncs_across_blocks(
     cross_callees: &[bool],
 ) -> bool {
     let wide = |s: &Scope| matches!(s, Scope::Device | Scope::Cluster | Scope::System);
-    let inner = |b: &Block| syncs_across_blocks(b, externs, cross_callees);
+    syncs_at(b, externs, cross_callees, &wide)
+}
+
+/// Whether `b` synchronizes at a scope `wide` accepts. A call that synchronizes across blocks counts at any width.
+fn syncs_at(
+    b: &Block,
+    externs: &[ExternSig],
+    cross_callees: &[bool],
+    wide: &dyn Fn(&Scope) -> bool,
+) -> bool {
+    let inner = |b: &Block| syncs_at(b, externs, cross_callees, wide);
     b.0.iter().any(|st| match st {
         Stmt::Barrier { scope, .. } | Stmt::Collective { scope, .. } => wide(scope),
         Stmt::ExternCall { decl, .. } => externs
@@ -159,6 +178,21 @@ pub(crate) fn syncs_across_blocks(
             .unwrap_or(false),
         Stmt::If { then, els, .. } => inner(then) || inner(els),
         Stmt::For { body, .. } | Stmt::While { body, .. } => inner(body),
+        _ => false,
+    })
+}
+
+/// Whether the launch groups its blocks into clusters of more than one.
+fn clustered(k: &KernelFn) -> bool {
+    let dims = k.launch.as_ref().and_then(|l| l.cluster);
+    dims.is_some_and(|d| d.iter().any(|&n| n > 1))
+}
+
+fn holds_work_request(b: &Block) -> bool {
+    b.0.iter().any(|st| match st {
+        Stmt::WorkRequest { .. } => true,
+        Stmt::If { then, els, .. } => holds_work_request(then) || holds_work_request(els),
+        Stmt::For { body, .. } | Stmt::While { body, .. } => holds_work_request(body),
         _ => false,
     })
 }
@@ -178,6 +212,9 @@ struct Walk<'a> {
     entry: bool,
     /// The kernel synchronizes across blocks, so `BlockIdx` is divergent.
     device: bool,
+    /// Blocks that synchronize may have been told differently whether a work request was granted: the kernel
+    /// synchronizes across blocks, and beyond one cluster when it has clusters.
+    grant_differs: bool,
     divergent: Vec<bool>,
     /// Per local: may differ between the lanes of one subgroup (a subset of `divergent`).
     lane: Vec<bool>,
@@ -543,6 +580,8 @@ impl Walk<'_> {
             | Stmt::MaskedSync { .. }
             | Stmt::CopyAsync { .. }
             | Stmt::CopyBulk { .. }
+            | Stmt::CopyBulkMulticast { .. }
+            | Stmt::MbarCluster { .. }
             | Stmt::CopyUnpack { .. }
             | Stmt::WgmmaFence
             | Stmt::WgmmaCommit
@@ -553,6 +592,7 @@ impl Walk<'_> {
             | Stmt::Tcgen05MmaPair { .. }
             | Stmt::Tcgen05Cp { .. }
             | Stmt::Tcgen05Commit { .. }
+            | Stmt::Tcgen05CommitMulticast { .. }
             | Stmt::Tcgen05Ld { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
@@ -707,12 +747,27 @@ impl Walk<'_> {
             } => {
                 let block = self.expr(tiles) || self.expr(iters_per_tile);
                 let lane = self.expr_lane(tiles) || self.expr_lane(iters_per_tile);
-                self.mark_by(*first, block, lane);
-                self.mark_by(*count, block, lane);
+                // each block has its own run
+                self.mark_by(*first, block || self.device, lane);
+                self.mark_by(*count, block || self.device, lane);
             }
-            // the block asks as one, so every thread gets the same answer: nothing is marked
-            Stmt::WorkRequest { .. } | Stmt::GridRegisters { .. } => {
+            // The threads of a block ask as one and get the same answer, which differs only between blocks. With clusters
+            // the whole cluster asks (`device` is then set, so control that depends on the block index is refused).
+            Stmt::WorkRequest { granted, block } => {
                 self.collective_site(Scope::Block, skipped, skipped_lane)?;
+                if self.grant_differs {
+                    self.mark_block(*granted);
+                }
+                if self.device {
+                    block.iter().for_each(|&l| self.mark_block(l));
+                }
+            }
+            Stmt::GridRegisters { op, .. } => {
+                self.collective_site(Scope::Block, skipped, skipped_lane)?;
+                match op {
+                    GridRegisterOp::Take { granted } if self.device => self.mark_block(*granted),
+                    _ => {}
+                }
             }
             Stmt::Collective { result, scope, .. } => {
                 self.mark(*result);

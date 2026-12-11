@@ -157,7 +157,13 @@ fn in_scope(k: &KernelFn, local: u32, sc: &Scope) -> Result<(), KernelError> {
     }
 }
 
-/// A source pointer of `local`'s `SetPtr`: set, in scope, and of the same pointee and space.
+/// Whether a pointer declared in `want` may be set from something in `have`: its own space, or any space for a
+/// `Generic` pointer. Not the reverse.
+fn takes(want: MemorySpace, have: MemorySpace) -> bool {
+    want == have || want == MemorySpace::Generic
+}
+
+/// A source pointer of `local`'s `SetPtr`: set, in scope, of the same pointee, and in a space `local` takes.
 fn source(
     k: &KernelFn,
     local: u32,
@@ -167,7 +173,7 @@ fn source(
 ) -> Result<(), KernelError> {
     let have = pointee(k, from)?;
     in_scope(k, from, sc)?;
-    if have == want {
+    if have.0 == want.0 && takes(want.1, have.1) {
         Ok(())
     } else {
         refuse(
@@ -211,7 +217,7 @@ fn check_base(
     debug_assert!(sc.tys.len() == k.locals.len());
     if have_elem != elem {
         refuse(local, "a base whose element type is not the pointee")
-    } else if have_space != space {
+    } else if !takes(space, have_space) {
         refuse(local, "a base in another memory space than the pointer's")
     } else {
         Ok(())

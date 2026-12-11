@@ -170,3 +170,72 @@ fn the_reference_interpreter_refuses_each_by_name() {
         );
     }
 }
+
+/// Blocks in clusters of two.
+fn clustered(body: Vec<Stmt>) -> KernelFn {
+    let mut k = kernel(body);
+    k.launch = Some(LaunchShape::new([4, 1, 1], [4, 1, 1]).with_cluster([2, 1, 1]));
+    k
+}
+
+fn id(e: ExecId) -> ScalarExpr {
+    ScalarExpr::Exec(e)
+}
+
+/// Each block gets its own answer, so a barrier the whole grid must reach may not depend on one.
+#[test]
+fn an_answer_differs_between_blocks() {
+    let take = registers(GridRegisterOp::Take { granted: 0 }, 8);
+    for (st, local) in [(request(), 0), (request(), 1), (take, 0), (share(u(7)), 0)] {
+        for k in [kernel, clustered] {
+            let k = k(vec![
+                st.clone(),
+                when(ScalarExpr::Local(local), vec![Stmt::barrier(Scope::Device)]),
+            ]);
+            assert_eq!(
+                check_kernel(&k),
+                Err(KernelError::BarrierDivergent),
+                "{st:?} {local}"
+            );
+        }
+    }
+}
+
+/// With clusters, a request takes over a whole cluster: its blocks learn together whether it was granted.
+#[test]
+fn the_blocks_of_a_cluster_agree_on_whether_a_request_was_granted() {
+    let k = clustered(vec![
+        request(),
+        when(ScalarExpr::Local(0), vec![Stmt::barrier(Scope::Cluster)]),
+    ]);
+    assert_eq!(check_kernel(&k), Ok(()));
+}
+
+#[test]
+fn each_block_of_a_cluster_gets_its_own_block_index() {
+    for local in 1..4 {
+        let k = clustered(vec![
+            request(),
+            when(
+                ScalarExpr::Local(local),
+                vec![Stmt::barrier(Scope::Cluster)],
+            ),
+        ]);
+        assert_eq!(check_kernel(&k), Err(KernelError::BarrierDivergent));
+    }
+}
+
+#[test]
+fn a_request_in_a_cluster_needs_the_whole_cluster() {
+    for who in [ExecId::BlockIdx(0), ExecId::ClusterCtaRank] {
+        let one_block = vec![when(id(who), vec![request()])];
+        assert_eq!(
+            check_kernel(&clustered(one_block)),
+            Err(KernelError::BarrierDivergent),
+            "{who:?}"
+        );
+    }
+    // without clusters one block may ask by itself
+    let alone = kernel(vec![when(id(ExecId::BlockIdx(0)), vec![request()])]);
+    assert_eq!(check_kernel(&alone), Ok(()));
+}
