@@ -152,6 +152,8 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
         Stmt::CopyTensor { .. } => Some("a tensor-map copy (Stmt::CopyTensor)"),
         Stmt::PrefetchTensor { .. } => Some("a tensor-map prefetch (Stmt::PrefetchTensor)"),
         Stmt::CopyTensorStore { .. } => Some("a tensor-map store (Stmt::CopyTensorStore)"),
+        Stmt::GatherTensor { .. } => Some("a four-row tensor-map gather (Stmt::GatherTensor)"),
+        Stmt::ScatterTensor { .. } => Some("a four-row tensor-map scatter (Stmt::ScatterTensor)"),
         Stmt::TensorMapReplace { .. } => Some("a tensor-map change (Stmt::TensorMapReplace)"),
         Stmt::TensorMapFence { .. } => Some("a tensor-map fence (Stmt::TensorMapFence)"),
         Stmt::TensorMapCopyFence { .. } => {

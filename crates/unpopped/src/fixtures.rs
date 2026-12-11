@@ -184,6 +184,8 @@ variants! {
     CopyTensor { .. },
     PrefetchTensor { .. },
     CopyTensorStore { .. },
+    GatherTensor { .. },
+    ScatterTensor { .. },
     TensorMapReplace { .. },
     TensorMapFence { .. },
     TensorMapCopyFence { .. },
@@ -1565,6 +1567,44 @@ fn prefetch_tensor() -> KernelFn {
     )
 }
 
+/// `GatherTensor`: four rows of the tensor of buffer 0, picked by the program, into `Shared`. Only an NVIDIA emitter
+/// lowers it.
+fn gather_tensor() -> KernelFn {
+    with_tensor_map(
+        "gather_tensor",
+        vec![on_thread0(vec![Stmt::GatherTensor {
+            dst: alloc_at(0, u(0)),
+            src: 0,
+            map: tensor_map_at_0(),
+            col: u(0),
+            rows: [u(0), u(3), u(1), u(7)],
+            bar: alloc_at(1, u(0)),
+        }])],
+    )
+    .with_allocs(vec![
+        alloc("dst", MemorySpace::Shared, F32, 16),
+        alloc("bar", MemorySpace::Shared, U64, 1),
+    ])
+}
+
+/// `ScatterTensor`: one tile of four rows from `Shared` into four rows of the tensor of buffer 0. Only an NVIDIA emitter
+/// lowers it.
+fn scatter_tensor() -> KernelFn {
+    let mut k = with_tensor_map(
+        "scatter_tensor",
+        vec![on_thread0(vec![Stmt::ScatterTensor {
+            dst: 0,
+            map: tensor_map_at_0(),
+            col: u(0),
+            rows: [u(0), u(3), u(1), u(7)],
+            src: alloc_at(0, u(0)),
+        }])],
+    )
+    .with_allocs(vec![alloc("src", MemorySpace::Shared, F32, 16)]);
+    k.params[0] = Param::buffer("dst", F32, BufferRole::Write, Some(1));
+    k
+}
+
 /// `CopyTensorStore`: one 1-D tile from `Shared` into the tensor of buffer 0. Only an NVIDIA emitter lowers it.
 fn copy_tensor_store() -> KernelFn {
     let mut k = with_tensor_map(
@@ -1993,6 +2033,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("CopyTensor", k(copy_tensor())),
         ("PrefetchTensor", k(prefetch_tensor())),
         ("CopyTensorStore", k(copy_tensor_store())),
+        ("GatherTensor", k(gather_tensor())),
+        ("ScatterTensor", k(scatter_tensor())),
         ("TensorMapReplace", k(tensor_map_replace())),
         ("TensorMapFence", k(tensor_map_fence())),
         ("TensorMapCopyFence", k(tensor_map_copy_fence())),
@@ -2287,7 +2329,8 @@ pub fn needs(name: &str) -> &'static str {
         "MbarCluster" => "launch, two-block cluster, mbarrier",
         "CopyTensor" => "launch, shared tile, mbarrier, tensor map",
         "PrefetchTensor" => "launch, tensor map",
-        "CopyTensorStore" => "launch, shared tile, tensor map",
+        "CopyTensorStore" | "ScatterTensor" => "launch, shared tile, tensor map",
+        "GatherTensor" => "launch, shared tile, mbarrier, tensor map",
         "TensorMapReplace" | "TensorMapFence" => "launch, tensor map",
         "TensorMapCopyFence" => "launch, shared array, tensor map",
         "Wgmma" => "warpgroup launch, shared tiles, operand layouts",
@@ -2339,8 +2382,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 94 variants on this base, and U94 adds two
-        assert_eq!(ALL.len(), 96, "the Stmt variants this list was written for");
+        // the positive control: the enum has 94 variants before U94, which adds two, and U98 adds two more
+        assert_eq!(ALL.len(), 98, "the Stmt variants this list was written for");
     }
 
     #[test]

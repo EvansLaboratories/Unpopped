@@ -589,6 +589,33 @@ impl<'a> Walk<'a> {
                     self.write(&tensor);
                 }
             }
+            Stmt::GatherTensor {
+                dst,
+                src,
+                map,
+                col,
+                rows,
+                bar,
+            } => {
+                self.tensor_read(*src, map, &four_rows(col, rows));
+                self.write(dst);
+                self.rmw(bar);
+                self.out.ordering = true;
+            }
+            Stmt::ScatterTensor {
+                dst,
+                map,
+                col,
+                rows,
+                src,
+            } => {
+                self.read(map);
+                self.read(src);
+                self.write(&Place::Logical {
+                    buffer: *dst,
+                    coords: four_rows(col, rows),
+                });
+            }
             Stmt::TensorMapCopyFence { dst, src, .. } => {
                 self.read(src);
                 self.write(dst);
@@ -607,4 +634,9 @@ impl<'a> Walk<'a> {
             }
         }
     }
+}
+
+/// The coordinates of a four-row tensor copy as one list: the column, then the four rows.
+fn four_rows(col: &ScalarExpr, rows: &[ScalarExpr; 4]) -> Vec<ScalarExpr> {
+    std::iter::once(col).chain(rows).cloned().collect()
 }
