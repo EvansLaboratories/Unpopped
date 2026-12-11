@@ -2279,6 +2279,47 @@ pub enum Stmt {
         #[serde(default)]
         im2col: bool,
     },
+    /// A bulk copy of **four rows** of a two-dimensional tensor, picked by the program, into the `Shared` allocation place
+    /// `dst`, issued by one thread and completing on an `mbarrier` as [`Stmt::CopyTensor`] does
+    /// (`cp.async.bulk.tensor.2d.shared::cluster.global.tile::gather4.mbarrier::complete_tx::bytes`; PTX ISA 9.5 section
+    /// 5.5.3.4; ROADMAP U103). The four rows are not contiguous: each starts at column `col` of the row `rows[i]`, and the map's
+    /// box is one row tall, so the destination holds the four rows one after another. `src`, `map` and `bar` are as in
+    /// [`Stmt::CopyTensor`], and the map must describe a two-dimensional tensor (the checker cannot see the map). The
+    /// coordinates are 32-bit and must not be negative. **Only an NVIDIA emitter lowers it** (PTX: `sm_100` or later
+    /// for a `shared::cta` destination, `sm_100a` for `shared::cluster`): the interpreter and `unpopped-cpu-c` refuse it by name,
+    /// with no emulation.
+    GatherTensor {
+        /// The first destination element: a `Shared` allocation place of the source buffer's element type.
+        dst: Place,
+        /// The buffer parameter the tensor map describes.
+        src: u32,
+        /// The first element of the tensor map: a place of a readable 64-bit global buffer.
+        map: Place,
+        /// The column the four rows start at: one integer expression.
+        col: ScalarExpr,
+        /// The four rows, as integer expressions, in the order they land in the destination.
+        rows: [ScalarExpr; 4],
+        /// The `mbarrier` (a `Shared` 64-bit element) the copy completes on.
+        bar: Place,
+    },
+    /// The reverse of [`Stmt::GatherTensor`]: one tile of four rows in the `Shared` allocation place `src` is written
+    /// to four non-contiguous rows of the two-dimensional tensor a tensor map describes, issued by one thread
+    /// (`cp.async.bulk.tensor.2d.global.shared::cta.tile::scatter4.bulk_group`; PTX ISA 9.5 section 5.5.3.4; ROADMAP
+    /// U103). It joins this thread's open bulk group like [`Stmt::CopyTensorStore`]. There is no reducing form: PTX has
+    /// none for `scatter4`. **Only an NVIDIA emitter lowers it** (PTX: `sm_100a`): the interpreter and `unpopped-cpu-c` refuse
+    /// it by name.
+    ScatterTensor {
+        /// The buffer parameter the tensor map describes, which must be writable.
+        dst: u32,
+        /// The first element of the tensor map: a place of a readable 64-bit global buffer.
+        map: Place,
+        /// The column each row starts at, as in [`Stmt::GatherTensor`].
+        col: ScalarExpr,
+        /// The four destination rows, in the order they are taken from the source.
+        rows: [ScalarExpr; 4],
+        /// The first source element: a `Shared` allocation place of the destination buffer's element type.
+        src: Place,
+    },
     /// Change one field of a tensor map (`tensormap.replace.tile.{field}.{global,shared::cta}.b1024`; PTX ISA
     /// 9.7.10.29; ROADMAP U82). A tensor map is an opaque 128-byte object the host builds. `map` is the first of its 16
     /// 64-bit elements, in a writable global buffer or a `Shared` array. PTX makes the change a weak memory operation

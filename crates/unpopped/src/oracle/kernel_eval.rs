@@ -61,6 +61,10 @@ const TENSOR_PREFETCH_REFUSAL: &str =
     "PrefetchTensor (cp.async.bulk.prefetch.tensor): only an NVIDIA emitter lowers it";
 const TENSOR_STORE_REFUSAL: &str =
     "CopyTensorStore (cp.async.bulk.tensor): only an NVIDIA emitter lowers it";
+const TENSOR_GATHER_REFUSAL: &str =
+    "GatherTensor (cp.async.bulk.tensor tile::gather4): only an NVIDIA emitter lowers it";
+const TENSOR_SCATTER_REFUSAL: &str =
+    "ScatterTensor (cp.async.bulk.tensor tile::scatter4): only an NVIDIA emitter lowers it";
 const MAP_REPLACE_REFUSAL: &str =
     "TensorMapReplace (tensormap.replace): only an NVIDIA emitter lowers it";
 const MAP_FENCE_REFUSAL: &str =
@@ -459,6 +463,12 @@ impl<'a> Machine<'a> {
             Stmt::CopyTensorStore { .. } => {
                 return Err(KernelTrap::Unsupported(TENSOR_STORE_REFUSAL));
             }
+            Stmt::GatherTensor { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_GATHER_REFUSAL));
+            }
+            Stmt::ScatterTensor { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_SCATTER_REFUSAL));
+            }
             Stmt::TensorMapReplace { .. } => {
                 return Err(KernelTrap::Unsupported(MAP_REPLACE_REFUSAL));
             }
@@ -741,6 +751,12 @@ impl<'a> Machine<'a> {
             }
             Stmt::CopyTensorStore { .. } => {
                 return Err(KernelTrap::Unsupported(TENSOR_STORE_REFUSAL));
+            }
+            Stmt::GatherTensor { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_GATHER_REFUSAL));
+            }
+            Stmt::ScatterTensor { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_SCATTER_REFUSAL));
             }
             Stmt::TensorMapReplace { .. } => {
                 return Err(KernelTrap::Unsupported(MAP_REPLACE_REFUSAL));

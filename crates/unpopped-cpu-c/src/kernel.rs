@@ -479,6 +479,16 @@ impl Emitter<'_> {
                     "a tensor-map store (CopyTensorStore) is lowered by an NVIDIA emitter only",
                 ));
             }
+            Stmt::GatherTensor { .. } => {
+                return Err(refuse(
+                    "a four-row tensor-map gather (GatherTensor) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::ScatterTensor { .. } => {
+                return Err(refuse(
+                    "a four-row tensor-map scatter (ScatterTensor) is lowered by an NVIDIA emitter only",
+                ));
+            }
             Stmt::TensorMapReplace { .. } => {
                 return Err(refuse(
                     "a tensor-map change (TensorMapReplace) is lowered by an NVIDIA emitter only",

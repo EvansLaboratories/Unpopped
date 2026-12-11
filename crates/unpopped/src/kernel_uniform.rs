@@ -586,6 +586,8 @@ impl Walk<'_> {
             | Stmt::CopyTensor { .. }
             | Stmt::PrefetchTensor { .. }
             | Stmt::CopyTensorStore { .. }
+            | Stmt::GatherTensor { .. }
+            | Stmt::ScatterTensor { .. }
             | Stmt::TensorMapReplace { .. }
             | Stmt::TensorMapFence { .. }
             | Stmt::WgmmaFence

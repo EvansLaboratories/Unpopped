@@ -35,6 +35,8 @@ pub(super) fn check_tensor_map(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<()
             Ok(())
         }
         Stmt::CopyTensorStore { .. } => check_store(k, st, sc),
+        Stmt::GatherTensor { .. } => check_gather(k, st, sc),
+        Stmt::ScatterTensor { .. } => check_scatter(k, st, sc),
         Stmt::TensorMapReplace { map, field } => {
             if matches!(check_map(k, map, sc)?, Map::Global(role) if !role.writes()) {
                 return Err(refuse("a change to a tensor map that is not writable"));
@@ -119,6 +121,63 @@ fn check_store(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
         return Err(refuse("a reduce operation the element type does not have"));
     }
     Ok(())
+}
+
+/// A `GatherTensor`: the `CopyTensor` rules over the column and four rows, which are five integer coordinates.
+fn check_gather(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::GatherTensor {
+        dst,
+        src,
+        map,
+        col,
+        rows,
+        bar,
+    } = st
+    else {
+        unreachable!("check_gather is called for GatherTensor");
+    };
+    let (elem, role) = check_tensor(k, *src, map, &four_rows(col, rows), sc)?;
+    if !role.reads() {
+        return Err(KernelError::ReadFromWriteOnly { buffer: *src });
+    }
+    if shared_elem(k, dst, sc)? != elem {
+        return Err(KernelError::TypeMismatch {
+            what: "a GatherTensor destination and source element type",
+        });
+    }
+    if elem_bits(shared_elem(k, bar, sc)?) != 64 {
+        return Err(refuse("a barrier whose elements are not 64 bits"));
+    }
+    Ok(())
+}
+
+/// A `ScatterTensor`: the `CopyTensorStore` rules over the column and four rows, with no reduce.
+fn check_scatter(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::ScatterTensor {
+        dst,
+        map,
+        col,
+        rows,
+        src,
+    } = st
+    else {
+        unreachable!("check_scatter is called for ScatterTensor");
+    };
+    let (elem, role) = check_tensor(k, *dst, map, &four_rows(col, rows), sc)?;
+    if !role.writes() {
+        return Err(refuse("a store into a buffer that is not writable"));
+    }
+    if shared_elem(k, src, sc)? != elem {
+        return Err(KernelError::TypeMismatch {
+            what: "a ScatterTensor source and destination element type",
+        });
+    }
+    Ok(())
+}
+
+/// The column and the four rows of a four-row copy as one coordinate list.
+fn four_rows(col: &ScalarExpr, rows: &[ScalarExpr; 4]) -> Vec<ScalarExpr> {
+    std::iter::once(col).chain(rows).cloned().collect()
 }
 
 /// An im2col load: a tensor of at least three dimensions and one integer offset per spatial one.
