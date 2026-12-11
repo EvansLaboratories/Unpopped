@@ -71,7 +71,7 @@ fn kernel(st: Stmt, t: ElementKind, role: BufferRole, launch: LaunchShape) -> Ke
             "tile",
             MemorySpace::Shared,
             t,
-            Extent::Static(elems(t).into()),
+            Extent::Static(elems(t)),
         ),
         AllocDecl::new("bar", MemorySpace::Shared, U64, Extent::Static(1)),
     ])
