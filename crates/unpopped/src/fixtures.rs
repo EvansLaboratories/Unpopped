@@ -173,6 +173,9 @@ variants! {
     CopyUnpack { .. },
     AsyncCommit,
     AsyncWait { .. },
+    CopyBulkStore { .. },
+    BulkCommit,
+    BulkWait { .. },
     Call { .. },
     CallTuple { .. },
     LaunchGrid { .. },
@@ -1426,6 +1429,33 @@ fn async_wait() -> KernelFn {
     f32_kernel("async_wait", &[], vec![Stmt::AsyncWait { pending: 0 }]).with_launch(block32())
 }
 
+/// `CopyBulkStore`: a 16-byte bulk copy from `Shared` into a buffer.
+fn copy_bulk_store() -> KernelFn {
+    kernel(
+        "copy_bulk_store",
+        F32,
+        Some((F32, BufferRole::Write)),
+        &[],
+        vec![Stmt::CopyBulkStore {
+            dst: buf0(),
+            src: alloc_at(0, u(0)),
+            elems: 4,
+        }],
+    )
+    .with_launch(block32())
+    .with_allocs(vec![alloc("src", MemorySpace::Shared, F32, 4)])
+}
+
+/// `BulkCommit`: `cp.async.bulk.commit_group`.
+fn bulk_commit() -> KernelFn {
+    f32_kernel("bulk_commit", &[], vec![Stmt::BulkCommit]).with_launch(block32())
+}
+
+/// `BulkWait`: `cp.async.bulk.wait_group`.
+fn bulk_wait() -> KernelFn {
+    f32_kernel("bulk_wait", &[], vec![Stmt::BulkWait { pending: 0 }]).with_launch(block32())
+}
+
 /// `id(x) -> x`: a callee of one `F32` parameter and one result (locals 0 and 1).
 fn identity_callee() -> KernelFn {
     KernelFn::new(
@@ -1633,6 +1663,9 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("CopyUnpack", k(copy_unpack())),
         ("AsyncCommit", k(async_commit())),
         ("AsyncWait", k(async_wait())),
+        ("CopyBulkStore", k(copy_bulk_store())),
+        ("BulkCommit", k(bulk_commit())),
+        ("BulkWait", k(bulk_wait())),
         ("Call", call()),
         ("CallTuple", call_tuple()),
         ("LaunchGrid", launch_grid()),
@@ -1895,7 +1928,9 @@ pub fn needs(name: &str) -> &'static str {
         | "Fence"
         | "ProxyFence"
         | "AsyncCommit"
-        | "AsyncWait" => "launch",
+        | "AsyncWait"
+        | "BulkCommit"
+        | "BulkWait" => "launch",
         "MulticastLoadReduce" => "multi-device launch",
         "Collective" => "warp launch",
         "MaskedSync" | "MaskedCollective" => "warp launch",
@@ -1904,7 +1939,7 @@ pub fn needs(name: &str) -> &'static str {
         "TileLoad" | "TileMma" | "TileFill" | "TileStore" => "launch, tile allocations",
         "MbarInit" | "MbarArrive" | "MbarCompleteTx" | "MbarWait" | "MbarExpectTx"
         | "MbarTestWait" | "MbarInitFence" => "launch, mbarrier",
-        "CopyAsync" => "launch, shared tile",
+        "CopyAsync" | "CopyBulkStore" => "launch, shared tile",
         "CopyBulk" | "CopyUnpack" => "launch, shared tile, mbarrier",
         "Wgmma" => "warpgroup launch, shared tiles, operand layouts",
         "WgmmaFence" | "WgmmaCommit" | "WgmmaWait" => "warpgroup launch",
@@ -1954,8 +1989,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 76 variants on this base
-        assert_eq!(ALL.len(), 76, "the Stmt variants this list was written for");
+        // the positive control: the enum has 79 variants on this base
+        assert_eq!(ALL.len(), 79, "the Stmt variants this list was written for");
     }
 
     #[test]

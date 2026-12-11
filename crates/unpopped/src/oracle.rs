@@ -105,6 +105,7 @@
 mod accum_policy;
 mod kernel_async;
 mod kernel_bindless;
+mod kernel_bulk_store;
 mod kernel_call;
 mod kernel_collective;
 pub mod kernel_eval;

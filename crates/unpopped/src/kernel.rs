@@ -1875,6 +1875,34 @@ pub enum Stmt {
         /// How many of the newest groups may stay in flight.
         pending: u32,
     },
+    /// A bulk copy of `elems` contiguous elements from the `Shared` allocation place `src` to the global buffer place
+    /// `dst`, issued by one thread (`cp.async.bulk.global.shared::cta.bulk_group`; ROADMAP U88). The copy is `elems`
+    /// times the element size bytes, a multiple of 16. It joins this thread's open bulk group: [`Stmt::BulkCommit`]
+    /// closes the group and [`Stmt::BulkWait`] waits for it. No `mbarrier` is involved.
+    ///
+    /// Until the covering wait, any access to a destination element is `KernelTrap::BulkStoreRace`, and a store to a
+    /// source element is `KernelTrap::WriteToInFlightAsyncRead`. The source is read through the asynchronous proxy, so
+    /// a thread that stored it needs [`Stmt::ProxyFence`] over `Shared` first, and an earlier generic store to the
+    /// destination needs one over `Global`. A thread that finishes without having waited is `KernelTrap::AsyncUnwaited`.
+    /// The oracle reads the source at issue and writes the destination at the wait. `unpopped-cpu-c` refuses it.
+    CopyBulkStore {
+        /// The first destination element: a place of a writable global buffer.
+        dst: Place,
+        /// The first source element: a `Shared` allocation place of the same element type.
+        src: Place,
+        /// How many consecutive elements; `elems` times the element size is a multiple of 16 bytes.
+        elems: u32,
+    },
+    /// Close this thread's open [`Stmt::CopyBulkStore`] copies into one bulk group (`cp.async.bulk.commit_group`). A
+    /// commit with no open copy still makes a group. These groups are separate from the [`Stmt::AsyncCommit`] ones.
+    BulkCommit,
+    /// Wait until at most `pending` of this thread's committed bulk groups are still in flight
+    /// (`cp.async.bulk.wait_group`); the older ones have then written their destinations. Another thread that reads
+    /// them still needs to be ordered after this wait, by a barrier or a release and acquire.
+    BulkWait {
+        /// How many of the newest groups may stay in flight.
+        pending: u32,
+    },
     /// Call another kernel of the same [`Module`]: `result = callee(args...)`. The callee is a
     /// [`KernelFn`] (PM ruling 2026-11-02 on `docs/options-u3-remainder.md`, R1a); `callee` indexes
     /// [`Module::fns`]. Alone, `check_kernel` refuses it (the callee lives in the module); `check_module` resolves it
@@ -2759,9 +2787,9 @@ pub enum KernelError {
         /// What is wrong.
         what: &'static str,
     },
-    /// A `Stmt::CopyBulk` the checker refuses: a destination that is not `Shared`, a source that is not a readable global
-    /// buffer, mismatched element types, a size that is not a multiple of 16 bytes, or a barrier that is not a `Shared`
-    /// 64-bit element.
+    /// A bulk copy the checker refuses (`CopyBulk`, `CopyUnpack`, `CopyBulkStore`): a side that is not in the memory
+    /// space the statement needs, mismatched element types, a size that is not a multiple of 16 bytes, or a barrier that
+    /// is not a `Shared` 64-bit element.
     BulkCopyUnsupported {
         /// What is wrong.
         what: &'static str,

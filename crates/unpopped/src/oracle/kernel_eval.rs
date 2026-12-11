@@ -487,6 +487,9 @@ impl<'a> Machine<'a> {
             Stmt::Barrier { .. } => {
                 return Err(KernelTrap::Unsupported("Barrier (run_launch runs it)"));
             }
+            Stmt::CopyBulkStore { .. } | Stmt::BulkCommit | Stmt::BulkWait { .. } => {
+                return Err(KernelTrap::Unsupported("a bulk store (run_launch runs it)"));
+            }
             Stmt::CopyAsync { .. } | Stmt::AsyncCommit | Stmt::AsyncWait { .. } => {
                 return Err(KernelTrap::Unsupported(
                     "an async copy (run_launch runs it)",
@@ -645,6 +648,9 @@ impl<'a> Machine<'a> {
             } => self.tcgen05_ld(*src, col, *count, *dst)?,
             Stmt::AsyncCommit => self.async_commit()?,
             Stmt::AsyncWait { pending } => self.async_wait(*pending)?,
+            Stmt::CopyBulkStore { dst, src, elems } => self.copy_bulk_store(dst, src, *elems)?,
+            Stmt::BulkCommit => self.bulk_commit()?,
+            Stmt::BulkWait { pending } => self.bulk_wait(*pending)?,
             _ => unreachable!("exec_simple is called for straight-line statements only"),
         }
         Ok(())

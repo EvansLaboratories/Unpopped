@@ -400,7 +400,9 @@ impl<'a> Walk<'a> {
             | Stmt::WgmmaCommit
             | Stmt::WgmmaWait { .. }
             | Stmt::AsyncCommit
-            | Stmt::AsyncWait { .. } => self.out.ordering = true,
+            | Stmt::AsyncWait { .. }
+            | Stmt::BulkCommit
+            | Stmt::BulkWait { .. } => self.out.ordering = true,
             Stmt::Collective { kind, scope, .. } | Stmt::CollectiveTuple { kind, scope, .. } => {
                 self.collective(kind, *scope);
             }
@@ -494,7 +496,7 @@ impl<'a> Walk<'a> {
                 self.read_alloc(*src);
                 self.write_alloc(*dst);
             }
-            Stmt::CopyAsync { dst, src, .. } => {
+            Stmt::CopyAsync { dst, src, .. } | Stmt::CopyBulkStore { dst, src, .. } => {
                 self.read(src);
                 self.write(dst);
             }
