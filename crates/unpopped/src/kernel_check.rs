@@ -17,6 +17,7 @@ mod participants;
 mod pointer;
 mod register_budget;
 mod sample;
+mod store_async;
 mod tcgen05;
 mod tensor_map;
 mod tile;
@@ -681,6 +682,8 @@ fn check_sync_stmt(
         Stmt::Tcgen05Mma { .. }
         | Stmt::Tcgen05MmaPair { .. }
         | Stmt::Tcgen05Cp { .. }
+        | Stmt::Tcgen05Shift { .. }
+        | Stmt::MmaRawDescriptor { .. }
         | Stmt::Tcgen05CommitMulticast { .. }
         | Stmt::Tcgen05Ld { .. }
         | Stmt::Tcgen05Alloc { .. }
@@ -709,6 +712,8 @@ fn check_sync_stmt(
         Stmt::CopyBulkStore { .. } => mbar::check_copy_bulk_store(k, st, sc)?,
         Stmt::CopyBulkReduce { .. } => bulk_peer::check_copy_bulk_reduce(k, st, sc)?,
         Stmt::CopyBulkCluster { .. } => bulk_peer::check_copy_bulk_cluster(k, st, sc)?,
+        Stmt::StoreAsyncCluster { .. } => store_async::check_store_async_cluster(k, st, sc)?,
+        Stmt::AsyncCopyArrive { .. } => mbar::check_mbar(k, st, sc)?,
         Stmt::BulkCommit | Stmt::BulkWait { .. } => {}
         Stmt::CopyTensor { .. }
         | Stmt::PrefetchTensor { .. }
@@ -1007,6 +1012,11 @@ fn check_stmt(
         Stmt::Store { place, value } => check_store(k, place, value, sc)?,
         Stmt::MarkedLoad { local, place, mark } => {
             marked_place(k, place, *mark)?;
+            if matches!(mark, AccessMark::Cache(op) if !op.on_load()) {
+                return Err(KernelError::TypeMismatch {
+                    what: "a cache operator that a load does not take",
+                });
+            }
             let elem = check_load_elem(k, place, sc)?;
             declare(k, *local, Ty::Scalar(elem), sc, declared_here)?;
         }
@@ -1088,6 +1098,8 @@ fn check_stmt(
         | Stmt::Tcgen05Mma { .. }
         | Stmt::Tcgen05MmaPair { .. }
         | Stmt::Tcgen05Cp { .. }
+        | Stmt::Tcgen05Shift { .. }
+        | Stmt::MmaRawDescriptor { .. }
         | Stmt::Tcgen05Commit { .. }
         | Stmt::Tcgen05CommitMulticast { .. }
         | Stmt::Tcgen05Ld { .. }
@@ -1123,6 +1135,8 @@ fn check_stmt(
         | Stmt::CopyBulkStore { .. }
         | Stmt::CopyBulkReduce { .. }
         | Stmt::CopyBulkCluster { .. }
+        | Stmt::StoreAsyncCluster { .. }
+        | Stmt::AsyncCopyArrive { .. }
         | Stmt::BulkCommit
         | Stmt::BulkWait { .. }
         | Stmt::Call { .. }
@@ -1345,6 +1359,11 @@ fn check_marked_store(
     sc: &Scope,
 ) -> Result<(), KernelError> {
     marked_place(k, place, mark)?;
+    if matches!(mark, AccessMark::Cache(op) if !op.on_store()) {
+        return Err(KernelError::TypeMismatch {
+            what: "a cache operator that a store does not take",
+        });
+    }
     if !matches!(check_expr(k, value, sc)?, Ty::Scalar(_)) {
         return Err(KernelError::TypeMismatch {
             what: "a packed value in a MarkedStore",

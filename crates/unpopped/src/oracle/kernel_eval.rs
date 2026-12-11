@@ -68,6 +68,8 @@ const MAP_FENCE_REFUSAL: &str =
 const MAP_COPY_FENCE_REFUSAL: &str =
     "TensorMapCopyFence (tensormap.cp_fenceproxy): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a copy into tensor memory (ROADMAP U86).
+const RAW_DESCRIPTOR_REFUSAL: &str =
+    "MmaRawDescriptor (a matrix multiply given descriptor words): only an NVIDIA emitter lowers it";
 const CP_REFUSAL: &str = "Tcgen05Cp (tcgen05.cp): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a commit that signals other blocks of a cluster (ROADMAP U95).
 const COMMIT_MULTICAST_REFUSAL: &str =
@@ -82,6 +84,9 @@ const BULK_REDUCE_REFUSAL: &str =
     "CopyBulkReduce (cp.reduce.async.bulk): only an NVIDIA emitter lowers it";
 const BULK_CLUSTER_REFUSAL: &str =
     "CopyBulkCluster (a bulk copy into another block): only an NVIDIA emitter lowers it";
+const STORE_ASYNC_CLUSTER_REFUSAL: &str = "StoreAsyncCluster (st.async or red.async into another block): only an NVIDIA emitter lowers it";
+const COPY_ARRIVE_REFUSAL: &str =
+    "AsyncCopyArrive (cp.async.mbarrier.arrive): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a statement that names its participants: refused by name, never emulated.
 pub(super) const MASKED_SYNC_REFUSAL: &str =
     "MaskedSync (a barrier with a member mask): only an NVIDIA emitter lowers it";
@@ -481,9 +486,19 @@ impl<'a> Machine<'a> {
             Stmt::CopyBulkCluster { .. } => {
                 return Err(KernelTrap::Unsupported(BULK_CLUSTER_REFUSAL));
             }
+            Stmt::StoreAsyncCluster { .. } => {
+                return Err(KernelTrap::Unsupported(STORE_ASYNC_CLUSTER_REFUSAL));
+            }
+            Stmt::AsyncCopyArrive { .. } => {
+                return Err(KernelTrap::Unsupported(COPY_ARRIVE_REFUSAL));
+            }
+            Stmt::MmaRawDescriptor { .. } => {
+                return Err(KernelTrap::Unsupported(RAW_DESCRIPTOR_REFUSAL));
+            }
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
+            | Stmt::Tcgen05Shift { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
             | Stmt::Tcgen05RelinquishPermit => {
@@ -752,9 +767,31 @@ impl<'a> Machine<'a> {
             Stmt::CopyBulkCluster { .. } => {
                 return Err(KernelTrap::Unsupported(BULK_CLUSTER_REFUSAL));
             }
+            Stmt::StoreAsyncCluster { .. } => {
+                return Err(KernelTrap::Unsupported(STORE_ASYNC_CLUSTER_REFUSAL));
+            }
+            Stmt::AsyncCopyArrive { .. } => {
+                return Err(KernelTrap::Unsupported(COPY_ARRIVE_REFUSAL));
+            }
+            Stmt::MmaRawDescriptor { .. } => {
+                return Err(KernelTrap::Unsupported(RAW_DESCRIPTOR_REFUSAL));
+            }
             Stmt::Tcgen05Alloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, true)?,
             Stmt::Tcgen05Dealloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, false)?,
             Stmt::Tcgen05RelinquishPermit => self.tcgen05_relinquish()?,
+            Stmt::Tcgen05Shift {
+                d,
+                lane,
+                col,
+                two_block,
+            } => {
+                if *two_block {
+                    return Err(KernelTrap::Unsupported(
+                        "Tcgen05Shift with two_block (tcgen05.shift.cta_group::2)",
+                    ));
+                }
+                self.tcgen05_shift(*d, lane, col)?;
+            }
             Stmt::Tcgen05Ld {
                 src,
                 col,

@@ -138,6 +138,10 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
             Some("a two-block tcgen05.mma (Stmt::Tcgen05MmaPair, cta_group::2)")
         }
         Stmt::Tcgen05Cp { .. } => Some("tcgen05.cp (Stmt::Tcgen05Cp)"),
+        Stmt::MmaRawDescriptor { .. } => {
+            Some("a matrix multiply given descriptor words (Stmt::MmaRawDescriptor)")
+        }
+        Stmt::Tcgen05Shift { .. } => Some("tcgen05.shift (Stmt::Tcgen05Shift)"),
         Stmt::MbarCluster { .. } => {
             Some("an mbarrier operation on other blocks (Stmt::MbarCluster)")
         }
@@ -145,6 +149,12 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
         Stmt::CopyBulkReduce { .. } => Some("a reducing bulk copy (Stmt::CopyBulkReduce)"),
         Stmt::CopyBulkCluster { .. } => {
             Some("a bulk copy into another block (Stmt::CopyBulkCluster)")
+        }
+        Stmt::AsyncCopyArrive { .. } => {
+            Some("a barrier arrival after asynchronous copies (Stmt::AsyncCopyArrive)")
+        }
+        Stmt::StoreAsyncCluster { .. } => {
+            Some("a store into another block (Stmt::StoreAsyncCluster)")
         }
         Stmt::Tcgen05CommitMulticast { .. } => {
             Some("a multicast tcgen05.commit (Stmt::Tcgen05CommitMulticast)")

@@ -7,8 +7,8 @@ use unpopped::effects::{Storage, effects};
 use unpopped::exec::{AllocDecl, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::{
-    AccessMark, Block, BufferRole, KernelError, KernelFn, LocalDecl, Param, Place, Stmt,
-    check_kernel,
+    AccessMark, Block, BufferRole, CacheOperator, KernelError, KernelFn, L1Eviction, LocalDecl,
+    Param, Place, Stmt, check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap, run_kernel};
@@ -194,4 +194,66 @@ fn a_launched_run_refuses_by_name_too() {
         .with_launch(LaunchShape::new([2, 1, 1], [1, 1, 1]));
     let refused = run_launch(&k, &mut words());
     assert!(names(refused, "MarkedStore"));
+}
+
+const OPERATORS: [CacheOperator; 7] = [
+    CacheOperator::All,
+    CacheOperator::Global,
+    CacheOperator::Streaming,
+    CacheOperator::LastUse,
+    CacheOperator::Reload,
+    CacheOperator::WriteBack,
+    CacheOperator::WriteThrough,
+];
+
+const EVICTIONS: [L1Eviction; 5] = [
+    L1Eviction::Normal,
+    L1Eviction::Unchanged,
+    L1Eviction::First,
+    L1Eviction::Last,
+    L1Eviction::NoAllocate,
+];
+
+/// PTX ISA 9.5: a load takes `.ca .cg .cs .lu .cv`, a store `.wb .cg .cs .wt`.
+#[test]
+fn a_load_and_a_store_take_their_own_cache_operators() {
+    use CacheOperator::{All, Global, LastUse, Reload, Streaming, WriteBack, WriteThrough};
+    for op in OPERATORS {
+        let mark = AccessMark::Cache(op);
+        let loads = check_kernel(&kernel(vec![load(at(0), mark)])).is_ok();
+        let stores = check_kernel(&kernel(vec![store(at(1), mark)])).is_ok();
+        assert_eq!(
+            loads,
+            [All, Global, Streaming, LastUse, Reload].contains(&op),
+            "load {op:?}"
+        );
+        assert_eq!(
+            stores,
+            [WriteBack, Global, Streaming, WriteThrough].contains(&op),
+            "store {op:?}"
+        );
+    }
+}
+
+#[test]
+fn a_load_and_a_store_take_every_eviction_priority() {
+    for priority in EVICTIONS {
+        let mark = AccessMark::Evict(priority);
+        let k = kernel(vec![load(at(0), mark), store(at(1), mark)]);
+        assert_eq!(check_kernel(&k), Ok(()), "{priority:?}");
+    }
+}
+
+#[test]
+fn a_cache_hint_is_for_a_buffer_element_only() {
+    let hints = [
+        AccessMark::Cache(CacheOperator::Global),
+        AccessMark::Evict(L1Eviction::First),
+    ];
+    for mark in hints {
+        for space in [MemorySpace::Shared, MemorySpace::Private] {
+            let k = with_alloc(space, vec![load(element(0), mark)]);
+            assert!(refused_place(check_kernel(&k)), "{mark:?} {space:?}");
+        }
+    }
 }

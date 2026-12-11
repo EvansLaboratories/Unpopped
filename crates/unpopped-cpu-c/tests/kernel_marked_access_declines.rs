@@ -6,7 +6,8 @@ use unpopped::backend::Backend;
 use unpopped::exec::LaunchShape;
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{
-    AccessMark, Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel,
+    AccessMark, Block, BufferRole, CacheOperator, KernelFn, L1Eviction, LocalDecl, Param, Place,
+    Stmt, check_kernel,
 };
 use unpopped_cpu_c::CpuC;
 use unpopped_vocab::ElementKind;
@@ -31,7 +32,12 @@ fn marked_accesses_decline_by_name_and_a_plain_store_lowers() {
         coords: vec![ScalarExpr::ConstInt(0, U32)],
     };
     let one = || ScalarExpr::ConstInt(1, U32);
-    for mark in [AccessMark::Volatile, AccessMark::Coherent] {
+    for mark in [
+        AccessMark::Volatile,
+        AccessMark::Coherent,
+        AccessMark::Cache(CacheOperator::Global),
+        AccessMark::Evict(L1Eviction::First),
+    ] {
         let load = Stmt::MarkedLoad {
             local: 0,
             place: at(),

@@ -596,6 +596,7 @@ impl Walk<'_> {
             | Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05MmaPair { .. }
             | Stmt::Tcgen05Cp { .. }
+            | Stmt::Tcgen05Shift { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05CommitMulticast { .. }
             | Stmt::Tcgen05Ld { .. }
@@ -607,6 +608,8 @@ impl Walk<'_> {
             | Stmt::CopyBulkStore { .. }
             | Stmt::CopyBulkReduce { .. }
             | Stmt::CopyBulkCluster { .. }
+            | Stmt::StoreAsyncCluster { .. }
+            | Stmt::AsyncCopyArrive { .. }
             | Stmt::BulkCommit
             | Stmt::BulkWait { .. }
             | Stmt::MbarInit { .. }
@@ -631,6 +634,12 @@ impl Walk<'_> {
             | Stmt::MatrixLoad { .. }
             | Stmt::MatrixStore { .. } => {
                 if self.check && (div || *poisoned) {
+                    return Err(KernelError::BarrierDivergent);
+                }
+            }
+            // a `Wgmma` is a rendezvous of the warpgroup, a `Tcgen05Mma` one thread's instruction
+            Stmt::MmaRawDescriptor { op, .. } => {
+                if self.check && matches!(**op, Stmt::Wgmma { .. }) && (div || *poisoned) {
                     return Err(KernelError::BarrierDivergent);
                 }
             }

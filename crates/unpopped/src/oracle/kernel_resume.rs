@@ -219,6 +219,8 @@ impl<'a> Machine<'a> {
             | Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05MmaPair { .. }
             | Stmt::Tcgen05Cp { .. }
+            | Stmt::Tcgen05Shift { .. }
+            | Stmt::MmaRawDescriptor { .. }
             | Stmt::Tcgen05CommitMulticast { .. }
             | Stmt::Tcgen05Ld { .. }
             | Stmt::Tcgen05Alloc { .. }
@@ -229,6 +231,8 @@ impl<'a> Machine<'a> {
             | Stmt::CopyBulkStore { .. }
             | Stmt::CopyBulkReduce { .. }
             | Stmt::CopyBulkCluster { .. }
+            | Stmt::StoreAsyncCluster { .. }
+            | Stmt::AsyncCopyArrive { .. }
             | Stmt::BulkCommit
             | Stmt::BulkWait { .. }
             | Stmt::GridDepWait

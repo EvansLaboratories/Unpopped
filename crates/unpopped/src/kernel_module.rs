@@ -256,6 +256,7 @@ fn holds_barrier(b: &Block, externs: &[ExternDecl]) -> bool {
         | Stmt::TileMma { .. }
         | Stmt::TileFill { .. }
         | Stmt::TileStore { .. } => true,
+        Stmt::MmaRawDescriptor { op, .. } => matches!(**op, Stmt::Wgmma { .. }),
         Stmt::ExternCall { decl, .. } => externs
             .get(*decl as usize)
             .is_some_and(|d| d.effects.sync.is_some()),

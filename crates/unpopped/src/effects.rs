@@ -288,6 +288,7 @@ impl<'a> Walk<'a> {
         | Stmt::Store { value, .. }
         | Stmt::MarkedStore { value, .. }
         | Stmt::AtomicStore { value, .. }
+        | Stmt::StoreAsyncCluster { value, .. }
         | Stmt::MaskedStore { value, .. }
         | Stmt::If { cond: value, .. } = st
         {
@@ -459,7 +460,8 @@ impl<'a> Walk<'a> {
             | Stmt::MbarExpectTx { bar, .. }
             | Stmt::Tcgen05Commit { bar }
             | Stmt::Tcgen05CommitMulticast { bar, .. }
-            | Stmt::MbarCluster { bar, .. } => {
+            | Stmt::MbarCluster { bar, .. }
+            | Stmt::AsyncCopyArrive { bar, .. } => {
                 self.rmw(bar);
                 self.out.ordering = true;
             }
@@ -522,6 +524,16 @@ impl<'a> Walk<'a> {
                 self.read(src);
                 self.write_alloc(*d);
             }
+            Stmt::MmaRawDescriptor { op, a_desc, b_desc } => {
+                for word in [a_desc, b_desc].into_iter().flatten() {
+                    self.pure_calls(word);
+                }
+                self.stmt(op);
+            }
+            Stmt::Tcgen05Shift { d, .. } => {
+                self.read_alloc(*d);
+                self.write_alloc(*d);
+            }
             Stmt::Tcgen05Ld { src, dst, .. } => {
                 self.read_alloc(*src);
                 self.write_alloc(*dst);
@@ -538,6 +550,15 @@ impl<'a> Walk<'a> {
                 dst, src, op, bar, ..
             } => {
                 self.read(src);
+                if op.is_some() {
+                    self.rmw(dst);
+                } else {
+                    self.write(dst);
+                }
+                self.rmw(bar);
+                self.out.ordering = true;
+            }
+            Stmt::StoreAsyncCluster { dst, op, bar, .. } => {
                 if op.is_some() {
                     self.rmw(dst);
                 } else {

@@ -25,7 +25,8 @@
 //!
 //! - [`MmaAtom::with_sparse_24`]: `A` is stored **compressed** as `M x K/2` (two kept values per group of four `k`),
 //!   and a **metadata** operand, an `M x K/4` matrix, names them: the low four bits of each entry are
-//!   `i0 | i1 << 2`, the positions (`0..4`, `i0 < i1`) of the two kept values inside the group.
+//!   `i0 | i1 << 2`, the positions (`0..4`, `i0 < i1`) of the two kept values inside the group. **Only an NVIDIA
+//!   emitter lowers a sparse atom**: the interpreter and every other emitter refuse it by name.
 //! - [`MmaAtom::with_block_scale`]: two **scale** operands, `SFA` (`M x K/block`) and `SFB` (`K/block x N`), multiply
 //!   every `A` and `B` element of their `k` block before the product. Float accumulators only.
 //!
@@ -308,7 +309,8 @@ impl MmaAtom {
             .map(|i| i + 3)
     }
 
-    /// Make `A` 2:4 sparse. `a` is the thread-value layout of the **compressed** `M x K/2` `A`; `meta` that of the
+    /// Make `A` 2:4 sparse. **Only an NVIDIA emitter lowers the result**: the interpreter and every other emitter refuse
+    /// a statement over it by name. `a` is the thread-value layout of the **compressed** `M x K/2` `A`; `meta` that of the
     /// `M x K/4` metadata operand (element type first, an integer).
     ///
     /// # Errors

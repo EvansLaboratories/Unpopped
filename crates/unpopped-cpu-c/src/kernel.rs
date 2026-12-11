@@ -403,6 +403,14 @@ impl Emitter<'_> {
                     "tcgen05.cp (Tcgen05Cp) is lowered by an NVIDIA emitter only",
                 ));
             }
+            Stmt::MmaRawDescriptor { .. } => {
+                return Err(refuse(
+                    "a matrix multiply given descriptor words (MmaRawDescriptor) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::Tcgen05Shift { .. } => {
+                return Err(refuse("tcgen05.shift (Tcgen05Shift) is not lowered here"));
+            }
             Stmt::Tcgen05CommitMulticast { .. } => {
                 return Err(refuse(
                     "tcgen05.commit.multicast::cluster (Tcgen05CommitMulticast) is lowered by an NVIDIA emitter only",
@@ -434,6 +442,16 @@ impl Emitter<'_> {
             Stmt::CopyBulkCluster { .. } => {
                 return Err(refuse(
                     "a bulk copy into another block (CopyBulkCluster) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::StoreAsyncCluster { .. } => {
+                return Err(refuse(
+                    "a store into another block (StoreAsyncCluster) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::AsyncCopyArrive { .. } => {
+                return Err(refuse(
+                    "a barrier arrival after asynchronous copies (AsyncCopyArrive) is lowered by an NVIDIA emitter only",
                 ));
             }
             Stmt::MbarCluster { .. } => {

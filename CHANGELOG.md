@@ -15,6 +15,37 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.111.0` — feat!: the 2:4 sparse matrix multiply is lowered by NVIDIA emitters only (U100)
+
+* **Breaking:** a `Stmt::Mma` over an atom made with `MmaAtom::with_sparse_24` is no longer run by the interpreter or
+  lowered by `unpopped-cpu-c`; both refuse it by name (`KernelTrap::Unsupported` and a `LowerError`). The checker still
+  admits it, and only an NVIDIA emitter lowers it. Dense and block-scaled atoms are unchanged.
+
+* `AccessMark::Cache(CacheOperator)`: `.ca`, `.cg`, `.cs`, `.lu`, `.cv` on a `MarkedLoad`; `.wb`, `.cg`, `.cs`, `.wt` on a
+  `MarkedStore`. On a buffer element.
+* `AccessMark::Evict(L1Eviction)`: an L1 eviction priority on either.
+
+Both are hints. As with every marked access, only an NVIDIA emitter lowers them.
+
+Breaking: `Stmt` gains two variants.
+
+* `Stmt::StoreAsyncCluster`: one element stored into another block's `Shared` memory (`st.async`), or combined into it
+  (`red.async`), completing its size in bytes on an `mbarrier` of that block.
+* `Stmt::AsyncCopyArrive`: this block's `mbarrier` receives an arrival once the thread's earlier asynchronous copies
+  have landed (`cp.async.mbarrier.arrive`).
+
+Only an NVIDIA emitter lowers these. The interpreter and `unpopped-cpu-c` refuse them by name.
+
+* `Stmt::Tcgen05Shift { d, lane, col, two_block }`: move the rows of an 8-column strip of tensor memory down by one, for the
+  32 lanes from `lane`. The interpreter runs the one-block form and leaves row `lane` uninitialised, since PTX does not say
+  what it holds; the two-block form is refused by name, and `unpopped-cpu-c` declines both.
+
+* `Stmt::MmaRawDescriptor { op, a_desc, b_desc }`: a `Wgmma` or `Tcgen05Mma` whose operand descriptor words are `U64`
+  expressions the kernel computes. The wrapped statement still names the memory it reads and keeps every rule of its own.
+  Only an NVIDIA emitter lowers it; the interpreter and `unpopped-cpu-c` refuse it by name.
+
+---
+
 ## `0.110.0` — **BREAKING**: `QualOp::Tan`, an approximate tangent; `__tanf` lifts
 
 `QualOp` is exhaustive, so `QualOp::Tan` is a breaking addition; `ApproxSpelling::Tanf` joins it. The C-family walker lifts
