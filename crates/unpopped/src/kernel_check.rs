@@ -721,6 +721,8 @@ fn check_sync_stmt(
         }
         Stmt::CopyBulk { .. } => mbar::check_copy_bulk(k, st, sc)?,
         Stmt::CopyUnpack { .. } => mbar::check_copy_unpack(k, st, sc)?,
+        Stmt::CopyBulkStore { .. } => mbar::check_copy_bulk_store(k, st, sc)?,
+        Stmt::BulkCommit | Stmt::BulkWait { .. } => {}
         Stmt::ExternCall {
             decl,
             args,
@@ -1079,6 +1081,9 @@ fn check_stmt(
         | Stmt::CopyAsync { .. }
         | Stmt::AsyncCommit
         | Stmt::AsyncWait { .. }
+        | Stmt::CopyBulkStore { .. }
+        | Stmt::BulkCommit
+        | Stmt::BulkWait { .. }
         | Stmt::Call { .. }
         | Stmt::CallTuple { .. }
         | Stmt::ExternCall { .. }

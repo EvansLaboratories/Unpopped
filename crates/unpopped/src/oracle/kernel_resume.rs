@@ -217,6 +217,9 @@ impl<'a> Machine<'a> {
             | Stmt::Tcgen05RelinquishPermit
             | Stmt::AsyncCommit
             | Stmt::AsyncWait { .. }
+            | Stmt::CopyBulkStore { .. }
+            | Stmt::BulkCommit
+            | Stmt::BulkWait { .. }
             | Stmt::GridDepWait
             | Stmt::GridDepLaunchDependents
             | Stmt::ProxyFence { .. }
