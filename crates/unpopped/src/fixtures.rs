@@ -753,16 +753,16 @@ fn read_counter() -> KernelFn {
     .with_launch(block32())
 }
 
-/// `RegisterBudget`: two warpgroups move registers from the first to the second.
+/// `RegisterBudget`: one warpgroup states its registers per thread.
 fn register_budget() -> KernelFn {
     f32_kernel(
         "register_budget",
         &[],
         vec![Stmt::RegisterBudget {
-            regs_per_thread: vec![40, 216],
+            regs_per_thread: vec![64],
         }],
     )
-    .with_launch(LaunchShape::new([256, 1, 1], [1, 1, 1]).with_subgroup(32, 32))
+    .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32))
 }
 
 /// `Assume`: a value fact that holds (a thread index is below 32), so the oracle does not trap.
