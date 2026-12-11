@@ -3,10 +3,12 @@
 //! `s . forward(v) == reverse(s) . v`. Forward mode is checked against central differences elsewhere; one case here is
 //! checked against them directly too, so a formula both modes share cannot be wrong unnoticed.
 
+use unpopped::exec::LaunchShape;
 use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr as E, UnaryOp};
 use unpopped::kernel::{Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt};
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, run_kernel};
+use unpopped::oracle::kernel_launch::run_launch;
 use unpopped_autodiff::{AutodiffError, forward, reverse};
 use unpopped_vocab::ElementKind as K;
 
@@ -101,12 +103,24 @@ fn pushed(k: &KernelFn, ty: K) -> Vec<f64> {
     values(&args[3])
 }
 
+/// Run `k`, under a one-thread launch if it has allocations.
+fn run(k: &KernelFn, args: &mut [KernelArg]) {
+    if k.allocs.is_empty() {
+        run_kernel(k, args).expect("runs");
+    } else {
+        let launched = k
+            .clone()
+            .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+        run_launch(&launched, args).expect("runs");
+    }
+}
+
 /// The output adjoint after the run, and the input gradient of `SEED`, by reverse mode.
 fn pulled(k: &KernelFn, ty: K) -> (Vec<f64>, Vec<f64>) {
     let d = reverse(k, &[0, 1]).expect("reverse");
     let zero = [0.0; 3];
     let mut args = [&X, &zero, &zero, &SEED].map(|v| buffer(ty, v));
-    run_kernel(&d, &mut args).expect("reverse runs");
+    run(&d, &mut args);
     (values(&args[3]), values(&args[2]))
 }
 
@@ -299,7 +313,7 @@ fn a_scalar_parameter_gets_its_gradient() {
 
 #[test]
 fn what_reverse_mode_does_not_cover_is_refused() {
-    // A loop, also inside a branch.
+    // A `While`, also inside a branch.
     let looping = Stmt::While {
         cond: greater(E::Const(0.0), E::Const(1.0)),
         body: Block(vec![]),
@@ -400,4 +414,122 @@ fn the_gradient_through_a_branch_agrees_with_central_differences() {
     for case in CASES {
         assert_central_differences(&branching(case));
     }
+}
+
+/// `for local in start..end` by `step`, over `i32` constants.
+fn count(local: u32, (start, end, step): (i128, i128, i128), body: Vec<Stmt>) -> Stmt {
+    let n = |v| E::ConstInt(v, K::I32);
+    Stmt::For {
+        local,
+        start: n(start),
+        end: n(end),
+        step: n(step),
+        unroll: Default::default(),
+        body: Block(body),
+    }
+}
+
+fn element(buffer: u32, counter: u32) -> Place {
+    Place::Logical {
+        buffer,
+        coords: vec![local(counter)],
+    }
+}
+
+/// A loop over the elements that carries a product from pass to pass, declares a local in its body, branches on a value
+/// the next pass changes, and runs an inner loop backwards. Locals 0 to 2 are floats; 3 and 4 are the counters.
+fn nested_loops() -> KernelFn {
+    let read = Stmt::Load {
+        local: 1,
+        place: element(0, 3),
+    };
+    let inner = count(
+        4,
+        (3, 0, -1),
+        vec![set(0, add(mul(local(0), local(2)), local(1)))],
+    );
+    let write = Stmt::Store {
+        place: element(1, 3),
+        value: mul(local(0), local(0)),
+    };
+    let pass = vec![
+        read,
+        bind(2, un(UnaryOp::Sin, add(local(0), local(1)))),
+        branch(
+            greater(local(0), E::Const(1.2)),
+            vec![set(0, mul(local(0), local(2)))],
+            vec![set(0, add(local(0), mul(local(1), local(1))))],
+        ),
+        inner,
+        write,
+    ];
+    let mut k = kernel(
+        K::F64,
+        3,
+        vec![bind(0, E::Const(1.0)), count(3, (0, 3, 1), pass)],
+    );
+    k.locals.extend([LocalDecl::scalar(K::I32); 2]);
+    k
+}
+
+#[test]
+fn a_loop_is_differentiated_pass_by_pass() {
+    assert_transposes("nested loops", &nested_loops(), K::F64, 1e-12);
+}
+
+#[test]
+fn the_gradient_through_a_loop_agrees_with_central_differences() {
+    assert_central_differences(&nested_loops());
+}
+
+#[test]
+fn a_loop_inside_a_branch_and_a_loop_that_makes_no_pass_transpose() {
+    for (start, end) in [(0, 3), (3, 3), (3, 0)] {
+        let scale = count(2, (start, end, 1), vec![set(0, mul(local(0), local(1)))]);
+        for threshold in [1.0, -1.0] {
+            let body = vec![
+                load(0, 0),
+                load(1, 1),
+                when(threshold, vec![scale.clone()], vec![]),
+                store(0, mul(local(0), local(0))),
+            ];
+            let mut k = kernel(K::F64, 2, body);
+            k.locals.push(LocalDecl::scalar(K::I32));
+            let name = format!("{start}..{end}, {threshold}");
+            assert_transposes(&name, &k, K::F64, 1e-12);
+        }
+    }
+}
+
+fn refusal(k: &KernelFn) -> String {
+    match reverse(k, &[0, 1]) {
+        Err(AutodiffError::Unsupported(what)) => what,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+/// A kernel that is one loop with these bounds, around `body`.
+fn looping(bounds: (i128, i128, i128), body: Vec<Stmt>) -> KernelFn {
+    let mut k = kernel(K::F64, 0, vec![count(0, bounds, body)]);
+    k.locals.push(LocalDecl::scalar(K::I32));
+    k
+}
+
+#[test]
+fn loops_reverse_mode_cannot_keep_are_refused() {
+    assert!(refusal(&looping((0, 3, 0), vec![])).contains("zero step"));
+    assert!(refusal(&looping((0, 100_000, 1), vec![])).contains("more than"));
+    assert!(reverse(&looping((0, 65_536, 1), vec![]), &[0, 1]).is_ok());
+    assert!(refusal(&looping((0, 3, 1), vec![Stmt::Break])).contains("Break"));
+    // The bound is the loop's own start, but not written as a constant.
+    let mut computed = looping((0, 3, 1), vec![]);
+    if let Stmt::For { end, .. } = &mut computed.body.0[0] {
+        let n = |v| boxed(E::ConstInt(v, K::I32));
+        *end = E::Add(n(1), n(2));
+    }
+    assert!(refusal(&computed).contains("not integer constants"));
+    // The counter's local is declared again after the loop.
+    let mut reused = looping((0, 3, 1), vec![]);
+    reused.body.0.push(bind(0, E::ConstInt(0, K::I32)));
+    assert!(refusal(&reused).contains("loop counter"));
 }

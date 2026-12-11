@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The forward sweep of reverse mode, which keeps what the reverse sweep reads. A local declared inside a branch goes
-//! out of scope with it, so every such declaration is first moved to the top of the function.
+//! The forward sweep of reverse mode, which keeps what the reverse sweep reads. A local declared inside a branch or a
+//! loop goes out of scope with it, so every such declaration is first moved to the top of the function. Outside a loop a
+//! kept value is a local; inside one it is an element of a tape, one element for each pass.
 
 use std::collections::BTreeSet;
 
@@ -9,6 +10,8 @@ use unpopped::kernel::{Block, KernelFn, Stmt};
 use unpopped_vocab::ElementKind;
 
 use crate::floats::{constant_in, has_tangent};
+use crate::inline::Custom;
+use crate::loops::{Kept, Loop, check_counters};
 use crate::reverse::{bound, defined, unsupported};
 use crate::{AutodiffError, Tangents, add_local};
 
@@ -24,13 +27,19 @@ fn zero(compute: ElementKind, elem: ElementKind) -> E {
     }
 }
 
-/// `k` with every local that a branch declares declared at the top instead, and assigned where it was declared.
+/// `k` with every local that a branch or a loop declares declared at the top instead, and assigned where it was
+/// declared.
 pub(crate) fn hoist(mut k: KernelFn) -> Result<KernelFn, AutodiffError> {
+    check_counters(&k.body)?;
     let mut moved = BTreeSet::new();
     for s in &k.body.0 {
-        if let Stmt::If { then, els, .. } = s {
-            declared(then, &mut moved);
-            declared(els, &mut moved);
+        match s {
+            Stmt::If { then, els, .. } => {
+                declared(then, &mut moved);
+                declared(els, &mut moved);
+            }
+            Stmt::For { body, .. } => declared(body, &mut moved),
+            _ => {}
         }
     }
     if moved.is_empty() {
@@ -41,7 +50,7 @@ pub(crate) fn hoist(mut k: KernelFn) -> Result<KernelFn, AutodiffError> {
         let decl = &k.locals[local as usize];
         if decl.lanes != 1 || decl.pointer.is_some() {
             return Err(unsupported(
-                "a vector or pointer local declared in a branch",
+                "a vector or pointer local declared in a branch or a loop",
             ));
         }
         let init = zero(k.compute, decl.elem);
@@ -53,7 +62,7 @@ pub(crate) fn hoist(mut k: KernelFn) -> Result<KernelFn, AutodiffError> {
     Ok(k)
 }
 
-/// Every local declared in `block` or in a branch inside it.
+/// Every local that a `Let` or a `Load` declares in `block` or in a branch or loop inside it.
 fn declared(block: &Block, found: &mut BTreeSet<u32>) {
     for s in &block.0 {
         match s {
@@ -62,6 +71,7 @@ fn declared(block: &Block, found: &mut BTreeSet<u32>) {
                 declared(then, found);
                 declared(els, found);
             }
+            Stmt::For { body, .. } => declared(body, found),
             _ => {}
         }
     }
@@ -92,6 +102,21 @@ fn assigning(block: Block, moved: &BTreeSet<u32>, k: &mut KernelFn) -> Block {
                 then: assigning(then, moved, k),
                 els: assigning(els, moved, k),
             }),
+            Stmt::For {
+                local,
+                start,
+                end,
+                step,
+                unroll,
+                body,
+            } => out.push(Stmt::For {
+                local,
+                start,
+                end,
+                step,
+                unroll,
+                body: assigning(body, moved, k),
+            }),
             other => out.push(other),
         }
     }
@@ -100,57 +125,84 @@ fn assigning(block: Block, moved: &BTreeSet<u32>, k: &mut KernelFn) -> Block {
 
 /// What the reverse sweep undoes.
 pub(crate) enum Step {
-    /// A statement, and the local holding the value an assignment replaced.
-    One(Box<Stmt>, Option<u32>),
-    /// An `If`, and the local holding its condition.
+    /// A statement, and the value an assignment replaced.
+    One(Box<Stmt>, Option<Kept>),
+    /// An `If`, and its condition.
     Branch {
-        cond: u32,
+        cond: Kept,
         then: Vec<Step>,
         els: Vec<Step>,
     },
+    /// A `For`.
+    Loop(Box<Loop>),
+    /// A call with a custom derivative.
+    Custom(Box<Custom>),
+}
+
+/// Where the forward sweep is.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Nest {
+    /// Inside a branch or a loop, so a new local goes out of scope before the reverse sweep.
+    pub(crate) inner: bool,
+    /// Inside a loop: the local counting the passes of the innermost one, and the most passes it can make.
+    pub(crate) passes: Option<(u32, u32)>,
 }
 
 pub(crate) struct Forward<'a> {
     rules: &'a Tangents,
-    out: &'a mut KernelFn,
-    /// Declarations, at the top, of the values kept from inside a branch.
-    kept: Vec<Stmt>,
+    /// What each `Call` in the function stands for.
+    custom: &'a [Custom],
+    pub(crate) out: &'a mut KernelFn,
+    /// Declarations, at the top, of the values kept from inside a branch and of the pass counts of loops.
+    pub(crate) kept: Vec<Stmt>,
 }
 
 impl<'a> Forward<'a> {
-    /// The original statements, with a copy of each value that an assignment replaces and of each branch condition.
+    /// The original statements, with a copy of each value that an assignment replaces, of each branch condition and of
+    /// each loop counter.
     pub(crate) fn run(
         k: &KernelFn,
-        rules: &'a Tangents,
+        (rules, custom): (&'a Tangents, &'a [Custom]),
         out: &'a mut KernelFn,
     ) -> Result<(Vec<Stmt>, Vec<Step>), AutodiffError> {
         let mut sweep = Self {
             rules,
+            custom,
             out,
             kept: Vec::new(),
         };
-        let (body, steps) = sweep.block(&k.body, false)?;
+        let (body, steps) = sweep.block(&k.body, Nest::default())?;
         let mut all = sweep.kept;
         all.extend(body.0);
         Ok((all, steps))
     }
 
-    fn block(
+    pub(crate) fn block(
         &mut self,
         block: &Block,
-        in_branch: bool,
+        nest: Nest,
     ) -> Result<(Block, Vec<Step>), AutodiffError> {
         let mut body = Vec::new();
         let mut steps = Vec::new();
         for s in &block.0 {
             if let Stmt::If { cond, then, els } = s {
-                steps.push(self.branch(cond, (then, els), in_branch, &mut body)?);
+                steps.push(self.branch(cond, (then, els), nest, &mut body)?);
+                continue;
+            }
+            if let Stmt::For { .. } = s {
+                steps.push(self.looped(s, nest, &mut body)?);
+                continue;
+            }
+            if let Stmt::Call { callee, .. } = s {
+                let custom = &self.custom[*callee as usize];
+                body.extend_from_slice(&custom.primal.0);
+                steps.push(Step::Custom(Box::new(custom.clone())));
                 continue;
             }
             let saved = match s {
                 Stmt::Assign { local, .. } => {
                     let elem = self.out.locals[*local as usize].elem;
-                    Some(self.keep(elem, E::Local(*local), in_branch, &mut body))
+                    Some(self.keep(elem, E::Local(*local), nest, &mut body))
                 }
                 _ => None,
             };
@@ -164,15 +216,27 @@ impl<'a> Forward<'a> {
         &mut self,
         cond: &E,
         (then, els): (&Block, &Block),
-        in_branch: bool,
+        nest: Nest,
         body: &mut Vec<Stmt>,
     ) -> Result<Step, AutodiffError> {
         let elem = self.rules.ty_of(cond)?;
-        let kept = self.keep(elem, cond.clone(), in_branch, body);
-        let (then, then_steps) = self.block(then, true)?;
-        let (els, els_steps) = self.block(els, true)?;
+        // A tape is not a local, so in a loop the condition is bound first and then copied to the tape.
+        let mut value = cond.clone();
+        if nest.passes.is_some() {
+            value = E::Local(bound(elem, value, self.out, body));
+        }
+        let kept = self.keep(elem, value.clone(), nest, body);
+        let inner = Nest {
+            inner: true,
+            ..nest
+        };
+        let (then, then_steps) = self.block(then, inner)?;
+        let (els, els_steps) = self.block(els, inner)?;
         body.push(Stmt::If {
-            cond: E::Local(kept),
+            cond: match kept {
+                Kept::Local(local) => E::Local(local),
+                Kept::Tape { .. } => value,
+            },
             then,
             els,
         });
@@ -183,17 +247,29 @@ impl<'a> Forward<'a> {
         })
     }
 
-    /// A new local holding `value`, in scope for the rest of the kernel.
-    fn keep(&mut self, elem: ElementKind, value: E, in_branch: bool, body: &mut Vec<Stmt>) -> u32 {
-        if !in_branch {
-            return bound(elem, value, self.out, body);
+    /// Keep `value` for the reverse sweep.
+    pub(crate) fn keep(
+        &mut self,
+        elem: ElementKind,
+        value: E,
+        nest: Nest,
+        body: &mut Vec<Stmt>,
+    ) -> Kept {
+        if let Some((pass, most)) = nest.passes {
+            return self.tape(elem, value, (pass, most), body);
         }
-        let local = add_local(self.out, elem);
-        self.kept.push(Stmt::Let {
-            local,
-            init: zero(self.out.compute, elem),
-        });
+        if !nest.inner {
+            return Kept::Local(bound(elem, value, self.out, body));
+        }
+        let local = self.top(elem, zero(self.out.compute, elem));
         body.push(Stmt::Assign { local, value });
+        Kept::Local(local)
+    }
+
+    /// A new local declared at the top, so it is in scope for the whole kernel.
+    pub(crate) fn top(&mut self, elem: ElementKind, init: E) -> u32 {
+        let local = add_local(self.out, elem);
+        self.kept.push(Stmt::Let { local, init });
         local
     }
 }

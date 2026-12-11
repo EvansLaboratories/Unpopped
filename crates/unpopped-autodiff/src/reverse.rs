@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Reverse mode: the original statements run first, then their adjoints, last one first. An `If` is reversed by an `If`
-//! on the value its condition had.
+//! on the value its condition had, and a `For` by a loop that goes through its passes from the last to the first.
 //!
 //! A local that is assigned again keeps its earlier value in a copy, and the reverse sweep puts it back when it passes
 //! that assignment, so every adjoint reads the values its statement read. The partial derivatives come from the forward
@@ -14,10 +14,16 @@ use unpopped_vocab::ElementKind;
 
 use crate::branches::{Forward, Step, hoist};
 use crate::floats::{has_tangent, rounded};
+use crate::inline::Custom;
+use crate::loops::{Kept, backwards};
 use crate::{AutodiffError, Tangents, add_local, check_types, local_ty, variant_name};
 
 /// The kernel that computes `kernel` and then the gradient with respect to the parameters `wrt` (indices into
-/// `kernel.params`), for a kernel that is one thread running `Let`, `Assign`, `Load`, `Store` and `If`.
+/// `kernel.params`), for a kernel that is one thread running `Let`, `Assign`, `Load`, `Store`, `If` and `For` with
+/// integer constants as its bounds.
+///
+/// A kernel with a loop gets `Private` allocations that hold what each pass keeps. The oracle runs a kernel with
+/// allocations only under `run_launch`, so it needs a one-thread launch there.
 ///
 /// Parameter `kernel.params.len() + i` of the result belongs to parameter `wrt[i]`:
 ///
@@ -32,12 +38,21 @@ use crate::{AutodiffError, Tangents, add_local, check_types, local_ty, variant_n
 /// An [`AutodiffError`] naming what cannot be differentiated.
 pub fn reverse(kernel: &KernelFn, wrt: &[usize]) -> Result<KernelFn, AutodiffError> {
     check_kernel(kernel).map_err(AutodiffError::Invalid)?;
-    let source = kernel.resolve_aggregates().into_owned();
+    transform(kernel.resolve_aggregates().into_owned(), wrt, &[])
+}
+
+/// [`reverse`] of a function in which `Call { callee: i }` stands for `custom[i]`: the only calls it can hold, since
+/// a checked kernel has none.
+pub(crate) fn transform(
+    source: KernelFn,
+    wrt: &[usize],
+    custom: &[Custom],
+) -> Result<KernelFn, AutodiffError> {
     check_supported(&source, wrt)?;
     let source = hoist(source)?;
     let mut out = source.clone();
     let mut sweep = Reverse::declare(&source, wrt, &mut out)?;
-    let (mut body, steps) = Forward::run(&source, &sweep.rules, &mut out)?;
+    let (mut body, steps) = Forward::run(&source, (&sweep.rules, custom), &mut out)?;
     sweep.start(&mut out, &mut body);
     sweep.steps(&steps, &mut out, &mut body)?;
     sweep.scalar_gradients(&mut body);
@@ -71,7 +86,7 @@ fn check_supported(k: &KernelFn, wrt: &[usize]) -> Result<(), AutodiffError> {
 fn check_block(block: &Block) -> Result<(), AutodiffError> {
     for s in &block.0 {
         match s {
-            Stmt::Let { .. } | Stmt::Assign { .. } => {}
+            Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Call { .. } => {}
             Stmt::Load {
                 place: Place::Logical { .. },
                 ..
@@ -84,6 +99,7 @@ fn check_block(block: &Block) -> Result<(), AutodiffError> {
                 check_block(then)?;
                 check_block(els)?;
             }
+            Stmt::For { body, .. } => check_block(body)?,
             other => {
                 let what = format!("reverse mode of this {} statement", variant_name(other));
                 return Err(unsupported(what));
@@ -206,13 +222,20 @@ impl Reverse {
         for step in steps.iter().rev() {
             match step {
                 Step::One(s, saved) => self.statement(s, *saved, out, body)?,
+                Step::Custom(custom) => self.custom(custom, body),
+                Step::Loop(lp) => {
+                    let mut undo = Vec::new();
+                    self.steps(&lp.body, out, &mut undo)?;
+                    body.push(backwards(lp, undo, out));
+                }
                 Step::Branch { cond, then, els } => {
+                    let cond = cond.fetch(out, body);
                     let mut taken = Vec::new();
                     self.steps(then, out, &mut taken)?;
                     let mut other = Vec::new();
                     self.steps(els, out, &mut other)?;
                     body.push(Stmt::If {
-                        cond: E::Local(*cond),
+                        cond: E::Local(cond),
                         then: Block(taken),
                         els: Block(other),
                     });
@@ -222,11 +245,39 @@ impl Reverse {
         Ok(())
     }
 
-    /// The adjoint of one statement. `saved` holds the value its local had before it.
+    /// The adjoint of a call with a custom derivative: take the adjoints of its values as the seeds, run the
+    /// derivative, and add what it returns to the adjoints of the arguments.
+    fn custom(&self, custom: &Custom, body: &mut Vec<Stmt>) {
+        for &(value, seed) in &custom.seeds {
+            let Some(bar) = self.adjoints[value as usize] else {
+                continue;
+            };
+            body.push(Stmt::Let {
+                local: seed,
+                init: E::Local(bar),
+            });
+            body.push(Stmt::Assign {
+                local: bar,
+                value: self.rules.constant(0.0, self.decls[value as usize].elem),
+            });
+        }
+        body.extend_from_slice(&custom.backward.0);
+        for &(argument, gradient) in &custom.gradients {
+            let Some(bar) = self.adjoints[argument as usize] else {
+                continue;
+            };
+            body.push(Stmt::Assign {
+                local: bar,
+                value: E::Add(Box::new(E::Local(bar)), Box::new(E::Local(gradient))),
+            });
+        }
+    }
+
+    /// The adjoint of one statement. `saved` is the value its local had before it.
     fn statement(
         &mut self,
         s: &Stmt,
-        saved: Option<u32>,
+        saved: Option<Kept>,
         out: &mut KernelFn,
         body: &mut Vec<Stmt>,
     ) -> Result<(), AutodiffError> {
@@ -247,6 +298,7 @@ impl Reverse {
             (taken, elem)
         });
         if let Some(saved) = saved {
+            let saved = saved.fetch(out, body);
             body.push(Stmt::Assign {
                 local: v,
                 value: E::Local(saved),
