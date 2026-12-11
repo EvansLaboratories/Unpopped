@@ -15,6 +15,29 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.105.0` — **BREAKING**: `Stmt::WorkRequest` in a clustered launch; results of the grid-sharing statements differ between blocks
+
+`Stmt::WorkRequest` now says what it does in a launch with clusters (Triton union row 60, ROADMAP U93): a whole cluster is
+taken over, all blocks of the asking cluster execute the statement together, `granted` is the same in all of them, and each
+receives the index of the block at its own place in the taken cluster. `check_kernel` refuses one whose control depends on
+the block index there. No new statement; only an NVIDIA emitter lowers it, as before.
+
+`check_kernel` treats the results of `Stmt::WorkRequest`, `Stmt::StreamKShare` and `GridRegisterOp::Take` as differing
+between blocks: a barrier across blocks under `if` on one of them is `KernelError::BarrierDivergent`. Verified in
+`tests/kernel_grid_work.rs`.
+
+---
+
+## `0.104.1` — feat: MemorySpace::Generic, a pointer whose memory kind is decided at run time (U87)
+
+A pointer local declared `LocalDecl::pointer(elem, MemorySpace::Generic)` may be set to point into global, shared,
+private or constant memory, and which one it holds can differ between threads and change while the kernel runs. The
+checker, the interpreter and `unpopped-cpu-c` take it. A pointer of one space still cannot be set from a `Generic` one,
+and no allocation can be declared `Generic`. A store through such a pointer is refused if any memory it may name is
+read-only. Arrays of pointers and pointer/integer conversion are not part of this.
+
+---
+
 ## `0.104.0` — **BREAKING**: `Stmt::MbarCluster` and `Stmt::CopyBulkMulticast`, barrier operations and bulk copies that reach other blocks of a cluster
 
 `Stmt::MbarCluster { bar, op, target }` applies an `mbarrier` arrive (with or without `expect_tx`), expect-tx or
