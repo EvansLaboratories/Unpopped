@@ -289,6 +289,8 @@ impl Emitter<'_> {
             Stmt::Assume { .. }
             // a scheduling hint has no meaning: ignoring it is always correct (ROADMAP U55)
             | Stmt::ScheduleHint { .. }
+            // serial C has no register file to divide
+            | Stmt::RegisterBudget { .. }
             | Stmt::Fence { .. }
             | Stmt::ProxyFence { .. }
             | Stmt::AsyncCommit

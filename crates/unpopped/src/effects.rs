@@ -316,6 +316,7 @@ impl<'a> Walk<'a> {
             | Stmt::Return
             | Stmt::Assume { .. }
             | Stmt::ScheduleHint { .. }
+            | Stmt::RegisterBudget { .. }
             | Stmt::Tcgen05RelinquishPermit
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. } => {}
