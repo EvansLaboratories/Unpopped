@@ -255,6 +255,7 @@ fn holds_barrier(b: &Block, externs: &[ExternDecl]) -> bool {
         | Stmt::TileLoad { .. }
         | Stmt::TileMma { .. }
         | Stmt::TileFill { .. }
+        | Stmt::TileConvert { .. }
         | Stmt::TileStore { .. } => true,
         Stmt::ExternCall { decl, .. } => externs
             .get(*decl as usize)

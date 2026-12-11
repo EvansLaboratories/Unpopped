@@ -470,6 +470,10 @@ impl<'a> Walk<'a> {
                 self.write_alloc(*d);
             }
             Stmt::TileFill { d, .. } => self.write_alloc(*d),
+            Stmt::TileConvert { d, a } => {
+                self.read_alloc(*a);
+                self.write_alloc(*d);
+            }
             Stmt::TileStore { a, dst, .. } => {
                 self.read_alloc(*a);
                 self.write(dst);
