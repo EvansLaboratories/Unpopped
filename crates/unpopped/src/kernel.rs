@@ -1919,6 +1919,13 @@ pub enum CollectiveKind {
     /// Source: PTX ISA, `match.any.sync.type` ("the mask of threads whose operand `a` equals this thread's"); CUDA
     /// `__match_any_sync`.
     MatchAny,
+    /// Each lane receives a `U32` mask of **all** the scope's lanes (bit `i` for lane `i`) when every lane's value is
+    /// bit-for-bit equal, and `0` otherwise (so "all equal" is `mask != 0`). A **Subgroup** operation of up to 32 lanes, as
+    /// [`Self::MatchAny`]. Source: PTX ISA, `match.all.sync.type`; CUDA `__match_all_sync`.
+    ///
+    /// **NVIDIA only:** only an NVIDIA emitter lowers it. The reference interpreter and every other emitter refuse it by
+    /// name, with no emulation.
+    MatchAll,
     /// Every lane receives the fold of the scope's values under `op`.
     Reduce(ReduceOp),
     /// Every lane receives the prefix fold up to itself (before itself when `exclusive`).
@@ -1978,6 +1985,13 @@ pub enum VoteKind {
     /// Every lane's predicate (is the value non-zero) is the same: all true or all false. Source: PTX ISA, `vote.sync.uni.pred`
     /// ("true if source predicate has the same value in all active threads"); the result is `1` or `0` (a `U32`) like `All`/`Any`.
     Uniform,
+    /// One 32-bit word of a ballot wider than 32 lanes (HLSL `WaveActiveBallot` returns four): bit `i` of word `w` is set
+    /// when lane `32 * w + i`'s value is non-zero, and a bit with no such lane is `0`. `w` is `0..=3`. A **Subgroup**
+    /// operation.
+    ///
+    /// **NVIDIA only**, as [`CollectiveKind::MatchAll`]: the reference interpreter and every other emitter refuse it by
+    /// name.
+    BallotWord(u8),
 }
 
 /// The memory order of an atomic or a fence.
@@ -2654,7 +2668,8 @@ pub enum KernelError {
         /// What is wrong.
         what: &'static str,
     },
-    /// A `Barrier` whose scope is not `Subgroup` or `Block`.
+    /// A `Barrier` or collective at a scope it does not admit (a `Warpgroup` `Barrier` must be `Full`, in a launch of whole
+    /// warpgroups).
     BadBarrierScope,
     /// A `Barrier` under control that may differ between the threads of its scope. The rule is
     /// conservative (decision D-R4-5): it rejects some uniform programs.

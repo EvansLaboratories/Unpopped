@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **A written `Barrier` of `Warpgroup` scope is refused** (union row ThunderKittens 12). The oracle knows the scope (a `Wgmma`
-//! waits on it), but `check_kernel` admits no `Barrier` of it. Beside the refusal, the control: the same 256-thread kernel
-//! with a `Block` barrier runs, and without any barrier it does not. When the checker admits the scope, the first test
-//! fails and the row's kernel can be written.
+//! **A written `Barrier` of `Warpgroup` scope** (union row ThunderKittens 12). `check_kernel` admits a `Full` one in a launch
+//! of whole warpgroups. Only an NVIDIA emitter lowers it, so the reference interpreter refuses it by name; the control is
+//! the same 256-thread kernel with a `Block` barrier, which runs.
 
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{CastSpec, RoundMode, Saturation, ScalarExpr};
 use unpopped::kernel::{
-    Block, BufferRole, KernelError, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel,
+    BarrierKind, Block, BufferRole, KernelError, KernelFn, LocalDecl, MemoryOrder, Param, Place,
+    Stmt, check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
@@ -39,7 +39,12 @@ fn shared(index: ScalarExpr) -> Place {
     Place::Alloc { alloc: 0, index }
 }
 
-/// Publish `tid + 1`, optionally wait, read the mirror slot `255 - tid`, store it to `out[tid]`.
+/// The slot of the opposite thread of the block.
+fn mirror() -> ScalarExpr {
+    sub(c(THREADS - 1), tid())
+}
+
+/// Publish `tid + 1`, optionally wait, read the mirror slot, store it to `out[tid]`.
 fn kernel(barrier: Option<Scope>) -> KernelFn {
     let mut body = vec![Stmt::Store {
         place: shared(tid()),
@@ -50,7 +55,7 @@ fn kernel(barrier: Option<Scope>) -> KernelFn {
     }
     body.push(Stmt::Load {
         local: 0,
-        place: shared(sub(c(THREADS - 1), tid())),
+        place: shared(mirror()),
     });
     body.push(Stmt::Store {
         place: Place::Logical {
@@ -94,14 +99,59 @@ fn run(k: &KernelFn) -> Result<Vec<i32>, KernelTrap> {
 }
 
 #[test]
-fn a_warpgroup_barrier_is_refused_by_name() {
-    let k = kernel(Some(Scope::Warpgroup));
-    assert_eq!(check_kernel(&k), Err(KernelError::BadBarrierScope));
+fn a_full_warpgroup_barrier_checks_and_the_interpreter_refuses_it_by_name() {
+    let refused = run(&kernel(Some(Scope::Warpgroup)));
+    assert!(
+        matches!(refused, Err(KernelTrap::Unsupported(what)) if what.contains("Warpgroup Barrier")),
+        "{refused:?}"
+    );
+    let want: Vec<i32> = (1..=256).rev().collect();
+    assert_eq!(run(&kernel(Some(Scope::Block))), Ok(want));
 }
 
 #[test]
-fn the_control_a_block_barrier_orders_the_threads_and_no_barrier_does_not() {
-    let want: Vec<i32> = (1..=256).rev().collect();
-    assert_eq!(run(&kernel(Some(Scope::Block))), Ok(want));
-    assert!(run(&kernel(None)).is_err());
+fn a_launch_that_is_not_whole_warpgroups_is_refused() {
+    for shape in [
+        LaunchShape::new([64, 1, 1], [1, 1, 1]).with_subgroup(32, 32),
+        LaunchShape::new([256, 1, 1], [1, 1, 1]).with_subgroup(16, 16),
+        LaunchShape::new([128, 2, 1], [1, 1, 1]).with_subgroup(32, 32),
+        LaunchShape::new([256, 1, 1], [1, 1, 1]),
+    ] {
+        let k = kernel(Some(Scope::Warpgroup)).with_launch(shape);
+        assert_eq!(check_kernel(&k), Err(KernelError::BadBarrierScope));
+    }
+}
+
+#[test]
+fn a_named_warpgroup_barrier_is_refused() {
+    for kind in [
+        BarrierKind::Named { id: 0, count: 128 },
+        BarrierKind::NamedArrive { id: 0, count: 128 },
+    ] {
+        let mut k = kernel(None);
+        k.body.0.insert(
+            1,
+            Stmt::Barrier {
+                scope: Scope::Warpgroup,
+                kind,
+            },
+        );
+        assert_eq!(check_kernel(&k), Err(KernelError::BadBarrierScope));
+    }
+}
+
+#[test]
+fn a_warpgroup_fence_is_still_refused() {
+    let mut k = kernel(None);
+    k.body.0.insert(
+        1,
+        Stmt::Fence {
+            scope: Scope::Warpgroup,
+            order: MemoryOrder::AcqRel,
+        },
+    );
+    assert!(matches!(
+        check_kernel(&k),
+        Err(KernelError::SyncUnsupported { .. })
+    ));
 }

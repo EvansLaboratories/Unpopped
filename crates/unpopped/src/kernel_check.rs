@@ -724,7 +724,8 @@ fn check_sync_stmt(
             results,
         } => check_call_tuple(k, (*callee, args, results), sc, declared_here)?,
         Stmt::Barrier { scope, kind } => {
-            if !scope_ok(k, *scope) {
+            let warpgroup = *kind == BarrierKind::Full && whole_warpgroups(k, *scope);
+            if !(scope_ok(k, *scope) || warpgroup) {
                 return Err(KernelError::BadBarrierScope);
             }
             let Some(launch) = k.launch.as_ref() else {
@@ -738,6 +739,19 @@ fn check_sync_stmt(
         _ => unreachable!("check_sync_stmt is called for sync statements only"),
     }
     Ok(())
+}
+
+/// Whether `scope` is `Warpgroup` in a launch made of whole warpgroups: 32-lane subgroups and a block `[x, 1, 1]` with `x` a
+/// multiple of 128. Only a `Full` `Barrier` asks this: a fence, an atomic and an extern call admit no `Warpgroup` scope.
+fn whole_warpgroups(k: &KernelFn, scope: ExecScope) -> bool {
+    scope == ExecScope::Warpgroup
+        && k.launch.is_some_and(|l| {
+            let [x, y, z] = l.block;
+            matches!(l.subgroup, Some(s) if s.min == 32 && s.max == 32)
+                && y == 1
+                && z == 1
+                && x % 128 == 0
+        })
 }
 
 /// Whether a barrier, fence or atomic may name `scope`: `Subgroup`, `Block` and `Device` always, `Cluster` only in a
