@@ -44,20 +44,18 @@ pub(super) fn check_collective(
         return Err(refuse(VALUE_TYPES));
     }
     if matches!(t, ElementKind::F16 | ElementKind::Bf16)
-        && matches!(kind, CollectiveKind::Vote(_) | CollectiveKind::MatchAny)
+        && matches!(
+            kind,
+            CollectiveKind::Vote(_) | CollectiveKind::MatchAny | CollectiveKind::MatchAll
+        )
     {
         return Err(refuse("a vote or match over a half-precision value"));
     }
     let result_ty = match kind {
         CollectiveKind::Shuffle { operand, .. } => lane_operand(k, operand, sc).map(|()| t)?,
         CollectiveKind::Broadcast { lane } => lane_operand(k, lane, sc).map(|()| t)?,
-        CollectiveKind::Vote(v) => {
-            if matches!(v, VoteKind::Ballot) && matches!(scope, ExecScope::Block) {
-                return Err(refuse("a ballot over a Block (it is a Subgroup operation)"));
-            }
-            ElementKind::U32
-        }
-        CollectiveKind::MatchAny => {
+        CollectiveKind::Vote(v) => check_vote(*v, *scope).map(|()| ElementKind::U32)?,
+        CollectiveKind::MatchAny | CollectiveKind::MatchAll => {
             if matches!(scope, ExecScope::Block) {
                 return Err(refuse("a match over a Block (it is a Subgroup operation)"));
             }
@@ -70,6 +68,20 @@ pub(super) fn check_collective(
         }
     };
     declare(k, *result, Ty::Scalar(result_ty), sc, declared_here)
+}
+
+/// A ballot (whole or one word of a wide one) is a subgroup operation, and a wide ballot has four words.
+fn check_vote(v: VoteKind, scope: ExecScope) -> Result<(), KernelError> {
+    if matches!(v, VoteKind::BallotWord(w) if w > 3) {
+        return Err(refuse(
+            "a ballot word past 3 (a wide ballot has four words)",
+        ));
+    }
+    if matches!(v, VoteKind::Ballot | VoteKind::BallotWord(_)) && matches!(scope, ExecScope::Block)
+    {
+        return Err(refuse("a ballot over a Block (it is a Subgroup operation)"));
+    }
+    Ok(())
 }
 
 /// The function a combining collective names is a plain function `(a: T, b: T) -> T` of the module, with no barrier.

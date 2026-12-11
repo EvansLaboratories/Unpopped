@@ -15,6 +15,77 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.95.0` — **BREAKING**: `Stmt::ReadCounter`, hardware counter reads, for NVIDIA emitters
+
+- `Stmt::ReadCounter { counter, result }` with `HardwareCounter::{SmId, Clock, GlobalTimer}` (`U32`, `U64`, `U64`). A new `Stmt` variant, so an exhaustive match needs an arm.
+- The result is treated as thread-dependent by the uniformity rules.
+- Only an NVIDIA emitter lowers it. The reference interpreter and `unpopped-cpu-c` refuse it by name.
+- Union rows: the register reads of CUDA 90, CuTe 28, Mojo 2 and ThunderKittens 44.
+
+---
+
+## `0.94.0` — **BREAKING**: `Stmt::Tcgen05Cp`, `tcgen05.cp` from shared memory into tensor memory (NVIDIA only)
+
+New statement `Stmt::Tcgen05Cp` (ROADMAP U86) with `Tcgen05CpShape` (`.128x256b`, `.128x128b`, `.4x256b`,
+`.64x128b.warpx2::02_13`, `.64x128b.warpx2::01_23`, `.32x128b.warpx4`: each shape carries the multicast PTX requires of
+it, so no other pairing can be written), `Tcgen05CpUnpack` (the 4-bit and 6-bit to 8-bit decompressions) and
+`two_block` (`.cta_group::2`). `check_kernel` requires a `Shared` source with a descriptor layout, a tensor destination
+with the columns the shape fills, and one `.cta_group` for every `tcgen05` product and copy of a kernel (so a
+`Tcgen05Mma` beside a two-block operation is now refused). **Only an NVIDIA emitter lowers it**: the interpreter returns
+`KernelTrap::Unsupported` and `unpopped-cpu-c` declines it, both naming the statement. Which source byte lands on which
+tensor-memory lane and word is not in the PTX text and is not modelled. Breaking for an exhaustive match on `Stmt`.
+Not built: `tcgen05.shift`, `tcgen05.st`.
+
+Sources: PTX ISA 9.5 sections 9.7.18.2.3, 9.7.18.6.2 and 9.7.18.9.
+
+---
+
+## `0.93.0` — **BREAKING**: `Stmt::Tcgen05MmaPair`, the `tcgen05.mma` run jointly by two blocks (NVIDIA only)
+
+New statement `Stmt::Tcgen05MmaPair` (ROADMAP U85): `tcgen05.mma.cta_group::2`, one `m x n` product (`m` 128 or 256, `n` a
+multiple of 16 up to 256; of 32 for 8-bit integers and for a transposed 8-bit `B`) run by the two blocks of a pair in a
+cluster, each holding `m / 2` rows of `A`, `n / 2` columns of `B` and `m / 2` rows of `D`. Dense `.kind::f16`, `tf32`,
+`f8f6f4` and `i8`. `check_kernel` requires clusters of an even number of blocks and no `Stmt::Tcgen05Mma` in the same
+kernel (every `tcgen05` instruction of a kernel takes the same `.cta_group`, so an emitter spells that kernel's alloc,
+dealloc, relinquish and commit with `::2` too). **Only an NVIDIA emitter lowers it**: the interpreter returns
+`KernelTrap::Unsupported` and `unpopped-cpu-c` declines it, both naming the statement. It is a new variant and not a flag
+on `Tcgen05Mma`, so an emitter that matches `Tcgen05Mma { .. }` cannot spell the one-block instruction for it by mistake.
+Breaking for an exhaustive match on `Stmt`. Not modelled: sparse and `.ws` forms, block scaling, the eight-word
+`disable-output-lane` vector, tensor-memory `A`, `K = 64`.
+
+Sources: PTX ISA 9.5 sections 9.7.18.5 and 9.7.18.10, Tables 50, 57 and 65; the per-block split of `A` and `B` is from
+CUTLASS `mma_traits_sm100.hpp` at `5c179edeb3e2` (BSD-3-Clause, facts only), one source.
+
+---
+
+## `0.92.0` — **BREAKING**: `check_kernel` refuses three tile programs it accepted
+
+`MemorySpace::WorkgroupTile` (`AllocDecl::workgroup_tile`) is an opaque tile held by the whole block instead of one
+subgroup, used by the same `TileLoad`, `TileMma`, `TileFill` and `TileStore` statements. The tiles of one `TileMma`
+have one holder. IR, checker and oracle: in the oracle a `TileStore` is written once, by the block's first thread. No
+emitter in this repository spells it. `MemorySpace::is_tile` answers for both kinds. Tests: `tests/kernel_tile_workgroup.rs`.
+
+Three programs passed the checker and had no single meaning. A tile statement with an operand (place index, row stride,
+origin or fill value) that differs between the holders of the tile left each lane with a different tile, and a
+`TileStore` wrote only the first lane's. A tile statement after a `Return` that some holders took could silently skip
+the store. A `Tile` or `Tensor` allocation passed to a callee as a buffer was reached there with ordinary loads and
+stores. All three are now refused. Tests: `tests/kernel_tile_workgroup.rs`.
+
+---
+
+## `0.91.4` — `CollectiveKind::MatchAll` and `VoteKind::BallotWord`, for NVIDIA emitters
+
+- `CollectiveKind::MatchAll`: a subgroup's all-equal match; each lane receives the mask of all lanes when every value has the same bits, else `0`.
+- `VoteKind::BallotWord(w)`, `w` in `0..=3`: one word of a ballot wider than 32 lanes.
+- Only an NVIDIA emitter lowers these. The reference interpreter and `unpopped-cpu-c` refuse them by name. Both enums are `non_exhaustive`.
+- Union rows: part of Slang 21 and the `match_all` part of CUDA 29, CuTe 50 and Mojo 22.
+
+- `check_kernel` admits a `Full` `Barrier` of `Warpgroup` scope in a launch of whole warpgroups (32-lane subgroups, block `[x, 1, 1]`, `x` a multiple of 128). Named barriers, fences and atomics at that scope stay refused.
+- Only an NVIDIA emitter lowers it. The reference interpreter and `unpopped-cpu-c` refuse it by name.
+- Union row ThunderKittens 12.
+
+---
+
 ## `0.91.3` — `unpopped_autodiff::forward_module`, forward mode through calls (Slang union row 49)
 
 `unpopped_autodiff::forward_module(&module, entry, &wrt)` differentiates a kernel that uses `Call` or `CallTuple`: each call becomes a call of the callee's derivative, which returns the original values and then their tangents. Scalar, buffer, allocation, struct and group arguments are covered; recursive functions are refused by name. Both `forward` and `forward_module` now differentiate floating-point allocations and the `Sum` reduction collective. Tests compare the tangents with central differences of the original module under the oracle (`tests/forward_through_calls.rs`, `tests/forward_allocations.rs`).

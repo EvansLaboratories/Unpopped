@@ -25,9 +25,10 @@ use crate::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg, CollectiveKind,
-    Effects, ExternDecl, GroupKind, KernelError, KernelFn, LaunchStream, LocalDecl, LocalGroup,
-    MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase, PtrExpr,
-    SampleAddress, SampleFilter, Stmt, TargetBody, Unroll, check_kernel,
+    Effects, ExternDecl, GroupKind, HardwareCounter, KernelError, KernelFn, LaunchStream,
+    LocalDecl, LocalGroup, Major, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place,
+    PrintPart, PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody,
+    Tcgen05CpShape, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -125,6 +126,7 @@ variants! {
     Trap,
     Print { .. },
     Sleep { .. },
+    ReadCounter { .. },
     Assume { .. },
     ScheduleHint { .. },
     Fence { .. },
@@ -150,6 +152,8 @@ variants! {
     WgmmaCommit,
     WgmmaWait { .. },
     Tcgen05Mma { .. },
+    Tcgen05MmaPair { .. },
+    Tcgen05Cp { .. },
     Tcgen05Commit { .. },
     Tcgen05Alloc { .. },
     Tcgen05Dealloc { .. },
@@ -668,6 +672,19 @@ fn sleep() -> KernelFn {
     f32_kernel("sleep", &[], vec![Stmt::Sleep { nanos: tid() }]).with_launch(block32())
 }
 
+/// `ReadCounter`: each thread reads the id of its multiprocessor.
+fn read_counter() -> KernelFn {
+    f32_kernel(
+        "read_counter",
+        &[ElementKind::U32],
+        vec![Stmt::ReadCounter {
+            counter: HardwareCounter::SmId,
+            result: 0,
+        }],
+    )
+    .with_launch(block32())
+}
+
 /// `Assume`: a value fact that holds (a thread index is below 32), so the oracle does not trap.
 fn assume() -> KernelFn {
     f32_kernel(
@@ -1072,6 +1089,70 @@ fn tcgen05_mma() -> KernelFn {
     ])
 }
 
+/// `Tcgen05MmaPair`: the two-block product at its smallest shape (`m = 128`, `n = 16`), issued by thread 0 of each
+/// block of a two-block cluster. Only an NVIDIA emitter lowers it.
+fn tcgen05_mma_pair() -> KernelFn {
+    let mut k = f32_kernel(
+        "tcgen05_mma_pair",
+        &[],
+        vec![on_thread0(vec![Stmt::Tcgen05MmaPair {
+            n: 16,
+            m: 128,
+            ab: BF16,
+            b_ty: None,
+            acc: F32,
+            a: alloc_at(0, u(0)),
+            b: alloc_at(1, u(0)),
+            d: 2,
+            d_col: u(0),
+            scale_d: u(0),
+            a_layout: OperandLayout::RowMajor,
+            b_layout: OperandLayout::RowMajor,
+            negate_a: false,
+            negate_b: false,
+        }])],
+    )
+    .with_launch(warpgroup())
+    .with_allocs(vec![
+        alloc("a", MemorySpace::Shared, BF16, 64 * 16),
+        alloc("b", MemorySpace::Shared, BF16, 8 * 16),
+        alloc("tmem", MemorySpace::Tensor, F32, 128 * 8),
+    ]);
+    k.launch = k.launch.map(|mut l| {
+        l.grid = [2, 1, 1];
+        l.with_cluster([2, 1, 1])
+    });
+    k
+}
+
+/// `Tcgen05Cp`: `tcgen05.cp.cta_group::1.128x128b` from a `Shared` source into tensor memory, issued by thread 0. Only
+/// an NVIDIA emitter lowers it.
+fn tcgen05_cp() -> KernelFn {
+    f32_kernel(
+        "tcgen05_cp",
+        &[],
+        vec![on_thread0(vec![Stmt::Tcgen05Cp {
+            shape: Tcgen05CpShape::L128B128,
+            unpack: None,
+            src: alloc_at(0, u(0)),
+            layout: OperandLayout::Canonical {
+                major: Major::K,
+                swizzle: Swizzle::None,
+                lbo: Some(16),
+                sbo: 128,
+            },
+            d: 1,
+            d_col: u(0),
+            two_block: false,
+        }])],
+    )
+    .with_launch(warpgroup())
+    .with_allocs(vec![
+        alloc("source", MemorySpace::Shared, F32, 512),
+        alloc("tmem", MemorySpace::Tensor, F32, 128 * 32),
+    ])
+}
+
 /// `Tcgen05Commit`: `tcgen05.commit` onto an `mbarrier`. Needs a `Shared` 64-bit element.
 fn tcgen05_commit() -> KernelFn {
     f32_kernel(
@@ -1367,6 +1448,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Trap", k(trap())),
         ("Print", k(print())),
         ("Sleep", k(sleep())),
+        ("ReadCounter", k(read_counter())),
         ("Assume", k(assume())),
         ("ScheduleHint", k(schedule_hint())),
         ("Fence", k(fence())),
@@ -1392,6 +1474,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("WgmmaCommit", k(wgmma_commit())),
         ("WgmmaWait", k(wgmma_wait())),
         ("Tcgen05Mma", k(tcgen05_mma())),
+        ("Tcgen05MmaPair", k(tcgen05_mma_pair())),
+        ("Tcgen05Cp", k(tcgen05_cp())),
         ("Tcgen05Commit", k(tcgen05_commit())),
         ("Tcgen05Alloc", k(tcgen05_alloc())),
         ("Tcgen05Dealloc", k(tcgen05_dealloc())),
@@ -1672,6 +1756,8 @@ pub fn needs(name: &str) -> &'static str {
         "Wgmma" => "warpgroup launch, shared tiles, operand layouts",
         "WgmmaFence" | "WgmmaCommit" | "WgmmaWait" => "warpgroup launch",
         "Tcgen05Mma" => "warpgroup launch, shared tiles, tensor memory, operand layouts",
+        "Tcgen05MmaPair" => "warpgroup launch, two-block cluster, shared tiles, tensor memory",
+        "Tcgen05Cp" => "warpgroup launch, shared source, tensor memory, operand layouts",
         "Tcgen05Commit" => "warpgroup launch, mbarrier",
         "Tcgen05Ld" => "warpgroup launch, tensor memory",
         "Tcgen05Alloc" | "Tcgen05Dealloc" => "warpgroup launch, tensor memory",
@@ -1715,8 +1801,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 64 variants on this base
-        assert_eq!(ALL.len(), 64, "the Stmt variants this list was written for");
+        // the positive control: the enum has 67 variants on this base
+        assert_eq!(ALL.len(), 67, "the Stmt variants this list was written for");
     }
 
     #[test]
@@ -1878,7 +1964,14 @@ mod tests {
         ] {
             assert!(names.contains(&want), "{want} has an integer form");
         }
-        for float_by_nature in ["Mma", "MatrixLoad", "Wgmma", "TileMma", "Tcgen05Mma"] {
+        for float_by_nature in [
+            "Mma",
+            "MatrixLoad",
+            "Wgmma",
+            "TileMma",
+            "Tcgen05Mma",
+            "Tcgen05MmaPair",
+        ] {
             assert!(
                 !names.contains(&float_by_nature),
                 "{float_by_nature} has none"

@@ -167,7 +167,13 @@ fn group_body(
         CollectiveKind::Scan { op, exclusive } => scan(s, *op, *exclusive),
         CollectiveKind::Shuffle { mode, .. } => Ok(shuffle(s, Some(*mode))),
         CollectiveKind::Broadcast { .. } => Ok(shuffle(s, None)),
-        CollectiveKind::Vote(v) => Ok(vote(s, *v)),
+        CollectiveKind::Vote(VoteKind::BallotWord(_)) => Err(refuse(
+            "VoteKind::BallotWord is lowered only by an NVIDIA emitter",
+        )),
+        CollectiveKind::MatchAll => Err(refuse(
+            "CollectiveKind::MatchAll is lowered only by an NVIDIA emitter",
+        )),
+        CollectiveKind::Vote(v) => vote(s, *v),
         CollectiveKind::MatchAny => Ok(match_any(s)),
         _ => Err(refuse("a collective kind this emitter has not been taught")),
     }
@@ -286,15 +292,16 @@ fn match_any(s: &Spec) -> Vec<String> {
     ]
 }
 
-fn vote(s: &Spec, kind: VoteKind) -> Vec<String> {
+fn vote(s: &Spec, kind: VoteKind) -> Result<Vec<String>, LowerError> {
     let (n, local) = (s.n, s.local);
     let result = match kind {
         VoteKind::All => "all",
         VoteKind::Any => "any",
         VoteKind::Uniform => "uni",
-        _ => "mask",
+        VoteKind::Ballot => "mask",
+        _ => return Err(refuse("a vote kind this emitter has not been taught")),
     };
-    vec![
+    Ok(vec![
         "int all = 1, any = 0, uni = 1; unsigned int mask = 0;".to_string(),
         format!("for (int i = g{n}; i < ge{n}; ++i) {{"),
         format!("    const int f = cv{n}[i] != 0;"),
@@ -306,7 +313,7 @@ fn vote(s: &Spec, kind: VoteKind) -> Vec<String> {
             "for (int i = g{n}; i < ge{n}; ++i) l{local}[i] = ({})({result});",
             s.res
         ),
-    ]
+    ])
 }
 
 /// The unsigned C type of the same width as the signed or unsigned integer `ty`.

@@ -685,6 +685,8 @@ fn check_sync_stmt(
         Stmt::WgmmaFence | Stmt::WgmmaCommit | Stmt::WgmmaWait { .. } => {}
         Stmt::GridDepWait | Stmt::GridDepLaunchDependents => {}
         Stmt::Tcgen05Mma { .. }
+        | Stmt::Tcgen05MmaPair { .. }
+        | Stmt::Tcgen05Cp { .. }
         | Stmt::Tcgen05Ld { .. }
         | Stmt::Tcgen05Alloc { .. }
         | Stmt::Tcgen05Dealloc { .. }
@@ -724,7 +726,8 @@ fn check_sync_stmt(
             results,
         } => check_call_tuple(k, (*callee, args, results), sc, declared_here)?,
         Stmt::Barrier { scope, kind } => {
-            if !scope_ok(k, *scope) {
+            let warpgroup = *kind == BarrierKind::Full && whole_warpgroups(k, *scope);
+            if !(scope_ok(k, *scope) || warpgroup) {
                 return Err(KernelError::BadBarrierScope);
             }
             let Some(launch) = k.launch.as_ref() else {
@@ -738,6 +741,19 @@ fn check_sync_stmt(
         _ => unreachable!("check_sync_stmt is called for sync statements only"),
     }
     Ok(())
+}
+
+/// Whether `scope` is `Warpgroup` in a launch made of whole warpgroups: 32-lane subgroups and a block `[x, 1, 1]` with `x` a
+/// multiple of 128. Only a `Full` `Barrier` asks this: a fence, an atomic and an extern call admit no `Warpgroup` scope.
+fn whole_warpgroups(k: &KernelFn, scope: ExecScope) -> bool {
+    scope == ExecScope::Warpgroup
+        && k.launch.is_some_and(|l| {
+            let [x, y, z] = l.block;
+            matches!(l.subgroup, Some(s) if s.min == 32 && s.max == 32)
+                && y == 1
+                && z == 1
+                && x % 128 == 0
+        })
 }
 
 /// Whether a barrier, fence or atomic may name `scope`: `Subgroup`, `Block` and `Device` always, `Cluster` only in a
@@ -924,6 +940,10 @@ fn alloc_fits(
     let ((ce, cr, cn), (e, space)) = (callee, alloc);
     if ce != e {
         Some("an allocation of a different element type than its parameter")
+    } else if space.is_tile() {
+        Some("a tile passed to a callee, which would reach it with ordinary accesses")
+    } else if space == MemorySpace::Tensor {
+        Some("tensor memory passed to a callee, which would reach it with ordinary accesses")
     } else if space == MemorySpace::Constant && cr.writes() {
         Some("a Constant allocation passed to a callee that writes it")
     } else if cn != Some(1) {
@@ -999,6 +1019,8 @@ fn check_stmt(
         | Stmt::GridDepWait
         | Stmt::GridDepLaunchDependents
         | Stmt::Tcgen05Mma { .. }
+        | Stmt::Tcgen05MmaPair { .. }
+        | Stmt::Tcgen05Cp { .. }
         | Stmt::Tcgen05Commit { .. }
         | Stmt::Tcgen05Ld { .. }
         | Stmt::Tcgen05Alloc { .. }
@@ -1030,6 +1052,18 @@ fn check_stmt(
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
         Stmt::Trap => {}
         Stmt::Sleep { nanos } => check_sleep(k, nanos, sc)?,
+        Stmt::ReadCounter { counter, result } => {
+            if k.launch.is_none() {
+                return Err(KernelError::ExecWithoutLaunch);
+            }
+            declare(
+                k,
+                *result,
+                Ty::Scalar(counter.result_type()),
+                sc,
+                declared_here,
+            )?;
+        }
         Stmt::Sample { .. } => sample::check_sample(k, st, sc, declared_here)?,
         Stmt::MatVec { .. } | Stmt::OuterAccumulate { .. } => matvec::check_matvec(k, st, sc)?,
         Stmt::Print { parts } => check_print(k, parts, sc)?,
@@ -1800,7 +1834,7 @@ fn check_alloc_raw_place(
                 what: "an ordinary access to tensor memory",
             });
         }
-        MemorySpace::Tile => {
+        MemorySpace::Tile | MemorySpace::WorkgroupTile => {
             return Err(KernelError::Tile {
                 alloc,
                 why: "an ordinary access to a Tile (only the tile statements reach one)",
@@ -1880,7 +1914,7 @@ fn check_alloc_place(
             what: "an ordinary access to tensor memory",
         });
     }
-    if a.space == MemorySpace::Tile {
+    if a.space.is_tile() {
         return Err(KernelError::Tile {
             alloc,
             why: "an ordinary access to a Tile (only the tile statements reach one)",

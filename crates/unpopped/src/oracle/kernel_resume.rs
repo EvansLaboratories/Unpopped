@@ -206,6 +206,8 @@ impl<'a> Machine<'a> {
             | Stmt::CopyBulk { .. }
             | Stmt::CopyUnpack { .. }
             | Stmt::Tcgen05Mma { .. }
+            | Stmt::Tcgen05MmaPair { .. }
+            | Stmt::Tcgen05Cp { .. }
             | Stmt::Tcgen05Ld { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
@@ -218,6 +220,7 @@ impl<'a> Machine<'a> {
             | Stmt::Assume { .. }
             | Stmt::Trap
             | Stmt::Sleep { .. }
+            | Stmt::ReadCounter { .. }
             | Stmt::Print { .. }
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }
@@ -330,6 +333,14 @@ impl<'a> Machine<'a> {
             } => return self.named_barrier(*id, *count, false),
             Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } | Stmt::StoreAggregate { .. } => {
                 return Err(KernelTrap::Unsupported("an unresolved aggregate statement"));
+            }
+            Stmt::Barrier {
+                scope: Scope::Warpgroup,
+                ..
+            } => {
+                return Err(KernelTrap::Unsupported(
+                    "a Warpgroup Barrier is lowered only by an NVIDIA emitter",
+                ));
             }
             Stmt::Barrier { scope, .. } => {
                 return Ok(Some(Stop::Barrier {

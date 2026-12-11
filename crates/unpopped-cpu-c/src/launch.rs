@@ -86,6 +86,12 @@ pub(crate) fn admit_launch(k: &KernelFn) -> Result<(), LowerError> {
             info.threads()
         )));
     }
+    // asked before the allocations, so the kernel is declined by the statement's name and not by its tensor memory
+    if let Some(what) = nvidia_only_statement(&k.body.0) {
+        return Err(refuse(format!(
+            "{what} is lowered by an NVIDIA emitter only"
+        )));
+    }
     for a in &k.allocs {
         admit_alloc(a)?;
     }
@@ -122,6 +128,21 @@ pub(crate) fn admit_launch(k: &KernelFn) -> Result<(), LowerError> {
         }
     }
     segments.iter().try_for_each(|s| admit_stmts(s, barriers))
+}
+
+/// The name of the first statement of `b`, at any depth, that only an NVIDIA emitter lowers.
+fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
+    b.iter().find_map(|s| match s {
+        Stmt::Tcgen05MmaPair { .. } => {
+            Some("a two-block tcgen05.mma (Stmt::Tcgen05MmaPair, cta_group::2)")
+        }
+        Stmt::Tcgen05Cp { .. } => Some("tcgen05.cp (Stmt::Tcgen05Cp)"),
+        Stmt::If { then, els, .. } => {
+            nvidia_only_statement(&then.0).or_else(|| nvidia_only_statement(&els.0))
+        }
+        Stmt::For { body, .. } | Stmt::While { body, .. } => nvidia_only_statement(&body.0),
+        _ => None,
+    })
 }
 
 /// The kernel body cut at its top-level `Device` and `Cluster` barriers (a `Cluster` barrier is spelled as a barrier of the

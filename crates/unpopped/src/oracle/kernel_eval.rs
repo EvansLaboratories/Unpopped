@@ -50,6 +50,13 @@ use crate::types::{self, Ty, map_children};
 use crate::wide_int::W256;
 use unpopped_vocab::ElementKind;
 
+/// Why the interpreter does not run a two-block product (ROADMAP U85): it is refused by name, never emulated.
+const PAIR_REFUSAL: &str =
+    "Tcgen05MmaPair (a two-block tcgen05.mma, cta_group::2): only an NVIDIA emitter lowers it";
+
+/// Why the interpreter does not run a copy into tensor memory (ROADMAP U86).
+const CP_REFUSAL: &str = "Tcgen05Cp (tcgen05.cp): only an NVIDIA emitter lowers it";
+
 /// A buffer map entry at or above this is not a root argument but the entry's allocation `entry - ALLOC_BIND`:
 /// a callee's buffer parameter bound to a `Shared` or `Private` array passed as a `CallArg::Alloc`.
 pub(super) const ALLOC_BIND: usize = 1 << 40;
@@ -369,6 +376,7 @@ impl<'a> Machine<'a> {
             | Stmt::Assume { .. }
             | Stmt::Trap
             | Stmt::Sleep { .. }
+            | Stmt::ReadCounter { .. }
             | Stmt::Print { .. }
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }
@@ -387,6 +395,12 @@ impl<'a> Machine<'a> {
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }
             | Stmt::TileStore { .. } => self.exec_tile(st)?,
+            Stmt::Tcgen05MmaPair { .. } => {
+                return Err(KernelTrap::Unsupported(PAIR_REFUSAL));
+            }
+            Stmt::Tcgen05Cp { .. } => {
+                return Err(KernelTrap::Unsupported(CP_REFUSAL));
+            }
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
@@ -543,6 +557,11 @@ impl<'a> Machine<'a> {
                 }
             }
             Stmt::Trap => return Err(KernelTrap::DeviceTrap),
+            Stmt::ReadCounter { .. } => {
+                return Err(KernelTrap::Unsupported(
+                    "Stmt::ReadCounter is lowered only by an NVIDIA emitter",
+                ));
+            }
             Stmt::Sleep { nanos } => {
                 self.eval_expr(nanos)?;
             }
@@ -574,6 +593,8 @@ impl<'a> Machine<'a> {
                 bar,
             } => self.copy_unpack(dst, src, *groups, bar)?,
             Stmt::Tcgen05Mma { .. } => self.tcgen05_mma(st)?,
+            Stmt::Tcgen05MmaPair { .. } => return Err(KernelTrap::Unsupported(PAIR_REFUSAL)),
+            Stmt::Tcgen05Cp { .. } => return Err(KernelTrap::Unsupported(CP_REFUSAL)),
             Stmt::Tcgen05Alloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, true)?,
             Stmt::Tcgen05Dealloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, false)?,
             Stmt::Tcgen05RelinquishPermit => self.tcgen05_relinquish()?,

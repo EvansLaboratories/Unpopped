@@ -285,6 +285,7 @@ impl<'a> Walk<'a> {
         match st {
             Stmt::Trap => self.out.traps = true,
             Stmt::Sleep { nanos } => self.pure_calls(nanos),
+            Stmt::ReadCounter { .. } => {}
             Stmt::LetGroup { value, .. } | Stmt::AssignGroup { value, .. } => {
                 self.pure_calls(value);
             }
@@ -438,6 +439,16 @@ impl<'a> Walk<'a> {
                     self.read_alloc(bs.sfb);
                 }
                 self.read_alloc(*d);
+                self.write_alloc(*d);
+            }
+            Stmt::Tcgen05MmaPair { a, b, d, .. } => {
+                self.read(a);
+                self.read(b);
+                self.read_alloc(*d);
+                self.write_alloc(*d);
+            }
+            Stmt::Tcgen05Cp { src, d, .. } => {
+                self.read(src);
                 self.write_alloc(*d);
             }
             Stmt::Tcgen05Ld { src, dst, .. } => {

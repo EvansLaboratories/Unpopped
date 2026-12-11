@@ -576,6 +576,28 @@ const fn default_tcgen05_m() -> u32 {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct Block(pub Vec<Stmt>);
 
+/// The register a [`Stmt::ReadCounter`] reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum HardwareCounter {
+    /// The id of the streaming multiprocessor the thread is on, a `U32` (PTX `%smid`). It may change while a thread runs.
+    SmId,
+    /// The per-multiprocessor cycle counter, a `U64` (PTX `%clock64`).
+    Clock,
+    /// The device-wide nanosecond timer, a `U64` (PTX `%globaltimer`).
+    GlobalTimer,
+}
+
+impl HardwareCounter {
+    /// The type of the value read.
+    pub fn result_type(self) -> unpopped_vocab::ElementKind {
+        match self {
+            Self::SmId => unpopped_vocab::ElementKind::U32,
+            Self::Clock | Self::GlobalTimer => unpopped_vocab::ElementKind::U64,
+        }
+    }
+}
+
 /// One part of a [`Stmt::Print`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PrintPart {
@@ -603,6 +625,48 @@ pub enum SampleAddress {
     Clamp,
     /// The index modulo the extent.
     Wrap,
+}
+
+/// The `.shape`, with the `.multicast` it requires, of a [`Stmt::Tcgen05Cp`] (PTX ISA 9.5 9.7.18.9.2). A shape is
+/// `lanes x bits-per-lane` of tensor memory (9.7.18.2.3), so a 256-bit shape fills 8 columns and a 128-bit one 4.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Tcgen05CpShape {
+    /// `.128x256b`.
+    L128B256,
+    /// `.128x128b`.
+    L128B128,
+    /// `.4x256b`.
+    L4B256,
+    /// `.64x128b.warpx2::02_13`: multicast to warp pairs, warps 0 and 2 and warps 1 and 3.
+    L64B128Pairs02And13,
+    /// `.64x128b.warpx2::01_23`: multicast to warp pairs, warps 0 and 1 and warps 2 and 3.
+    L64B128Pairs01And23,
+    /// `.32x128b.warpx4`: multicast to all four warps.
+    L32B128Warpx4,
+}
+
+impl Tcgen05CpShape {
+    /// The tensor-memory columns (32 bits each) the shape fills.
+    #[must_use]
+    pub const fn columns(self) -> u32 {
+        match self {
+            Self::L128B256 | Self::L4B256 => 8,
+            Self::L128B128
+            | Self::L64B128Pairs02And13
+            | Self::L64B128Pairs01And23
+            | Self::L32B128Warpx4 => 4,
+        }
+    }
+}
+
+/// The decompression a [`Stmt::Tcgen05Cp`] applies on the way: `.b8x16` from a packed source format (PTX ISA 9.5
+/// 9.7.18.9.1).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Tcgen05CpUnpack {
+    /// `.b8x16.b4x16_p64`: sixteen 4-bit elements and 8 bytes of padding become sixteen 8-bit elements.
+    From4Bit,
+    /// `.b8x16.b6x16_p32`: sixteen 6-bit elements and 4 bytes of padding become sixteen 8-bit elements.
+    From6Bit,
 }
 
 /// Which block-scaled `.kind` a [`Stmt::Tcgen05Mma`] runs (PTX ISA 9.5 9.7.18.10.7, Tables 70 and 71).
@@ -910,6 +974,17 @@ pub enum Stmt {
         /// The requested duration in nanoseconds.
         nanos: ScalarExpr,
     },
+    /// A read of a hardware counter or id register into `result` ([`HardwareCounter`] states each one's type). The value
+    /// is the machine's: two reads need not agree, and nothing is ordered by one. `result` is declared by the statement.
+    ///
+    /// **NVIDIA only:** only an NVIDIA emitter lowers it. The reference interpreter and every other emitter refuse it by
+    /// name, with no emulation.
+    ReadCounter {
+        /// Which register.
+        counter: HardwareCounter,
+        /// The local that receives the value.
+        result: u32,
+    },
     /// `tl.assume(cond)` (ROADMAP U50, PM ruling Q10 A): a **value fact**. Each thread that reaches it states that `cond` holds (taken as
     /// an `If` condition is: a nonzero value, a NaN counts as true, `-0.0` as false); a thread for which it does not has undefined
     /// behaviour on a device. The oracle makes that **testable**: a false `cond` is `KernelTrap::AssumptionViolated`, so a front end that
@@ -1125,6 +1200,10 @@ pub enum Stmt {
     /// `src` is the tile's. With `transpose` the tile is read from the source's other axis order: element `(r, c)` is the
     /// element at `src + (origin[0] + c) * elements_per_row + origin[1] + r`, so the source region is `cols x rows`. It is
     /// the same logged loads at different offsets; nothing is stored transposed.
+    ///
+    /// Every tile statement also takes a [`MemorySpace::WorkgroupTile`], with the block in the subgroup's place. For
+    /// either kind the operands must be the same for every holder of the tile, and no holder may have returned
+    /// (`KernelError::Tile`).
     TileLoad {
         /// The tile (index into [`KernelFn::allocs`], a [`MemorySpace::Tile`] allocation).
         d: u32,
@@ -1435,6 +1514,96 @@ pub enum Stmt {
         /// [`Tcgen05BlockScale`] for what is modelled.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         block_scale: Option<Tcgen05BlockScale>,
+    },
+    /// `tcgen05.mma.cta_group::2` (ROADMAP U85): one matrix multiply and accumulate run jointly by the **two blocks of a
+    /// pair**, the blocks whose rank in their cluster differs in the last bit only (PTX ISA 9.5 9.7.18.5.1), `D = A.B` or
+    /// `A.B + D` over `m x n`. One thread of either block issues it and the other block "should be active and should not
+    /// have exited" (9.7.18.5, Table 57).
+    ///
+    /// **How the operands are split** (CUTLASS `mma_traits_sm100.hpp`, the `2x1SM_SS` traits, commit `5c179edeb3e2`,
+    /// BSD-3-Clause, facts only; one source): each block holds `m / 2` rows of `A` and `n / 2` columns of `B` in its own
+    /// `Shared` memory at the places `a` and `b`, the even block the first half and the odd block the second. Each block's
+    /// tensor allocation `d` holds `m / 2` rows of `D` (PTX 9.7.18.10.5, Layouts A and B, agrees): with `m = 256`, 128
+    /// rows of `n` columns, row `r` at lane `r` (Layout A); with `m = 128`, 64 rows spread over the 128 lanes in `n / 2`
+    /// columns (Layout B, "2x2").
+    ///
+    /// **All `tcgen05` instructions of a kernel take the same `.cta_group`** (PTX 9.7.18.10.10.1), so a kernel holding this
+    /// statement holds no [`Stmt::Tcgen05Mma`] and no one-block [`Stmt::Tcgen05Cp`], and an emitter spells its `Tcgen05Alloc`, `Tcgen05Dealloc`,
+    /// `Tcgen05RelinquishPermit` and `Tcgen05Commit` with `.cta_group::2` as well. The launch must name cluster
+    /// dimensions with an even number of blocks.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation, so no result of it is checked here. Not modelled: sparse and `.ws` forms, block scaling, the eight-word
+    /// `disable-output-lane` vector, tensor-memory `A`, and `K = 64` dense.
+    Tcgen05MmaPair {
+        /// Columns of `B` and `D` across both blocks: a multiple of 16 from 16 to 256 (a multiple of 32 for 8-bit integer
+        /// inputs and for an MN-major 8-bit `B`; PTX ISA 9.5 Tables 50 and 65).
+        n: u32,
+        /// Rows of `A` and `D` across both blocks: 128 or 256.
+        m: u32,
+        /// The input element type, as [`Stmt::Tcgen05Mma`]'s `ab`.
+        #[serde(with = "crate::text::ek")]
+        ab: ElementKind,
+        /// The element type of `B` when it differs from `ab`, as [`Stmt::Tcgen05Mma`]'s `b_ty`.
+        #[serde(default, with = "crate::text::ek_opt")]
+        b_ty: Option<ElementKind>,
+        /// The accumulator element type, as [`Stmt::Tcgen05Mma`]'s `acc`.
+        #[serde(with = "crate::text::ek")]
+        acc: ElementKind,
+        /// The first element of this block's `m / 2` rows of `A`: a `Place::Alloc` of a `Shared` allocation.
+        a: Place,
+        /// The first element of this block's `n / 2` columns of `B`: a `Place::Alloc` of a `Shared` allocation.
+        b: Place,
+        /// The `Tensor` allocation (index into [`KernelFn::allocs`]) holding this block's part of `D`.
+        d: u32,
+        /// The first column of `D` in tensor memory. An integer expression.
+        d_col: ScalarExpr,
+        /// Zero: `D = A.B`; nonzero: `D = A.B + D`. An integer expression.
+        scale_d: ScalarExpr,
+        /// How each block's part of `A` sits in its allocation.
+        #[serde(default)]
+        a_layout: OperandLayout,
+        /// How each block's part of `B` sits in its allocation.
+        #[serde(default)]
+        b_layout: OperandLayout,
+        /// Negate every element of `A`, as [`Stmt::Tcgen05Mma`]'s `negate_a`.
+        #[serde(default)]
+        negate_a: bool,
+        /// Negate every element of `B`.
+        #[serde(default)]
+        negate_b: bool,
+    },
+    /// `tcgen05.cp` (ROADMAP U86): an asynchronous copy from `Shared` memory into **tensor memory**, issued by one
+    /// thread (PTX ISA 9.5 9.7.18.9.2). The source is the matrix the descriptor at `src` with `layout` names; the
+    /// destination is the `shape` block of the tensor allocation `d` from column `d_col`.
+    ///
+    /// **Ordering** (PTX 9.7.18.6.2): a `cp` and a later `tcgen05.mma` of the same thread that reads what it wrote are
+    /// pipelined, so no wait is needed between them (for every shape but `.4x256b`, at the same address; for `.4x256b`,
+    /// at any). Other observers wait for completion through a [`Stmt::Tcgen05Commit`] and its `mbarrier`.
+    ///
+    /// `two_block` is `.cta_group::2`: the thread's block **and its peer** each copy from their own shared memory into
+    /// their own tensor memory. It follows the rules of [`Stmt::Tcgen05MmaPair`]: clusters of an even number of blocks,
+    /// and every `tcgen05` instruction of the kernel with the same `.cta_group`.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation. PTX does not say which source byte lands on which lane and word, and nothing here claims it.
+    Tcgen05Cp {
+        /// What is copied and how it is multicast.
+        shape: Tcgen05CpShape,
+        /// The decompression applied on the way; `None` copies the bytes as they are.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unpack: Option<Tcgen05CpUnpack>,
+        /// The first element of the source matrix: a `Place::Alloc` of a `Shared` allocation.
+        src: Place,
+        /// The shared-memory descriptor's layout: a `Canonical` one (a descriptor cannot name `RowMajor`).
+        layout: OperandLayout,
+        /// The destination `Tensor` allocation (index into [`KernelFn::allocs`]).
+        d: u32,
+        /// The first destination column. An integer expression.
+        d_col: ScalarExpr,
+        /// `.cta_group::2` (`false`, the default, is `.cta_group::1`).
+        #[serde(default)]
+        two_block: bool,
     },
     /// `tcgen05.alloc.cta_group::1` (ROADMAP U8c slice 4): allocate `ncols` columns of tensor memory, the whole of the
     /// declared `Tensor` allocation `d` (`128 * ncols` elements). PTX ISA 9.5 9.7.18.1.2 and 9.7.18.7.1: "The unit of
@@ -1915,6 +2084,13 @@ pub enum CollectiveKind {
     /// Source: PTX ISA, `match.any.sync.type` ("the mask of threads whose operand `a` equals this thread's"); CUDA
     /// `__match_any_sync`.
     MatchAny,
+    /// Each lane receives a `U32` mask of **all** the scope's lanes (bit `i` for lane `i`) when every lane's value is
+    /// bit-for-bit equal, and `0` otherwise (so "all equal" is `mask != 0`). A **Subgroup** operation of up to 32 lanes, as
+    /// [`Self::MatchAny`]. Source: PTX ISA, `match.all.sync.type`; CUDA `__match_all_sync`.
+    ///
+    /// **NVIDIA only:** only an NVIDIA emitter lowers it. The reference interpreter and every other emitter refuse it by
+    /// name, with no emulation.
+    MatchAll,
     /// Every lane receives the fold of the scope's values under `op`.
     Reduce(ReduceOp),
     /// Every lane receives the prefix fold up to itself (before itself when `exclusive`).
@@ -1974,6 +2150,13 @@ pub enum VoteKind {
     /// Every lane's predicate (is the value non-zero) is the same: all true or all false. Source: PTX ISA, `vote.sync.uni.pred`
     /// ("true if source predicate has the same value in all active threads"); the result is `1` or `0` (a `U32`) like `All`/`Any`.
     Uniform,
+    /// One 32-bit word of a ballot wider than 32 lanes (HLSL `WaveActiveBallot` returns four): bit `i` of word `w` is set
+    /// when lane `32 * w + i`'s value is non-zero, and a bit with no such lane is `0`. `w` is `0..=3`. A **Subgroup**
+    /// operation.
+    ///
+    /// **NVIDIA only**, as [`CollectiveKind::MatchAll`]: the reference interpreter and every other emitter refuse it by
+    /// name.
+    BallotWord(u8),
 }
 
 /// The memory order of an atomic or a fence.
@@ -2650,7 +2833,8 @@ pub enum KernelError {
         /// What is wrong.
         what: &'static str,
     },
-    /// A `Barrier` whose scope is not `Subgroup` or `Block`.
+    /// A `Barrier` or collective at a scope it does not admit (a `Warpgroup` `Barrier` must be `Full`, in a launch of whole
+    /// warpgroups).
     BadBarrierScope,
     /// A `Barrier` under control that may differ between the threads of its scope. The rule is
     /// conservative (decision D-R4-5): it rejects some uniform programs.

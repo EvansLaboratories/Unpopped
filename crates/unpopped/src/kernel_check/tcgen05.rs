@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The checker for `Stmt::Tcgen05Mma` and `Stmt::Tcgen05Ld` (ROADMAP U7 S5): the tensor-memory allocation is `Tensor`,
+//! The checker for `Stmt::Tcgen05Mma`, `Stmt::Tcgen05MmaPair` and `Stmt::Tcgen05Ld` (ROADMAP U7 S5): the tensor-memory allocation is `Tensor`,
 //! 32-bit elements, `128 * columns` of them (at most 512 columns); the product's tiles are `Shared` places, `n` is a
 //! multiple of 8 up to 256, the accumulator fits the input kind; a load needs 32-lane subgroups in a
 //! one-dimensional block and a `Private` destination of the tensor element type.
@@ -8,7 +8,7 @@ use super::wgmma::{MAX_DESCRIPTOR_OFFSET, check_layout, check_tile, is_mn_major}
 use super::{Scope, check_expr};
 use crate::exec::{Extent, MemorySpace};
 use crate::kernel::{
-    KernelError, KernelFn, OperandLayout, Stmt, Tcgen05BlockScale, Tcgen05ScaleKind,
+    KernelError, KernelFn, OperandLayout, Place, Stmt, Tcgen05BlockScale, Tcgen05ScaleKind,
 };
 use crate::types::{self, Ty};
 use unpopped_vocab::ElementKind;
@@ -173,6 +173,150 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     Ok(())
 }
 
+/// The two-block form (`.cta_group::2`, ROADMAP U85): the shapes of PTX ISA 9.5 Tables 50 and 65, a launch whose
+/// clusters hold an even number of blocks, no one-block product in the same kernel, and then every operand rule of
+/// the one-block form applied to **one block's share** (`m / 2` rows of `A`, `n / 2` columns of `B`).
+fn check_mma_pair(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::Tcgen05MmaPair {
+        n,
+        m,
+        ab,
+        b_ty,
+        acc,
+        a,
+        b,
+        d,
+        d_col,
+        scale_d,
+        a_layout,
+        b_layout,
+        negate_a,
+        negate_b,
+    } = st
+    else {
+        unreachable!("check_mma_pair is called for a Tcgen05MmaPair");
+    };
+    check_cta_group(k, true)?;
+    if !matches!(*m, 128 | 256) {
+        return Err(refuse("a two-block m other than 128 or 256"));
+    }
+    if *n == 0 || *n > 256 || *n % 16 != 0 {
+        return Err(refuse(
+            "a two-block n that is not a multiple of 16 from 16 to 256",
+        ));
+    }
+    let bt = b_ty.unwrap_or(*ab);
+    let int8 = |t: ElementKind| matches!(t, ElementKind::I8 | ElementKind::U8);
+    let fp8 = |t: ElementKind| matches!(t, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
+    if (int8(*ab) || (fp8(bt) && is_mn_major(b_layout))) && *n % 32 != 0 {
+        return Err(refuse(
+            "a two-block n that is not a multiple of 32 for integer inputs or a transposed 8-bit B",
+        ));
+    }
+    let share = Stmt::Tcgen05Mma {
+        n: *n / 2,
+        ab: *ab,
+        acc: *acc,
+        a: a.clone(),
+        b: b.clone(),
+        d: *d,
+        d_col: d_col.clone(),
+        scale_d: scale_d.clone(),
+        a_layout: *a_layout,
+        b_layout: *b_layout,
+        m: *m / 2,
+        d_lane: 0,
+        b_ty: *b_ty,
+        negate_a: *negate_a,
+        negate_b: *negate_b,
+        disable_output_lane: [0; 4],
+        block_scale: None,
+    };
+    check_mma(k, &share, sc)
+}
+
+/// The `.cta_group` rules of a statement that takes two blocks (`two_block`) or one: a two-block one needs a launch
+/// whose clusters hold an even number of blocks, and every `tcgen05` instruction of a kernel takes the same
+/// `.cta_group` (PTX ISA 9.5 9.7.18.10.10.1).
+fn check_cta_group(k: &KernelFn, two_block: bool) -> Result<(), KernelError> {
+    let Some(launch) = k.launch.as_ref() else {
+        return Err(KernelError::ExecWithoutLaunch);
+    };
+    if two_block
+        && !launch
+            .cluster
+            .is_some_and(|c| c.iter().any(|extent| extent % 2 == 0))
+    {
+        return Err(refuse(
+            "a two-block operation in a launch whose clusters do not hold an even number of blocks",
+        ));
+    }
+    if has_cta_group(&k.body.0, !two_block) {
+        return Err(refuse(
+            "a one-block and a two-block operation in one kernel (every tcgen05 instruction takes the same cta_group)",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `body` holds, at any depth, a product or copy that takes two blocks (`two_block`) or one.
+fn has_cta_group(body: &[Stmt], two_block: bool) -> bool {
+    body.iter().any(|st| match st {
+        Stmt::Tcgen05Mma { .. } => !two_block,
+        Stmt::Tcgen05MmaPair { .. } => two_block,
+        Stmt::Tcgen05Cp { two_block: t, .. } => *t == two_block,
+        Stmt::If { then, els, .. } => {
+            has_cta_group(&then.0, two_block) || has_cta_group(&els.0, two_block)
+        }
+        Stmt::For { body, .. } | Stmt::While { body, .. } => has_cta_group(&body.0, two_block),
+        _ => false,
+    })
+}
+
+/// `tcgen05.cp` (ROADMAP U86): a `Shared` source a descriptor can name, a tensor-memory destination with the columns
+/// the shape fills, and the `.cta_group` rules.
+fn check_cp(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::Tcgen05Cp {
+        shape,
+        src,
+        layout,
+        d,
+        d_col,
+        two_block,
+        ..
+    } = st
+    else {
+        unreachable!("check_cp is called for a Tcgen05Cp");
+    };
+    check_cta_group(k, *two_block)?;
+    check_tmem(k, *d)?;
+    if !matches!(k.allocs[*d as usize].extent, Extent::Static(n) if n / 128 >= shape.columns()) {
+        return Err(refuse(
+            "a copy into a tensor allocation with fewer columns than the shape fills",
+        ));
+    }
+    let source = match src {
+        Place::Alloc { alloc, .. } => k.allocs.get(*alloc as usize),
+        _ => None,
+    };
+    let Some(source) = source.filter(|a| a.space == MemorySpace::Shared) else {
+        return Err(refuse(
+            "a copy source that is not a Shared allocation place",
+        ));
+    };
+    check_tile(k, src, source.elem, sc)
+        .map_err(|_| refuse("a copy source that is not a Shared allocation place"))?;
+    if *layout == OperandLayout::RowMajor {
+        return Err(refuse(
+            "a copy source layout that a shared-memory descriptor cannot name (RowMajor)",
+        ));
+    }
+    let bytes = (types::elem_bits(source.elem) / 8).max(1);
+    // no rows: the offsets and the start are what a descriptor carries; which bytes the copy reads is not modelled
+    check_layout(k, src, layout, 0, 2 * MAX_DESCRIPTOR_OFFSET + 16, bytes).map_err(refuse)?;
+    check_int(k, d_col, sc)
+}
+
 /// The block-scaled operands (PTX ISA 9.5 9.7.18.10.7, Tables 70 and 71; see [`Tcgen05BlockScale`]).
 fn check_block_scale(
     k: &KernelFn,
@@ -282,10 +426,15 @@ fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     check_int(k, col, sc)
 }
 
-/// Check a `Stmt::Tcgen05Mma` or `Stmt::Tcgen05Ld`.
+/// Check a `tcgen05` statement.
 pub(super) fn check_tcgen05(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     match st {
-        Stmt::Tcgen05Mma { .. } => check_mma(k, st, sc),
+        Stmt::Tcgen05Mma { .. } => {
+            check_cta_group(k, false)?;
+            check_mma(k, st, sc)
+        }
+        Stmt::Tcgen05MmaPair { .. } => check_mma_pair(k, st, sc),
+        Stmt::Tcgen05Cp { .. } => check_cp(k, st, sc),
         Stmt::Tcgen05Alloc { d, ncols } | Stmt::Tcgen05Dealloc { d, ncols } => {
             if k.launch.is_none() {
                 return Err(KernelError::ExecWithoutLaunch);

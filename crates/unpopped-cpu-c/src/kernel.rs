@@ -260,6 +260,11 @@ impl Emitter<'_> {
             }
             // no duration is promised, so the serial C does not wait
             Stmt::Sleep { .. } => {}
+            Stmt::ReadCounter { .. } => {
+                return Err(refuse(
+                    "Stmt::ReadCounter is lowered only by an NVIDIA emitter",
+                ));
+            }
             Stmt::Print { .. } => {
                 return Err(refuse("a Print: the serial C has no output channel (U48)"));
             }
@@ -346,6 +351,16 @@ impl Emitter<'_> {
             Stmt::Wgmma { .. } | Stmt::WgmmaFence | Stmt::WgmmaCommit | Stmt::WgmmaWait { .. } => {
                 return Err(refuse(
                     "a wgmma is a warpgroup-wide asynchronous operation the serial C does not spell",
+                ));
+            }
+            Stmt::Tcgen05MmaPair { .. } => {
+                return Err(refuse(
+                    "a two-block tcgen05.mma (Tcgen05MmaPair, cta_group::2) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::Tcgen05Cp { .. } => {
+                return Err(refuse(
+                    "tcgen05.cp (Tcgen05Cp) is lowered by an NVIDIA emitter only",
                 ));
             }
             Stmt::Tcgen05Mma { .. }
