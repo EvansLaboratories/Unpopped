@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **`Stmt::ReadCounter`** (union rows CUDA 90, CuTe 28, Mojo 2, ThunderKittens 44): the multiprocessor id, the cycle counter
+//! **`Stmt::ReadCounter`** (union rows CUDA 90, CuTe 28, Mojo 2, Slang 56, ThunderKittens 44): the multiprocessor id, the cycle counter
 //! and the global timer. Only an NVIDIA emitter lowers it, so these tests pin what `unpopped` itself owes: the checker's
 //! type and divergence rules, and the reference interpreter refusing it by name.
 
@@ -66,4 +66,28 @@ fn the_reference_interpreter_refuses_it_by_name() {
             "{counter:?}: {refused:?}"
         );
     }
+}
+
+/// A shader clock is used as a difference of two reads: both are `U64`, so the elapsed count is one too (Slang row 56).
+#[test]
+fn two_clock_reads_subtract_to_an_elapsed_count() {
+    let read = |result| Stmt::ReadCounter {
+        counter: HardwareCounter::Clock,
+        result,
+    };
+    let elapsed = ScalarExpr::Sub(
+        Box::new(ScalarExpr::Local(1)),
+        Box::new(ScalarExpr::Local(0)),
+    );
+    let mut k = kernel(HardwareCounter::Clock, ElementKind::U64);
+    k.locals = vec![LocalDecl::scalar(ElementKind::U64); 3];
+    k.body = Block(vec![
+        read(0),
+        read(1),
+        Stmt::Let {
+            local: 2,
+            init: elapsed,
+        },
+    ]);
+    assert_eq!(check_kernel(&k), Ok(()));
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **A whole-tile persistent loop** (union row CUDA 13): the caller states how many blocks stay resident (the launch grid),
+//! **A whole-tile persistent loop** (union rows CUDA 13 and the persistent-kernel part of Triton 51): the caller states how many blocks stay resident (the launch grid),
 //! and block `b` works through tiles `b`, `b + B`, `b + 2B`, ... of a grid of `B` blocks until the tiles run out. A tile is
 //! never divided between blocks. Each tile is staged in `Shared` memory and written back reversed, plus its tile index, so
 //! the result is `out[8t + i] = in[8t + 7 - i] + t` for every block count.
