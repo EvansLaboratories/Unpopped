@@ -49,6 +49,34 @@ fn mine(local: u32) -> Place {
 /// Fill `shared[tid] = 200 + tid`; thread 0 then points local 2 at `shared`, every other thread at the buffer `a`;
 /// `out[tid] = *(p + tid)`.
 fn kernel() -> KernelFn {
+    let value = LocalDecl::scalar(U32);
+    KernelFn::new(
+        "generic",
+        U32,
+        vec![
+            Param::buffer("a", U32, BufferRole::Read, Some(1)),
+            Param::buffer("seed", U32, BufferRole::Read, Some(1)),
+            Param::buffer("out", U32, BufferRole::ReadWrite, Some(1)),
+        ],
+        vec![
+            LocalDecl::pointer(U32, MemorySpace::Global),
+            LocalDecl::pointer(U32, MemorySpace::Shared),
+            LocalDecl::pointer(U32, MemorySpace::Generic),
+            value,
+            value,
+        ],
+        Block(body()),
+    )
+    .with_launch(LaunchShape::new([4, 1, 1], [1, 1, 1]))
+    .with_allocs(vec![AllocDecl::new(
+        "t",
+        MemorySpace::Shared,
+        U32,
+        Extent::Static(4),
+    )])
+}
+
+fn body() -> Vec<Stmt> {
     let fill = Stmt::Store {
         place: Place::Alloc {
             alloc: 0,
@@ -56,7 +84,7 @@ fn kernel() -> KernelFn {
         },
         value: ScalarExpr::Local(4),
     };
-    let body = vec![
+    vec![
         Stmt::Load {
             local: 4,
             place: at(1),
@@ -81,32 +109,7 @@ fn kernel() -> KernelFn {
             place: at(2),
             value: ScalarExpr::Local(3),
         },
-    ];
-    let value = LocalDecl::scalar(U32);
-    KernelFn::new(
-        "generic",
-        U32,
-        vec![
-            Param::buffer("a", U32, BufferRole::Read, Some(1)),
-            Param::buffer("seed", U32, BufferRole::Read, Some(1)),
-            Param::buffer("out", U32, BufferRole::ReadWrite, Some(1)),
-        ],
-        vec![
-            LocalDecl::pointer(U32, MemorySpace::Global),
-            LocalDecl::pointer(U32, MemorySpace::Shared),
-            LocalDecl::pointer(U32, MemorySpace::Generic),
-            value,
-            value,
-        ],
-        Block(body),
-    )
-    .with_launch(LaunchShape::new([4, 1, 1], [1, 1, 1]))
-    .with_allocs(vec![AllocDecl::new(
-        "t",
-        MemorySpace::Shared,
-        U32,
-        Extent::Static(4),
-    )])
+    ]
 }
 
 fn run(k: &KernelFn) -> Vec<u8> {

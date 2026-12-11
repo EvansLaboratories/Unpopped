@@ -213,6 +213,21 @@ fn a_pointer_into_each_threads_private_array_agrees() {
 
 /// ROADMAP U87: thread 0's `Generic` pointer lands in `Shared`, every other thread's in a buffer. `swap` reverses that.
 fn generic(swap: bool) -> KernelFn {
+    let mut k = kernel(MemorySpace::Generic, generic_body(swap))
+        .with_launch(LaunchShape::new([4, 1, 1], [1, 1, 1]))
+        .with_allocs(vec![AllocDecl::new(
+            "t",
+            MemorySpace::Shared,
+            U32,
+            Extent::Static(4),
+        )]);
+    k.locals[0] = LocalDecl::pointer(U32, MemorySpace::Global);
+    k.locals[1] = LocalDecl::pointer(U32, MemorySpace::Shared);
+    k.locals[4] = LocalDecl::scalar(U32);
+    k
+}
+
+fn generic_body(swap: bool) -> Vec<Stmt> {
     let id = ScalarExpr::Exec(unpopped::exec::ExecId::ThreadIdx(0));
     let from = |base| PtrExpr::Base { base, index: n(0) };
     let (then, els) = if swap { (1, 0) } else { (0, 1) };
@@ -220,7 +235,7 @@ fn generic(swap: bool) -> KernelFn {
         buffer: 2,
         coords: vec![id.clone()],
     };
-    let body = vec![
+    vec![
         Stmt::Store {
             place: Place::Alloc {
                 alloc: 0,
@@ -250,19 +265,7 @@ fn generic(swap: bool) -> KernelFn {
             place: out,
             value: ScalarExpr::Local(3),
         },
-    ];
-    let mut k = kernel(MemorySpace::Generic, body)
-        .with_launch(LaunchShape::new([4, 1, 1], [1, 1, 1]))
-        .with_allocs(vec![AllocDecl::new(
-            "t",
-            MemorySpace::Shared,
-            U32,
-            Extent::Static(4),
-        )]);
-    k.locals[0] = LocalDecl::pointer(U32, MemorySpace::Global);
-    k.locals[1] = LocalDecl::pointer(U32, MemorySpace::Shared);
-    k.locals[4] = LocalDecl::scalar(U32);
-    k
+    ]
 }
 
 #[test]
