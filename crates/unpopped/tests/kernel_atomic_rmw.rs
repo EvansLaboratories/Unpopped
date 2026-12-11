@@ -192,3 +192,25 @@ fn a_float_add_is_admitted_for_f32_and_f64_only_and_max_min_are_not() {
         assert!(check(AtomicOp::Min).is_err(), "{elem:?} Min");
     }
 }
+
+#[test]
+fn a_float_add_takes_a_computed_operand_and_rounds_it_to_the_element() {
+    // 0.1 + 0.2 is computed, not read from memory, so it reaches the atomic as a number and not as bits.
+    let value = ScalarExpr::Add(
+        Box::new(ScalarExpr::Const(0.1)),
+        Box::new(ScalarExpr::Const(0.2)),
+    );
+    for elem in [ElementKind::F32, ElementKind::F64] {
+        let add = Stmt::atomic_rmw(AtomicOp::Add, cell(), value.clone());
+        let mut k = kernel(elem, BufferRole::ReadWrite, vec![add]);
+        k.compute = elem;
+        let zero = TypedBuffer::from_f64_as(elem, &[1], &[0.0]);
+        let mut args = [KernelArg::Buffer(zero)];
+        run_launch(&k, &mut args).expect("runs");
+        let KernelArg::Buffer(b) = &args[0] else {
+            unreachable!()
+        };
+        let got = b.to_f64_vec()[0];
+        assert!((got - 12.0 * 0.3).abs() < 1e-5, "{elem:?}: {got}");
+    }
+}
