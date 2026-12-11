@@ -20,7 +20,10 @@ pub enum Scope {
     /// The lanes of one subgroup (warp, wave, simdgroup).
     Subgroup,
     /// The four consecutive subgroups (warps) of a warpgroup, 128 threads of a launch whose subgroup size is 32
-    /// (`wgmma`; ROADMAP U7 S4). A `Barrier` of this scope waits for exactly those threads.
+    /// (`wgmma`; ROADMAP U7 S4). A written `Barrier` of this scope waits for exactly those threads. `check_kernel` admits it
+    /// only as `BarrierKind::Full`, in a launch with 32-lane subgroups and a block `[x, 1, 1]`, `x` a multiple of 128; a fence
+    /// or an atomic may not name it. **NVIDIA only:** only an NVIDIA emitter lowers it; the reference interpreter and every
+    /// other emitter refuse it by name.
     Warpgroup,
     /// The threads of one block (workgroup).
     Block,
