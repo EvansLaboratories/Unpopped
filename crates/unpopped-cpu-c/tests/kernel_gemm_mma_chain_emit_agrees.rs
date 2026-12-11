@@ -349,18 +349,28 @@ fn a_dense_atom_accumulates_across_k_slices() {
 }
 
 #[test]
-fn a_2_4_sparse_atom_accumulates_across_k_slices() {
-    check("mma_chain_sp_s8", &sparse(toy(E::I8, E::I32)));
-}
-
-#[test]
 fn a_block_scaled_atom_accumulates_across_k_slices() {
     check("mma_chain_bs_f32", &scaled(toy(E::F32, E::F32)));
 }
 
+/// Only an NVIDIA emitter lowers a 2:4 sparse atom: the interpreter and the C emitter both refuse the chain by name.
 #[test]
-fn a_sparse_and_scaled_atom_accumulates_across_k_slices() {
-    check("mma_chain_sp_bs_f32", &scaled(sparse(toy(E::F32, E::F32))));
+fn a_2_4_sparse_chain_is_refused_by_name_by_both() {
+    use unpopped::backend::Backend;
+    for atom in [
+        sparse(toy(E::I8, E::I32)),
+        scaled(sparse(toy(E::F32, E::F32))),
+    ] {
+        let k = chain_kernel(&atom);
+        let got = CpuC.lower_kernel(&k);
+        assert!(format!("{got:?}").contains("with_sparse_24"), "{got:?}");
+        match run_launch(&k, &mut chain_args(&atom)) {
+            Err(unpopped::oracle::kernel_eval::KernelTrap::Unsupported(what)) => {
+                assert!(what.contains("with_sparse_24"), "{what}");
+            }
+            other => panic!("want a refusal by name, got {other:?}"),
+        }
+    }
 }
 
 #[test]

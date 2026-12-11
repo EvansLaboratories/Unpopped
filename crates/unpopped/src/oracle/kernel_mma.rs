@@ -60,6 +60,10 @@ fn gather(atom: &MmaAtom, which: usize, lanes: &[MmaContribution]) -> Result<Vec
         ))
 }
 
+/// What the interpreter says of a 2:4 sparse atom: it does not run it.
+const SPARSE_REFUSAL: &str =
+    "a 2:4 sparse matrix multiply (MmaAtom::with_sparse_24): only an NVIDIA emitter lowers it";
+
 /// The scale operands of a block-scaled atom: `sfa` is `m x k/block`, `sfb` is `k/block x n`.
 struct Scales<'a> {
     sfa: &'a [Val],
@@ -67,7 +71,7 @@ struct Scales<'a> {
     block: usize,
 }
 
-/// The gathered logical matrices: `a` is `m x k` (expanded, when the atom is sparse), `b` is `k x n`, `c` is
+/// The gathered logical matrices: `a` is `m x k`, `b` is `k x n`, `c` is
 /// `m x n`, all column-major.
 struct Matrices<'a> {
     a: &'a [Val],
@@ -80,34 +84,6 @@ struct Matrices<'a> {
     bit_op: Option<BitOp>,
     m: usize,
     k: usize,
-}
-
-/// The dense `m x k` `A` of a 2:4 sparse atom: group `g` of row `r` keeps its two compressed values at the
-/// positions the metadata names, and the other two are zero. A nibble that is not `i0 < i1` traps.
-fn expand_sparse(
-    (m, k): (usize, usize),
-    compressed: &[Val],
-    meta: &[Val],
-) -> Result<Vec<Val>, KernelTrap> {
-    let zero = match compressed.first() {
-        Some(Val::Float(_)) => Val::Float(0.0),
-        _ => Val::Int(0),
-    };
-    let mut full = vec![zero; m * k];
-    for g in 0..k / 4 {
-        for r in 0..m {
-            let nib = meta[r + m * g].i128() & 0xF;
-            let (i0, i1) = ((nib & 3) as usize, (nib >> 2) as usize);
-            if i0 >= i1 {
-                return Err(KernelTrap::Unsupported(
-                    "a 2:4 metadata entry whose positions are not ascending",
-                ));
-            }
-            full[r + m * (4 * g + i0)] = compressed[r + m * (2 * g)];
-            full[r + m * (4 * g + i1)] = compressed[r + m * (2 * g + 1)];
-        }
-    }
-    Ok(full)
 }
 
 impl Matrices<'_> {
@@ -216,11 +192,11 @@ fn compute_group(lanes: &[MmaContribution]) -> Result<Vec<Vec<Val>>, KernelTrap>
     let atom = &lanes[0].atom;
     let (m, n, k) = atom.mnk();
     let (m, n, k) = (m as usize, n as usize, k as usize);
-    let mut a = gather(atom, 0, lanes)?;
+    let a = gather(atom, 0, lanes)?;
     let b = gather(atom, 1, lanes)?;
     let c = gather(atom, 2, lanes)?;
-    if let Some(w) = atom.extra_which(ExtraRole::Metadata) {
-        a = expand_sparse((m, k), &a, &gather(atom, w, lanes)?)?;
+    if atom.extra_which(ExtraRole::Metadata).is_some() {
+        return Err(KernelTrap::Unsupported(SPARSE_REFUSAL));
     }
     let scale_mats = match (
         atom.block(),

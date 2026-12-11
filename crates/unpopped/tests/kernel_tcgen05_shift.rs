@@ -168,10 +168,7 @@ fn two_threads_shifting_one_strip_race() {
         Stmt::barrier(Scope::Block),
         shift(0, 0, false),
     ]);
-    assert!(matches!(
-        run_launch(&k, &mut []),
-        Err(KernelTrap::DataRace { .. })
-    ));
+    assert!(matches!(run_launch(&k, &mut []), Err(KernelTrap::DataRace)));
 }
 
 #[test]
