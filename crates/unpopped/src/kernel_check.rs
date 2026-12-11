@@ -988,6 +988,41 @@ fn check_stmt(
             declare(k, *local, Ty::Scalar(elem), sc, declared_here)?;
         }
         Stmt::MarkedStore { place, value, mark } => check_marked_store(k, place, value, *mark, sc)?,
+        Stmt::AtomicLoad {
+            local,
+            place,
+            order,
+            scope,
+        } => {
+            if !matches!(
+                order,
+                MemoryOrder::Relaxed | MemoryOrder::Acquire | MemoryOrder::SeqCst
+            ) {
+                return Err(KernelError::AtomicUnsupported {
+                    what: "an AtomicLoad with an order other than Relaxed, Acquire or SeqCst",
+                });
+            }
+            ordered_site(k, place, *scope)?;
+            let elem = ordered_elem(check_load_elem(k, place, sc)?)?;
+            declare(k, *local, Ty::Scalar(elem), sc, declared_here)?;
+        }
+        Stmt::AtomicStore {
+            place,
+            value,
+            order,
+            scope,
+        } => {
+            if !matches!(
+                order,
+                MemoryOrder::Relaxed | MemoryOrder::Release | MemoryOrder::SeqCst
+            ) {
+                return Err(KernelError::AtomicUnsupported {
+                    what: "an AtomicStore with an order other than Relaxed, Release or SeqCst",
+                });
+            }
+            ordered_site(k, place, *scope)?;
+            check_atomic_store_value(k, place, value, sc)?;
+        }
         Stmt::MaskedLoad {
             local,
             place,
@@ -1187,15 +1222,10 @@ fn check_load_elem(k: &KernelFn, place: &Place, sc: &Scope) -> Result<ElementKin
 
 /// A marked access names a buffer element, or (volatile only) an element of a `Shared` allocation.
 fn marked_place(k: &KernelFn, place: &Place, mark: AccessMark) -> Result<(), KernelError> {
-    let shared = |alloc: &u32| {
-        k.allocs
-            .get(*alloc as usize)
-            .is_some_and(|a| a.space == MemorySpace::Shared)
-    };
     match place {
         Place::Logical { .. } | Place::Raw { .. } => Ok(()),
-        Place::Alloc { alloc, .. } | Place::AllocRaw { alloc, .. }
-            if mark == AccessMark::Volatile && shared(alloc) =>
+        Place::Alloc { .. } | Place::AllocRaw { .. }
+            if mark == AccessMark::Volatile && shared_element(k, place) =>
         {
             Ok(())
         }
@@ -1203,6 +1233,58 @@ fn marked_place(k: &KernelFn, place: &Place, mark: AccessMark) -> Result<(), Ker
             what: "a marked access through a place other than a buffer element, or a Shared element when volatile",
         }),
     }
+}
+
+/// Whether `place` is an element of a `Shared` allocation.
+fn shared_element(k: &KernelFn, place: &Place) -> bool {
+    let (Place::Alloc { alloc, .. } | Place::AllocRaw { alloc, .. }) = place else {
+        return false;
+    };
+    k.allocs
+        .get(*alloc as usize)
+        .is_some_and(|a| a.space == MemorySpace::Shared)
+}
+
+/// Where an `AtomicLoad` or `AtomicStore` runs: an atomic scope, and a buffer element or a `Shared` element.
+fn ordered_site(k: &KernelFn, place: &Place, scope: ExecScope) -> Result<(), KernelError> {
+    if !scope_ok(k, scope) {
+        return Err(KernelError::AtomicUnsupported {
+            what: "an atomic scope other than Subgroup, Block, Device or (with launch cluster dims) Cluster",
+        });
+    }
+    let buffer = matches!(place, Place::Logical { .. } | Place::Raw { .. });
+    if !buffer && !(matches!(place, Place::Alloc { .. }) && shared_element(k, place)) {
+        return Err(KernelError::AtomicUnsupported {
+            what: "an AtomicLoad or AtomicStore outside a buffer element or a Shared element",
+        });
+    }
+    Ok(())
+}
+
+fn ordered_elem(elem: ElementKind) -> Result<ElementKind, KernelError> {
+    if crate::types::int_range(elem).is_some()
+        || matches!(elem, ElementKind::F32 | ElementKind::F64)
+    {
+        return Ok(elem);
+    }
+    Err(KernelError::AtomicUnsupported {
+        what: "an AtomicLoad or AtomicStore of an element other than an integer, F32 or F64",
+    })
+}
+
+fn check_atomic_store_value(
+    k: &KernelFn,
+    place: &Place,
+    value: &ScalarExpr,
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let Ty::Scalar(elem) = check_expr(k, value, sc)? else {
+        return Err(KernelError::TypeMismatch {
+            what: "a packed value in an AtomicStore",
+        });
+    };
+    ordered_elem(elem)?;
+    check_store(k, place, value, sc)
 }
 
 fn check_marked_store(

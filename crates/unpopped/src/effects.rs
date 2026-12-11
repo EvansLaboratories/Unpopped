@@ -278,6 +278,7 @@ impl<'a> Walk<'a> {
         | Stmt::Assign { value, .. }
         | Stmt::Store { value, .. }
         | Stmt::MarkedStore { value, .. }
+        | Stmt::AtomicStore { value, .. }
         | Stmt::MaskedStore { value, .. }
         | Stmt::If { cond: value, .. } = st
         {
@@ -359,6 +360,14 @@ impl<'a> Walk<'a> {
             Stmt::For { body, .. } | Stmt::While { body, .. } => self.block(body),
             Stmt::Barrier { scope, .. } => add_scope(&mut self.out.barriers, *scope),
             Stmt::AtomicRmw { place, .. } | Stmt::AtomicCas { place, .. } => self.rmw(place),
+            Stmt::AtomicLoad { place, .. } => {
+                self.read(place);
+                self.atomic(place);
+            }
+            Stmt::AtomicStore { place, .. } => {
+                self.write(place);
+                self.atomic(place);
+            }
             Stmt::GridDepWait
             | Stmt::GridDepLaunchDependents
             | Stmt::Fence { .. }
