@@ -1351,6 +1351,40 @@ pub enum Stmt {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         transpose: bool,
     },
+    /// Declare `local` as one element of the buffer parameter that `handle` selects from `table` (a bindless read).
+    ///
+    /// A handle is a `U32` value, an index into `table`: it holds no address, and a kernel may keep it in a buffer or
+    /// compute it. Every entry of `table` is a buffer parameter whose role reads, all of one element type and one stated
+    /// rank, which `coords` matches. A handle that is not below `table.len()` traps. Unless `nonuniform` is set, the
+    /// lanes of a subgroup must pass the same handle, and `check_kernel` refuses a handle it cannot show to be so.
+    BindlessLoad {
+        /// The local declared, of the table's element type.
+        local: u32,
+        /// The buffer parameters a handle can name.
+        table: Vec<u32>,
+        /// Which entry of `table`.
+        handle: ScalarExpr,
+        /// One coordinate per dimension of the selected buffer.
+        coords: Vec<ScalarExpr>,
+        /// The lanes of a subgroup may pass different handles.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        nonuniform: bool,
+    },
+    /// Store `value` to one element of the buffer parameter that `handle` selects from `table`. The handle, the table
+    /// and `nonuniform` are as in [`Stmt::BindlessLoad`]; every entry's role writes.
+    BindlessStore {
+        /// The buffer parameters a handle can name.
+        table: Vec<u32>,
+        /// Which entry of `table`.
+        handle: ScalarExpr,
+        /// One coordinate per dimension of the selected buffer.
+        coords: Vec<ScalarExpr>,
+        /// The value, a scalar of the table's element type.
+        value: ScalarExpr,
+        /// The lanes of a subgroup may pass different handles.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        nonuniform: bool,
+    },
     /// Declare `local` (`F32`) as a filtered read of an `F32` buffer parameter of rank 1 or 2 whose role is `Read`.
     ///
     /// `coords` are `F32`, one per dimension, in the buffer's coordinate order, in texel units: texel `i` covers

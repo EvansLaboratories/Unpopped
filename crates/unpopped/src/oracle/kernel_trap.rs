@@ -36,6 +36,13 @@ pub enum KernelTrap {
         /// The byte offset the kernel computed.
         byte_offset: i128,
     },
+    /// A bindless handle that names no entry of its table.
+    BindlessHandle {
+        /// The handle the kernel computed.
+        handle: u32,
+        /// The table's length.
+        entries: u32,
+    },
     /// A construct this interpreter does not evaluate (named), by design not guessed at.
     Unsupported(&'static str),
     /// A `Place::Peer` names a device rank outside the launch.

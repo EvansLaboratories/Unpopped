@@ -198,6 +198,8 @@ impl<'a> Machine<'a> {
             | Stmt::Load { .. }
             | Stmt::MaskedLoad { .. }
             | Stmt::Sample { .. }
+            | Stmt::BindlessLoad { .. }
+            | Stmt::BindlessStore { .. }
             | Stmt::Assign { .. }
             | Stmt::Store { .. }
             | Stmt::MaskedStore { .. }
