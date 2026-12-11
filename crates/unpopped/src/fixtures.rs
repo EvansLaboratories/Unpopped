@@ -25,10 +25,10 @@ use crate::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg, CollectiveKind,
-    Effects, ExternDecl, GroupKind, KernelError, KernelFn, LaunchStream, LocalDecl, LocalGroup,
-    Major, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase,
-    PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody, Tcgen05CpShape, Unroll,
-    check_kernel,
+    Effects, ExternDecl, GroupKind, HardwareCounter, KernelError, KernelFn, LaunchStream,
+    LocalDecl, LocalGroup, Major, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place,
+    PrintPart, PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody,
+    Tcgen05CpShape, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -126,6 +126,7 @@ variants! {
     Trap,
     Print { .. },
     Sleep { .. },
+    ReadCounter { .. },
     Assume { .. },
     ScheduleHint { .. },
     Fence { .. },
@@ -669,6 +670,19 @@ fn store_aggregate() -> KernelFn {
 /// `Sleep`: each thread asks to pause for its own index in nanoseconds.
 fn sleep() -> KernelFn {
     f32_kernel("sleep", &[], vec![Stmt::Sleep { nanos: tid() }]).with_launch(block32())
+}
+
+/// `ReadCounter`: each thread reads the id of its multiprocessor.
+fn read_counter() -> KernelFn {
+    f32_kernel(
+        "read_counter",
+        &[ElementKind::U32],
+        vec![Stmt::ReadCounter {
+            counter: HardwareCounter::SmId,
+            result: 0,
+        }],
+    )
+    .with_launch(block32())
 }
 
 /// `Assume`: a value fact that holds (a thread index is below 32), so the oracle does not trap.
@@ -1434,6 +1448,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Trap", k(trap())),
         ("Print", k(print())),
         ("Sleep", k(sleep())),
+        ("ReadCounter", k(read_counter())),
         ("Assume", k(assume())),
         ("ScheduleHint", k(schedule_hint())),
         ("Fence", k(fence())),
@@ -1786,8 +1801,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 66 variants on this base
-        assert_eq!(ALL.len(), 66, "the Stmt variants this list was written for");
+        // the positive control: the enum has 67 variants on this base
+        assert_eq!(ALL.len(), 67, "the Stmt variants this list was written for");
     }
 
     #[test]

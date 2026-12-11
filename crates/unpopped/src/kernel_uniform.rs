@@ -458,6 +458,7 @@ impl Walk<'_> {
             | Stmt::MulticastLoadReduce { .. }
             | Stmt::Collective { .. }
             | Stmt::CollectiveTuple { .. }
+            | Stmt::ReadCounter { .. }
             | Stmt::Call { .. }
             | Stmt::CallTuple { .. }
             | Stmt::ExternCall { .. } => self.defines(st, div, *poisoned)?,
@@ -613,6 +614,8 @@ impl Walk<'_> {
             // result differs from another's.
             // Only the lanes of a `Subgroup` collective's own subgroup must reach it, so control that is warp-uniform does not
             // skip any of them; every other scope needs block-uniform control.
+            // a clock differs between threads; an SM id is treated the same way (conservative)
+            Stmt::ReadCounter { result, .. } => self.mark(*result),
             Stmt::Collective { result, scope, .. } => {
                 self.mark(*result);
                 self.collective_site(*scope, skipped, skipped_lane)?;
@@ -773,7 +776,9 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             | Stmt::Sample { local, .. }
             | Stmt::Assign { local, .. }
             | Stmt::MulticastLoadReduce { local, .. } => one(*local, defs),
-            Stmt::Collective { result, .. } => one(*result, defs),
+            Stmt::Collective { result, .. } | Stmt::ReadCounter { result, .. } => {
+                one(*result, defs);
+            }
             Stmt::CollectiveTuple { results, .. }
             | Stmt::CallTuple { results, .. }
             | Stmt::ExternCall { results, .. } => results.iter().for_each(|r| one(*r, defs)),

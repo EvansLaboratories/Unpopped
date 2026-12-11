@@ -376,6 +376,7 @@ impl<'a> Machine<'a> {
             | Stmt::Assume { .. }
             | Stmt::Trap
             | Stmt::Sleep { .. }
+            | Stmt::ReadCounter { .. }
             | Stmt::Print { .. }
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }
@@ -556,6 +557,11 @@ impl<'a> Machine<'a> {
                 }
             }
             Stmt::Trap => return Err(KernelTrap::DeviceTrap),
+            Stmt::ReadCounter { .. } => {
+                return Err(KernelTrap::Unsupported(
+                    "Stmt::ReadCounter is lowered only by an NVIDIA emitter",
+                ));
+            }
             Stmt::Sleep { nanos } => {
                 self.eval_expr(nanos)?;
             }
