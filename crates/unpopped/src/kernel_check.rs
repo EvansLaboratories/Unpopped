@@ -704,6 +704,7 @@ fn check_sync_stmt(
         Stmt::Tcgen05Mma { .. }
         | Stmt::Tcgen05MmaPair { .. }
         | Stmt::Tcgen05Cp { .. }
+        | Stmt::Tcgen05CommitMulticast { .. }
         | Stmt::Tcgen05Ld { .. }
         | Stmt::Tcgen05Alloc { .. }
         | Stmt::Tcgen05Dealloc { .. }
@@ -725,6 +726,8 @@ fn check_sync_stmt(
             async_copy::check_async(k, st, sc)?;
         }
         Stmt::CopyBulk { .. } => mbar::check_copy_bulk(k, st, sc)?,
+        Stmt::CopyBulkMulticast { .. } => mbar::check_copy_bulk_multicast(k, st, sc)?,
+        Stmt::MbarCluster { .. } => mbar::check_mbar_cluster(k, st, sc)?,
         Stmt::CopyUnpack { .. } => mbar::check_copy_unpack(k, st, sc)?,
         Stmt::CopyBulkStore { .. } => mbar::check_copy_bulk_store(k, st, sc)?,
         Stmt::BulkCommit | Stmt::BulkWait { .. } => {}
@@ -1099,6 +1102,7 @@ fn check_stmt(
         | Stmt::Tcgen05MmaPair { .. }
         | Stmt::Tcgen05Cp { .. }
         | Stmt::Tcgen05Commit { .. }
+        | Stmt::Tcgen05CommitMulticast { .. }
         | Stmt::Tcgen05Ld { .. }
         | Stmt::Tcgen05Alloc { .. }
         | Stmt::Tcgen05Dealloc { .. }
@@ -1117,6 +1121,8 @@ fn check_stmt(
         | Stmt::TileFill { .. }
         | Stmt::TileStore { .. }
         | Stmt::CopyBulk { .. }
+        | Stmt::CopyBulkMulticast { .. }
+        | Stmt::MbarCluster { .. }
         | Stmt::CopyUnpack { .. }
         | Stmt::CopyAsync { .. }
         | Stmt::AsyncCommit

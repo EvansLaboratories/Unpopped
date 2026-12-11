@@ -648,6 +648,38 @@ pub enum SampleAddress {
     Wrap,
 }
 
+/// What a [`Stmt::MbarCluster`] does to each barrier it reaches.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum MbarClusterOp {
+    /// `mbarrier.arrive` (release); with `tx`, `mbarrier.arrive.expect_tx`, which first adds that many bytes to the
+    /// transaction count. A `U32` expression.
+    Arrive {
+        /// Bytes to expect.
+        tx: Option<ScalarExpr>,
+    },
+    /// `mbarrier.expect_tx`: add `bytes` (a `U32` expression) to the transaction count.
+    ExpectTx {
+        /// How many bytes to expect.
+        bytes: ScalarExpr,
+    },
+    /// `mbarrier.complete_tx`: subtract `bytes` (a `U32` expression) from the transaction count.
+    CompleteTx {
+        /// The bytes that landed.
+        bytes: ScalarExpr,
+    },
+}
+
+/// Which blocks of the cluster a [`Stmt::MbarCluster`] reaches.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum MbarClusterTarget {
+    /// One block, by its cluster rank (an integer expression): the address is `mapa` of `bar` into that block, and the
+    /// instruction is spelled `.shared::cluster`.
+    Block(ScalarExpr),
+    /// Every block whose bit is set in this `U32` mask, bit `i` for cluster rank `i`
+    /// (`.shared::cluster.multicast::cluster::32b`, which PTX supports on `sm_107f` and its family only).
+    Mask(ScalarExpr),
+}
+
 /// The `.shape`, with the `.multicast` it requires, of a [`Stmt::Tcgen05Cp`] (PTX ISA 9.5 9.7.18.9.2). A shape is
 /// `lanes x bits-per-lane` of tensor memory (9.7.18.2.3), so a 256-bit shape fills 8 columns and a 128-bit one 4.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1349,6 +1381,21 @@ pub enum Stmt {
     /// (`fence.mbarrier_init.release.cluster`). The oracle runs one proxy that sees an initialisation at once, so it does
     /// nothing there; an emitter for hardware spells it. `unpopped-cpu-c` refuses it.
     MbarInitFence,
+    /// An `mbarrier` operation on **other blocks of the cluster** (ROADMAP U93): `op` is applied to the barrier at the
+    /// same offset as `bar` in the shared memory of each block `target` names (PTX ISA 9.5 9.7.15.16.14 to .16). The
+    /// launch must name cluster dimensions.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation, so nothing it does to another block's barrier is checked here. Not modelled: `.relaxed` arrival, an
+    /// arrival count other than one, `arrive_drop`.
+    MbarCluster {
+        /// The barrier's offset, named by this block's own: a `Place::Alloc` of a `Shared` 64-bit element.
+        bar: Place,
+        /// The operation.
+        op: MbarClusterOp,
+        /// Which blocks.
+        target: MbarClusterTarget,
+    },
     /// Wait until the phase of the `mbarrier` at `bar` whose parity is `parity` (0 or 1) has completed
     /// (`mbarrier.try_wait.parity` in a loop): true once the barrier's current phase number has the other parity, so
     /// `parity` 0 waits for the first phase and `parity` 1 passes at once on a fresh barrier (the previous phase of
@@ -1758,7 +1805,7 @@ pub enum Stmt {
     ///
     /// **All `tcgen05` instructions of a kernel take the same `.cta_group`** (PTX 9.7.18.10.10.1), so a kernel holding this
     /// statement holds no [`Stmt::Tcgen05Mma`] and no one-block [`Stmt::Tcgen05Cp`], and an emitter spells its `Tcgen05Alloc`, `Tcgen05Dealloc`,
-    /// `Tcgen05RelinquishPermit` and `Tcgen05Commit` with `.cta_group::2` as well. The launch must name cluster
+    /// `Tcgen05RelinquishPermit`, `Tcgen05Commit` and `Tcgen05CommitMulticast` with `.cta_group::2` as well. The launch must name cluster
     /// dimensions with an even number of blocks.
     ///
     /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
@@ -1871,6 +1918,25 @@ pub enum Stmt {
         /// The barrier: a `Place::Alloc` of a `Shared` 64-bit element.
         bar: Place,
     },
+    /// `tcgen05.commit` with `.multicast::cluster` (ROADMAP U95): once the thread's earlier asynchronous `tcgen05`
+    /// operations have completed, one arrival on the `mbarrier` **at the same offset as `bar`** in the shared memory of
+    /// every block of the cluster that `cta_mask` names, bit `i` for cluster rank `i` (PTX ISA 9.5 9.7.18.12.1).
+    ///
+    /// `mask32` picks the qualifier: `false` is `.multicast::cluster::16b` (an emitter passes the low 16 bits of
+    /// `cta_mask`), `true` is `.multicast::cluster::32b`, which PTX supports on fewer targets. The launch must name cluster dimensions. In a kernel
+    /// with a [`Stmt::Tcgen05MmaPair`] an emitter spells it `.cta_group::2`, as every `tcgen05` instruction there.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation, so no arrival of it is checked here. Not modelled: `.sync_restrict::shared::read::mma::a`.
+    Tcgen05CommitMulticast {
+        /// The issuing block's barrier: a `Place::Alloc` of a `Shared` 64-bit element.
+        bar: Place,
+        /// Which blocks of the cluster are signalled: a `U32` expression.
+        cta_mask: ScalarExpr,
+        /// The 32-bit form (`false`, the default, is the 16-bit one).
+        #[serde(default)]
+        mask32: bool,
+    },
     /// `tcgen05.ld.32x32b`: each thread reads `count` consecutive columns from `col` of its tensor-memory lane into
     /// elements `0..count` of its `Private` allocation `dst`. Warp `w` of the block reaches lanes `32 * (w % 4)` ..
     /// `+ 32`, and its lane `l` reads lane `32 * (w % 4) + l`. Not a rendezvous in the oracle (the reads are logged
@@ -1938,6 +2004,29 @@ pub enum Stmt {
         elems: u32,
         /// The `mbarrier` (a `Shared` 64-bit element) the copy completes on.
         bar: Place,
+    },
+    /// [`Stmt::CopyBulk`] with `.multicast::cluster` (ROADMAP U93, U83): the source is copied to the same offset as
+    /// `dst` in the shared memory of every block of the cluster that `cta_mask` names (bit `i` for cluster rank `i`),
+    /// and the completion is signalled on the `mbarrier` at the same offset as `bar` in each of them (PTX ISA 9.5
+    /// 9.7.10.28.4.1). `mask32` picks `.multicast::cluster::32b`; `false` is `::16b` (an emitter passes the low 16 bits).
+    /// The launch must name cluster dimensions.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation. The tensor-map (descriptor) form of the multicast copy is not modelled.
+    CopyBulkMulticast {
+        /// The first destination element, by this block's own: a `Shared` allocation place.
+        dst: Place,
+        /// The first source element: a place of a readable global buffer of the same element type.
+        src: Place,
+        /// How many consecutive elements, as [`Stmt::CopyBulk`]'s.
+        elems: u32,
+        /// The `mbarrier` (a `Shared` 64-bit element) the copy completes on.
+        bar: Place,
+        /// Which blocks of the cluster receive it: a `U32` expression.
+        cta_mask: ScalarExpr,
+        /// The 32-bit form (`false`, the default, is the 16-bit one).
+        #[serde(default)]
+        mask32: bool,
     },
     /// Fill a bit-addressed FP4 tile: copy `groups` groups of 16 `F4E2M1` elements from the packed global buffer place `src`
     /// into the **byte** (`U8`) `Shared` allocation place `dst`, one 16-byte slot per group: the 8 data bytes (KISS packing,
