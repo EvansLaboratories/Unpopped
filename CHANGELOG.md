@@ -15,6 +15,24 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.104.0` — **BREAKING**: `Stmt::MbarCluster` and `Stmt::CopyBulkMulticast`, barrier operations and bulk copies that reach other blocks of a cluster
+
+`Stmt::MbarCluster { bar, op, target }` applies an `mbarrier` arrive (with or without `expect_tx`), expect-tx or
+complete-tx to the barrier at the same offset in another block of the cluster (`MbarClusterTarget::Block`) or in every
+block a mask names (`MbarClusterTarget::Mask`, the `.multicast::cluster::32b` form). `Stmt::CopyBulkMulticast` is the
+bulk copy from global to shared memory with `.multicast::cluster`. Only an NVIDIA emitter lowers them; the interpreter
+and `unpopped-cpu-c` refuse them by name. The tensor-map form of the multicast copy is not modelled. Breaking because
+`Stmt` gains two variants. ROADMAP U93, U83.
+
+`Stmt::Tcgen05CommitMulticast { bar, cta_mask, mask32 }` is `tcgen05.commit` with `.multicast::cluster` (PTX ISA 9.5
+9.7.18.12.1): after the thread's earlier asynchronous `tcgen05` operations complete, one arrival on the `mbarrier` at the
+same offset as `bar` in every block of the cluster that the `U32` `cta_mask` names. `mask32` picks the `::32b` form over
+the `::16b` one. The checker requires a launch that names clusters and a 64-bit `Shared` barrier. Only an NVIDIA emitter
+lowers it; the interpreter and `unpopped-cpu-c` refuse it by name. `.sync_restrict::shared::read::mma::a` is not
+modelled. Breaking because `Stmt` gains a variant. ROADMAP U95.
+
+---
+
 ## `0.103.0` — **BREAKING**: `Stmt::StreamKShare`, `Stmt::WorkRequest` and `Stmt::GridRegisters`, sharing work and registers between the blocks of a grid
 
 Three statements that only an NVIDIA emitter lowers; the reference interpreter and `unpopped-cpu-c` refuse each by name.
