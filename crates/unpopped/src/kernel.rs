@@ -1019,6 +1019,22 @@ pub enum Stmt {
         /// The local that receives the value.
         result: u32,
     },
+    /// A **register budget per warpgroup** inside the block (PTX `setmaxnreg`; CUTLASS `warpgroup_reg_alloc` /
+    /// `warpgroup_reg_dealloc`): after it, each thread of warpgroup `w` may use `regs_per_thread[w]` registers. The registers
+    /// move between the warpgroups of **this block only**; nothing is taken from or given to another block. It cannot fail
+    /// and has no fallback path: the caller states counts whose sum over all threads fits what the block was launched with,
+    /// which `check_kernel` cannot know (it is the emitter's `max_regs`).
+    ///
+    /// All threads of the block execute it together, in uniform control. The launch is whole warpgroups (32-lane subgroups,
+    /// a block `[x, 1, 1]` with `x` a multiple of 128), there is one count per warpgroup, and each count is a multiple of 8
+    /// from 24 to 256.
+    ///
+    /// It changes no value and orders nothing, so the oracle and `unpopped-cpu-c` ignore it; an emitter MAY ignore it too
+    /// and keep one static allocation.
+    RegisterBudget {
+        /// Registers per thread, indexed by warpgroup.
+        regs_per_thread: Vec<u32>,
+    },
     /// `tl.assume(cond)` (ROADMAP U50, PM ruling Q10 A): a **value fact**. Each thread that reaches it states that `cond` holds (taken as
     /// an `If` condition is: a nonzero value, a NaN counts as true, `-0.0` as false); a thread for which it does not has undefined
     /// behaviour on a device. The oracle makes that **testable**: a false `cond` is `KernelTrap::AssumptionViolated`, so a front end that
@@ -2797,6 +2813,11 @@ pub enum KernelError {
     /// A `Stmt::Wgmma` the checker refuses: a launch that is not whole warpgroups of 32-lane subgroups, an `n` or element
     /// type outside the modelled set, a tile that is not a `Shared` place, or a fragment of the wrong space or length.
     WgmmaUnsupported {
+        /// What is wrong.
+        what: &'static str,
+    },
+    /// A [`Stmt::RegisterBudget`] the checker refuses.
+    RegisterBudgetUnsupported {
         /// What is wrong.
         what: &'static str,
     },

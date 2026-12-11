@@ -542,6 +542,7 @@ impl Walk<'_> {
             }
             // an MMA is a rendezvous of its subgroup, like a barrier; it defines no local
             Stmt::Mma { .. }
+            | Stmt::RegisterBudget { .. }
             | Stmt::Wgmma { .. }
             | Stmt::MatrixLoad { .. }
             | Stmt::MatrixStore { .. } => {

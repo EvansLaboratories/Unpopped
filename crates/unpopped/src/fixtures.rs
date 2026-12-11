@@ -129,6 +129,7 @@ variants! {
     Print { .. },
     Sleep { .. },
     ReadCounter { .. },
+    RegisterBudget { .. },
     Assume { .. },
     ScheduleHint { .. },
     Fence { .. },
@@ -753,6 +754,18 @@ fn read_counter() -> KernelFn {
         }],
     )
     .with_launch(block32())
+}
+
+/// `RegisterBudget`: one warpgroup states its registers per thread.
+fn register_budget() -> KernelFn {
+    f32_kernel(
+        "register_budget",
+        &[],
+        vec![Stmt::RegisterBudget {
+            regs_per_thread: vec![64],
+        }],
+    )
+    .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32))
 }
 
 /// `Assume`: a value fact that holds (a thread index is below 32), so the oracle does not trap.
@@ -1619,6 +1632,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Print", k(print())),
         ("Sleep", k(sleep())),
         ("ReadCounter", k(read_counter())),
+        ("RegisterBudget", k(register_budget())),
         ("Assume", k(assume())),
         ("ScheduleHint", k(schedule_hint())),
         ("Fence", k(fence())),
@@ -1989,8 +2003,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 79 variants on this base
-        assert_eq!(ALL.len(), 79, "the Stmt variants this list was written for");
+        // the positive control: the enum has 80 variants on this base
+        assert_eq!(ALL.len(), 80, "the Stmt variants this list was written for");
     }
 
     #[test]

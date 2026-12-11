@@ -13,6 +13,7 @@ mod mbar;
 mod mma;
 mod participants;
 mod pointer;
+mod register_budget;
 mod sample;
 mod tcgen05;
 mod tile;
@@ -1106,6 +1107,7 @@ fn check_stmt(
                 declared_here,
             )?;
         }
+        Stmt::RegisterBudget { regs_per_thread } => register_budget::check(k, regs_per_thread)?,
         Stmt::Sample { .. } => sample::check_sample(k, st, sc, declared_here)?,
         Stmt::BindlessLoad { .. } | Stmt::BindlessStore { .. } => {
             bindless::check_bindless(k, st, sc, declared_here)?;
