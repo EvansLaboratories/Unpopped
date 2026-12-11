@@ -111,6 +111,8 @@ fn holds_barrier(b: &Block) -> bool {
         | Stmt::Collective { .. }
         | Stmt::MaskedSync { .. }
         | Stmt::MaskedCollective { .. }
+        | Stmt::WorkRequest { .. }
+        | Stmt::GridRegisters { .. }
         | Stmt::CollectiveTuple { .. }
         | Stmt::Mma { .. }
         | Stmt::MatrixLoad { .. }
