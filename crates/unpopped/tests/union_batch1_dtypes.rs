@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Union batch 1 (KISS 0.24.0, board 501 and 515; plan E1a): the seven new dtype rows. Each has its token, width and kind (pinned
-//! against KISS's manifest in `unpopped-vocab`) and survives the text codec. `F8E3M4` is **declined by name** wherever a kernel
-//! declares it (`DtypeNotComputed`) and `F8UE4M3` as the compute type only (a stored element since U47); the four wide integers are
-//! computed since 0.61.3 (E2) and `F128` since E3 (`tests/kernel_f128.rs`). A float `Cast` into a wide integer is still the typed
-//! `IllegalCast`. Before this guard the oracle ran a `Load` of an `F128`/`I128`/`U128`/`F8*` buffer
-//! without holding a value of the type and panicked on `I256`/`U256` (probed 2026-11-26): the silent default this repository refuses.
+//! against KISS's manifest in `unpopped-vocab`) and survives the text codec. `F8E3M4` and `F8UE4M3` are stored elements,
+//! **declined by name** as the compute type (`DtypeNotComputed`); the four wide integers are computed since 0.61.3 (E2) and
+//! `F128` since E3 (`tests/kernel_f128.rs`). A float `Cast` into a wide integer is still the typed `IllegalCast`.
 //! Each refusal sits beside its accepted control.
 
 use unpopped::exec::{AllocDecl, Extent, LaunchShape, MemorySpace};
@@ -58,38 +56,13 @@ fn refused(dtype: ElementKind) -> Result<(), KernelError> {
 }
 
 #[test]
-fn a_kernel_that_declares_a_batch_1_dtype_is_refused_by_name_and_the_control_passes() {
-    // the four wide integers are computed since E2 and `F128` since E3 (`a_kernel_may_declare_a_wide_integer` below); `F8UE4M3` is
-    // stored since U47 (`tests/kernel_ue4m3_storage.rs`)
-    for (dt, name, _) in ROWS
-        .into_iter()
-        .filter(|(dt, _, _)| *dt == ElementKind::F8E3M4)
-    {
-        // a buffer parameter, a local, a scalar parameter, an allocation, the compute type: each refused
+fn a_stored_only_float_is_refused_as_the_compute_type_and_the_control_passes() {
+    // `F8E3M4` (U68) and `F8UE4M3` (U47) are stored elements: `tests/kernel_e3m4_storage.rs`, `tests/kernel_ue4m3_storage.rs`
+    for dt in [ElementKind::F8E3M4, ElementKind::F8UE4M3] {
         assert_eq!(
-            check_kernel(&load_from(dt, ElementKind::F32)),
+            check_kernel(&kernel(dt, vec![], vec![], vec![])),
             refused(dt),
-            "{name} buffer parameter"
-        );
-        assert_eq!(
-            check_kernel(&kernel(
-                ElementKind::F32,
-                vec![],
-                vec![LocalDecl::scalar(dt)],
-                vec![]
-            )),
-            refused(dt),
-            "{name} local"
-        );
-        assert_eq!(
-            check_kernel(&kernel(
-                ElementKind::F32,
-                vec![Param::scalar("s", dt, 0)],
-                vec![LocalDecl::scalar(dt)],
-                vec![]
-            )),
-            refused(dt),
-            "{name} scalar parameter"
+            "{dt:?} compute type"
         );
         let with_alloc =
             kernel(ElementKind::F32, vec![], vec![], vec![]).with_allocs(vec![AllocDecl::new(
@@ -98,36 +71,20 @@ fn a_kernel_that_declares_a_batch_1_dtype_is_refused_by_name_and_the_control_pas
                 dt,
                 Extent::Static(4),
             )]);
-        assert_eq!(check_kernel(&with_alloc), refused(dt), "{name} allocation");
+        assert_eq!(check_kernel(&with_alloc), Ok(()), "{dt:?} allocation");
         assert_eq!(
-            check_kernel(&kernel(dt, vec![], vec![], vec![])),
-            refused(dt),
-            "{name} compute type"
+            check_kernel(&kernel(
+                ElementKind::F32,
+                vec![Param::scalar("s", dt, 0)],
+                vec![LocalDecl::scalar(dt)],
+                vec![]
+            )),
+            Ok(()),
+            "{dt:?} scalar parameter"
         );
     }
-    // the controls: the same shapes over an ordinary dtype pass
     assert_eq!(
-        check_kernel(&load_from(ElementKind::F32, ElementKind::F32)),
-        Ok(())
-    );
-    assert_eq!(
-        check_kernel(&kernel(
-            ElementKind::F32,
-            vec![],
-            vec![LocalDecl::scalar(ElementKind::U32)],
-            vec![]
-        )),
-        Ok(())
-    );
-    assert_eq!(
-        check_kernel(
-            &kernel(ElementKind::F32, vec![], vec![], vec![]).with_allocs(vec![AllocDecl::new(
-                "a",
-                MemorySpace::Shared,
-                ElementKind::F32,
-                Extent::Static(4)
-            )])
-        ),
+        check_kernel(&kernel(ElementKind::F32, vec![], vec![], vec![])),
         Ok(())
     );
 }
@@ -172,19 +129,10 @@ fn a_kernel_may_declare_a_wide_integer() {
 }
 
 #[test]
-fn the_declined_set_is_exactly_f8e3m4() {
-    // the one place the set is pinned: a change to which dtypes `check_kernel` computes flips this test
-    let declined: Vec<ElementKind> = ROWS
-        .into_iter()
-        .map(|(dt, _, _)| dt)
-        .filter(|dt| check_kernel(&load_from(*dt, ElementKind::F32)) == refused(*dt))
-        .collect();
-    assert_eq!(declined, vec![ElementKind::F8E3M4]);
-    // every other row passes the same kernel
+fn every_batch_1_dtype_may_be_a_stored_element() {
+    // the one place the set is pinned: a change to which dtypes `check_kernel` declines in a buffer flips this test
     for (dt, name, _) in ROWS {
-        if !declined.contains(&dt) {
-            assert_eq!(check_kernel(&load_from(dt, dt)), Ok(()), "{name}");
-        }
+        assert_eq!(check_kernel(&load_from(dt, dt)), Ok(()), "{name}");
     }
 }
 

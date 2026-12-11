@@ -144,8 +144,8 @@ impl Default for Numerics {
 /// The walker lifts `__expf(x)` to `ex2.approx(x * log2 e)` (a `Qualified(Exp2, approx)` over `x * log2 e`), so the token
 /// `__expf` is gone from the IR; this names it. A re-emit for a CUDA target that finds the node's operand and any surrounding scale
 /// exactly as the walker built them may print the token; in every other case (a hand-built node, an edited operand, another
-/// target) it prints the exact function or the `ex2.approx` sequence, never the token. `__tanf`
-/// has no approximate form in the IR; `__powf` lifts as two approximate nodes and records no spelling.
+/// target) it prints the exact function or the `ex2.approx` sequence, never the token.
+/// `__powf` lifts as two approximate nodes and records no spelling.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum ApproxSpelling {
@@ -165,6 +165,8 @@ pub enum ApproxSpelling {
     Cosf,
     /// `__sinf`: `Sin`.
     Sinf,
+    /// `__tanf`: `Tan`.
+    Tanf,
 }
 
 impl ApproxSpelling {
@@ -180,6 +182,7 @@ impl ApproxSpelling {
             Self::Fdividef => "__fdividef",
             Self::Cosf => "__cosf",
             Self::Sinf => "__sinf",
+            Self::Tanf => "__tanf",
         }
     }
 
@@ -192,6 +195,7 @@ impl ApproxSpelling {
             Self::Fdividef => QualOp::Div,
             Self::Cosf => QualOp::Cos,
             Self::Sinf => QualOp::Sin,
+            Self::Tanf => QualOp::Tan,
         }
     }
 }
@@ -226,6 +230,9 @@ pub enum QualOp {
     /// Sine (radians). Marked `approx`, its ulp bound is unknown; the reference check applies an absolute tolerance on
     /// `[-pi, pi]` only ([`crate::numerics::SIN_APPROX_ABS`]).
     Sin,
+    /// Tangent (radians). Marked `approx`, its ulp bound is unknown; the reference check applies an absolute tolerance on
+    /// `[-pi/4, pi/4]` only ([`crate::numerics::TAN_APPROX_ABS`]).
+    Tan,
 }
 
 impl QualOp {
@@ -261,6 +268,7 @@ impl QualOp {
                 | QualOp::Log2
                 | QualOp::Cos
                 | QualOp::Sin
+                | QualOp::Tan
         )
     }
 
@@ -292,6 +300,7 @@ impl QualOp {
             ScalarExpr::Unary(UnaryOp::Log2, x) => (QualOp::Log2, vec![x]),
             ScalarExpr::Unary(UnaryOp::Cos, x) => (QualOp::Cos, vec![x]),
             ScalarExpr::Unary(UnaryOp::Sin, x) => (QualOp::Sin, vec![x]),
+            ScalarExpr::Unary(UnaryOp::Tan, x) => (QualOp::Tan, vec![x]),
             _ => return None,
         })
     }
@@ -312,6 +321,7 @@ impl QualOp {
             DagNode::Unary(UnaryOp::Log2, x) => (QualOp::Log2, vec![x]),
             DagNode::Unary(UnaryOp::Cos, x) => (QualOp::Cos, vec![x]),
             DagNode::Unary(UnaryOp::Sin, x) => (QualOp::Sin, vec![x]),
+            DagNode::Unary(UnaryOp::Tan, x) => (QualOp::Tan, vec![x]),
             _ => return None,
         })
     }

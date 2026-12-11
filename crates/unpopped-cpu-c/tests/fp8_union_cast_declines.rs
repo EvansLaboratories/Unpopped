@@ -68,3 +68,44 @@ fn cpu_c_declines_a_cast_through_the_two_new_8_bit_formats_and_lowers_the_f16_co
             .is_ok()
     );
 }
+
+/// A byte-for-byte copy between two buffers of `elem`: `check_kernel` admits it for the stored 8-bit floats.
+fn copy(elem: ElementKind) -> KernelFn {
+    let at = |b: u32| Place::Logical {
+        buffer: b,
+        coords: vec![ScalarExpr::Exec(ExecId::ThreadIdx(0))],
+    };
+    KernelFn::new(
+        "cp",
+        ElementKind::F32,
+        vec![
+            Param::buffer("in", elem, BufferRole::Read, Some(1)),
+            Param::buffer("out", elem, BufferRole::ReadWrite, Some(1)),
+        ],
+        vec![LocalDecl::scalar(elem)],
+        Block(vec![
+            Stmt::Load {
+                local: 0,
+                place: at(0),
+            },
+            Stmt::Store {
+                place: at(1),
+                value: ScalarExpr::Local(0),
+            },
+        ]),
+    )
+    .with_launch(LaunchShape::new([4, 1, 1], [1, 1, 1]))
+}
+
+#[test]
+fn cpu_c_declines_a_buffer_of_the_two_stored_8_bit_floats_and_lowers_the_f16_control() {
+    for elem in [ElementKind::F8E3M4, ElementKind::F8UE4M3] {
+        let k = copy(elem);
+        assert_eq!(unpopped::kernel::check_kernel(&k), Ok(()), "{elem:?}");
+        assert!(
+            CpuC.lower_kernel(&k).is_err(),
+            "{elem:?} must be declined, got a lowering"
+        );
+    }
+    assert!(CpuC.lower_kernel(&copy(ElementKind::F16)).is_ok());
+}

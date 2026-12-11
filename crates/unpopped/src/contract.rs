@@ -1530,16 +1530,16 @@ pub fn ulp_bound_measured_for(
             f64::INFINITY
         };
     }
-    // The bound of an approximate cosine or sine is reported as unknown, the same answer a non-CUDA target gets: no ulp
-    // figure is stated for either. So is a body holding a stated bound (`Numerics::max_ulp`): it is stored, not summed.
+    // The bound of an approximate cosine, sine or tangent is reported as unknown, the same answer a non-CUDA target gets: no
+    // ulp figure is stated for any of them. So is a body holding a stated bound (`Numerics::max_ulp`): it is stored, not summed.
     if holds_unsummed_node(e) {
         return f64::INFINITY;
     }
     ulp_sum(e, dtype)
 }
 
-/// Whether `e` holds, anywhere, a [`ScalarExpr::Qualified`] node the table is not summed over: an `approx` cosine or sine, or
-/// one carrying a stated [`crate::ir::Numerics::max_ulp`].
+/// Whether `e` holds, anywhere, a [`ScalarExpr::Qualified`] node the table is not summed over: an `approx` cosine, sine or
+/// tangent, or one carrying a stated [`crate::ir::Numerics::max_ulp`].
 fn holds_unsummed_node(e: &ScalarExpr) -> bool {
     match e {
         ScalarExpr::Input(_)
@@ -1570,7 +1570,11 @@ fn holds_unsummed_node(e: &ScalarExpr) -> bool {
         | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().any(holds_unsummed_node),
         ScalarExpr::Qualified(x, n) => {
             n.max_ulp.is_some()
-                || (n.approx && matches!(**x, ScalarExpr::Unary(UnaryOp::Cos | UnaryOp::Sin, _)))
+                || (n.approx
+                    && matches!(
+                        **x,
+                        ScalarExpr::Unary(UnaryOp::Cos | UnaryOp::Sin | UnaryOp::Tan, _)
+                    ))
                 || holds_unsummed_node(x)
         }
     }
