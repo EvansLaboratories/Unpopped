@@ -301,6 +301,10 @@ fn lift_preprocessed(
         apply_entry_model(&mut w, read, &tree, src, name)?;
     }
     w.dyn_shared = ctx.dynamic_shared_bytes;
+    w.source_constants_only = ctx.const_args.is_empty()
+        && ctx.type_args.is_empty()
+        && ctx.defines.is_empty()
+        && ctx.struct_layouts.is_empty();
     w.struct_layouts = ctx.struct_layouts.iter().cloned().collect();
     w.null_buffers = ctx.null_buffers.iter().cloned().collect();
     w.consts = collect_consts(root, src);
@@ -400,6 +404,8 @@ struct Walker<'s, 't> {
     launch: Option<LaunchShape>,
     /// Bytes of dynamic shared memory the caller gave (`extern __shared__ T a[];`).
     dyn_shared: u32,
+    /// The context supplies no template argument, macro or struct layout, so every constant comes from the source.
+    source_constants_only: bool,
     /// Buffer parameters the caller declared null.
     null_buffers: HashSet<String>,
     /// Macros the preprocessor could not expand, with why: a use declines naming the macro (`Walker::unexpanded_or`).
@@ -463,6 +469,7 @@ impl<'s, 't> Walker<'s, 't> {
             hoisted: Vec::new(),
             launch: None,
             dyn_shared: 0,
+            source_constants_only: false,
             null_buffers: HashSet::new(),
             unexpanded: Vec::new(),
             macros: HashMap::new(),
