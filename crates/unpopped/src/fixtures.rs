@@ -1880,8 +1880,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 69 variants on this base
-        assert_eq!(ALL.len(), 69, "the Stmt variants this list was written for");
+        // the positive control: the enum has 72 variants on this base
+        assert_eq!(ALL.len(), 72, "the Stmt variants this list was written for");
     }
 
     #[test]
