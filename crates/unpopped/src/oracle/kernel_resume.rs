@@ -227,7 +227,8 @@ impl<'a> Machine<'a> {
             | Stmt::Print { .. }
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }
-            | Stmt::ScheduleHint { .. } => {
+            | Stmt::ScheduleHint { .. }
+            | Stmt::RegisterBudget { .. } => {
                 self.exec_simple(st)?;
             }
             // the schedule points: where another block can observe this one

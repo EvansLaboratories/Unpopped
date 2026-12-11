@@ -388,6 +388,7 @@ impl<'a> Machine<'a> {
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }
             | Stmt::ScheduleHint { .. }
+            | Stmt::RegisterBudget { .. }
             | Stmt::Fence { .. } => {
                 self.exec_simple(st)?;
             }
@@ -611,7 +612,8 @@ impl<'a> Machine<'a> {
             Stmt::GridDepWait => self.grid_dep_wait(),
             Stmt::GridDepLaunchDependents => {}
             // a scheduling hint has no meaning: nothing to do (ROADMAP U55)
-            Stmt::ScheduleHint { .. } => {}
+            // neither has a value: a hint, and a register budget no result depends on
+            Stmt::ScheduleHint { .. } | Stmt::RegisterBudget { .. } => {}
             Stmt::CopyAsync {
                 dst,
                 src,
