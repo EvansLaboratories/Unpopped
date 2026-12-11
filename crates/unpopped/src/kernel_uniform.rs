@@ -490,6 +490,7 @@ impl Walk<'_> {
             | Stmt::GridDepWait
             | Stmt::GridDepLaunchDependents
             | Stmt::Tcgen05Mma { .. }
+            | Stmt::Tcgen05MmaPair { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
             | Stmt::Tcgen05Alloc { .. }

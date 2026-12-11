@@ -150,6 +150,7 @@ variants! {
     WgmmaCommit,
     WgmmaWait { .. },
     Tcgen05Mma { .. },
+    Tcgen05MmaPair { .. },
     Tcgen05Commit { .. },
     Tcgen05Alloc { .. },
     Tcgen05Dealloc { .. },
@@ -1072,6 +1073,42 @@ fn tcgen05_mma() -> KernelFn {
     ])
 }
 
+/// `Tcgen05MmaPair`: the two-block product at its smallest shape (`m = 128`, `n = 16`), issued by thread 0 of each
+/// block of a two-block cluster. Only an NVIDIA emitter lowers it.
+fn tcgen05_mma_pair() -> KernelFn {
+    let mut k = f32_kernel(
+        "tcgen05_mma_pair",
+        &[],
+        vec![on_thread0(vec![Stmt::Tcgen05MmaPair {
+            n: 16,
+            m: 128,
+            ab: BF16,
+            b_ty: None,
+            acc: F32,
+            a: alloc_at(0, u(0)),
+            b: alloc_at(1, u(0)),
+            d: 2,
+            d_col: u(0),
+            scale_d: u(0),
+            a_layout: OperandLayout::RowMajor,
+            b_layout: OperandLayout::RowMajor,
+            negate_a: false,
+            negate_b: false,
+        }])],
+    )
+    .with_launch(warpgroup())
+    .with_allocs(vec![
+        alloc("a", MemorySpace::Shared, BF16, 64 * 16),
+        alloc("b", MemorySpace::Shared, BF16, 8 * 16),
+        alloc("tmem", MemorySpace::Tensor, F32, 128 * 8),
+    ]);
+    k.launch = k.launch.map(|mut l| {
+        l.grid = [2, 1, 1];
+        l.with_cluster([2, 1, 1])
+    });
+    k
+}
+
 /// `Tcgen05Commit`: `tcgen05.commit` onto an `mbarrier`. Needs a `Shared` 64-bit element.
 fn tcgen05_commit() -> KernelFn {
     f32_kernel(
@@ -1392,6 +1429,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("WgmmaCommit", k(wgmma_commit())),
         ("WgmmaWait", k(wgmma_wait())),
         ("Tcgen05Mma", k(tcgen05_mma())),
+        ("Tcgen05MmaPair", k(tcgen05_mma_pair())),
         ("Tcgen05Commit", k(tcgen05_commit())),
         ("Tcgen05Alloc", k(tcgen05_alloc())),
         ("Tcgen05Dealloc", k(tcgen05_dealloc())),
@@ -1672,6 +1710,7 @@ pub fn needs(name: &str) -> &'static str {
         "Wgmma" => "warpgroup launch, shared tiles, operand layouts",
         "WgmmaFence" | "WgmmaCommit" | "WgmmaWait" => "warpgroup launch",
         "Tcgen05Mma" => "warpgroup launch, shared tiles, tensor memory, operand layouts",
+        "Tcgen05MmaPair" => "warpgroup launch, two-block cluster, shared tiles, tensor memory",
         "Tcgen05Commit" => "warpgroup launch, mbarrier",
         "Tcgen05Ld" => "warpgroup launch, tensor memory",
         "Tcgen05Alloc" | "Tcgen05Dealloc" => "warpgroup launch, tensor memory",
@@ -1715,8 +1754,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 64 variants on this base
-        assert_eq!(ALL.len(), 64, "the Stmt variants this list was written for");
+        // the positive control: the enum has 65 variants on this base
+        assert_eq!(ALL.len(), 65, "the Stmt variants this list was written for");
     }
 
     #[test]
@@ -1878,7 +1917,14 @@ mod tests {
         ] {
             assert!(names.contains(&want), "{want} has an integer form");
         }
-        for float_by_nature in ["Mma", "MatrixLoad", "Wgmma", "TileMma", "Tcgen05Mma"] {
+        for float_by_nature in [
+            "Mma",
+            "MatrixLoad",
+            "Wgmma",
+            "TileMma",
+            "Tcgen05Mma",
+            "Tcgen05MmaPair",
+        ] {
             assert!(
                 !names.contains(&float_by_nature),
                 "{float_by_nature} has none"

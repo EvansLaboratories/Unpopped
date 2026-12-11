@@ -1440,6 +1440,64 @@ pub enum Stmt {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         block_scale: Option<Tcgen05BlockScale>,
     },
+    /// `tcgen05.mma.cta_group::2` (ROADMAP U85): one matrix multiply and accumulate run jointly by the **two blocks of a
+    /// pair**, the blocks whose rank in their cluster differs in the last bit only (PTX ISA 9.5 9.7.18.5.1), `D = A.B` or
+    /// `A.B + D` over `m x n`. One thread of either block issues it and the other block "should be active and should not
+    /// have exited" (9.7.18.5, Table 57).
+    ///
+    /// **How the operands are split** (CUTLASS `mma_traits_sm100.hpp`, the `2x1SM_SS` traits, commit `5c179edeb3e2`,
+    /// BSD-3-Clause, facts only; one source): each block holds `m / 2` rows of `A` and `n / 2` columns of `B` in its own
+    /// `Shared` memory at the places `a` and `b`, the even block the first half and the odd block the second. Each block's
+    /// tensor allocation `d` holds `m / 2` rows of `D` (PTX 9.7.18.10.5, Layouts A and B, agrees): with `m = 256`, 128
+    /// rows of `n` columns, row `r` at lane `r` (Layout A); with `m = 128`, 64 rows spread over the 128 lanes in `n / 2`
+    /// columns (Layout B, "2x2").
+    ///
+    /// **All `tcgen05` instructions of a kernel take the same `.cta_group`** (PTX 9.7.18.10.10.1), so a kernel holding this
+    /// statement holds no [`Stmt::Tcgen05Mma`], and an emitter spells its `Tcgen05Alloc`, `Tcgen05Dealloc`,
+    /// `Tcgen05RelinquishPermit` and `Tcgen05Commit` with `.cta_group::2` as well. The launch must name cluster
+    /// dimensions with an even number of blocks.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation, so no result of it is checked here. Not modelled: sparse and `.ws` forms, block scaling, the eight-word
+    /// `disable-output-lane` vector, tensor-memory `A`, and `K = 64` dense.
+    Tcgen05MmaPair {
+        /// Columns of `B` and `D` across both blocks: a multiple of 16 from 16 to 256 (a multiple of 32 for 8-bit integer
+        /// inputs and for an MN-major 8-bit `B`; PTX ISA 9.5 Tables 50 and 65).
+        n: u32,
+        /// Rows of `A` and `D` across both blocks: 128 or 256.
+        m: u32,
+        /// The input element type, as [`Stmt::Tcgen05Mma`]'s `ab`.
+        #[serde(with = "crate::text::ek")]
+        ab: ElementKind,
+        /// The element type of `B` when it differs from `ab`, as [`Stmt::Tcgen05Mma`]'s `b_ty`.
+        #[serde(default, with = "crate::text::ek_opt")]
+        b_ty: Option<ElementKind>,
+        /// The accumulator element type, as [`Stmt::Tcgen05Mma`]'s `acc`.
+        #[serde(with = "crate::text::ek")]
+        acc: ElementKind,
+        /// The first element of this block's `m / 2` rows of `A`: a `Place::Alloc` of a `Shared` allocation.
+        a: Place,
+        /// The first element of this block's `n / 2` columns of `B`: a `Place::Alloc` of a `Shared` allocation.
+        b: Place,
+        /// The `Tensor` allocation (index into [`KernelFn::allocs`]) holding this block's part of `D`.
+        d: u32,
+        /// The first column of `D` in tensor memory. An integer expression.
+        d_col: ScalarExpr,
+        /// Zero: `D = A.B`; nonzero: `D = A.B + D`. An integer expression.
+        scale_d: ScalarExpr,
+        /// How each block's part of `A` sits in its allocation.
+        #[serde(default)]
+        a_layout: OperandLayout,
+        /// How each block's part of `B` sits in its allocation.
+        #[serde(default)]
+        b_layout: OperandLayout,
+        /// Negate every element of `A`, as [`Stmt::Tcgen05Mma`]'s `negate_a`.
+        #[serde(default)]
+        negate_a: bool,
+        /// Negate every element of `B`.
+        #[serde(default)]
+        negate_b: bool,
+    },
     /// `tcgen05.alloc.cta_group::1` (ROADMAP U8c slice 4): allocate `ncols` columns of tensor memory, the whole of the
     /// declared `Tensor` allocation `d` (`128 * ncols` elements). PTX ISA 9.5 9.7.18.1.2 and 9.7.18.7.1: "The unit of
     /// allocation is 32 columns and the number of columns being allocated must be a power of 2", `nCols` "in the range

@@ -440,6 +440,12 @@ impl<'a> Walk<'a> {
                 self.read_alloc(*d);
                 self.write_alloc(*d);
             }
+            Stmt::Tcgen05MmaPair { a, b, d, .. } => {
+                self.read(a);
+                self.read(b);
+                self.read_alloc(*d);
+                self.write_alloc(*d);
+            }
             Stmt::Tcgen05Ld { src, dst, .. } => {
                 self.read_alloc(*src);
                 self.write_alloc(*dst);

@@ -348,6 +348,11 @@ impl Emitter<'_> {
                     "a wgmma is a warpgroup-wide asynchronous operation the serial C does not spell",
                 ));
             }
+            Stmt::Tcgen05MmaPair { .. } => {
+                return Err(refuse(
+                    "a two-block tcgen05.mma (Tcgen05MmaPair, cta_group::2) is lowered by an NVIDIA emitter only",
+                ));
+            }
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
