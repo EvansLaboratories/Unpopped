@@ -116,8 +116,14 @@ pub enum KernelTrap {
         /// What went wrong.
         what: &'static str,
     },
-    /// A thread finished with `CopyAsync` copies it never waited for (committed or not).
+    /// A thread finished with `CopyAsync` or `CopyBulkStore` copies it never waited for (committed or not).
     AsyncUnwaited,
+    /// A global element was accessed while a [`Stmt::CopyBulkStore`](crate::kernel::Stmt::CopyBulkStore) was still
+    /// writing it: no [`Stmt::BulkWait`](crate::kernel::Stmt::BulkWait) of the issuing thread had covered the copy.
+    BulkStoreRace {
+        /// The buffer index.
+        buffer: u32,
+    },
     /// An async-proxy read ([`Stmt::Wgmma`](crate::kernel::Stmt::Wgmma) or `Tcgen05Mma` tiles) reached a `Shared`
     /// element whose last write was a generic-proxy store not followed by that writer's own
     /// [`Stmt::ProxyFence`](crate::kernel::Stmt::ProxyFence) (PTX ISA 9.5, 9.7.17.7.1: "An async proxy fence must be

@@ -70,6 +70,8 @@ pub(super) enum AccessKind {
 pub(super) struct Access {
     /// How many `wgmma` operations have read this element (an async-proxy read) and are not yet retired by a `WgmmaWait`.
     pub(super) inflight: u32,
+    /// A `CopyBulkStore` is writing this global element and no `BulkWait` has completed it yet.
+    pub(super) bulk_store: bool,
     /// The `(block, thread)` of a generic-proxy writer whose store no `ProxyFence` of its own has followed yet.
     pub(super) unfenced: Option<(u32, u32)>,
     writer: Option<Stamp>,
@@ -362,12 +364,28 @@ pub(super) struct PendingCopy {
 pub(super) struct AsyncQueue {
     pub(super) open: Vec<PendingCopy>,
     pub(super) groups: std::collections::VecDeque<Vec<PendingCopy>>,
+    /// The `CopyBulkStore` copies, which have their own groups.
+    pub(super) stores_open: Vec<PendingStore>,
+    pub(super) stores: std::collections::VecDeque<Vec<PendingStore>>,
+}
+
+/// One `CopyBulkStore` that has not completed: the global elements it writes, the values read from `Shared` at issue,
+/// and the `Shared` elements it is still reading.
+pub(super) struct PendingStore {
+    pub(super) buffer: usize,
+    pub(super) from: usize,
+    pub(super) vals: Vec<Val>,
+    pub(super) alloc: u32,
+    pub(super) src: Vec<usize>,
 }
 
 impl AsyncQueue {
     /// Nothing issued is still waiting to land.
     pub(super) fn is_empty(&self) -> bool {
-        self.open.is_empty() && self.groups.iter().all(Vec::is_empty)
+        self.open.is_empty()
+            && self.groups.iter().all(Vec::is_empty)
+            && self.stores_open.is_empty()
+            && self.stores.iter().all(Vec::is_empty)
     }
 
     /// Whether element `i` of `alloc` is the destination of a copy that has not landed.
@@ -518,7 +536,7 @@ impl ThreadCtx<'_> {
     /// at this point**, so a conflicting write that is not ordered after the completion is a `DataRace` (PTX ISA 9.5, 9.7.17.4 and 9.7.18:
     /// "The completion ... is followed by an implicit generic-async proxy fence", so a generic write is safe only when ordered after it;
     /// 8.7.1: a conflict not related in causality order is a data race). The read at issue is already logged; this is its end.
-    fn end_async_read(&mut self, key: (u32, usize)) -> Result<(), KernelTrap> {
+    pub(super) fn end_async_read(&mut self, key: (u32, usize)) -> Result<(), KernelTrap> {
         if let Some(a) = self.block.log.get_mut(&key) {
             a.inflight = a.inflight.saturating_sub(1);
         }
@@ -644,6 +662,9 @@ impl ThreadCtx<'_> {
         let same_value = same_value && self.block.same_value_writes;
         let me = Some((self.block_lin, self.thread_lin));
         let was_unfenced = self.global.get(&key).is_some_and(|a| a.unfenced == me);
+        if self.global.get(&key).is_some_and(|a| a.bulk_store) {
+            return Err(KernelTrap::BulkStoreRace { buffer: key.0 });
+        }
         if kind == AccessKind::Write && self.global.get(&key).is_some_and(|a| a.inflight > 0) {
             return Err(KernelTrap::WriteToInFlightAsyncReadGlobal { buffer: key.0 });
         }

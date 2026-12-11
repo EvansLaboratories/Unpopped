@@ -65,3 +65,27 @@ fn a_bulk_copy_is_refused_with_its_reason_and_the_control_lowers() {
         "the control lowers"
     );
 }
+
+#[test]
+fn a_bulk_store_and_its_group_statements_are_refused() {
+    let store = Stmt::CopyBulkStore {
+        dst: Place::Logical {
+            buffer: 0,
+            coords: vec![u(0)],
+        },
+        src: Place::Alloc {
+            alloc: 1,
+            index: u(0),
+        },
+        elems: 4,
+    };
+    for s in [store, Stmt::BulkCommit, Stmt::BulkWait { pending: 0 }] {
+        let mut k = kernel(vec![s]);
+        k.params = vec![Param::buffer("out", U32, BufferRole::ReadWrite, Some(1))];
+        let err = CpuC.lower_kernel(&k).expect_err("refused");
+        assert!(
+            format!("{err:?}").contains("bulk store"),
+            "the refusal names it: {err:?}"
+        );
+    }
+}

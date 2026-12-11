@@ -15,6 +15,27 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.101.1` — `ScheduleHint::Interleave`, a hint to interleave a block's subgroups in phases
+
+`ScheduleHint::Interleave { phases }` asks the target to run the block's subgroups in `phases` staggered phases, so one
+waits on memory while another does arithmetic. Like every scheduling hint it changes no result and adds no
+synchronisation; `phases` below 2 is refused. `ScheduleHint` is `non_exhaustive`, so this is additive. Verified in the
+oracle (same bytes with and without the hint) and by the checker's refusals.
+
+---
+
+## `0.101.0` — **BREAKING**: `Stmt::CopyBulkStore`, `BulkCommit` and `BulkWait`, a bulk copy from shared to global memory
+
+ROADMAP U88. `Stmt::CopyBulkStore { dst, src, elems }` is `cp.async.bulk.global.shared::cta.bulk_group`: one thread
+copies a multiple of 16 bytes from `Shared` to a global buffer. `Stmt::BulkCommit` closes the thread's open copies into
+a group and `Stmt::BulkWait { pending }` waits for the older groups; these groups are separate from the `cp.async` ones.
+The launch interpreter runs all three and traps an access to a destination before the wait
+(`KernelTrap::BulkStoreRace`, new), a store to a source before the wait, a missing proxy fence on either side, and a
+copy never waited for. `unpopped-cpu-c` refuses them. The `.read` form of the wait is not modelled. Breaking:
+`Stmt` has three new variants.
+
+---
+
 ## `0.100.0` — **BREAKING**: `Stmt::RegisterBudget`, a register budget per warpgroup inside one block
 
 `Stmt::RegisterBudget { regs_per_thread }` says how many registers each thread of each warpgroup may use from that point

@@ -526,6 +526,9 @@ impl Walk<'_> {
             | Stmt::Tcgen05RelinquishPermit
             | Stmt::AsyncCommit
             | Stmt::AsyncWait { .. }
+            | Stmt::CopyBulkStore { .. }
+            | Stmt::BulkCommit
+            | Stmt::BulkWait { .. }
             | Stmt::MbarInit { .. }
             | Stmt::MbarArrive { .. }
             | Stmt::MbarCompleteTx { .. }

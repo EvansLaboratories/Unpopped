@@ -68,6 +68,44 @@ pub(super) fn check_copy_bulk(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(),
     Ok(())
 }
 
+/// Check a `Stmt::CopyBulkStore`: a `Shared` source, a writable global destination of the same element type, and a size
+/// that is a multiple of 16 bytes.
+pub(super) fn check_copy_bulk_store(
+    k: &KernelFn,
+    st: &Stmt,
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let Stmt::CopyBulkStore { dst, src, elems } = st else {
+        unreachable!("check_copy_bulk_store is called for a CopyBulkStore");
+    };
+    let shared = matches!(src, Place::Alloc { alloc, .. }
+        if k.allocs.get(*alloc as usize).is_some_and(|a| a.space == MemorySpace::Shared));
+    if !shared {
+        return Err(refuse_bulk(
+            "a source that is not a Shared allocation place",
+        ));
+    }
+    let Place::Logical { buffer, .. } = dst else {
+        return Err(refuse_bulk(
+            "a destination that is not a global buffer place",
+        ));
+    };
+    let (se, _) = check_place(k, src, sc)?;
+    let (de, role) = check_place(k, dst, sc)?;
+    if !role.writes() {
+        return Err(KernelError::WriteToReadOnly { buffer: *buffer });
+    }
+    if de != se {
+        return Err(KernelError::TypeMismatch {
+            what: "a CopyBulkStore destination and source element type",
+        });
+    }
+    if *elems == 0 || (elem_bits(de) * *elems as usize) % 128 != 0 {
+        return Err(refuse_bulk("a size that is not a multiple of 16 bytes"));
+    }
+    Ok(())
+}
+
 /// Check a `Stmt::CopyUnpack`: a `Shared` `U8` destination, a readable global `F4E2M1` source, at least one group, and a
 /// `Shared` 64-bit barrier.
 pub(super) fn check_copy_unpack(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
