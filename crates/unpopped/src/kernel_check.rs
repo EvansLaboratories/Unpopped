@@ -10,6 +10,7 @@ mod matrix;
 mod matvec;
 mod mbar;
 mod mma;
+mod participants;
 mod pointer;
 mod sample;
 mod tcgen05;
@@ -53,6 +54,8 @@ pub(crate) struct CalleeSig {
     pub(crate) extra: Vec<Ty>,
     /// The function reaches a `Barrier`, directly or through its own calls: a call of it is a barrier site.
     pub(crate) barrier: bool,
+    /// The function reaches a synchronization across blocks (`Cluster` scope or wider), directly or through its calls.
+    pub(crate) cross_block: bool,
 }
 
 /// Check that `k` is well formed (`docs/ir-kernel-layer.md` section 4).
@@ -112,7 +115,9 @@ pub(crate) fn check_kernel_with(
     check_groups(k)?;
     check_block(k, &k.body, &mut sc)?;
     let barrier_callees: Vec<bool> = sc.callees.iter().map(|c| c.barrier).collect();
-    crate::kernel_uniform::check_barriers(k, &barrier_callees, &sc.externs, entry)
+    participants::check_split_cluster(&k.body, &barrier_callees, &sc.externs)?;
+    let cross_callees: Vec<bool> = sc.callees.iter().map(|c| c.cross_block).collect();
+    crate::kernel_uniform::check_barriers(k, &barrier_callees, &cross_callees, &sc.externs, entry)
 }
 
 /// A kernel declares no dtype of union batch 1 (`types::is_union_batch1`): they are storage and key identity only until the casts,
@@ -674,6 +679,10 @@ fn check_sync_stmt(
             }
         }
         Stmt::Collective { .. } => collective::check_collective(k, st, sc, declared_here)?,
+        Stmt::MaskedSync { members } => participants::check_masked_sync(k, members, sc)?,
+        Stmt::MaskedCollective { .. } => {
+            participants::check_masked_collective(k, st, sc, declared_here)?;
+        }
         Stmt::CollectiveTuple { .. } => {
             collective::check_collective_tuple(k, st, sc, declared_here)?;
         }
@@ -743,6 +752,15 @@ fn check_sync_stmt(
             if let BarrierKind::Named { id, count } | BarrierKind::NamedArrive { id, count } = kind
             {
                 check_named(*scope, (*id, *count), launch.block)?;
+            }
+            if matches!(
+                kind,
+                BarrierKind::ClusterArrive { .. } | BarrierKind::ClusterWait
+            ) && *scope != ExecScope::Cluster
+            {
+                return Err(KernelError::ParticipantsUnsupported {
+                    what: "a split cluster barrier of a scope other than Cluster",
+                });
             }
         }
         _ => unreachable!("check_sync_stmt is called for sync statements only"),
@@ -1023,6 +1041,8 @@ fn check_stmt(
         | Stmt::Fence { .. }
         | Stmt::ProxyFence { .. }
         | Stmt::Collective { .. }
+        | Stmt::MaskedSync { .. }
+        | Stmt::MaskedCollective { .. }
         | Stmt::CollectiveTuple { .. }
         | Stmt::Mma { .. }
         | Stmt::Wgmma { .. }
