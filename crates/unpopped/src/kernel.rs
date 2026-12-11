@@ -802,6 +802,66 @@ pub enum AccessMark {
     /// The access goes to memory that every thread of the device sees, not to a copy private to the issuing core
     /// (Slang and HLSL `globallycoherent`). It orders nothing else. On a buffer only.
     Coherent,
+    /// A cache operator (Triton `cache_modifier`; PTX `ld.ca`, `st.wb` and the rest; ROADMAP U102): a performance hint,
+    /// never a meaning. Which operators a load and a store take is in [`CacheOperator`]. On a buffer only.
+    Cache(CacheOperator),
+    /// An L1 eviction priority (Triton `eviction_policy`; PTX `.L1::evict_first` and the rest; ROADMAP U102): a
+    /// performance hint, never a meaning. A load or a store takes any of them. On a buffer only. An access carries this
+    /// or a cache operator, not both.
+    Evict(L1Eviction),
+}
+
+/// The cache operator of an [`AccessMark::Cache`] (PTX ISA 9.5 9.7.10.8 and .11).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CacheOperator {
+    /// `.ca`, cache at all levels. A load only.
+    All,
+    /// `.cg`, cache at the global level and below. A load or a store.
+    Global,
+    /// `.cs`, streaming: likely to be accessed once. A load or a store.
+    Streaming,
+    /// `.lu`, last use. A load only.
+    LastUse,
+    /// `.cv`, do not cache, fetch again. A load only.
+    Reload,
+    /// `.wb`, write back at all levels. A store only.
+    WriteBack,
+    /// `.wt`, write through to system memory. A store only.
+    WriteThrough,
+}
+
+impl CacheOperator {
+    /// Whether a load takes this operator.
+    #[must_use]
+    pub fn on_load(self) -> bool {
+        !matches!(self, Self::WriteBack | Self::WriteThrough)
+    }
+
+    /// Whether a store takes this operator.
+    #[must_use]
+    pub fn on_store(self) -> bool {
+        matches!(
+            self,
+            Self::Global | Self::Streaming | Self::WriteBack | Self::WriteThrough
+        )
+    }
+}
+
+/// The L1 eviction priority of an [`AccessMark::Evict`] (`.L1::...`; PTX ISA 9.5 9.7.10.8 and .11).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum L1Eviction {
+    /// `.L1::evict_normal`.
+    Normal,
+    /// `.L1::evict_unchanged`.
+    Unchanged,
+    /// `.L1::evict_first`.
+    First,
+    /// `.L1::evict_last`.
+    Last,
+    /// `.L1::no_allocate`.
+    NoAllocate,
 }
 
 /// A field of a tensor map and the value [`Stmt::TensorMapReplace`] gives it. `ord` is the dimension the value is for,

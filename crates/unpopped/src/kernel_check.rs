@@ -1010,6 +1010,11 @@ fn check_stmt(
         Stmt::Store { place, value } => check_store(k, place, value, sc)?,
         Stmt::MarkedLoad { local, place, mark } => {
             marked_place(k, place, *mark)?;
+            if matches!(mark, AccessMark::Cache(op) if !op.on_load()) {
+                return Err(KernelError::TypeMismatch {
+                    what: "a cache operator that a load does not take",
+                });
+            }
             let elem = check_load_elem(k, place, sc)?;
             declare(k, *local, Ty::Scalar(elem), sc, declared_here)?;
         }
@@ -1350,6 +1355,11 @@ fn check_marked_store(
     sc: &Scope,
 ) -> Result<(), KernelError> {
     marked_place(k, place, mark)?;
+    if matches!(mark, AccessMark::Cache(op) if !op.on_store()) {
+        return Err(KernelError::TypeMismatch {
+            what: "a cache operator that a store does not take",
+        });
+    }
     if !matches!(check_expr(k, value, sc)?, Ty::Scalar(_)) {
         return Err(KernelError::TypeMismatch {
             what: "a packed value in a MarkedStore",
