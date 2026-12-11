@@ -17,6 +17,7 @@ mod pointer;
 mod register_budget;
 mod sample;
 mod tcgen05;
+mod tensor_map;
 mod tile;
 mod wgmma;
 
@@ -727,6 +728,14 @@ fn check_sync_stmt(
         Stmt::CopyUnpack { .. } => mbar::check_copy_unpack(k, st, sc)?,
         Stmt::CopyBulkStore { .. } => mbar::check_copy_bulk_store(k, st, sc)?,
         Stmt::BulkCommit | Stmt::BulkWait { .. } => {}
+        Stmt::CopyTensor { .. }
+        | Stmt::PrefetchTensor { .. }
+        | Stmt::CopyTensorStore { .. }
+        | Stmt::TensorMapReplace { .. }
+        | Stmt::TensorMapFence { .. }
+        | Stmt::TensorMapCopyFence { .. } => {
+            tensor_map::check_tensor_map(k, st, sc)?;
+        }
         Stmt::ExternCall {
             decl,
             args,
@@ -1120,6 +1129,12 @@ fn check_stmt(
         | Stmt::CopyBulkMulticast { .. }
         | Stmt::MbarCluster { .. }
         | Stmt::CopyUnpack { .. }
+        | Stmt::CopyTensor { .. }
+        | Stmt::PrefetchTensor { .. }
+        | Stmt::CopyTensorStore { .. }
+        | Stmt::TensorMapReplace { .. }
+        | Stmt::TensorMapFence { .. }
+        | Stmt::TensorMapCopyFence { .. }
         | Stmt::CopyAsync { .. }
         | Stmt::AsyncCommit
         | Stmt::AsyncWait { .. }

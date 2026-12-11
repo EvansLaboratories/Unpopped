@@ -546,6 +546,11 @@ impl Walk<'_> {
             | Stmt::CopyBulkMulticast { .. }
             | Stmt::MbarCluster { .. }
             | Stmt::CopyUnpack { .. }
+            | Stmt::CopyTensor { .. }
+            | Stmt::PrefetchTensor { .. }
+            | Stmt::CopyTensorStore { .. }
+            | Stmt::TensorMapReplace { .. }
+            | Stmt::TensorMapFence { .. }
             | Stmt::WgmmaFence
             | Stmt::WgmmaCommit
             | Stmt::WgmmaWait { .. }
@@ -581,6 +586,8 @@ impl Walk<'_> {
             // an MMA is a rendezvous of its subgroup, like a barrier; it defines no local
             Stmt::Mma { .. }
             | Stmt::RegisterBudget { .. }
+            // `.sync.aligned`: the lanes of a subgroup execute it together
+            | Stmt::TensorMapCopyFence { .. }
             | Stmt::Wgmma { .. }
             | Stmt::MatrixLoad { .. }
             | Stmt::MatrixStore { .. } => {

@@ -804,6 +804,59 @@ pub enum AccessMark {
     Coherent,
 }
 
+/// A field of a tensor map and the value [`Stmt::TensorMapReplace`] gives it. `ord` is the dimension the value is for,
+/// 0 to 4, fastest moving first. Exhaustive, because an emitter must spell each one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum TensorMapField {
+    /// `.rank`, a 32-bit integer: **one less than** the tensor's rank.
+    Rank(ScalarExpr),
+    /// `.box_dim`: the tile's size in one dimension, a 32-bit integer.
+    BoxDim {
+        /// The dimension.
+        ord: u8,
+        /// The new size.
+        value: ScalarExpr,
+    },
+    /// `.global_dim`: the tensor's size in one dimension, a 32-bit integer.
+    GlobalDim {
+        /// The dimension.
+        ord: u8,
+        /// The new size.
+        value: ScalarExpr,
+    },
+    /// `.global_stride`, a 64-bit integer.
+    GlobalStride {
+        /// The dimension.
+        ord: u8,
+        /// The new stride.
+        value: ScalarExpr,
+    },
+    /// `.element_stride`, a 32-bit integer.
+    ElementStride {
+        /// The dimension.
+        ord: u8,
+        /// The new stride.
+        value: ScalarExpr,
+    },
+    /// `.global_address`: point the map at element `offset` of buffer parameter `buffer`.
+    GlobalAddress {
+        /// The buffer parameter the map now describes.
+        buffer: u32,
+        /// The element the tensor starts at.
+        offset: ScalarExpr,
+    },
+    /// `.elemtype`, an immediate 0 to 15 in the numbering of PTX ISA table 36 (not the driver API's).
+    ElemType(u8),
+    /// `.interleave_layout`, an immediate 0 to 2.
+    InterleaveLayout(u8),
+    /// `.swizzle_mode`, an immediate 0 to 4.
+    SwizzleMode(u8),
+    /// `.swizzle_atomicity`, an immediate 0 to 3.
+    SwizzleAtomicity(u8),
+    /// `.fill_mode`, an immediate: 0 zero fill, 1 NaN fill.
+    FillMode(u8),
+}
+
 /// A statement. Exhaustive on purpose: a new statement breaks every consumer at compile time,
 /// as a new `ScalarExpr` node does.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2048,6 +2101,109 @@ pub enum Stmt {
         groups: u32,
         /// The `mbarrier` (a `Shared` 64-bit element) the copy completes on.
         bar: Place,
+    },
+    /// A bulk copy of one tile of a tensor into the `Shared` allocation place `dst`, issued by one thread, that takes
+    /// the tensor's shape from a **tensor map** and completes on an `mbarrier`
+    /// (`cp.async.bulk.tensor.{1d..5d}.shared::cta.global.mbarrier::complete_tx::bytes`; ROADMAP U82). The tensor map
+    /// is an opaque 128-byte object the host builds (base, dimensions, strides, tile box, swizzle, fill): `map` is the
+    /// first of its 16 elements in a 64-bit global buffer. `src` names the buffer the map was built over, so that
+    /// effects see the read; a map built over another buffer is the host's error. The box, and so the number of bytes
+    /// completed, is in the map, so the checker cannot bound the destination. **Only an NVIDIA emitter lowers it**: the
+    /// interpreter and `unpopped-cpu-c` refuse it by name, with no emulation.
+    CopyTensor {
+        /// The first destination element: a `Shared` allocation place of the source buffer's element type.
+        dst: Place,
+        /// The buffer parameter the tensor map describes.
+        src: u32,
+        /// The first element of the tensor map: a place of a readable 64-bit global buffer.
+        map: Place,
+        /// Where the tile starts, in elements: one integer expression per tensor dimension (1 to 5), the fastest
+        /// moving dimension first.
+        coords: Vec<ScalarExpr>,
+        /// The `mbarrier` (a `Shared` 64-bit element) the copy completes on.
+        bar: Place,
+        /// Empty for the tile mode. Otherwise the **im2col** mode (`.im2col`; PTX ISA 5.5.4): the tensor is a batch of
+        /// images (3 to 5 dimensions, NWC, NHWC or NDHWC), `coords` places the filter base, and the pixels under one
+        /// filter position are unrolled into a column. These are the im2col offsets added to the filter base, one
+        /// integer per spatial dimension (two fewer than `coords`), width first. The bounding box,
+        /// pixels-per-column and channels-per-pixel are in the map. The `.im2col::w` and `.im2col::w::128` modes are
+        /// not modelled.
+        #[serde(default)]
+        im2col_offsets: Vec<ScalarExpr>,
+    },
+    /// Ask for one tile of a tensor to be brought into the L2 cache, with the tensor map and coordinates of a
+    /// [`Stmt::CopyTensor`] (`cp.async.bulk.prefetch.tensor.{1d..5d}.L2.global`; ROADMAP U82). It changes no value
+    /// and completes on nothing. **Only an NVIDIA emitter lowers it**: the interpreter and `unpopped-cpu-c` refuse it
+    /// by name.
+    PrefetchTensor {
+        /// The buffer parameter the tensor map describes.
+        src: u32,
+        /// The first element of the tensor map: a place of a readable 64-bit global buffer.
+        map: Place,
+        /// Where the tile starts, as in [`Stmt::CopyTensor`].
+        coords: Vec<ScalarExpr>,
+    },
+    /// A bulk copy of one tile from the `Shared` allocation place `src` into the tensor a tensor map describes, issued
+    /// by one thread (`cp.async.bulk.tensor.{1d..5d}.global.shared::cta.bulk_group`, and with `reduce`
+    /// `cp.reduce.async.bulk.tensor`; ROADMAP U82). It joins this thread's open bulk group, as a
+    /// [`Stmt::CopyBulkStore`] does: [`Stmt::BulkCommit`] closes the group and [`Stmt::BulkWait`] waits for it. The
+    /// map, `dst` and `coords` are as in [`Stmt::CopyTensor`]. **Only an NVIDIA emitter lowers it**: the interpreter
+    /// and `unpopped-cpu-c` refuse it by name.
+    CopyTensorStore {
+        /// The buffer parameter the tensor map describes, which must be writable.
+        dst: u32,
+        /// The first element of the tensor map: a place of a readable 64-bit global buffer.
+        map: Place,
+        /// Where the tile starts, as in [`Stmt::CopyTensor`].
+        coords: Vec<ScalarExpr>,
+        /// The first source element: a `Shared` allocation place of the destination buffer's element type.
+        src: Place,
+        /// Combine each element with what is there instead of overwriting it. Not `Exchange`; `And`, `Or` and `Xor`
+        /// take integers, `Inc` and `Dec` take `U32`.
+        #[serde(default)]
+        reduce: Option<AtomicOp>,
+        /// The **im2col** mode without offsets (`.im2col_no_offs`; PTX ISA 5.5.4): the tensor is a batch of images, so
+        /// there are 3 to 5 `coords`. `.im2col_no_offs::w` is not modelled.
+        #[serde(default)]
+        im2col: bool,
+    },
+    /// Change one field of a tensor map (`tensormap.replace.tile.{field}.{global,shared::cta}.b1024`; PTX ISA
+    /// 9.7.10.29; ROADMAP U82). A tensor map is an opaque 128-byte object the host builds. `map` is the first of its 16
+    /// 64-bit elements, in a writable global buffer or a `Shared` array. PTX makes the change a weak memory operation
+    /// on the whole object, and a consumer reads the map through a separate (tensormap) proxy: order the two with
+    /// [`Stmt::TensorMapFence`], or move a map built in `Shared` out with [`Stmt::TensorMapCopyFence`]. The
+    /// `.alloc_class` qualifier is not modelled. **Only an NVIDIA emitter lowers it**: the interpreter and
+    /// `unpopped-cpu-c` refuse it by name.
+    TensorMapReplace {
+        /// The first element of the tensor map.
+        map: Place,
+        /// Which field, and its new value.
+        field: TensorMapField,
+    },
+    /// One side of the ordering between this thread's ordinary accesses to a tensor map and the tensormap proxy
+    /// (`fence.proxy.tensormap::generic.{release,acquire}.{scope}`; PTX ISA 9.7.15.4; ROADMAP U82). With `acquire`
+    /// `None` it is the **release**, after the changes; with a map it is the **acquire** of that map's 128 bytes,
+    /// before it is consumed. `scope` is `Block`, `Cluster`, `Device` or `System`. **Only an NVIDIA emitter lowers
+    /// it**: the interpreter and `unpopped-cpu-c` refuse it by name.
+    TensorMapFence {
+        /// Who can observe the ordering.
+        scope: crate::exec::Scope,
+        /// The first element of the map to acquire, a place of a 64-bit global buffer; `None` for the release.
+        #[serde(default)]
+        acquire: Option<Place>,
+    },
+    /// Copy a 128-byte tensor map from `Shared` to global memory and release it to the tensormap proxy, in one
+    /// instruction (`tensormap.cp_fenceproxy.global.shared::cta.tensormap::generic.release.{scope}.sync.aligned`; PTX
+    /// ISA 9.7.15; ROADMAP U82). The lanes of a subgroup execute it together, so it may not sit under control that
+    /// differs between threads. The consumer still needs the acquire side of [`Stmt::TensorMapFence`]. **Only an
+    /// NVIDIA emitter lowers it**: the interpreter and `unpopped-cpu-c` refuse it by name.
+    TensorMapCopyFence {
+        /// The first element of the destination map: a place of a writable 64-bit global buffer.
+        dst: Place,
+        /// The first element of the source map: a `Shared` 64-bit array place.
+        src: Place,
+        /// Who can observe the ordering: `Block`, `Cluster`, `Device` or `System`.
+        scope: crate::exec::Scope,
     },
     /// Close this thread's open [`Stmt::CopyAsync`] copies into one group (`cp.async.commit_group`). A commit with
     /// no open copy still makes a group, as on hardware, so that wait counts line up.

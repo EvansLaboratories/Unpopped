@@ -210,6 +210,12 @@ impl<'a> Machine<'a> {
             | Stmt::CopyBulkMulticast { .. }
             | Stmt::MbarCluster { .. }
             | Stmt::CopyUnpack { .. }
+            | Stmt::CopyTensor { .. }
+            | Stmt::PrefetchTensor { .. }
+            | Stmt::CopyTensorStore { .. }
+            | Stmt::TensorMapReplace { .. }
+            | Stmt::TensorMapFence { .. }
+            | Stmt::TensorMapCopyFence { .. }
             | Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05MmaPair { .. }
             | Stmt::Tcgen05Cp { .. }
