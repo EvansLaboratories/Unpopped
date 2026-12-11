@@ -40,10 +40,15 @@ parameters in `wrt`. Parameter `kernel.params.len() + i` of the result belongs t
   the kernel leaves zero in each element it stores. For an input the gradient is added to what is there.
 - for a float scalar, a write-only one-element buffer that receives the gradient.
 
-It covers a kernel that is one thread running `Let`, `Assign`, `Load`, `Store`, `If` and `For` on float and integer
+It covers a kernel whose threads run `Let`, `Assign`, `Load`, `Store`, `If` and `For` on float and integer
 buffers, with the same types and expressions as forward mode. The gradient is the one of the arms that ran. A `For`
-needs integer constants as its bounds, and the loops of one nest may make at most 65536 passes together. A launched
-kernel, a kernel with allocations, `While`, early exits, collectives and read-write float buffers are refused.
+needs integer constants as its bounds, and the loops of one nest may make at most 65536 passes together. A kernel with
+allocations, `While`, early exits, barriers, collectives, atomics and read-write float buffers are refused.
+
+In a launched kernel many threads may read one input element or the same scalar, so every gradient is added with a
+relaxed atomic add. The order of the additions is unspecified, so the last bits of a sum may differ between runs. A
+float scalar's gradient buffer is then read-write and its gradient is added to what is there. A gradient that is `F16`
+or `Bf16` is refused.
 
 `reverse_module(&module, entry, &wrt)` does the same for a kernel that calls other functions of its module. The result
 is one function: each call is replaced by the body of its callee, so a call costs what its body costs. A callee must
