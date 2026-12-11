@@ -25,10 +25,10 @@ use crate::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AccessMark, AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg,
-    CollectiveKind, Effects, ExternDecl, GroupKind, HardwareCounter, KernelError, KernelFn,
-    LaunchStream, LocalDecl, LocalGroup, Major, MemoryOrder, Module, OperandLayout, Param,
-    ParamKind, Place, PrintPart, PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle,
-    TargetBody, Tcgen05CpShape, Unroll, check_kernel,
+    CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter, KernelError,
+    KernelFn, LaunchStream, LocalDecl, LocalGroup, Major, MemoryOrder, Module, OperandLayout,
+    Param, ParamKind, Place, PrintPart, PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt,
+    Swizzle, TargetBody, Tcgen05CpShape, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -132,6 +132,9 @@ variants! {
     Sleep { .. },
     ReadCounter { .. },
     RegisterBudget { .. },
+    StreamKShare { .. },
+    WorkRequest { .. },
+    GridRegisters { .. },
     Assume { .. },
     ScheduleHint { .. },
     Fence { .. },
@@ -796,6 +799,47 @@ fn register_budget() -> KernelFn {
         }],
     )
     .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32))
+}
+
+/// `StreamKShare`: each block reads its share of 7 tiles of 16 steps.
+fn stream_k_share() -> KernelFn {
+    f32_kernel(
+        "stream_k_share",
+        &[ElementKind::U32, ElementKind::U32],
+        vec![Stmt::StreamKShare {
+            tiles: u(7),
+            iters_per_tile: u(16),
+            first: 0,
+            count: 1,
+        }],
+    )
+    .with_launch(block32())
+}
+
+/// `WorkRequest`: the block asks to take over a block that has not started.
+fn work_request() -> KernelFn {
+    f32_kernel(
+        "work_request",
+        &[ElementKind::U32; 4],
+        vec![Stmt::WorkRequest {
+            granted: 0,
+            block: [1, 2, 3],
+        }],
+    )
+    .with_launch(block32())
+}
+
+/// `GridRegisters`: the block asks the grid's pool for 64 more registers per thread.
+fn grid_registers() -> KernelFn {
+    f32_kernel(
+        "grid_registers",
+        &[ElementKind::U32],
+        vec![Stmt::GridRegisters {
+            op: GridRegisterOp::Take { granted: 0 },
+            regs_per_thread: 64,
+        }],
+    )
+    .with_launch(block32())
 }
 
 /// `Assume`: a value fact that holds (a thread index is below 32), so the oracle does not trap.
@@ -1665,6 +1709,9 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Sleep", k(sleep())),
         ("ReadCounter", k(read_counter())),
         ("RegisterBudget", k(register_budget())),
+        ("StreamKShare", k(stream_k_share())),
+        ("WorkRequest", k(work_request())),
+        ("GridRegisters", k(grid_registers())),
         ("Assume", k(assume())),
         ("ScheduleHint", k(schedule_hint())),
         ("Fence", k(fence())),
@@ -2036,8 +2083,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 82 variants on this base
-        assert_eq!(ALL.len(), 82, "the Stmt variants this list was written for");
+        // the positive control: the enum has 85 variants on this base
+        assert_eq!(ALL.len(), 85, "the Stmt variants this list was written for");
     }
 
     #[test]

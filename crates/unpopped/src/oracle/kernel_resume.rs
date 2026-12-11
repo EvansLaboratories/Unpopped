@@ -227,6 +227,9 @@ impl<'a> Machine<'a> {
             | Stmt::Trap
             | Stmt::Sleep { .. }
             | Stmt::ReadCounter { .. }
+            | Stmt::StreamKShare { .. }
+            | Stmt::WorkRequest { .. }
+            | Stmt::GridRegisters { .. }
             | Stmt::Print { .. }
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }

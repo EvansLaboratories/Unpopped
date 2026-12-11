@@ -584,6 +584,19 @@ const fn default_tcgen05_m() -> u32 {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct Block(pub Vec<Stmt>);
 
+/// Which way a [`Stmt::GridRegisters`] moves registers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum GridRegisterOp {
+    /// Ask the grid's pool for registers. The pool may refuse.
+    Take {
+        /// The `U32` local, declared by the statement, that receives 1 when the registers were granted, else 0.
+        granted: u32,
+    },
+    /// Return registers to the grid's pool.
+    Give,
+}
+
 /// The register a [`Stmt::ReadCounter`] reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -1066,6 +1079,49 @@ pub enum Stmt {
     RegisterBudget {
         /// Registers per thread, indexed by warpgroup.
         regs_per_thread: Vec<u32>,
+    },
+    /// This block's **stream-K share** of `tiles` output tiles of `iters_per_tile` contracted-axis steps each. The steps of
+    /// all the tiles, laid end to end (step `s` is step `s % iters_per_tile` of tile `s / iters_per_tile`), are cut into one
+    /// contiguous run per block of the grid; `first` and `count` receive where this block's run starts and how long it is.
+    /// The runs cover every step once, and the emitter chooses how a remainder is spread. A run may begin or end inside a
+    /// tile; combining the partial results is the kernel's own work. The operands are `U32` (their product must fit one),
+    /// and `first` and `count` are `U32` locals declared by the statement.
+    ///
+    /// **NVIDIA only:** only an NVIDIA emitter lowers it. The reference interpreter and every other emitter refuse it by
+    /// name.
+    StreamKShare {
+        /// How many output tiles the launch computes.
+        tiles: ScalarExpr,
+        /// Contracted-axis steps per tile.
+        iters_per_tile: ScalarExpr,
+        /// The local that receives the first step of this block's run.
+        first: u32,
+        /// The local that receives the length of the run.
+        count: u32,
+    },
+    /// A **work request** (cluster launch control, PTX `clusterlaunchcontrol.try_cancel`): the block asks to take over a
+    /// block of this launch that has not started. If granted, `granted` is 1, that block never runs and `block` receives its
+    /// x, y and z index; otherwise `granted` is 0 and `block` is unspecified. All four are `U32` locals declared by the
+    /// statement, the same in every thread of the block. All threads of the block execute it together, in uniform control.
+    ///
+    /// **NVIDIA only**, as [`Stmt::StreamKShare`].
+    WorkRequest {
+        /// The local that receives 1 when granted, else 0.
+        granted: u32,
+        /// The locals that receive the index of the block taken over.
+        block: [u32; 3],
+    },
+    /// Move registers between this block and a **pool shared by the blocks of the grid**, so that blocks with different
+    /// roles hold different amounts. All threads of the block execute it together, in uniform control (blocks may differ
+    /// from each other). The count is per thread, a multiple of 8 from 8 to 232. It changes no value except the one a
+    /// [`GridRegisterOp::Take`] reports. The pool inside one block is [`Stmt::RegisterBudget`].
+    ///
+    /// **NVIDIA only**, as [`Stmt::StreamKShare`].
+    GridRegisters {
+        /// Take or give.
+        op: GridRegisterOp,
+        /// Registers per thread moved.
+        regs_per_thread: u32,
     },
     /// `tl.assume(cond)` (ROADMAP U50, PM ruling Q10 A): a **value fact**. Each thread that reaches it states that `cond` holds (taken as
     /// an `If` condition is: a nonzero value, a NaN counts as true, `-0.0` as false); a thread for which it does not has undefined
@@ -2476,7 +2532,8 @@ pub struct KernelFn {
     /// work division, epilogue and cluster shape. Never what it computes: the oracle ignores it. An emitter **honours** every field
     /// the spec sets or **declines it by name** ([`crate::schedule::ScheduleSpec::set_fields`]), never silently ignoring one;
     /// `unpopped-cpu-c` honours none. `check_kernel` checks the spec ([`crate::schedule::check_schedule`]). The carrier gives
-    /// `WorkDivision::StreamK` and `Persistent` no meaning beyond their names: no emitter divides work by them (held).
+    /// `WorkDivision::StreamK` and `Persistent` no meaning beyond their names: a kernel that divides its work by stream-K
+    /// reads its share with [`Stmt::StreamKShare`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<Box<ScheduleSpec>>,
     /// Scalar parameters whose value is fixed when the kernel is built (a specialization constant), not passed at launch.
@@ -2850,6 +2907,11 @@ pub enum KernelError {
     },
     /// A [`Stmt::RegisterBudget`] the checker refuses.
     RegisterBudgetUnsupported {
+        /// What is wrong.
+        what: &'static str,
+    },
+    /// A `Stmt::StreamKShare`, `Stmt::WorkRequest` or `Stmt::GridRegisters` the checker refuses.
+    GridWorkUnsupported {
         /// What is wrong.
         what: &'static str,
     },
