@@ -71,6 +71,36 @@ pub(super) fn check_copy_bulk_reduce(
     Ok(())
 }
 
+/// The two sides of a `CopyBulkCluster`, returning their element type.
+fn check_cluster_operands(
+    k: &KernelFn,
+    (dst, src): (&Place, &Place),
+    elems: u32,
+    sc: &Scope,
+) -> Result<ElementKind, KernelError> {
+    if !matches!(dst, Place::ClusterPeer { .. }) {
+        return Err(refuse_bulk("a destination that is not a ClusterPeer place"));
+    }
+    let shared = matches!(src, Place::Alloc { alloc, .. }
+        if k.allocs.get(*alloc as usize).is_some_and(|a| a.space == MemorySpace::Shared));
+    if !shared {
+        return Err(refuse_bulk(
+            "a source that is not a Shared allocation place",
+        ));
+    }
+    let (se, _) = check_place(k, src, sc)?;
+    let (de, _) = check_place(k, dst, sc)?;
+    if de != se {
+        return Err(KernelError::TypeMismatch {
+            what: "a CopyBulkCluster destination and source element type",
+        });
+    }
+    if elems == 0 || (elem_bits(de) * elems as usize) % 128 != 0 {
+        return Err(refuse_bulk("a size that is not a multiple of 16 bytes"));
+    }
+    Ok(de)
+}
+
 /// Check a `Stmt::CopyBulkCluster`: a launch that names clusters, a `ClusterPeer` destination, a `Shared` source of the
 /// same element type, a size that is a multiple of 16 bytes, a `Shared` 64-bit barrier, and a listed reduction if any.
 pub(super) fn check_copy_bulk_cluster(
@@ -93,26 +123,7 @@ pub(super) fn check_copy_bulk_cluster(
             "a copy into another block in a launch that does not name clusters",
         ));
     }
-    if !matches!(dst, Place::ClusterPeer { .. }) {
-        return Err(refuse_bulk("a destination that is not a ClusterPeer place"));
-    }
-    let shared = matches!(src, Place::Alloc { alloc, .. }
-        if k.allocs.get(*alloc as usize).is_some_and(|a| a.space == MemorySpace::Shared));
-    if !shared {
-        return Err(refuse_bulk(
-            "a source that is not a Shared allocation place",
-        ));
-    }
-    let (se, _) = check_place(k, src, sc)?;
-    let (de, _) = check_place(k, dst, sc)?;
-    if de != se {
-        return Err(KernelError::TypeMismatch {
-            what: "a CopyBulkCluster destination and source element type",
-        });
-    }
-    if *elems == 0 || (elem_bits(de) * *elems as usize) % 128 != 0 {
-        return Err(refuse_bulk("a size that is not a multiple of 16 bytes"));
-    }
+    let de = check_cluster_operands(k, (dst, src), *elems, sc)?;
     if op.is_some_and(|op| !cluster_reduction(op, de)) {
         return Err(refuse_bulk(
             "a reduction that is not listed for this element type in another block",
