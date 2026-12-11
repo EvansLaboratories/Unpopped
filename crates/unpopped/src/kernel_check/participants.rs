@@ -120,16 +120,7 @@ pub(super) fn check_split_cluster(
                         "a cross-block synchronization, or a way out, between a cluster arrive and its wait",
                     ));
                 }
-                match st {
-                    Stmt::If { then, els, .. } => {
-                        check_split_cluster(then, barrier_callees, externs)?;
-                        check_split_cluster(els, barrier_callees, externs)?;
-                    }
-                    Stmt::For { body, .. } | Stmt::While { body, .. } => {
-                        check_split_cluster(body, barrier_callees, externs)?;
-                    }
-                    _ => {}
-                }
+                check_nested(st, barrier_callees, externs)?;
             }
         }
     }
@@ -139,6 +130,24 @@ pub(super) fn check_split_cluster(
         ));
     }
     Ok(())
+}
+
+/// [`check_split_cluster`] of each block of statements `st` holds.
+fn check_nested(
+    st: &Stmt,
+    barrier_callees: &[bool],
+    externs: &[ExternSig],
+) -> Result<(), KernelError> {
+    match st {
+        Stmt::If { then, els, .. } => {
+            check_split_cluster(then, barrier_callees, externs)?;
+            check_split_cluster(els, barrier_callees, externs)
+        }
+        Stmt::For { body, .. } | Stmt::While { body, .. } => {
+            check_split_cluster(body, barrier_callees, externs)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Whether `st` may not stand between an arrive and its wait. `in_loop`: a loop inside the pair encloses it, so a
