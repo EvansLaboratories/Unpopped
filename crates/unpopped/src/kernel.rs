@@ -818,6 +818,30 @@ pub enum Stmt {
         /// What the access is marked as.
         mark: AccessMark,
     },
+    /// An atomic read of one element with a memory order (Slang `Atomic<T>.load`, CUDA `atomic_ref::load`, Triton
+    /// `atomic_load`). **NVIDIA only:** only an NVIDIA emitter lowers it; the reference interpreter and every other
+    /// emitter refuse it by name. The local may differ between threads.
+    AtomicLoad {
+        /// The local id (the element's type: an integer, `F32` or `F64`).
+        local: u32,
+        /// A buffer element or a `Shared` allocation element.
+        place: Place,
+        /// `Relaxed`, `Acquire` or `SeqCst`.
+        order: MemoryOrder,
+        /// The scope the atomicity holds at, as an [`Stmt::AtomicRmw`]'s.
+        scope: Scope,
+    },
+    /// An atomic write of one element with a memory order. **NVIDIA only**, as [`Stmt::AtomicLoad`].
+    AtomicStore {
+        /// A buffer element or a `Shared` allocation element.
+        place: Place,
+        /// The value (the element's type: an integer, `F32` or `F64`).
+        value: ScalarExpr,
+        /// `Relaxed`, `Release` or `SeqCst`.
+        order: MemoryOrder,
+        /// The scope the atomicity holds at.
+        scope: Scope,
+    },
     /// Declare every local of group `group` from the aggregate `value` (ROADMAP U52, shape A1): its leaves, in order,
     /// initialize [`LocalGroup::locals`]. [`KernelFn::resolve_aggregates`] rewrites this into one [`Stmt::Let`] per
     /// local; `check_kernel` refuses a group the function has not, or a value with another number of leaves.

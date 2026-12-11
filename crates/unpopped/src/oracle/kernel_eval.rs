@@ -405,7 +405,10 @@ impl<'a> Machine<'a> {
                 return Err(KernelTrap::Unsupported("an unresolved aggregate statement"));
             }
             Stmt::Mma { .. } => return Err(KernelTrap::Unsupported("Mma")),
-            Stmt::MarkedLoad { .. } | Stmt::MarkedStore { .. } => return Err(marked_refusal(st)),
+            Stmt::MarkedLoad { .. }
+            | Stmt::MarkedStore { .. }
+            | Stmt::AtomicLoad { .. }
+            | Stmt::AtomicStore { .. } => return Err(nvidia_only_refusal(st)),
             Stmt::TileLoad { .. }
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }
@@ -2028,15 +2031,17 @@ impl<'a> Machine<'a> {
     }
 }
 
-/// A 128-bit operand of an atomic as the raw pattern the step works on; any other value as it is.
-/// The refusal of a marked access, naming which: only an NVIDIA emitter lowers one.
-pub(super) fn marked_refusal(st: &Stmt) -> KernelTrap {
+/// The refusal of a marked access or an ordered atomic load or store, naming which: only an NVIDIA emitter lowers one.
+pub(super) fn nvidia_only_refusal(st: &Stmt) -> KernelTrap {
     KernelTrap::Unsupported(match st {
         Stmt::MarkedLoad { .. } => "a MarkedLoad is lowered only by an NVIDIA emitter",
-        _ => "a MarkedStore is lowered only by an NVIDIA emitter",
+        Stmt::MarkedStore { .. } => "a MarkedStore is lowered only by an NVIDIA emitter",
+        Stmt::AtomicLoad { .. } => "an AtomicLoad is lowered only by an NVIDIA emitter",
+        _ => "an AtomicStore is lowered only by an NVIDIA emitter",
     })
 }
 
+/// A 128-bit operand of an atomic as the raw pattern the step works on; any other value as it is.
 fn atomic_operand(v: Val) -> Val {
     match v {
         Val::Wide(w, dt) => Val::Raw(w.low_u128(), dt),

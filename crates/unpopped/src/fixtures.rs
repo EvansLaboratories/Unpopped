@@ -110,6 +110,8 @@ variants! {
     StoreAggregate { .. },
     MarkedLoad { .. },
     MarkedStore { .. },
+    AtomicLoad { .. },
+    AtomicStore { .. },
     MaskedLoad { .. },
     MaskedStore { .. },
     SetPtr { .. },
@@ -375,6 +377,34 @@ fn marked_store() -> KernelFn {
             place: buf0(),
             value: c(1.0),
             mark: AccessMark::Coherent,
+        }],
+    )
+}
+
+/// `AtomicLoad`: an acquire read (NVIDIA only).
+fn atomic_load() -> KernelFn {
+    f32_kernel(
+        "atomic_load",
+        &[F32],
+        vec![Stmt::AtomicLoad {
+            local: 0,
+            place: buf0(),
+            order: MemoryOrder::Acquire,
+            scope: Scope::Device,
+        }],
+    )
+}
+
+/// `AtomicStore`: a release write (NVIDIA only).
+fn atomic_store() -> KernelFn {
+    f32_kernel(
+        "atomic_store",
+        &[],
+        vec![Stmt::AtomicStore {
+            place: buf0(),
+            value: c(1.0),
+            order: MemoryOrder::Release,
+            scope: Scope::Device,
         }],
     )
 }
@@ -1613,6 +1643,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("StoreAggregate", k(store_aggregate())),
         ("MarkedLoad", k(marked_load())),
         ("MarkedStore", k(marked_store())),
+        ("AtomicLoad", k(atomic_load())),
+        ("AtomicStore", k(atomic_store())),
         ("MaskedLoad", k(masked_load())),
         ("MaskedStore", k(masked_store())),
         ("SetPtr", k(set_ptr())),
@@ -1835,6 +1867,7 @@ fn retype_block(b: &mut Block, to: ElementKind) {
             | Stmt::Assign { value: e, .. }
             | Stmt::Store { value: e, .. }
             | Stmt::MarkedStore { value: e, .. }
+            | Stmt::AtomicStore { value: e, .. }
             | Stmt::MaskedStore { value: e, .. }
             | Stmt::MaskedLoad { fill: e, .. }
             | Stmt::AtomicRmw { value: e, .. }
@@ -2003,8 +2036,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 80 variants on this base
-        assert_eq!(ALL.len(), 80, "the Stmt variants this list was written for");
+        // the positive control: the enum has 82 variants on this base
+        assert_eq!(ALL.len(), 82, "the Stmt variants this list was written for");
     }
 
     #[test]
