@@ -426,6 +426,16 @@ impl Emitter<'_> {
             Stmt::CopyBulkStore { .. } | Stmt::BulkCommit | Stmt::BulkWait { .. } => {
                 return Err(refuse("the serial C does not lower a bulk store or its group"));
             }
+            Stmt::MbarCluster { .. } => {
+                return Err(refuse(
+                    "an mbarrier operation on other blocks (MbarCluster) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::CopyBulkMulticast { .. } => {
+                return Err(refuse(
+                    "a multicast bulk copy (CopyBulkMulticast) is lowered by an NVIDIA emitter only",
+                ));
+            }
             Stmt::CopyBulk { .. } => {
                 return Err(refuse(
                     "a bulk copy completes on an mbarrier, which the serial C cannot block a thread on",

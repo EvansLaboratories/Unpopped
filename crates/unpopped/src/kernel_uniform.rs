@@ -543,6 +543,8 @@ impl Walk<'_> {
             | Stmt::MaskedSync { .. }
             | Stmt::CopyAsync { .. }
             | Stmt::CopyBulk { .. }
+            | Stmt::CopyBulkMulticast { .. }
+            | Stmt::MbarCluster { .. }
             | Stmt::CopyUnpack { .. }
             | Stmt::WgmmaFence
             | Stmt::WgmmaCommit

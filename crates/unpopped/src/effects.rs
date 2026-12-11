@@ -448,7 +448,8 @@ impl<'a> Walk<'a> {
             | Stmt::MbarCompleteTx { bar, .. }
             | Stmt::MbarExpectTx { bar, .. }
             | Stmt::Tcgen05Commit { bar }
-            | Stmt::Tcgen05CommitMulticast { bar, .. } => {
+            | Stmt::Tcgen05CommitMulticast { bar, .. }
+            | Stmt::MbarCluster { bar, .. } => {
                 self.rmw(bar);
                 self.out.ordering = true;
             }
@@ -519,7 +520,9 @@ impl<'a> Walk<'a> {
                 self.read(src);
                 self.write(dst);
             }
-            Stmt::CopyBulk { dst, src, bar, .. } | Stmt::CopyUnpack { dst, src, bar, .. } => {
+            Stmt::CopyBulk { dst, src, bar, .. }
+            | Stmt::CopyBulkMulticast { dst, src, bar, .. }
+            | Stmt::CopyUnpack { dst, src, bar, .. } => {
                 self.read(src);
                 self.write(dst);
                 self.rmw(bar);

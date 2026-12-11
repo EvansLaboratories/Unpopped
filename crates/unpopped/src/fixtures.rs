@@ -26,9 +26,9 @@ use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AccessMark, AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg,
     CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter, KernelError,
-    KernelFn, LaunchStream, LocalDecl, LocalGroup, Major, MemoryOrder, Module, OperandLayout,
-    Param, ParamKind, Place, PrintPart, PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt,
-    Swizzle, TargetBody, Tcgen05CpShape, Unroll, check_kernel,
+    KernelFn, LaunchStream, LocalDecl, LocalGroup, Major, MbarClusterOp, MbarClusterTarget,
+    MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase, PtrExpr,
+    SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody, Tcgen05CpShape, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -151,6 +151,7 @@ variants! {
     MbarExpectTx { .. },
     MbarTestWait { .. },
     MbarInitFence,
+    MbarCluster { .. },
     MatrixStore { .. },
     TileLoad { .. },
     TileMma { .. },
@@ -177,6 +178,7 @@ variants! {
     Tcgen05Ld { .. },
     CopyAsync { .. },
     CopyBulk { .. },
+    CopyBulkMulticast { .. },
     CopyUnpack { .. },
     AsyncCommit,
     AsyncWait { .. },
@@ -1474,6 +1476,54 @@ fn copy_bulk() -> KernelFn {
     ])
 }
 
+/// `CopyBulkMulticast`: [`copy_bulk`] to both blocks of a two-block cluster. Only an NVIDIA emitter lowers it.
+fn copy_bulk_multicast() -> KernelFn {
+    let mut k = kernel(
+        "copy_bulk_multicast",
+        F32,
+        Some((F32, BufferRole::Read)),
+        &[],
+        vec![Stmt::CopyBulkMulticast {
+            dst: alloc_at(0, u(0)),
+            src: buf0(),
+            elems: 4,
+            bar: alloc_at(1, u(0)),
+            cta_mask: u(3),
+            mask32: false,
+        }],
+    )
+    .with_launch(block32())
+    .with_allocs(vec![
+        alloc("dst", MemorySpace::Shared, F32, 4),
+        alloc("bar", MemorySpace::Shared, U64, 1),
+    ]);
+    k.launch = k.launch.map(|mut l| {
+        l.grid = [2, 1, 1];
+        l.with_cluster([2, 1, 1])
+    });
+    k
+}
+
+/// `MbarCluster`: an arrival on the barrier of the other block of a two-block cluster. Only an NVIDIA emitter lowers it.
+fn mbar_cluster() -> KernelFn {
+    let mut k = f32_kernel(
+        "mbar_cluster",
+        &[],
+        vec![on_thread0(vec![Stmt::MbarCluster {
+            bar: bar(),
+            op: MbarClusterOp::Arrive { tx: None },
+            target: MbarClusterTarget::Block(u(1)),
+        }])],
+    )
+    .with_launch(block32())
+    .with_allocs(vec![mbar_alloc()]);
+    k.launch = k.launch.map(|mut l| {
+        l.grid = [2, 1, 1];
+        l.with_cluster([2, 1, 1])
+    });
+    k
+}
+
 /// `Tcgen05Alloc`: `tcgen05.alloc.cta_group::1` of 32 columns. Needs a `Tensor` allocation of 128 lanes x 32 columns.
 fn tcgen05_alloc() -> KernelFn {
     f32_kernel(
@@ -1750,6 +1800,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("MbarExpectTx", k(mbar_expect_tx())),
         ("MbarTestWait", k(mbar_test_wait())),
         ("MbarInitFence", k(mbar_init_fence())),
+        ("MbarCluster", k(mbar_cluster())),
         ("MatrixStore", k(matrix_store())),
         ("TileLoad", k(tile_load())),
         ("TileMma", k(tile_mma())),
@@ -1776,6 +1827,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Tcgen05Ld", k(tcgen05_ld())),
         ("CopyAsync", k(copy_async())),
         ("CopyBulk", k(copy_bulk())),
+        ("CopyBulkMulticast", k(copy_bulk_multicast())),
         ("CopyUnpack", k(copy_unpack())),
         ("AsyncCommit", k(async_commit())),
         ("AsyncWait", k(async_wait())),
@@ -1968,10 +2020,10 @@ pub fn fixtures_integer() -> Vec<(&'static str, Fixture)> {
 
 /// The fixtures whose `Shared` 64-bit `mbarrier` (or a copy's barrier) wants a **`U64` compute type** (ROADMAP U62, vulkane: spirv
 /// stops them at "not a static shared array of the compute dtype"): `MbarInit`, `MbarArrive`, `MbarCompleteTx`, `MbarWait`,
-/// `MbarExpectTx`, `MbarTestWait`, `MbarInitFence`, `CopyBulk`, `CopyUnpack`, `Tcgen05Commit` and `Tcgen05CommitMulticast`, with a `U64` compute type, at their simplest launch.
+/// `MbarExpectTx`, `MbarTestWait`, `MbarInitFence`, `MbarCluster`, `CopyBulk`, `CopyBulkMulticast`, `CopyUnpack`, `Tcgen05Commit` and `Tcgen05CommitMulticast`, with a `U64` compute type, at their simplest launch.
 #[must_use]
 pub fn fixtures_u64_compute() -> Vec<(&'static str, Fixture)> {
-    const NAMES: [&str; 11] = [
+    const NAMES: [&str; 13] = [
         "MbarInit",
         "MbarArrive",
         "MbarCompleteTx",
@@ -1979,7 +2031,9 @@ pub fn fixtures_u64_compute() -> Vec<(&'static str, Fixture)> {
         "MbarExpectTx",
         "MbarTestWait",
         "MbarInitFence",
+        "MbarCluster",
         "CopyBulk",
+        "CopyBulkMulticast",
         "CopyUnpack",
         "Tcgen05Commit",
         "Tcgen05CommitMulticast",
@@ -2059,6 +2113,8 @@ pub fn needs(name: &str) -> &'static str {
         | "MbarTestWait" | "MbarInitFence" => "launch, mbarrier",
         "CopyAsync" | "CopyBulkStore" => "launch, shared tile",
         "CopyBulk" | "CopyUnpack" => "launch, shared tile, mbarrier",
+        "CopyBulkMulticast" => "launch, two-block cluster, shared tile, mbarrier",
+        "MbarCluster" => "launch, two-block cluster, mbarrier",
         "Wgmma" => "warpgroup launch, shared tiles, operand layouts",
         "WgmmaFence" | "WgmmaCommit" | "WgmmaWait" => "warpgroup launch",
         "Tcgen05Mma" => "warpgroup launch, shared tiles, tensor memory, operand layouts",
@@ -2108,8 +2164,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 86 variants on this base
-        assert_eq!(ALL.len(), 86, "the Stmt variants this list was written for");
+        // the positive control: the enum has 88 variants on this base
+        assert_eq!(ALL.len(), 88, "the Stmt variants this list was written for");
     }
 
     #[test]
@@ -2310,7 +2366,9 @@ mod tests {
             "MbarExpectTx",
             "MbarTestWait",
             "MbarInitFence",
+            "MbarCluster",
             "CopyBulk",
+            "CopyBulkMulticast",
             "CopyUnpack",
             "Tcgen05Commit",
             "Tcgen05CommitMulticast",

@@ -7,7 +7,7 @@
 use super::{Scope, check_expr, check_place};
 use crate::exec::MemorySpace;
 use crate::ir::ScalarExpr;
-use crate::kernel::{KernelError, KernelFn, Place, Stmt};
+use crate::kernel::{KernelError, KernelFn, MbarClusterOp, MbarClusterTarget, Place, Stmt};
 use crate::types::{self, Ty, elem_bits};
 use unpopped_vocab::ElementKind;
 
@@ -151,6 +151,97 @@ pub(super) fn check_copy_unpack(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(
     let (be, _) = check_place(k, bar, sc)?;
     if elem_bits(be) != 64 {
         return Err(refuse_bulk("a barrier whose elements are not 64 bits"));
+    }
+    Ok(())
+}
+
+fn is_u32(k: &KernelFn, e: &ScalarExpr, sc: &Scope) -> Result<bool, KernelError> {
+    Ok(matches!(
+        check_expr(k, e, sc)?,
+        Ty::Scalar(ElementKind::U32)
+    ))
+}
+
+fn names_clusters(k: &KernelFn) -> Result<bool, KernelError> {
+    match k.launch.as_ref() {
+        Some(launch) => Ok(launch.cluster.is_some()),
+        None => Err(KernelError::ExecWithoutLaunch),
+    }
+}
+
+/// Check a `Stmt::MbarCluster` (ROADMAP U93): the barrier rules of the local statements, a launch that names clusters,
+/// `U32` byte counts and mask, and an integer rank.
+pub(super) fn check_mbar_cluster(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::MbarCluster { bar, op, target } = st else {
+        unreachable!("check_mbar_cluster is called for an MbarCluster");
+    };
+    if !names_clusters(k)? {
+        return Err(refuse(
+            "an operation on other blocks in a launch that does not name clusters",
+        ));
+    }
+    check_mbar(
+        k,
+        &Stmt::MbarArrive {
+            bar: bar.clone(),
+            tx: None,
+        },
+        sc,
+    )?;
+    let bytes = match op {
+        MbarClusterOp::Arrive { tx } => tx.as_ref(),
+        MbarClusterOp::ExpectTx { bytes } | MbarClusterOp::CompleteTx { bytes } => Some(bytes),
+    };
+    // `map` and `transpose` rather than a let chain, which Rust 1.85 does not accept.
+    if bytes.map(|b| is_u32(k, b, sc)).transpose()? == Some(false) {
+        return Err(refuse("a transaction count that is not U32"));
+    }
+    match target {
+        MbarClusterTarget::Mask(mask) if !is_u32(k, mask, sc)? => {
+            Err(refuse("a multicast mask that is not U32"))
+        }
+        MbarClusterTarget::Block(rank) if !matches!(check_expr(k, rank, sc)?, Ty::Scalar(t) if types::int_range(t).is_some()) => {
+            Err(refuse("a block rank that is not an integer"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Check a `Stmt::CopyBulkMulticast` (ROADMAP U93): the rules of `CopyBulk`, a launch that names clusters, and a `U32`
+/// mask.
+pub(super) fn check_copy_bulk_multicast(
+    k: &KernelFn,
+    st: &Stmt,
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let Stmt::CopyBulkMulticast {
+        dst,
+        src,
+        elems,
+        bar,
+        cta_mask,
+        ..
+    } = st
+    else {
+        unreachable!("check_copy_bulk_multicast is called for a CopyBulkMulticast");
+    };
+    if !names_clusters(k)? {
+        return Err(refuse_bulk(
+            "a multicast copy in a launch that does not name clusters",
+        ));
+    }
+    check_copy_bulk(
+        k,
+        &Stmt::CopyBulk {
+            dst: dst.clone(),
+            src: src.clone(),
+            elems: *elems,
+            bar: bar.clone(),
+        },
+        sc,
+    )?;
+    if !is_u32(k, cta_mask, sc)? {
+        return Err(refuse_bulk("a multicast mask that is not U32"));
     }
     Ok(())
 }

@@ -207,6 +207,8 @@ impl<'a> Machine<'a> {
             | Stmt::MulticastLoadReduce { .. }
             | Stmt::CopyAsync { .. }
             | Stmt::CopyBulk { .. }
+            | Stmt::CopyBulkMulticast { .. }
+            | Stmt::MbarCluster { .. }
             | Stmt::CopyUnpack { .. }
             | Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05MmaPair { .. }

@@ -59,6 +59,11 @@ const CP_REFUSAL: &str = "Tcgen05Cp (tcgen05.cp): only an NVIDIA emitter lowers 
 /// Why the interpreter does not run a commit that signals other blocks of a cluster (ROADMAP U95).
 const COMMIT_MULTICAST_REFUSAL: &str =
     "Tcgen05CommitMulticast (tcgen05.commit.multicast::cluster): only an NVIDIA emitter lowers it";
+/// Why the interpreter does not run an operation that reaches other blocks of a cluster (ROADMAP U93).
+const MBAR_CLUSTER_REFUSAL: &str =
+    "MbarCluster (an mbarrier operation on other blocks): only an NVIDIA emitter lowers it";
+const BULK_MULTICAST_REFUSAL: &str =
+    "CopyBulkMulticast (cp.async.bulk.multicast::cluster): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a statement that names its participants: refused by name, never emulated.
 pub(super) const MASKED_SYNC_REFUSAL: &str =
     "MaskedSync (a barrier with a member mask): only an NVIDIA emitter lowers it";
@@ -428,6 +433,12 @@ impl<'a> Machine<'a> {
             Stmt::Tcgen05CommitMulticast { .. } => {
                 return Err(KernelTrap::Unsupported(COMMIT_MULTICAST_REFUSAL));
             }
+            Stmt::MbarCluster { .. } => {
+                return Err(KernelTrap::Unsupported(MBAR_CLUSTER_REFUSAL));
+            }
+            Stmt::CopyBulkMulticast { .. } => {
+                return Err(KernelTrap::Unsupported(BULK_MULTICAST_REFUSAL));
+            }
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
@@ -668,6 +679,12 @@ impl<'a> Machine<'a> {
             Stmt::Tcgen05Cp { .. } => return Err(KernelTrap::Unsupported(CP_REFUSAL)),
             Stmt::Tcgen05CommitMulticast { .. } => {
                 return Err(KernelTrap::Unsupported(COMMIT_MULTICAST_REFUSAL));
+            }
+            Stmt::MbarCluster { .. } => {
+                return Err(KernelTrap::Unsupported(MBAR_CLUSTER_REFUSAL));
+            }
+            Stmt::CopyBulkMulticast { .. } => {
+                return Err(KernelTrap::Unsupported(BULK_MULTICAST_REFUSAL));
             }
             Stmt::Tcgen05Alloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, true)?,
             Stmt::Tcgen05Dealloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, false)?,
