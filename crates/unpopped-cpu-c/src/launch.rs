@@ -142,6 +142,10 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
             Some("an mbarrier operation on other blocks (Stmt::MbarCluster)")
         }
         Stmt::CopyBulkMulticast { .. } => Some("a multicast bulk copy (Stmt::CopyBulkMulticast)"),
+        Stmt::CopyBulkReduce { .. } => Some("a reducing bulk copy (Stmt::CopyBulkReduce)"),
+        Stmt::CopyBulkCluster { .. } => {
+            Some("a bulk copy into another block (Stmt::CopyBulkCluster)")
+        }
         Stmt::Tcgen05CommitMulticast { .. } => {
             Some("a multicast tcgen05.commit (Stmt::Tcgen05CommitMulticast)")
         }

@@ -190,6 +190,8 @@ variants! {
     AsyncCommit,
     AsyncWait { .. },
     CopyBulkStore { .. },
+    CopyBulkReduce { .. },
+    CopyBulkCluster { .. },
     BulkCommit,
     BulkWait { .. },
     Call { .. },
@@ -1722,6 +1724,48 @@ fn copy_bulk_store() -> KernelFn {
     .with_allocs(vec![alloc("src", MemorySpace::Shared, F32, 4)])
 }
 
+/// `CopyBulkReduce`: [`copy_bulk_store`] adding into the buffer. Only an NVIDIA emitter lowers it.
+fn copy_bulk_reduce() -> KernelFn {
+    kernel(
+        "copy_bulk_reduce",
+        F32,
+        Some((F32, BufferRole::ReadWrite)),
+        &[],
+        vec![Stmt::CopyBulkReduce {
+            dst: buf0(),
+            src: alloc_at(0, u(0)),
+            elems: 4,
+            op: AtomicOp::Add,
+        }],
+    )
+    .with_launch(block32())
+    .with_allocs(vec![alloc("src", MemorySpace::Shared, F32, 4)])
+}
+
+/// `CopyBulkCluster`: a 16-byte bulk copy into the other block of a two-block cluster. Only an NVIDIA emitter lowers it.
+fn copy_bulk_cluster() -> KernelFn {
+    f32_kernel(
+        "copy_bulk_cluster",
+        &[],
+        vec![Stmt::CopyBulkCluster {
+            dst: Place::ClusterPeer {
+                alloc: 0,
+                block: u(1),
+                index: u(0),
+            },
+            src: alloc_at(0, u(0)),
+            elems: 4,
+            op: None,
+            bar: alloc_at(1, u(0)),
+        }],
+    )
+    .with_launch(LaunchShape::new([32, 1, 1], [2, 1, 1]).with_cluster([2, 1, 1]))
+    .with_allocs(vec![
+        alloc("tile", MemorySpace::Shared, F32, 4),
+        alloc("bar", MemorySpace::Shared, U64, 1),
+    ])
+}
+
 /// `BulkCommit`: `cp.async.bulk.commit_group`.
 fn bulk_commit() -> KernelFn {
     f32_kernel("bulk_commit", &[], vec![Stmt::BulkCommit]).with_launch(block32())
@@ -1955,6 +1999,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("AsyncCommit", k(async_commit())),
         ("AsyncWait", k(async_wait())),
         ("CopyBulkStore", k(copy_bulk_store())),
+        ("CopyBulkReduce", k(copy_bulk_reduce())),
+        ("CopyBulkCluster", k(copy_bulk_cluster())),
         ("BulkCommit", k(bulk_commit())),
         ("BulkWait", k(bulk_wait())),
         ("Call", call()),
@@ -2234,7 +2280,8 @@ pub fn needs(name: &str) -> &'static str {
         "TileLoad" | "TileMma" | "TileFill" | "TileStore" => "launch, tile allocations",
         "MbarInit" | "MbarArrive" | "MbarCompleteTx" | "MbarWait" | "MbarExpectTx"
         | "MbarTestWait" | "MbarInitFence" => "launch, mbarrier",
-        "CopyAsync" | "CopyBulkStore" => "launch, shared tile",
+        "CopyAsync" | "CopyBulkStore" | "CopyBulkReduce" => "launch, shared tile",
+        "CopyBulkCluster" => "launch, two-block cluster, shared tile, mbarrier",
         "CopyBulk" | "CopyUnpack" => "launch, shared tile, mbarrier",
         "CopyBulkMulticast" => "launch, two-block cluster, shared tile, mbarrier",
         "MbarCluster" => "launch, two-block cluster, mbarrier",
@@ -2292,8 +2339,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 94 variants on this base
-        assert_eq!(ALL.len(), 94, "the Stmt variants this list was written for");
+        // the positive control: the enum has 94 variants on this base, and U94 adds two
+        assert_eq!(ALL.len(), 96, "the Stmt variants this list was written for");
     }
 
     #[test]
