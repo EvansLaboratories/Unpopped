@@ -226,9 +226,8 @@ fn a_callee_that_calls_another() {
 }
 
 /// `to[0] = sin(from[0]) * s; to[1] = from[1] * from[1]`, with the buffers in the opposite order to the caller's.
-#[test]
-fn buffers_passed_to_a_callee() {
-    let callee = KernelFn::new(
+fn writes() -> KernelFn {
+    KernelFn::new(
         "writes",
         K::F64,
         vec![
@@ -243,7 +242,11 @@ fn buffers_passed_to_a_callee() {
             store(0, 0, mul(sin(local(1)), local(0))),
             store(0, 1, mul(local(2), local(2))),
         ]),
-    );
+    )
+}
+
+#[test]
+fn buffers_passed_to_a_callee() {
     let pass = Stmt::Call {
         callee: 1,
         args: vec![
@@ -253,9 +256,12 @@ fn buffers_passed_to_a_callee() {
         ],
         result: None,
     };
-    check(&Module::new(vec![entry(0, vec![pass]), callee.clone()]));
+    check(&Module::new(vec![entry(0, vec![pass]), writes()]));
+}
 
-    // The same through a function in between, which holds the two buffers in yet another order.
+/// The same through a function in between, which holds the two buffers in yet another order.
+#[test]
+fn buffers_passed_through_a_function_in_between() {
     let outer = |callee, buffers: [u32; 2]| Stmt::Call {
         callee,
         args: vec![
@@ -286,7 +292,7 @@ fn buffers_passed_to_a_callee() {
         ],
         result: None,
     });
-    check(&Module::new(vec![caller, between, callee]));
+    check(&Module::new(vec![caller, between, writes()]));
 }
 
 #[test]

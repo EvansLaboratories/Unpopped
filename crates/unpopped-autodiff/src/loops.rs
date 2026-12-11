@@ -168,11 +168,7 @@ impl Forward<'_> {
             return Err(unsupported("reverse mode of this loop"));
         };
         let trips = trips(start, end, step)?;
-        let outer = nest.passes.map_or(1, |(_, most)| most);
-        let most = outer
-            .checked_mul(trips)
-            .filter(|&n| n <= MOST_PASSES)
-            .ok_or_else(too_long)?;
+        let most = passes_in_all(nest, trips)?;
         let pass = self.top(ElementKind::U32, word(0));
         let inside = Nest {
             inner: true,
@@ -202,6 +198,15 @@ impl Forward<'_> {
             body: steps,
         })))
     }
+}
+
+/// The most passes a loop of `trips` passes makes, counted over every pass of the loops around it.
+fn passes_in_all(nest: Nest, trips: u32) -> Result<u32, AutodiffError> {
+    let outer = nest.passes.map_or(1, |(_, most)| most);
+    outer
+        .checked_mul(trips)
+        .filter(|&n| n <= MOST_PASSES)
+        .ok_or_else(too_long)
 }
 
 /// The reverse loop: each pass steps the pass number back, puts the counter back, and runs `undo`.

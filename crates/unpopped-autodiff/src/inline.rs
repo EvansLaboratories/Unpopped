@@ -206,7 +206,15 @@ impl Inliner<'_> {
         out: &mut Vec<Stmt>,
     ) -> Result<(), AutodiffError> {
         if let Some(derivative) = custom::reverse_of(self.rules, callee) {
-            return self.custom_call((caller, at), (callee, derivative), (args, results), out);
+            let site = CustomSite {
+                caller,
+                at,
+                callee,
+                derivative,
+                args,
+                results,
+            };
+            return self.custom_call(site, out);
         }
         let f = self.callee(caller, callee)?;
         let mut inner = Frame {
@@ -248,24 +256,24 @@ impl Inliner<'_> {
     /// of its arguments and the bindings of its results.
     fn custom_call(
         &mut self,
-        (caller, at): (&KernelFn, &Frame),
-        (callee, derivative): (u32, u32),
-        (args, results): (&[CallArg], &[u32]),
+        site: CustomSite<'_>,
         out: &mut Vec<Stmt>,
     ) -> Result<(), AutodiffError> {
+        let CustomSite {
+            caller,
+            at,
+            callee,
+            derivative,
+            args,
+            results,
+        } = site;
         let f = self.callee(caller, callee)?;
         let d = self.callee(caller, derivative)?;
         let held = self.hold(at, &f, args, out)?;
         let rules = std::mem::take(&mut self.rules);
         let arguments: Vec<u32> = held.iter().map(|&(local, _)| local).collect();
         let (primal, values) = self.body(&f, &arguments)?;
-        let mut seeds = Vec::new();
-        for (value, src) in values.iter().zip(f.all_results()) {
-            let decl = f.locals[src as usize];
-            if has_tangent(decl.elem) {
-                seeds.push((*value, self.fresh(decl)));
-            }
-        }
+        let seeds = self.seeds(&f, &values);
         let mut inputs = arguments;
         inputs.extend(seeds.iter().map(|&(_, seed)| seed));
         let (backward, gradients) = self.body(&d, &inputs)?;
@@ -290,6 +298,18 @@ impl Inliner<'_> {
             });
         }
         Ok(())
+    }
+
+    /// For each result of `f` that has a derivative, the local holding it (of `values`) and a new local for its seed.
+    fn seeds(&mut self, f: &KernelFn, values: &[u32]) -> Vec<(u32, u32)> {
+        let mut seeds = Vec::new();
+        for (value, src) in values.iter().zip(f.all_results()) {
+            let decl = f.locals[src as usize];
+            if has_tangent(decl.elem) {
+                seeds.push((*value, self.fresh(decl)));
+            }
+        }
+        seeds
     }
 
     /// Copy the arguments of a call of `f` into new locals: the derivative reads them as they were passed, so they are
@@ -371,6 +391,16 @@ impl Inliner<'_> {
         }
         Ok(f)
     }
+}
+
+/// A call, in `caller` inlined at `at`, of a function whose reverse derivative the caller supplied.
+struct CustomSite<'a> {
+    caller: &'a KernelFn,
+    at: &'a Frame,
+    callee: u32,
+    derivative: u32,
+    args: &'a [CallArg],
+    results: &'a [u32],
 }
 
 /// The value `arg`, an argument of a struct parameter, gives field `j`.
