@@ -434,6 +434,7 @@ fn ftz_flushes_operands_and_results_and_keeps_the_sign() {
         ftz: true,
         approx: false,
         spelling: None,
+        max_ulp: None,
     };
     assert_eq!(eval_qualified_f32(QualOp::Add, both, &[sub, sub]), 0.0);
 }
@@ -604,6 +605,7 @@ fn each_illegal_cell_is_a_typed_decline_naming_it() {
         ftz: false,
         approx: true,
         spelling: None,
+        max_ulp: None,
     };
     declines(
         plan(&elementwise((input(0) / input(1)).qualified(both)), F32),
