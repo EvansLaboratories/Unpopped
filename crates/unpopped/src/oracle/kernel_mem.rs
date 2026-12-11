@@ -454,6 +454,8 @@ impl ThreadCtx<'_> {
                 self.private[alloc as usize].as_ref()
             }
             MemorySpace::Global => self.scratch[alloc as usize].as_ref(),
+            // no allocation is `Generic` (`check_allocs`)
+            MemorySpace::Generic => None,
         }
     }
 
@@ -470,6 +472,7 @@ impl ThreadCtx<'_> {
                 self.private[alloc as usize].as_mut()
             }
             MemorySpace::Global => self.scratch[alloc as usize].as_mut(),
+            MemorySpace::Generic => None,
         }
     }
 

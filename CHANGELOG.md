@@ -15,6 +15,58 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.106.1` — `unpopped-convert`: `if constexpr` over the source's own constants lifts only the taken arm
+
+`lift_kernel` and its variants now evaluate the condition of an `if constexpr` when it is made of the source's own
+constants (literals, `constexpr` and `const` constants, `sizeof`, arithmetic and comparisons over them), and lift only
+the arm it chooses, so an untaken arm that cannot be lifted no longer declines the kernel. Both arms are lifted, as
+before, for a plain `if`, for a condition that is not such a constant, and when the `LiftContext` supplies template
+arguments, macros or struct layouts.
+
+Checked under the interpreter, with an untaken arm that cannot be lifted.
+
+---
+
+## `0.106.0` — **BREAKING**: `unpopped-autodiff`, reverse mode of launched kernels
+
+`reverse` and `reverse_module` now differentiate a launched kernel. Many threads may read one input element or the same
+scalar, so every gradient is added with a relaxed atomic add: the order of the additions is unspecified, a float
+scalar's gradient buffer is read-write and its gradient is added to what is there, and a gradient that is `F16` or `Bf16`
+is refused. Barriers, collectives and atomics in the differentiated kernel stay refused. A kernel that was refused
+before is now accepted, and a launched kernel is the only case whose parameter roles differ.
+
+Also fixed: the interpreter refused a float atomic add whose operand was computed (not loaded) with "a non-integer
+atomic operand".
+
+Checked by running the results: reverse mode is the transpose of forward mode for kernels whose threads share an input
+element and a scalar, in `F32` and `F64`, with and without a loop in each thread, and one gradient is checked against
+the sum written by hand.
+
+---
+
+## `0.105.0` — **BREAKING**: `Stmt::WorkRequest` in a clustered launch; results of the grid-sharing statements differ between blocks
+
+`Stmt::WorkRequest` now says what it does in a launch with clusters (Triton union row 60, ROADMAP U93): a whole cluster is
+taken over, all blocks of the asking cluster execute the statement together, `granted` is the same in all of them, and each
+receives the index of the block at its own place in the taken cluster. `check_kernel` refuses one whose control depends on
+the block index there. No new statement; only an NVIDIA emitter lowers it, as before.
+
+`check_kernel` treats the results of `Stmt::WorkRequest`, `Stmt::StreamKShare` and `GridRegisterOp::Take` as differing
+between blocks: a barrier across blocks under `if` on one of them is `KernelError::BarrierDivergent`. Verified in
+`tests/kernel_grid_work.rs`.
+
+---
+
+## `0.104.1` — feat: MemorySpace::Generic, a pointer whose memory kind is decided at run time (U87)
+
+A pointer local declared `LocalDecl::pointer(elem, MemorySpace::Generic)` may be set to point into global, shared,
+private or constant memory, and which one it holds can differ between threads and change while the kernel runs. The
+checker, the interpreter and `unpopped-cpu-c` take it. A pointer of one space still cannot be set from a `Generic` one,
+and no allocation can be declared `Generic`. A store through such a pointer is refused if any memory it may name is
+read-only. Arrays of pointers and pointer/integer conversion are not part of this.
+
+---
+
 ## `0.104.0` — **BREAKING**: `Stmt::MbarCluster` and `Stmt::CopyBulkMulticast`, barrier operations and bulk copies that reach other blocks of a cluster
 
 `Stmt::MbarCluster { bar, op, target }` applies an `mbarrier` arrive (with or without `expect_tx`), expect-tx or

@@ -229,6 +229,10 @@ fn declare_param_local(
 fn check_allocs(k: &KernelFn) -> Result<(), KernelError> {
     for (i, a) in k.allocs.iter().enumerate() {
         let alloc = i as u32;
+        // `Generic` is a kind of pointer, not a memory anything can be declared in
+        if a.space == MemorySpace::Generic {
+            return Err(KernelError::AllocSpace { alloc });
+        }
         // a `Global` allocation is launch-wide scratch, so it needs a launch
         if a.space == MemorySpace::Global && k.launch.is_none() {
             return Err(KernelError::AllocSpace { alloc });

@@ -1189,6 +1189,12 @@ pub enum Stmt {
     /// x, y and z index; otherwise `granted` is 0 and `block` is unspecified. All four are `U32` locals declared by the
     /// statement, the same in every thread of the block. All threads of the block execute it together, in uniform control.
     ///
+    /// **With clusters** (`LaunchShape::cluster` of more than one block) what is taken over is a whole cluster, and all
+    /// blocks of the asking cluster execute the statement together, in control that does not depend on the block index.
+    /// `granted` is the same in all of them. Each receives in `block` the index of the block of the taken cluster that
+    /// sits where it sits in its own (the same `ExecId::ClusterCtaId`). On NVIDIA this is the cluster-multicast form of
+    /// `try_cancel`, asked by one thread of the cluster.
+    ///
     /// **NVIDIA only**, as [`Stmt::StreamKShare`].
     WorkRequest {
         /// The local that receives 1 when granted, else 0.

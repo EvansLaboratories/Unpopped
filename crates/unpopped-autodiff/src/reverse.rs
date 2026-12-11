@@ -8,7 +8,7 @@
 
 use unpopped::ir::ScalarExpr as E;
 use unpopped::kernel::{
-    Block, BufferRole, KernelFn, LocalDecl, Param, ParamKind, Place, Stmt, check_kernel,
+    AtomicOp, Block, BufferRole, KernelFn, LocalDecl, Param, ParamKind, Place, Stmt, check_kernel,
 };
 use unpopped_vocab::ElementKind;
 
@@ -19,8 +19,8 @@ use crate::loops::{Kept, backwards};
 use crate::{AutodiffError, Tangents, add_local, check_types, local_ty, variant_name};
 
 /// The kernel that computes `kernel` and then the gradient with respect to the parameters `wrt` (indices into
-/// `kernel.params`), for a kernel that is one thread running `Let`, `Assign`, `Load`, `Store`, `If` and `For` with
-/// integer constants as its bounds.
+/// `kernel.params`), for a kernel whose threads run `Let`, `Assign`, `Load`, `Store`, `If` and `For` with integer
+/// constants as its bounds.
 ///
 /// A kernel with a loop gets `Private` allocations that hold what each pass keeps. The oracle runs a kernel with
 /// allocations only under `run_launch`, so it needs a one-thread launch there.
@@ -30,6 +30,10 @@ use crate::{AutodiffError, Tangents, add_local, check_types, local_ty, variant_n
 /// - for a buffer, a read-write adjoint buffer of the same type and rank. For an output the caller puts the seed there,
 ///   and the kernel leaves zero in each element it stores. For an input the gradient is added to what is there.
 /// - for a float scalar, a write-only one-element buffer that receives the gradient.
+///
+/// In a launched kernel many threads may read one input element or the same scalar, so every gradient is added with a
+/// relaxed atomic add: the order of the additions is unspecified, a float scalar's buffer is read-write and its
+/// gradient is added to what is there, and a gradient that is `F16` or `Bf16` is refused.
 ///
 /// Each adjoint buffer must be distinct storage from every other argument.
 ///
@@ -69,9 +73,6 @@ pub(crate) fn unsupported(what: impl Into<String>) -> AutodiffError {
 fn check_supported(k: &KernelFn, wrt: &[usize]) -> Result<(), AutodiffError> {
     if !matches!(k.compute, ElementKind::F32 | ElementKind::F64) {
         return Err(AutodiffError::ComputeType(k.compute));
-    }
-    if k.launch.is_some() {
-        return Err(unsupported("reverse mode of a launched kernel"));
     }
     if !k.allocs.is_empty() {
         return Err(unsupported("reverse mode of a kernel with allocations"));
@@ -138,6 +139,8 @@ struct Reverse {
     scalars: Vec<(u32, u32)>,
     /// A local holding one, for each float type in use.
     ones: Vec<(ElementKind, u32)>,
+    /// Whether several threads may add to one gradient element.
+    shared: bool,
 }
 
 impl Reverse {
@@ -156,6 +159,7 @@ impl Reverse {
             buffers: vec![None; k.params.len()],
             scalars: Vec::new(),
             ones: Vec::new(),
+            shared: k.launch.is_some(),
         };
         for (i, &p) in wrt.iter().enumerate() {
             if wrt[..i].contains(&p) {
@@ -182,16 +186,33 @@ impl Reverse {
                 if *role == BufferRole::ReadWrite {
                     return Err(unsupported("reverse mode of a read-write float buffer"));
                 }
+                if *role == BufferRole::Read {
+                    self.check_shared_sum(*elem)?;
+                }
                 self.buffers[p] = Some(index);
                 out.params
                     .push(Param::buffer(name, *elem, BufferRole::ReadWrite, *rank));
             }
             ParamKind::Scalar { ty, local } if has_tangent(*ty) => {
+                self.check_shared_sum(*ty)?;
                 self.scalars.push((index, *local));
-                out.params
-                    .push(Param::buffer(name, *ty, BufferRole::Write, Some(1)));
+                let role = if self.shared {
+                    BufferRole::ReadWrite
+                } else {
+                    BufferRole::Write
+                };
+                out.params.push(Param::buffer(name, *ty, role, Some(1)));
             }
             _ => return Err(AutodiffError::Parameter(p)),
+        }
+        Ok(())
+    }
+
+    /// Refuse a gradient several threads would add to that has no atomic add.
+    fn check_shared_sum(&self, elem: ElementKind) -> Result<(), AutodiffError> {
+        if self.shared && !matches!(elem, ElementKind::F32 | ElementKind::F64) {
+            let what = format!("reverse mode of a {elem:?} input of a launched kernel");
+            return Err(unsupported(what));
         }
         Ok(())
     }
@@ -342,6 +363,10 @@ impl Reverse {
         let Some(place) = self.adjoint_place(place) else {
             return;
         };
+        if self.shared {
+            body.push(Stmt::atomic_rmw(AtomicOp::Add, place, E::Local(taken)));
+            return;
+        }
         let old = add_local(out, elem);
         body.push(Stmt::Load {
             local: old,
@@ -413,12 +438,15 @@ impl Reverse {
             let Some(bar) = self.adjoints[local as usize] else {
                 continue;
             };
-            body.push(Stmt::Store {
-                place: Place::Logical {
-                    buffer,
-                    coords: vec![E::ConstInt(0, ElementKind::U32)],
-                },
-                value: E::Local(bar),
+            let place = Place::Logical {
+                buffer,
+                coords: vec![E::ConstInt(0, ElementKind::U32)],
+            };
+            let value = E::Local(bar);
+            body.push(if self.shared {
+                Stmt::atomic_rmw(AtomicOp::Add, place, value)
+            } else {
+                Stmt::Store { place, value }
             });
         }
     }

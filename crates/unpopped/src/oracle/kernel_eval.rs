@@ -1065,10 +1065,23 @@ impl<'a> Machine<'a> {
     /// races only with a plain access), the combine computed at the element type and wrapped.
     /// Returns the value the element held before.
     fn atomic_rmw(&mut self, op: AtomicOp, place: &Place, v: Val) -> Result<Val, KernelTrap> {
-        let Val::Raw(bits, vdt) = v else {
-            return Err(KernelTrap::Unsupported("a non-integer atomic operand"));
-        };
-        self.atomic_step(place, &|before, dt| atomic_apply(op, dt, before, bits, vdt))
+        match v {
+            Val::Raw(bits, vdt) => {
+                self.atomic_step(place, &|before, dt| atomic_apply(op, dt, before, bits, vdt))
+            }
+            // a computed float is not yet bits: it is rounded to the element it combines with
+            Val::Float(f) => self.atomic_step(place, &|before, dt| {
+                if types::int_range(dt).is_some() {
+                    return Err(KernelTrap::Unsupported(
+                        "a float operand of an integer atomic",
+                    ));
+                }
+                atomic_apply(op, dt, before, super::encode_float(f, dt), dt)
+            }),
+            _ => Err(KernelTrap::Unsupported(
+                "an atomic operand that is not a number",
+            )),
+        }
     }
 
     /// A two-lane atomic (ROADMAP U12b): one indivisible step on `lanes` consecutive elements aligned to the pair, each
