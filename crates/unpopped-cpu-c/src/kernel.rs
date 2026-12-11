@@ -265,6 +265,21 @@ impl Emitter<'_> {
                     "Stmt::ReadCounter is lowered only by an NVIDIA emitter",
                 ));
             }
+            Stmt::StreamKShare { .. } => {
+                return Err(refuse(
+                    "Stmt::StreamKShare is lowered only by an NVIDIA emitter",
+                ));
+            }
+            Stmt::WorkRequest { .. } => {
+                return Err(refuse(
+                    "Stmt::WorkRequest is lowered only by an NVIDIA emitter",
+                ));
+            }
+            Stmt::GridRegisters { .. } => {
+                return Err(refuse(
+                    "Stmt::GridRegisters is lowered only by an NVIDIA emitter",
+                ));
+            }
             Stmt::Print { .. } => {
                 return Err(refuse("a Print: the serial C has no output channel (U48)"));
             }

@@ -287,7 +287,15 @@ impl<'a> Walk<'a> {
         match st {
             Stmt::Trap => self.out.traps = true,
             Stmt::Sleep { nanos } => self.pure_calls(nanos),
-            Stmt::ReadCounter { .. } => {}
+            Stmt::ReadCounter { .. } | Stmt::WorkRequest { .. } | Stmt::GridRegisters { .. } => {}
+            Stmt::StreamKShare {
+                tiles,
+                iters_per_tile,
+                ..
+            } => {
+                self.pure_calls(tiles);
+                self.pure_calls(iters_per_tile);
+            }
             Stmt::LetGroup { value, .. } | Stmt::AssignGroup { value, .. } => {
                 self.pure_calls(value);
             }

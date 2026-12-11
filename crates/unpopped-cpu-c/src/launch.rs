@@ -139,6 +139,9 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
         }
         Stmt::Tcgen05Cp { .. } => Some("tcgen05.cp (Stmt::Tcgen05Cp)"),
         Stmt::MaskedSync { .. } => Some("a barrier with a member mask (Stmt::MaskedSync)"),
+        Stmt::StreamKShare { .. } => Some("a stream-K work share (Stmt::StreamKShare)"),
+        Stmt::WorkRequest { .. } => Some("a work request (Stmt::WorkRequest)"),
+        Stmt::GridRegisters { .. } => Some("a grid-wide register pool (Stmt::GridRegisters)"),
         Stmt::MaskedCollective { .. } => {
             Some("a collective with a member mask (Stmt::MaskedCollective)")
         }

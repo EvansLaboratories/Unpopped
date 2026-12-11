@@ -384,6 +384,9 @@ impl<'a> Machine<'a> {
             | Stmt::Trap
             | Stmt::Sleep { .. }
             | Stmt::ReadCounter { .. }
+            | Stmt::StreamKShare { .. }
+            | Stmt::WorkRequest { .. }
+            | Stmt::GridRegisters { .. }
             | Stmt::Print { .. }
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }
@@ -606,6 +609,21 @@ impl<'a> Machine<'a> {
             Stmt::ReadCounter { .. } => {
                 return Err(KernelTrap::Unsupported(
                     "Stmt::ReadCounter is lowered only by an NVIDIA emitter",
+                ));
+            }
+            Stmt::StreamKShare { .. } => {
+                return Err(KernelTrap::Unsupported(
+                    "Stmt::StreamKShare is lowered only by an NVIDIA emitter",
+                ));
+            }
+            Stmt::WorkRequest { .. } => {
+                return Err(KernelTrap::Unsupported(
+                    "Stmt::WorkRequest is lowered only by an NVIDIA emitter",
+                ));
+            }
+            Stmt::GridRegisters { .. } => {
+                return Err(KernelTrap::Unsupported(
+                    "Stmt::GridRegisters is lowered only by an NVIDIA emitter",
                 ));
             }
             Stmt::Sleep { nanos } => {

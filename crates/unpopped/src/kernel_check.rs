@@ -6,6 +6,7 @@ mod async_copy;
 mod bindless;
 mod collective;
 mod extern_call;
+mod grid_work;
 mod launch_grid;
 mod matrix;
 mod matvec;
@@ -1143,6 +1144,9 @@ fn check_stmt(
             )?;
         }
         Stmt::RegisterBudget { regs_per_thread } => register_budget::check(k, regs_per_thread)?,
+        Stmt::StreamKShare { .. } | Stmt::WorkRequest { .. } | Stmt::GridRegisters { .. } => {
+            grid_work::check(k, st, sc, declared_here)?;
+        }
         Stmt::Sample { .. } => sample::check_sample(k, st, sc, declared_here)?,
         Stmt::BindlessLoad { .. } | Stmt::BindlessStore { .. } => {
             bindless::check_bindless(k, st, sc, declared_here)?;
