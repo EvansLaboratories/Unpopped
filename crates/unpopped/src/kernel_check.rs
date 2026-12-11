@@ -718,6 +718,8 @@ fn check_sync_stmt(
         Stmt::CopyTensor { .. }
         | Stmt::PrefetchTensor { .. }
         | Stmt::CopyTensorStore { .. }
+        | Stmt::GatherTensor { .. }
+        | Stmt::ScatterTensor { .. }
         | Stmt::TensorMapReplace { .. }
         | Stmt::TensorMapFence { .. }
         | Stmt::TensorMapCopyFence { .. } => {
@@ -1126,6 +1128,8 @@ fn check_stmt(
         | Stmt::CopyTensor { .. }
         | Stmt::PrefetchTensor { .. }
         | Stmt::CopyTensorStore { .. }
+        | Stmt::GatherTensor { .. }
+        | Stmt::ScatterTensor { .. }
         | Stmt::TensorMapReplace { .. }
         | Stmt::TensorMapFence { .. }
         | Stmt::TensorMapCopyFence { .. }
