@@ -125,40 +125,15 @@ pub(crate) fn check_kernel_with(
     crate::kernel_uniform::check_barriers(k, &barrier_callees, &cross_callees, &sc.externs, entry)
 }
 
-/// A kernel declares no dtype of union batch 1 (`types::is_union_batch1`): they are storage and key identity only until the casts,
-/// the wide integer and the software binary128 land, so one is declined by name here and the oracle never meets a value it cannot
-/// hold. Covers the compute type, every parameter (buffer element, scalar, struct field), every local and every allocation.
+/// The stored-only floats are no compute type: `F8E3M4` (ROADMAP U68), `F8UE4M3` (U47, the NVFP4 scale) and `F8E8M0` (the MX
+/// block scale). A parameter, local or allocation of one is held in one byte, copied, and read and written through a `Cast`
+/// (`types::node_ty` refuses arithmetic on it).
 fn check_declared_dtypes(k: &KernelFn) -> Result<(), KernelError> {
-    let refuse = |dtype| Err(KernelError::DtypeNotComputed { dtype });
-    // the four wide integers are computed (ROADMAP E2) and so is `F128` (ROADMAP E3: the soft binary128 of `oracle/kernel_f128.rs`,
-    // which runs every node `types::check_f128_node` admits and nothing else); the rest of union batch 1 is declined by name (the two
-    // 6-bit floats are held in an 8-bit container by the oracle since f6-oracle-storage and are no longer declined)
-    let declined = |t: ElementKind| {
-        types::is_union_batch1(t)
-            && !types::is_wide_int(t)
-            && !matches!(t, ElementKind::F128 | ElementKind::F8UE4M3)
-    };
-    // `F8UE4M3` (ROADMAP U47, the NVFP4 scale) is declared as a stored element, held in one byte and read through a `Cast`;
-    // nothing computes IN it, so it stays declined as the compute type
-    // `F8E8M0` (the MX block scale) is the same: stored, copied and a `Cast` source
-    if declined(k.compute) || matches!(k.compute, ElementKind::F8UE4M3 | ElementKind::F8E8M0) {
-        return refuse(k.compute);
-    }
-    for p in &k.params {
-        let tys: Vec<ElementKind> = match &p.kind {
-            ParamKind::Buffer { elem, .. } => vec![*elem],
-            ParamKind::Scalar { ty, .. } => vec![*ty],
-            ParamKind::Struct { fields } => fields.iter().map(|f| f.ty).collect(),
-        };
-        if let Some(t) = tys.into_iter().find(|t| declined(*t)) {
-            return refuse(t);
-        }
-    }
-    if let Some(l) = k.locals.iter().find(|l| declined(l.elem)) {
-        return refuse(l.elem);
-    }
-    if let Some(a) = k.allocs.iter().find(|a| declined(a.elem)) {
-        return refuse(a.elem);
+    if matches!(
+        k.compute,
+        ElementKind::F8E3M4 | ElementKind::F8UE4M3 | ElementKind::F8E8M0
+    ) {
+        return Err(KernelError::DtypeNotComputed { dtype: k.compute });
     }
     Ok(())
 }
