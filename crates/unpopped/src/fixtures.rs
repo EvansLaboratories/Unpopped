@@ -140,6 +140,9 @@ variants! {
     MbarArrive { .. },
     MbarCompleteTx { .. },
     MbarWait { .. },
+    MbarExpectTx { .. },
+    MbarTestWait { .. },
+    MbarInitFence,
     MatrixStore { .. },
     TileLoad { .. },
     TileMma { .. },
@@ -922,6 +925,44 @@ fn mbar_complete_tx() -> KernelFn {
     .with_allocs(vec![mbar_alloc()])
 }
 
+/// `MbarExpectTx`: add to the transaction count. Needs a `Shared` 64-bit element.
+fn mbar_expect_tx() -> KernelFn {
+    f32_kernel(
+        "mbar_expect_tx",
+        &[],
+        vec![Stmt::MbarExpectTx {
+            bar: bar(),
+            bytes: u(4),
+        }],
+    )
+    .with_launch(block32())
+    .with_allocs(vec![mbar_alloc()])
+}
+
+/// `MbarTestWait`: ask whether a phase has completed. Needs a `Shared` 64-bit element and a `Bool` local.
+fn mbar_test_wait() -> KernelFn {
+    let mut k = f32_kernel(
+        "mbar_test_wait",
+        &[],
+        vec![Stmt::MbarTestWait {
+            bar: bar(),
+            parity: u(0),
+            result: 0,
+        }],
+    )
+    .with_launch(block32())
+    .with_allocs(vec![mbar_alloc()]);
+    k.locals = vec![LocalDecl::scalar(ElementKind::Bool)];
+    k
+}
+
+/// `MbarInitFence`: publish initialised `mbarrier`s to the cluster.
+fn mbar_init_fence() -> KernelFn {
+    f32_kernel("mbar_init_fence", &[], vec![Stmt::MbarInitFence])
+        .with_launch(block32())
+        .with_allocs(vec![mbar_alloc()])
+}
+
 /// `MbarWait`: wait for a phase of an `mbarrier`. Needs a `Shared` 64-bit element.
 fn mbar_wait() -> KernelFn {
     f32_kernel(
@@ -1490,6 +1531,9 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("MbarArrive", k(mbar_arrive())),
         ("MbarCompleteTx", k(mbar_complete_tx())),
         ("MbarWait", k(mbar_wait())),
+        ("MbarExpectTx", k(mbar_expect_tx())),
+        ("MbarTestWait", k(mbar_test_wait())),
+        ("MbarInitFence", k(mbar_init_fence())),
         ("MatrixStore", k(matrix_store())),
         ("TileLoad", k(tile_load())),
         ("TileMma", k(tile_mma())),
@@ -1701,14 +1745,17 @@ pub fn fixtures_integer() -> Vec<(&'static str, Fixture)> {
 
 /// The fixtures whose `Shared` 64-bit `mbarrier` (or a copy's barrier) wants a **`U64` compute type** (ROADMAP U62, vulkane: spirv
 /// stops them at "not a static shared array of the compute dtype"): `MbarInit`, `MbarArrive`, `MbarCompleteTx`, `MbarWait`,
-/// `CopyBulk`, `CopyUnpack` and `Tcgen05Commit`, with a `U64` compute type, at their simplest launch.
+/// `MbarExpectTx`, `MbarTestWait`, `MbarInitFence`, `CopyBulk`, `CopyUnpack` and `Tcgen05Commit`, with a `U64` compute type, at their simplest launch.
 #[must_use]
 pub fn fixtures_u64_compute() -> Vec<(&'static str, Fixture)> {
-    const NAMES: [&str; 7] = [
+    const NAMES: [&str; 10] = [
         "MbarInit",
         "MbarArrive",
         "MbarCompleteTx",
         "MbarWait",
+        "MbarExpectTx",
+        "MbarTestWait",
+        "MbarInitFence",
         "CopyBulk",
         "CopyUnpack",
         "Tcgen05Commit",
@@ -1781,7 +1828,8 @@ pub fn needs(name: &str) -> &'static str {
         "Mma" => "warp launch, register fragments",
         "MatrixLoad" | "MatrixStore" => "warp launch, shared tile",
         "TileLoad" | "TileMma" | "TileFill" | "TileStore" => "launch, tile allocations",
-        "MbarInit" | "MbarArrive" | "MbarCompleteTx" | "MbarWait" => "launch, mbarrier",
+        "MbarInit" | "MbarArrive" | "MbarCompleteTx" | "MbarWait" | "MbarExpectTx"
+        | "MbarTestWait" | "MbarInitFence" => "launch, mbarrier",
         "CopyAsync" => "launch, shared tile",
         "CopyBulk" | "CopyUnpack" => "launch, shared tile, mbarrier",
         "Wgmma" => "warpgroup launch, shared tiles, operand layouts",
@@ -1832,8 +1880,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 69 variants on this base
-        assert_eq!(ALL.len(), 69, "the Stmt variants this list was written for");
+        // the positive control: the enum has 72 variants on this base
+        assert_eq!(ALL.len(), 72, "the Stmt variants this list was written for");
     }
 
     #[test]
@@ -2031,6 +2079,9 @@ mod tests {
             "MbarArrive",
             "MbarCompleteTx",
             "MbarWait",
+            "MbarExpectTx",
+            "MbarTestWait",
+            "MbarInitFence",
             "CopyBulk",
             "CopyUnpack",
             "Tcgen05Commit",

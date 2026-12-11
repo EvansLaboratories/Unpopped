@@ -84,6 +84,16 @@ impl Machine<'_> {
                 self.complete_tx(bar, bytes)?;
             }
             Stmt::MbarWait { bar, parity } => return self.mbar_wait(bar, parity, stack),
+            Stmt::MbarExpectTx { bar, bytes } => {
+                let bytes = self.mbar_operand(bytes)?;
+                self.expect_tx(bar, bytes)?;
+            }
+            Stmt::MbarTestWait {
+                bar,
+                parity,
+                result,
+            } => return self.mbar_test_wait(bar, parity, *result),
+            Stmt::MbarInitFence => {}
             _ => unreachable!("mbar_stmt is called for an mbarrier statement"),
         }
         Ok(None)
@@ -107,6 +117,15 @@ impl Machine<'_> {
         let key = self.mbar_key(bar, AccessKind::Atomic, Some(MemoryOrder::Release))?;
         let s = self.mbar_state(key)?;
         s.tx -= bytes;
+        s.settle();
+        Ok(())
+    }
+
+    /// Add `bytes` to the transaction count of the barrier at `bar` (a release-class access) and settle it.
+    fn expect_tx(&mut self, bar: &Place, bytes: i128) -> Result<(), KernelTrap> {
+        let key = self.mbar_key(bar, AccessKind::Atomic, Some(MemoryOrder::Release))?;
+        let s = self.mbar_state(key)?;
+        s.tx += bytes;
         s.settle();
         Ok(())
     }
@@ -218,6 +237,47 @@ impl Machine<'_> {
         parity: &ScalarExpr,
         stack: &mut [Frame<'k>],
     ) -> Result<Option<Stop>, KernelTrap> {
+        let (parity, (alloc, i), state) = self.mbar_peek(bar, parity)?;
+        if !state.complete(parity) {
+            // stay at this statement: the scheduler runs it again once the phase has completed
+            if let Some(Frame::Seq { pc, .. }) = stack.last_mut() {
+                *pc -= 1;
+            }
+            return Ok(Some(Stop::MbarWait {
+                alloc,
+                index: i,
+                parity,
+            }));
+        }
+        self.mbar_acquire(bar, state.phase)?;
+        Ok(None)
+    }
+
+    /// `mbarrier.test_wait`: bind whether the phase has completed. A false answer yields to the other threads, so a
+    /// thread that polls does not starve the ones it polls for.
+    fn mbar_test_wait(
+        &mut self,
+        bar: &Place,
+        parity: &ScalarExpr,
+        result: u32,
+    ) -> Result<Option<Stop>, KernelTrap> {
+        let (parity, _, state) = self.mbar_peek(bar, parity)?;
+        let done = state.complete(parity);
+        if done {
+            self.mbar_acquire(bar, state.phase)?;
+        } else {
+            self.mbar_key(bar, AccessKind::Atomic, Some(MemoryOrder::Relaxed))?;
+        }
+        self.locals[result as usize] = Some(Val::Raw(u128::from(done), ElementKind::Bool));
+        Ok((!done).then_some(Stop::Yield))
+    }
+
+    /// The parity operand, the table key and the current state of the barrier a wait names.
+    fn mbar_peek(
+        &mut self,
+        bar: &Place,
+        parity: &ScalarExpr,
+    ) -> Result<(u32, (u32, usize), MbarState), KernelTrap> {
         let parity = self.mbar_operand(parity)?;
         let parity = u32::try_from(parity)
             .ok()
@@ -233,22 +293,16 @@ impl Machine<'_> {
             .mbar_table()
             .get(&(*alloc, i))
             .ok_or_else(|| misuse("a wait on an mbarrier that was never initialised"))?;
-        if !state.complete(parity) {
-            // stay at this statement: the scheduler runs it again once the phase has completed
-            if let Some(Frame::Seq { pc, .. }) = stack.last_mut() {
-                *pc -= 1;
-            }
-            return Ok(Some(Stop::MbarWait {
-                alloc: *alloc,
-                index: i,
-                parity,
-            }));
-        }
+        Ok((parity, (*alloc, i), state))
+    }
+
+    /// The acquire of a wait that saw `phase` complete: the bulk-copy sources of that phase are no longer in flight.
+    fn mbar_acquire(&mut self, bar: &Place, phase: u32) -> Result<(), KernelTrap> {
         let key = self.mbar_key(bar, AccessKind::Atomic, Some(MemoryOrder::Acquire))?;
         if let Some(c) = &mut self.ctx {
-            c.retire_bulk_reads(key, state.phase);
+            c.retire_bulk_reads(key, phase);
         }
-        Ok(None)
+        Ok(())
     }
 
     /// An integer operand of an `mbarrier` statement.
