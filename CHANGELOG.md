@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.95.2` — test: a whole-tile persistent loop with a caller-stated block count
+
+- A kernel in which a caller-stated number of resident blocks loop over whole tiles, run for 1, 3, 7 and 10 blocks against a hand reference, with a wrong-stride mutant. Union row CUDA 13, the persistent part. Test only.
+
+---
+
 ## `0.95.1` — `unpopped-autodiff` takes custom derivatives (Slang union row 49)
 
 A `CustomDerivative` names, for one function of a module, a forward derivative, a reverse derivative or both. `forward_module_with` and `reverse_module_with` use them for every call of that function and run its body only for its values; a mode with none supplied differentiates the body as before. The functions involved take scalar parameters only, and a derivative with the wrong signature is refused with the new `AutodiffError::CustomDerivative` (`tests/custom_derivatives.rs`).
