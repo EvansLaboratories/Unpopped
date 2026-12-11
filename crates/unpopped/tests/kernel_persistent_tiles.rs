@@ -53,11 +53,11 @@ fn staged(index: ScalarExpr) -> Place {
     Place::Alloc { alloc: 0, index }
 }
 
-/// The persistent kernel on `blocks` resident blocks; `stride` is what the tile counter advances by.
-fn kernel(blocks: u32, stride: ScalarExpr) -> KernelFn {
+/// The work on one tile: stage it in `Shared`, then write it back reversed, plus the tile index.
+fn one_tile() -> Vec<Stmt> {
     let tid = || id(ExecId::ThreadIdx(0));
     let mirror = ScalarExpr::Sub(Box::new(c(WIDTH - 1)), Box::new(tid()));
-    let one_tile = vec![
+    vec![
         Stmt::Load {
             local: VALUE,
             place: in_tile(0, tid()),
@@ -77,14 +77,18 @@ fn kernel(blocks: u32, stride: ScalarExpr) -> KernelFn {
         },
         // the next tile reuses the staging array
         Stmt::barrier(Scope::Block),
-    ];
+    ]
+}
+
+/// The persistent kernel on `blocks` resident blocks; `stride` is what the tile counter advances by.
+fn kernel(blocks: u32, stride: ScalarExpr) -> KernelFn {
     let body = vec![Stmt::For {
         local: TILE,
         start: id(ExecId::BlockIdx(0)),
         end: ScalarExpr::Local(NTILES),
         step: stride,
         unroll: Unroll::default(),
-        body: Block(one_tile),
+        body: Block(one_tile()),
     }];
     KernelFn::new(
         "persistent_tiles",
