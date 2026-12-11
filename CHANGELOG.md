@@ -15,6 +15,25 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.95.1` — `unpopped-autodiff` takes custom derivatives (Slang union row 49)
+
+A `CustomDerivative` names, for one function of a module, a forward derivative, a reverse derivative or both. `forward_module_with` and `reverse_module_with` use them for every call of that function and run its body only for its values; a mode with none supplied differentiates the body as before. The functions involved take scalar parameters only, and a derivative with the wrong signature is refused with the new `AutodiffError::CustomDerivative` (`tests/custom_derivatives.rs`).
+
+`reverse_module(&module, entry, &wrt)` differentiates a kernel that calls other functions of its module. Each call is replaced by the body of its callee over new locals, so the result is one function and the reverse sweep needs no rule of its own for a call. Recursive functions, callees with allocations or early returns, and more than 1024 calls after inlining are refused (`tests/reverse_through_calls.rs`, checked as the transpose of `forward_module`).
+
+`reverse` differentiates a counted loop pass by pass, nested loops and branches inside them included. What each pass keeps, its counter included, goes into `Private` allocations of the produced function, so a kernel with a loop runs under the oracle with a one-thread launch. Bounds that are not integer constants, loops making more than 65536 passes, `While` and early exits are refused (`tests/reverse_matches_forward.rs`).
+
+---
+
+## `0.95.0` — **BREAKING**: `Stmt::ReadCounter`, hardware counter reads, for NVIDIA emitters
+
+- `Stmt::ReadCounter { counter, result }` with `HardwareCounter::{SmId, Clock, GlobalTimer}` (`U32`, `U64`, `U64`). A new `Stmt` variant, so an exhaustive match needs an arm.
+- The result is treated as thread-dependent by the uniformity rules.
+- Only an NVIDIA emitter lowers it. The reference interpreter and `unpopped-cpu-c` refuse it by name.
+- Union rows: the register reads of CUDA 90, CuTe 28, Mojo 2 and ThunderKittens 44.
+
+---
+
 ## `0.94.0` — **BREAKING**: `Stmt::Tcgen05Cp`, `tcgen05.cp` from shared memory into tensor memory (NVIDIA only)
 
 New statement `Stmt::Tcgen05Cp` (ROADMAP U86) with `Tcgen05CpShape` (`.128x256b`, `.128x128b`, `.4x256b`,

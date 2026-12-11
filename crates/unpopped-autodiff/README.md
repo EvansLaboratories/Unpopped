@@ -40,9 +40,34 @@ parameters in `wrt`. Parameter `kernel.params.len() + i` of the result belongs t
   the kernel leaves zero in each element it stores. For an input the gradient is added to what is there.
 - for a float scalar, a write-only one-element buffer that receives the gradient.
 
-It covers a kernel that is one thread running `Let`, `Assign`, `Load`, `Store` and `If` on float and integer buffers,
-with the same types and expressions as forward mode. The gradient is the one of the arms that ran. A launched kernel,
-allocations, loops, early exits, calls, collectives and read-write float buffers are refused.
+It covers a kernel that is one thread running `Let`, `Assign`, `Load`, `Store`, `If` and `For` on float and integer
+buffers, with the same types and expressions as forward mode. The gradient is the one of the arms that ran. A `For`
+needs integer constants as its bounds, and the loops of one nest may make at most 65536 passes together. A launched
+kernel, a kernel with allocations, `While`, early exits, collectives and read-write float buffers are refused.
+
+`reverse_module(&module, entry, &wrt)` does the same for a kernel that calls other functions of its module. The result
+is one function: each call is replaced by the body of its callee, so a call costs what its body costs. A callee must
+have the caller's compute type. Recursive functions, callees with allocations, allocations passed to a call and more
+than 1024 calls after inlining are refused.
+
+A kernel with a loop gets `Private` allocations that hold what each pass keeps, one element for each pass. The oracle
+runs a kernel with allocations only under `run_launch`, so it needs a one-thread launch there.
+
+## Custom derivatives
+
+A `CustomDerivative` supplies the derivative of one function of a module, in either mode or both.
+`forward_module_with` and `reverse_module_with` then use it for every call of that function, and run the function's body
+only for its values. Nothing checks that it is the derivative of that body.
+
+```text
+f        (a, b)             -> (u, v)
+forward  (a, b, da, db)     -> (u, v, du, dv)
+reverse  (a, b, u_bar, v_bar) -> (a_bar, b_bar)
+```
+
+All three take scalar parameters only and have the same compute type. Integer parameters and values are passed on but
+have no tangent or adjoint. In reverse mode the function and its derivative are both inlined,
+so each may use only `Let`, `Assign`, `If`, `For` and calls.
 
 ## Preconditions
 

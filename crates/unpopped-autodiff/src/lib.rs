@@ -4,12 +4,17 @@
 
 mod branches;
 mod calls;
+mod custom;
 mod expr;
 mod floats;
+mod inline;
+mod loops;
 mod memory;
 mod reverse;
 
-pub use calls::forward_module;
+pub use calls::{forward_module, forward_module_with};
+pub use custom::CustomDerivative;
+pub use inline::{reverse_module, reverse_module_with};
 pub use reverse::reverse;
 
 use std::fmt;
@@ -42,6 +47,8 @@ pub enum AutodiffError {
     InactiveReadWrite(usize),
     /// A statement, expression or place this transformation does not differentiate.
     Unsupported(String),
+    /// A [`CustomDerivative`] that cannot be used.
+    CustomDerivative(String),
 }
 
 impl fmt::Display for AutodiffError {
@@ -57,6 +64,7 @@ impl fmt::Display for AutodiffError {
                 write!(f, "read-write buffer {i} must be differentiated")
             }
             Self::Unsupported(what) => write!(f, "{what} is not differentiated"),
+            Self::CustomDerivative(what) => write!(f, "custom derivative: {what}"),
         }
     }
 }
@@ -250,7 +258,7 @@ fn carries_no_value(s: &Stmt) -> bool {
 impl Tangents {
     /// Each statement of `block`, preceded by the statement that computes its tangent. The tangent comes first because
     /// it reads the values the locals held before the statement.
-    fn block(&self, block: &Block, body: &mut Body<'_>) -> Result<Block, AutodiffError> {
+    fn block(&self, block: &Block, body: &mut Body<'_, '_>) -> Result<Block, AutodiffError> {
         let mut out = Vec::new();
         for s in &block.0 {
             self.statement(s, body, &mut out)?;
@@ -261,7 +269,7 @@ impl Tangents {
     fn statement(
         &self,
         s: &Stmt,
-        body: &mut Body<'_>,
+        body: &mut Body<'_, '_>,
         out: &mut Vec<Stmt>,
     ) -> Result<(), AutodiffError> {
         match s {
@@ -333,7 +341,7 @@ impl Tangents {
 
     /// A control statement with its blocks differentiated (conditions and bounds are unchanged), or a call of the
     /// callee's derivative.
-    fn replaced(&self, s: &Stmt, body: &mut Body<'_>) -> Result<Stmt, AutodiffError> {
+    fn replaced(&self, s: &Stmt, body: &mut Body<'_, '_>) -> Result<Stmt, AutodiffError> {
         let mut s = s.clone();
         match &mut s {
             Stmt::If { then, els, .. } => {

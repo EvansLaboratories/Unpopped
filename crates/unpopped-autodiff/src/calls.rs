@@ -4,23 +4,42 @@
 
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{
-    CallArg, KernelFn, LocalDecl, Module, Param, ParamKind, Stmt, check_module,
+    Block, CallArg, CollectiveKind, KernelFn, LocalDecl, Module, Param, ParamKind, Stmt,
+    check_module,
 };
 
+use crate::custom::{self, CustomDerivative};
 use crate::floats::has_tangent;
 use crate::{AutodiffError, Tangents, add_local, declare, variant_name};
 
-/// The functions of the produced module, in the order of their indices: which source function each is the derivative
-/// of, and which of its parameters are differentiated. Index 0 is the entry.
-#[derive(Default)]
-pub(crate) struct Variants {
-    wanted: Vec<(u32, Vec<usize>)>,
+/// One function of the produced module.
+#[derive(Clone, PartialEq)]
+enum Wanted {
+    /// The derivative of a source function, with these parameters differentiated.
+    Derivative(u32, Vec<usize>),
+    /// A source function as it is: a custom derivative, or something one calls.
+    Copy(u32),
 }
 
-impl Variants {
-    /// The index of the derivative of the callee `f` along `active`, added if no call has asked for it yet.
+/// The functions of the produced module, in the order of their indices. Index 0 is the entry.
+#[derive(Default)]
+pub(crate) struct Variants<'a> {
+    wanted: Vec<Wanted>,
+    custom: &'a [CustomDerivative],
+}
+
+impl Variants<'_> {
+    /// The function a call of `f` that differentiates `active` calls instead: the custom derivative of `f` if there is
+    /// one, otherwise the derivative of its body.
     fn callee(&mut self, f: u32, active: Vec<usize>) -> u32 {
-        let key = (f, active);
+        match custom::forward_of(self.custom, f) {
+            Some(derivative) => self.index(Wanted::Copy(derivative)),
+            None => self.index(Wanted::Derivative(f, active)),
+        }
+    }
+
+    /// The index of `key`, added if no call has asked for it yet.
+    fn index(&mut self, key: Wanted) -> u32 {
         let found = self.wanted.iter().skip(1).position(|w| *w == key);
         let index = match found {
             Some(i) => i + 1,
@@ -34,12 +53,12 @@ impl Variants {
 }
 
 /// What differentiating one function's body reads and adds to.
-pub(crate) struct Body<'a> {
+pub(crate) struct Body<'a, 'c> {
     pub(crate) module: &'a Module,
     pub(crate) source: &'a KernelFn,
     /// The locals of the produced function; a call may need more.
     pub(crate) locals: Vec<LocalDecl>,
-    pub(crate) variants: &'a mut Variants,
+    pub(crate) variants: &'a mut Variants<'c>,
 }
 
 /// The module that computes function `entry` of `m` and its derivative along the parameters `wrt` of that function.
@@ -53,21 +72,49 @@ pub(crate) struct Body<'a> {
 ///
 /// An [`AutodiffError`] naming what cannot be differentiated. Recursive functions are refused.
 pub fn forward_module(m: &Module, entry: u32, wrt: &[usize]) -> Result<Module, AutodiffError> {
+    forward_module_with(m, entry, wrt, &[])
+}
+
+/// [`forward_module`], using the forward derivatives in `custom` for the functions they name.
+///
+/// # Errors
+///
+/// As [`forward_module`], and [`AutodiffError::CustomDerivative`] for an entry of `custom` that cannot be used.
+pub fn forward_module_with(
+    m: &Module,
+    entry: u32,
+    wrt: &[usize],
+    custom: &[CustomDerivative],
+) -> Result<Module, AutodiffError> {
     check_module(m, entry).map_err(AutodiffError::Invalid)?;
+    custom::check(m, entry, custom)?;
     let mut variants = Variants {
-        wanted: vec![(entry, wrt.to_vec())],
+        wanted: vec![Wanted::Derivative(entry, wrt.to_vec())],
+        custom,
     };
     let mut fns = Vec::new();
-    while let Some((f, active)) = variants.wanted.get(fns.len()).cloned() {
+    while let Some(wanted) = variants.wanted.get(fns.len()).cloned() {
         let index = fns.len();
+        let (Wanted::Derivative(f, _) | Wanted::Copy(f)) = wanted;
         let source = m.fns[f as usize].resolve_aggregates().into_owned();
         if source.max_depth.is_some() {
             return Err(AutodiffError::Unsupported("a recursive function".into()));
         }
-        let mut out = function(m, &source, &active, (index > 0, &mut variants))?;
-        out.name = match index {
-            0 => format!("{}_fwd", source.name),
-            i => format!("{}_fwd{i}", source.name),
+        let out = match wanted {
+            Wanted::Derivative(_, active) => {
+                let mut out = function(m, &source, &active, (index > 0, &mut variants))?;
+                out.name = match index {
+                    0 => format!("{}_fwd", source.name),
+                    i => format!("{}_fwd{i}", source.name),
+                };
+                out
+            }
+            Wanted::Copy(_) => {
+                let mut out = source;
+                out.name = format!("{}_custom{index}", out.name);
+                retarget(&mut out.body, &mut variants)?;
+                out
+            }
         };
         fns.push(out);
     }
@@ -81,7 +128,7 @@ pub(crate) fn function(
     module: &Module,
     source: &KernelFn,
     wrt: &[usize],
-    (is_callee, variants): (bool, &mut Variants),
+    (is_callee, variants): (bool, &mut Variants<'_>),
 ) -> Result<KernelFn, AutodiffError> {
     if !matches!(
         source.compute,
@@ -114,6 +161,36 @@ pub(crate) fn function(
     Ok(out)
 }
 
+/// Point every call in a copied function at the copy of its callee.
+fn retarget(block: &mut Block, variants: &mut Variants<'_>) -> Result<(), AutodiffError> {
+    for s in &mut block.0 {
+        match s {
+            Stmt::Call { callee, .. } | Stmt::CallTuple { callee, .. } => {
+                *callee = variants.index(Wanted::Copy(*callee));
+            }
+            Stmt::Collective {
+                kind: CollectiveKind::ReduceWith { combine } | CollectiveKind::ScanWith { combine },
+                ..
+            }
+            | Stmt::CollectiveTuple {
+                kind: CollectiveKind::ReduceWith { combine } | CollectiveKind::ScanWith { combine },
+                ..
+            } => *combine = variants.index(Wanted::Copy(*combine)),
+            Stmt::If { then, els, .. } => {
+                retarget(then, variants)?;
+                retarget(els, variants)?;
+            }
+            Stmt::For { body, .. } | Stmt::While { body, .. } => retarget(body, variants)?,
+            Stmt::LaunchGrid { .. } => {
+                let what = "a custom derivative that launches a grid";
+                return Err(AutodiffError::Unsupported(what.into()));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// One scalar tangent parameter for each float field of each struct parameter.
 fn struct_tangents(source: &KernelFn, t: &mut Tangents, out: &mut KernelFn) {
     for p in &source.params {
@@ -137,7 +214,7 @@ impl Tangents {
     pub(crate) fn call_statement(
         &self,
         s: &Stmt,
-        body: &mut Body<'_>,
+        body: &mut Body<'_, '_>,
     ) -> Result<Stmt, AutodiffError> {
         match s {
             Stmt::Call {
@@ -158,7 +235,7 @@ impl Tangents {
     fn call(
         &self,
         (callee, args, results): (u32, &[CallArg], &[u32]),
-        body: &mut Body<'_>,
+        body: &mut Body<'_, '_>,
     ) -> Result<Stmt, AutodiffError> {
         let f = body.module.fns[callee as usize]
             .resolve_aggregates()

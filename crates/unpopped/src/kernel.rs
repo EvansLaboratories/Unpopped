@@ -576,6 +576,28 @@ const fn default_tcgen05_m() -> u32 {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct Block(pub Vec<Stmt>);
 
+/// The register a [`Stmt::ReadCounter`] reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum HardwareCounter {
+    /// The id of the streaming multiprocessor the thread is on, a `U32` (PTX `%smid`). It may change while a thread runs.
+    SmId,
+    /// The per-multiprocessor cycle counter, a `U64` (PTX `%clock64`).
+    Clock,
+    /// The device-wide nanosecond timer, a `U64` (PTX `%globaltimer`).
+    GlobalTimer,
+}
+
+impl HardwareCounter {
+    /// The type of the value read.
+    pub fn result_type(self) -> unpopped_vocab::ElementKind {
+        match self {
+            Self::SmId => unpopped_vocab::ElementKind::U32,
+            Self::Clock | Self::GlobalTimer => unpopped_vocab::ElementKind::U64,
+        }
+    }
+}
+
 /// One part of a [`Stmt::Print`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PrintPart {
@@ -951,6 +973,17 @@ pub enum Stmt {
     Sleep {
         /// The requested duration in nanoseconds.
         nanos: ScalarExpr,
+    },
+    /// A read of a hardware counter or id register into `result` ([`HardwareCounter`] states each one's type). The value
+    /// is the machine's: two reads need not agree, and nothing is ordered by one. `result` is declared by the statement.
+    ///
+    /// **NVIDIA only:** only an NVIDIA emitter lowers it. The reference interpreter and every other emitter refuse it by
+    /// name, with no emulation.
+    ReadCounter {
+        /// Which register.
+        counter: HardwareCounter,
+        /// The local that receives the value.
+        result: u32,
     },
     /// `tl.assume(cond)` (ROADMAP U50, PM ruling Q10 A): a **value fact**. Each thread that reaches it states that `cond` holds (taken as
     /// an `If` condition is: a nonzero value, a NaN counts as true, `-0.0` as false); a thread for which it does not has undefined
