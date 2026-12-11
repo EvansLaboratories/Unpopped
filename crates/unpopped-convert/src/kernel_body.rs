@@ -129,7 +129,10 @@ use scalars::{
     Lit, c_type, collect_assigned, declares_array, declares_pointer, has_const, int_rank,
     is_unsigned, lane_of, parse_literal, promote, vector_type,
 };
-use tree::{all_functions, collect_consts, find_function, first_error, pick_compute};
+use tree::{
+    VOLATILE, all_functions, collect_consts, find_function, find_volatile, first_error,
+    pick_compute,
+};
 
 type R<T> = Result<T, KernelLiftError>;
 
@@ -278,6 +281,15 @@ fn lift_preprocessed(
     if let Some(bad) = first_error(func) {
         return Err(KernelLiftError::SyntaxError {
             line: bad.start_position().row + 1,
+        });
+    }
+    // in the kernel itself, or in a file-scope type or variable it could name; a helper is checked where it is inlined
+    let qualified = find_volatile(func, src, |_| false)
+        .or_else(|| find_volatile(root, src, |n| n.kind() == "function_definition"));
+    if let Some(q) = qualified {
+        return Err(KernelLiftError::NotYetLifted {
+            construct: VOLATILE.to_string(),
+            line: q.start_position().row + 1,
         });
     }
     let mut w = Walker::new(src);

@@ -24,11 +24,11 @@
 use crate::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
-    AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg, CollectiveKind,
-    Effects, ExternDecl, GroupKind, HardwareCounter, KernelError, KernelFn, LaunchStream,
-    LocalDecl, LocalGroup, Major, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place,
-    PrintPart, PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody,
-    Tcgen05CpShape, Unroll, check_kernel,
+    AccessMark, AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg,
+    CollectiveKind, Effects, ExternDecl, GroupKind, HardwareCounter, KernelError, KernelFn,
+    LaunchStream, LocalDecl, LocalGroup, Major, MemoryOrder, Module, OperandLayout, Param,
+    ParamKind, Place, PrintPart, PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle,
+    TargetBody, Tcgen05CpShape, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -108,6 +108,8 @@ variants! {
     LetGroup { .. },
     AssignGroup { .. },
     StoreAggregate { .. },
+    MarkedLoad { .. },
+    MarkedStore { .. },
     MaskedLoad { .. },
     MaskedStore { .. },
     SetPtr { .. },
@@ -336,6 +338,32 @@ fn store() -> KernelFn {
         vec![Stmt::Store {
             place: buf0(),
             value: c(1.0),
+        }],
+    )
+}
+
+/// `MarkedLoad`: a volatile read (NVIDIA only; the interpreter refuses it).
+fn marked_load() -> KernelFn {
+    f32_kernel(
+        "marked_load",
+        &[F32],
+        vec![Stmt::MarkedLoad {
+            local: 0,
+            place: buf0(),
+            mark: AccessMark::Volatile,
+        }],
+    )
+}
+
+/// `MarkedStore`: a coherent write (NVIDIA only).
+fn marked_store() -> KernelFn {
+    f32_kernel(
+        "marked_store",
+        &[],
+        vec![Stmt::MarkedStore {
+            place: buf0(),
+            value: c(1.0),
+            mark: AccessMark::Coherent,
         }],
     )
 }
@@ -1430,6 +1458,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("LetGroup", k(let_group())),
         ("AssignGroup", k(assign_group())),
         ("StoreAggregate", k(store_aggregate())),
+        ("MarkedLoad", k(marked_load())),
+        ("MarkedStore", k(marked_store())),
         ("MaskedLoad", k(masked_load())),
         ("MaskedStore", k(masked_store())),
         ("SetPtr", k(set_ptr())),
@@ -1640,6 +1670,7 @@ fn retype_block(b: &mut Block, to: ElementKind) {
             Stmt::Let { init: e, .. }
             | Stmt::Assign { value: e, .. }
             | Stmt::Store { value: e, .. }
+            | Stmt::MarkedStore { value: e, .. }
             | Stmt::MaskedStore { value: e, .. }
             | Stmt::MaskedLoad { fill: e, .. }
             | Stmt::AtomicRmw { value: e, .. }
@@ -1801,8 +1832,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 67 variants on this base
-        assert_eq!(ALL.len(), 67, "the Stmt variants this list was written for");
+        // the positive control: the enum has 69 variants on this base
+        assert_eq!(ALL.len(), 69, "the Stmt variants this list was written for");
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! recursion and a `return` anywhere else decline (4c-4 for pointers).
 
 use super::structs::StructInst;
+use super::tree::{VOLATILE, find_volatile};
 use super::{Fixed, R, Sym, Walker, text};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -208,6 +209,9 @@ impl<'s, 't> Walker<'s, 't> {
         }
         if lambda {
             self.check_lambda_env(call, name)?;
+        }
+        if find_volatile(func, self.src, |_| false).is_some() {
+            return self.not_yet(call, VOLATILE.to_string());
         }
         // a function template called without `<...>`: its type parameters are deduced and bound as aliases for this call only
         let deduced = self.deduce_template(call, func, name)?;

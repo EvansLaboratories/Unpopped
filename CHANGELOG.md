@@ -15,6 +15,23 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.96.0` — **BREAKING**: `Stmt::MarkedLoad` and `Stmt::MarkedStore`, volatile and coherent accesses for NVIDIA emitters
+
+A plain read or write can now carry an `AccessMark`: `Volatile` (CUDA and Triton `volatile`) on a buffer or a `Shared`
+element, or `Coherent` (Slang `globallycoherent`) on a buffer. Union rows Slang 11 and the `volatile` part of Triton 9;
+cache hints on plain accesses are not here.
+
+- Only an NVIDIA emitter lowers them. The reference interpreter and `unpopped-cpu-c` refuse each by name, so the tests
+  pin checker rules and refusals, not values.
+- The value of a `MarkedLoad` is treated as thread-divergent.
+- Breaking because `Stmt` is exhaustive: every consumer's `match` needs the two arms.
+
+The kernel-body walker ignored `volatile`, so `volatile float* p` (and the cast, local, helper-parameter and `typedef`
+forms) lifted as a plain access that a backend may remove or merge. It now declines by name. `asm volatile` is
+unchanged. Lifting to `Stmt::MarkedLoad` and `Stmt::MarkedStore` is not done here.
+
+---
+
 ## `0.95.2` — test: a whole-tile persistent loop with a caller-stated block count
 
 - A kernel in which a caller-stated number of resident blocks loop over whole tiles, run for 1, 3, 7 and 10 blocks against a hand reference, with a wrong-stride mutant. Union row CUDA 13, the persistent part. Test only.

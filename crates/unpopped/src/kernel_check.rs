@@ -21,8 +21,9 @@ use unpopped_vocab::ElementKind;
 use crate::exec::{Extent, GridDim, MemorySpace, Scope as ExecScope};
 use crate::ir::{BinaryOp, ScalarExpr};
 use crate::kernel::{
-    AtomicOp, BarrierKind, Block, BufferRole, CallArg, GroupField, GroupKind, KernelError,
-    KernelFn, LocalGroup, MemoryOrder, Param, ParamKind, Place, PrintPart, SpecValue, Stmt,
+    AccessMark, AtomicOp, BarrierKind, Block, BufferRole, CallArg, GroupField, GroupKind,
+    KernelError, KernelFn, LocalGroup, MemoryOrder, Param, ParamKind, Place, PrintPart, SpecValue,
+    Stmt,
 };
 use crate::kernel_extern::ExternSig;
 use crate::types::{self, Ty};
@@ -981,6 +982,12 @@ fn check_stmt(
             });
         }
         Stmt::Store { place, value } => check_store(k, place, value, sc)?,
+        Stmt::MarkedLoad { local, place, mark } => {
+            marked_place(k, place, *mark)?;
+            let elem = check_load_elem(k, place, sc)?;
+            declare(k, *local, Ty::Scalar(elem), sc, declared_here)?;
+        }
+        Stmt::MarkedStore { place, value, mark } => check_marked_store(k, place, value, *mark, sc)?,
         Stmt::MaskedLoad {
             local,
             place,
@@ -1176,6 +1183,42 @@ fn check_load_elem(k: &KernelFn, place: &Place, sc: &Scope) -> Result<ElementKin
         });
     }
     Ok(elem)
+}
+
+/// A marked access names a buffer element, or (volatile only) an element of a `Shared` allocation.
+fn marked_place(k: &KernelFn, place: &Place, mark: AccessMark) -> Result<(), KernelError> {
+    let shared = |alloc: &u32| {
+        k.allocs
+            .get(*alloc as usize)
+            .is_some_and(|a| a.space == MemorySpace::Shared)
+    };
+    match place {
+        Place::Logical { .. } | Place::Raw { .. } => Ok(()),
+        Place::Alloc { alloc, .. } | Place::AllocRaw { alloc, .. }
+            if mark == AccessMark::Volatile && shared(alloc) =>
+        {
+            Ok(())
+        }
+        _ => Err(KernelError::TypeMismatch {
+            what: "a marked access through a place other than a buffer element, or a Shared element when volatile",
+        }),
+    }
+}
+
+fn check_marked_store(
+    k: &KernelFn,
+    place: &Place,
+    value: &ScalarExpr,
+    mark: AccessMark,
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    marked_place(k, place, mark)?;
+    if !matches!(check_expr(k, value, sc)?, Ty::Scalar(_)) {
+        return Err(KernelError::TypeMismatch {
+            what: "a packed value in a MarkedStore",
+        });
+    }
+    check_store(k, place, value, sc)
 }
 
 /// A mask is a scalar of any type (tested `!= 0`, as a `Select` condition is).

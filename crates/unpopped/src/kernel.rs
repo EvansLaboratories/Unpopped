@@ -736,6 +736,21 @@ impl AggregateMember {
     }
 }
 
+/// The mark of a [`Stmt::MarkedLoad`] or [`Stmt::MarkedStore`] (Slang row 11, Triton row 9). **NVIDIA only:** only an
+/// NVIDIA emitter lowers a marked access. The reference interpreter and every other emitter refuse it by name, with no
+/// emulation and no lowering to a plain access.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AccessMark {
+    /// The access is made as written: it is not removed, merged with another access of the address, or answered from a
+    /// value read earlier (CUDA and Triton `volatile`, PTX `ld.volatile`/`st.volatile`). On a buffer or a `Shared`
+    /// allocation.
+    Volatile,
+    /// The access goes to memory that every thread of the device sees, not to a copy private to the issuing core
+    /// (Slang and HLSL `globallycoherent`). It orders nothing else. On a buffer only.
+    Coherent,
+}
+
 /// A statement. Exhaustive on purpose: a new statement breaks every consumer at compile time,
 /// as a new `ScalarExpr` node does.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -775,6 +790,25 @@ pub enum Stmt {
         place: Place,
         /// The value (the buffer's element type).
         value: ScalarExpr,
+    },
+    /// A [`Stmt::Load`] with an [`AccessMark`]. **NVIDIA only** (see [`AccessMark`]). The local is scalar, and may differ
+    /// between threads whatever the place, since another thread may write it between their reads.
+    MarkedLoad {
+        /// The local id.
+        local: u32,
+        /// A buffer element, or for [`AccessMark::Volatile`] also a `Shared` allocation element.
+        place: Place,
+        /// What the access is marked as.
+        mark: AccessMark,
+    },
+    /// A [`Stmt::Store`] with an [`AccessMark`]. **NVIDIA only** (see [`AccessMark`]). The value is scalar.
+    MarkedStore {
+        /// A buffer element, or for [`AccessMark::Volatile`] also a `Shared` allocation element.
+        place: Place,
+        /// The value (the buffer's element type).
+        value: ScalarExpr,
+        /// What the access is marked as.
+        mark: AccessMark,
     },
     /// Declare every local of group `group` from the aggregate `value` (ROADMAP U52, shape A1): its leaves, in order,
     /// initialize [`LocalGroup::locals`]. [`KernelFn::resolve_aggregates`] rewrites this into one [`Stmt::Let`] per

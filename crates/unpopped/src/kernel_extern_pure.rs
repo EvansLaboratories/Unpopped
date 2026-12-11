@@ -58,6 +58,7 @@ fn block(m: &Module, f: &mut KernelFn, b: Block) -> Result<Block, KernelError> {
             Stmt::Let { init: value, .. }
             | Stmt::Assign { value, .. }
             | Stmt::Store { value, .. }
+            | Stmt::MarkedStore { value, .. }
             | Stmt::MaskedStore { value, .. }
             | Stmt::If { cond: value, .. } => *value = expr(m, f, value, &mut out)?,
             _ => {}
