@@ -119,6 +119,12 @@ pub struct Numerics {
     /// it). Only an `approx` node of the operation the intrinsic lowers to may carry one ([`ApproxSpelling::op`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spelling: Option<ApproxSpelling>,
+    /// The accuracy the source states for this node's result, in whole ULPs from the exact value (ROADMAP U91); `None` states
+    /// none. It is stored, never combined: [`crate::contract::ulp_bound`] reports a body holding one as unknown. The oracle
+    /// computes the same with or without it. Lowering meets it only for the correctly rounded operations
+    /// ([`QualOp::meets_stated_ulp`]) and declines it on every other node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_ulp: Option<core::num::NonZeroU32>,
 }
 
 impl Default for Numerics {
@@ -128,6 +134,7 @@ impl Default for Numerics {
             ftz: false,
             approx: false,
             spelling: None,
+            max_ulp: None,
         }
     }
 }
@@ -255,6 +262,18 @@ impl QualOp {
                 | QualOp::Cos
                 | QualOp::Sin
         )
+    }
+
+    /// Whether this operation under `n` is within any stated [`Numerics::max_ulp`] by its own definition: `a + b`, `a - b`,
+    /// `a * b`, `a / b`, `fma` and the square root are correctly rounded (under one ULP in every rounding mode) unless `approx`
+    /// licenses an approximate form.
+    #[must_use]
+    pub fn meets_stated_ulp(self, n: Numerics) -> bool {
+        !n.approx
+            && matches!(
+                self,
+                Self::Add | Self::Sub | Self::Mul | Self::Div | Self::Fma | Self::Sqrt
+            )
     }
 
     /// The operation and its operands if `e` is one a `Qualified` node may wrap.
