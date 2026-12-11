@@ -138,6 +138,9 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
             Some("a two-block tcgen05.mma (Stmt::Tcgen05MmaPair, cta_group::2)")
         }
         Stmt::Tcgen05Cp { .. } => Some("tcgen05.cp (Stmt::Tcgen05Cp)"),
+        Stmt::MmaRawDescriptor { .. } => {
+            Some("a matrix multiply given descriptor words (Stmt::MmaRawDescriptor)")
+        }
         Stmt::Tcgen05Shift { .. } => Some("tcgen05.shift (Stmt::Tcgen05Shift)"),
         Stmt::MbarCluster { .. } => {
             Some("an mbarrier operation on other blocks (Stmt::MbarCluster)")

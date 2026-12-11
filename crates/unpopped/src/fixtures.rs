@@ -172,6 +172,7 @@ variants! {
     Tcgen05MmaPair { .. },
     Tcgen05Cp { .. },
     Tcgen05Shift { .. },
+    MmaRawDescriptor { .. },
     Tcgen05Commit { .. },
     Tcgen05CommitMulticast { .. },
     Tcgen05Alloc { .. },
@@ -1332,6 +1333,24 @@ fn tcgen05_mma() -> KernelFn {
     ])
 }
 
+/// `MmaRawDescriptor`: the `Tcgen05Mma` of [`tcgen05_mma`] with a descriptor word for each operand. Only an NVIDIA emitter
+/// lowers it.
+fn mma_raw_descriptor() -> KernelFn {
+    let mut k = tcgen05_mma();
+    let Stmt::If { then, .. } = &mut k.body.0[0] else {
+        unreachable!("tcgen05_mma runs on thread 0");
+    };
+    let op = then.0.remove(0);
+    let word = |v| ScalarExpr::ConstInt(v, unpopped_vocab::ElementKind::U64);
+    then.0.push(Stmt::MmaRawDescriptor {
+        op: Box::new(op),
+        a_desc: Some(word(0)),
+        b_desc: Some(word(0)),
+    });
+    k.name = "mma_raw_descriptor".into();
+    k
+}
+
 /// `Tcgen05MmaPair`: the two-block product at its smallest shape (`m = 128`, `n = 16`), issued by thread 0 of each
 /// block of a two-block cluster. Only an NVIDIA emitter lowers it.
 fn tcgen05_mma_pair() -> KernelFn {
@@ -2038,6 +2057,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Tcgen05MmaPair", k(tcgen05_mma_pair())),
         ("Tcgen05Cp", k(tcgen05_cp())),
         ("Tcgen05Shift", k(tcgen05_shift())),
+        ("MmaRawDescriptor", k(mma_raw_descriptor())),
         ("Tcgen05Commit", k(tcgen05_commit())),
         ("Tcgen05CommitMulticast", k(tcgen05_commit_multicast())),
         ("Tcgen05Alloc", k(tcgen05_alloc())),
@@ -2359,6 +2379,7 @@ pub fn needs(name: &str) -> &'static str {
         "Tcgen05MmaPair" => "warpgroup launch, two-block cluster, shared tiles, tensor memory",
         "Tcgen05Cp" => "warpgroup launch, shared source, tensor memory, operand layouts",
         "Tcgen05Shift" => "warpgroup launch, tensor memory",
+        "MmaRawDescriptor" => "warpgroup launch, shared operands, tensor memory",
         "Tcgen05Commit" => "warpgroup launch, mbarrier",
         "Tcgen05CommitMulticast" => "warpgroup launch, two-block cluster, mbarrier",
         "Tcgen05Ld" => "warpgroup launch, tensor memory",
@@ -2403,8 +2424,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 96 variants on this base; U92 adds two and U98 one
-        assert_eq!(ALL.len(), 99, "the Stmt variants this list was written for");
+        // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each
+        assert_eq!(ALL.len(), 100, "the Stmt variants this list was written for");
     }
 
     #[test]

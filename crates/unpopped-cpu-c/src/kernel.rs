@@ -403,6 +403,11 @@ impl Emitter<'_> {
                     "tcgen05.cp (Tcgen05Cp) is lowered by an NVIDIA emitter only",
                 ));
             }
+            Stmt::MmaRawDescriptor { .. } => {
+                return Err(refuse(
+                    "a matrix multiply given descriptor words (MmaRawDescriptor) is lowered by an NVIDIA emitter only",
+                ));
+            }
             Stmt::Tcgen05Shift { .. } => {
                 return Err(refuse("tcgen05.shift (Tcgen05Shift) is not lowered here"));
             }

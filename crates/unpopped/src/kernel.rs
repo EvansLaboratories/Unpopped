@@ -2000,6 +2000,28 @@ pub enum Stmt {
         #[serde(default)]
         two_block: bool,
     },
+    /// A [`Stmt::Wgmma`] or [`Stmt::Tcgen05Mma`] whose operand **descriptor words are given by the kernel** (ROADMAP U99;
+    /// CUTLASS builds a 64-bit shared-memory matrix descriptor itself and passes it). `a_desc` and `b_desc` are `U64`
+    /// expressions: the word the instruction receives for `A` and for `B`, in place of the one an emitter builds from the
+    /// operand's place and layout. `None` leaves that operand to `op`.
+    ///
+    /// `op` still names the memory each operand reads (its `a` and `b` places) and every rule of that statement applies, so
+    /// the checker, the effects and the race rules see the same reads; **a descriptor that points anywhere else is the
+    /// kernel's error**, and the checker cannot see it. An operand given a word takes the default `RowMajor` layout (the word
+    /// says the layout). A `Wgmma` whose `A` is in registers takes no `a_desc`; a block-scaled `Tcgen05Mma` takes none.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** A word names no element, so the interpreter and every other emitter refuse it
+    /// by name; there is no emulation. The statement does not build a tensor-map descriptor.
+    MmaRawDescriptor {
+        /// The multiply: a `Wgmma` or a `Tcgen05Mma`.
+        op: Box<Stmt>,
+        /// The descriptor word for `A`. A `U64` expression.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a_desc: Option<ScalarExpr>,
+        /// The descriptor word for `B`. A `U64` expression.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        b_desc: Option<ScalarExpr>,
+    },
     /// `tcgen05.shift.down` (ROADMAP U98): move the rows of an 8-column (32-byte) strip of **tensor memory** down by one
     /// row, issued by one thread for the 32 lanes from `lane` (PTX ISA 9.5 9.7.18.9.3: "the shifting of 32-byte elements
     /// downwards across all the rows, except the last, by one row", the lane of the address "aligned to 32"). Row

@@ -68,6 +68,8 @@ const MAP_FENCE_REFUSAL: &str =
 const MAP_COPY_FENCE_REFUSAL: &str =
     "TensorMapCopyFence (tensormap.cp_fenceproxy): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a copy into tensor memory (ROADMAP U86).
+const RAW_DESCRIPTOR_REFUSAL: &str =
+    "MmaRawDescriptor (a matrix multiply given descriptor words): only an NVIDIA emitter lowers it";
 const CP_REFUSAL: &str = "Tcgen05Cp (tcgen05.cp): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a commit that signals other blocks of a cluster (ROADMAP U95).
 const COMMIT_MULTICAST_REFUSAL: &str =
@@ -490,6 +492,9 @@ impl<'a> Machine<'a> {
             Stmt::AsyncCopyArrive { .. } => {
                 return Err(KernelTrap::Unsupported(COPY_ARRIVE_REFUSAL));
             }
+            Stmt::MmaRawDescriptor { .. } => {
+                return Err(KernelTrap::Unsupported(RAW_DESCRIPTOR_REFUSAL));
+            }
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
@@ -767,6 +772,9 @@ impl<'a> Machine<'a> {
             }
             Stmt::AsyncCopyArrive { .. } => {
                 return Err(KernelTrap::Unsupported(COPY_ARRIVE_REFUSAL));
+            }
+            Stmt::MmaRawDescriptor { .. } => {
+                return Err(KernelTrap::Unsupported(RAW_DESCRIPTOR_REFUSAL));
             }
             Stmt::Tcgen05Alloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, true)?,
             Stmt::Tcgen05Dealloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, false)?,

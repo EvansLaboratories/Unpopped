@@ -637,6 +637,12 @@ impl Walk<'_> {
                     return Err(KernelError::BarrierDivergent);
                 }
             }
+            // a `Wgmma` is a rendezvous of the warpgroup, a `Tcgen05Mma` one thread's instruction
+            Stmt::MmaRawDescriptor { op, .. } => {
+                if self.check && matches!(**op, Stmt::Wgmma { .. }) && (div || *poisoned) {
+                    return Err(KernelError::BarrierDivergent);
+                }
+            }
             Stmt::TileLoad { .. }
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }

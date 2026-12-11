@@ -524,6 +524,12 @@ impl<'a> Walk<'a> {
                 self.read(src);
                 self.write_alloc(*d);
             }
+            Stmt::MmaRawDescriptor { op, a_desc, b_desc } => {
+                for word in [a_desc, b_desc].into_iter().flatten() {
+                    self.pure_calls(word);
+                }
+                self.stmt(op);
+            }
             Stmt::Tcgen05Shift { d, .. } => {
                 self.read_alloc(*d);
                 self.write_alloc(*d);
