@@ -77,6 +77,7 @@ fn qualops_of_every_spelling_take_approx() {
         ApproxSpelling::Fdividef,
         ApproxSpelling::Cosf,
         ApproxSpelling::Sinf,
+        ApproxSpelling::Tanf,
     ] {
         assert!(sp.op().takes_approx(), "{sp:?}");
         assert!(sp.token().starts_with("__"), "{sp:?}");

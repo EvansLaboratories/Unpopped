@@ -30,6 +30,13 @@ fn an_approximate_cosine_has_no_finite_bound() {
 }
 
 #[test]
+fn an_approximate_tangent_has_no_finite_bound() {
+    assert!(ulp_bound(&approx(unary(UnaryOp::Tan)), &key()).is_infinite());
+    // the control: the exact tangent has one
+    assert!(ulp_bound(&unary(UnaryOp::Tan), &key()).is_finite());
+}
+
+#[test]
 fn an_approximate_sine_has_no_finite_bound() {
     assert!(ulp_bound(&approx(unary(UnaryOp::Sin)), &key()).is_infinite());
     let nested = ScalarExpr::Add(

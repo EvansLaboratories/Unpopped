@@ -80,11 +80,12 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// The CUDA fast-math intrinsics, written as the hardware sequences they are: `__expf(x)` is `ex2.approx(x * log2 e)`,
     /// `__exp10f` the same with `log2 10`, `__log2f` is `lg2.approx(x)`, `__logf` and `__log10f` scale that by `ln 2` and
-    /// `log10 2`, `__powf(x, y)` is `ex2.approx(y * lg2.approx(x))`, `__fdividef(a, b)` an approximate divide, `__cosf(x)` an approximate cosine and `__sinf(x)` an approximate sine (each checked on `[-pi, pi]` only). Each single-node result is the oracle's `approx` node (within a few ulp of exact; `__powf` composes two and no bound is stated for it),
+    /// `log10 2`, `__powf(x, y)` is `ex2.approx(y * lg2.approx(x))`, `__fdividef(a, b)` an approximate divide, `__cosf(x)` an approximate cosine and `__sinf(x)` an approximate sine (each checked on `[-pi, pi]` only), `__tanf(x)` an approximate tangent (checked on `[-pi/4, pi/4]` only). Each single-node result is the oracle's `approx` node (within a few ulp of exact; `__powf` composes two and no bound is stated for it),
     /// which is the contract of the intrinsic. `None` when `name` is not one.
     pub(super) fn fast_math(&mut self, call: Node<'_>, name: &str) -> Option<R<(ScalarExpr, E)>> {
         let arity = match name {
-            "__expf" | "__exp10f" | "__log2f" | "__logf" | "__log10f" | "__cosf" | "__sinf" => 1,
+            "__expf" | "__exp10f" | "__log2f" | "__logf" | "__log10f" | "__cosf" | "__sinf"
+            | "__tanf" => 1,
             "__fdividef" | "__powf" => 2,
             _ => return None,
         };
@@ -143,6 +144,7 @@ impl<'s, 't> Walker<'s, 't> {
             ("__log2f", Some(x), _) => un(UnaryOp::Log2, x),
             ("__cosf", Some(x), _) => un(UnaryOp::Cos, x),
             ("__sinf", Some(x), _) => un(UnaryOp::Sin, x),
+            ("__tanf", Some(x), _) => un(UnaryOp::Tan, x),
             ("__logf", Some(x), _) => ScalarExpr::Mul(Box::new(un(UnaryOp::Log2, x)), c(k::LN_2)?),
             ("__log10f", Some(x), _) => {
                 ScalarExpr::Mul(Box::new(un(UnaryOp::Log2, x)), c(k::LOG10_2)?)
@@ -424,6 +426,7 @@ pub(crate) fn approx_spelling(name: &str) -> ApproxSpelling {
         "__log10f" => ApproxSpelling::Log10f,
         "__cosf" => ApproxSpelling::Cosf,
         "__sinf" => ApproxSpelling::Sinf,
+        "__tanf" => ApproxSpelling::Tanf,
         _ => ApproxSpelling::Fdividef,
     }
 }
