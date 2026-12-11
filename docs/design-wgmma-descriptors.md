@@ -183,6 +183,8 @@ Whether a "warp pair receiving half of the data" is the CUTLASS `lw0213` broadca
 
 — lane: unpopped
 
+**Built 2026-12-10 (ROADMAP U86) as `Stmt::Tcgen05Cp`; checked, never interpreted.** Both open points of 5l (where a source byte lands; what the multicast pairs receive) are about what the copy *computes*, which only an interpreter model would need. The statement names the PTX instruction and an NVIDIA emitter spells it, so the multicast forms are in, with PTX's own qualifier as their meaning.
+
 ## 6. Slices (each red-first, gate alone, U38d absent)
 
 0. **`Stmt::ProxyFence` and the `MissingProxyFence` trap** (small, BREAKING: a new `Stmt`). Tests: a generic `Shared` store then `Wgmma` (or `CopyBulk` source) without the fence traps; with the fence it runs; a store by another thread is not fenced by this thread's fence; bytes written by a completed `CopyBulk` need none.

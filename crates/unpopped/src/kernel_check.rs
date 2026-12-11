@@ -686,6 +686,7 @@ fn check_sync_stmt(
         Stmt::GridDepWait | Stmt::GridDepLaunchDependents => {}
         Stmt::Tcgen05Mma { .. }
         | Stmt::Tcgen05MmaPair { .. }
+        | Stmt::Tcgen05Cp { .. }
         | Stmt::Tcgen05Ld { .. }
         | Stmt::Tcgen05Alloc { .. }
         | Stmt::Tcgen05Dealloc { .. }
@@ -1019,6 +1020,7 @@ fn check_stmt(
         | Stmt::GridDepLaunchDependents
         | Stmt::Tcgen05Mma { .. }
         | Stmt::Tcgen05MmaPair { .. }
+        | Stmt::Tcgen05Cp { .. }
         | Stmt::Tcgen05Commit { .. }
         | Stmt::Tcgen05Ld { .. }
         | Stmt::Tcgen05Alloc { .. }

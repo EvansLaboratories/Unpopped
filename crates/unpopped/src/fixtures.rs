@@ -26,8 +26,9 @@ use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg, CollectiveKind,
     Effects, ExternDecl, GroupKind, KernelError, KernelFn, LaunchStream, LocalDecl, LocalGroup,
-    MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase, PtrExpr,
-    SampleAddress, SampleFilter, Stmt, TargetBody, Unroll, check_kernel,
+    Major, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase,
+    PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody, Tcgen05CpShape, Unroll,
+    check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -151,6 +152,7 @@ variants! {
     WgmmaWait { .. },
     Tcgen05Mma { .. },
     Tcgen05MmaPair { .. },
+    Tcgen05Cp { .. },
     Tcgen05Commit { .. },
     Tcgen05Alloc { .. },
     Tcgen05Dealloc { .. },
@@ -1109,6 +1111,34 @@ fn tcgen05_mma_pair() -> KernelFn {
     k
 }
 
+/// `Tcgen05Cp`: `tcgen05.cp.cta_group::1.128x128b` from a `Shared` source into tensor memory, issued by thread 0. Only
+/// an NVIDIA emitter lowers it.
+fn tcgen05_cp() -> KernelFn {
+    f32_kernel(
+        "tcgen05_cp",
+        &[],
+        vec![on_thread0(vec![Stmt::Tcgen05Cp {
+            shape: Tcgen05CpShape::L128B128,
+            unpack: None,
+            src: alloc_at(0, u(0)),
+            layout: OperandLayout::Canonical {
+                major: Major::K,
+                swizzle: Swizzle::None,
+                lbo: Some(16),
+                sbo: 128,
+            },
+            d: 1,
+            d_col: u(0),
+            two_block: false,
+        }])],
+    )
+    .with_launch(warpgroup())
+    .with_allocs(vec![
+        alloc("source", MemorySpace::Shared, F32, 512),
+        alloc("tmem", MemorySpace::Tensor, F32, 128 * 32),
+    ])
+}
+
 /// `Tcgen05Commit`: `tcgen05.commit` onto an `mbarrier`. Needs a `Shared` 64-bit element.
 fn tcgen05_commit() -> KernelFn {
     f32_kernel(
@@ -1430,6 +1460,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("WgmmaWait", k(wgmma_wait())),
         ("Tcgen05Mma", k(tcgen05_mma())),
         ("Tcgen05MmaPair", k(tcgen05_mma_pair())),
+        ("Tcgen05Cp", k(tcgen05_cp())),
         ("Tcgen05Commit", k(tcgen05_commit())),
         ("Tcgen05Alloc", k(tcgen05_alloc())),
         ("Tcgen05Dealloc", k(tcgen05_dealloc())),
@@ -1711,6 +1742,7 @@ pub fn needs(name: &str) -> &'static str {
         "WgmmaFence" | "WgmmaCommit" | "WgmmaWait" => "warpgroup launch",
         "Tcgen05Mma" => "warpgroup launch, shared tiles, tensor memory, operand layouts",
         "Tcgen05MmaPair" => "warpgroup launch, two-block cluster, shared tiles, tensor memory",
+        "Tcgen05Cp" => "warpgroup launch, shared source, tensor memory, operand layouts",
         "Tcgen05Commit" => "warpgroup launch, mbarrier",
         "Tcgen05Ld" => "warpgroup launch, tensor memory",
         "Tcgen05Alloc" | "Tcgen05Dealloc" => "warpgroup launch, tensor memory",
@@ -1754,8 +1786,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 65 variants on this base
-        assert_eq!(ALL.len(), 65, "the Stmt variants this list was written for");
+        // the positive control: the enum has 66 variants on this base
+        assert_eq!(ALL.len(), 66, "the Stmt variants this list was written for");
     }
 
     #[test]

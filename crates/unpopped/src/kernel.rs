@@ -605,6 +605,48 @@ pub enum SampleAddress {
     Wrap,
 }
 
+/// The `.shape`, with the `.multicast` it requires, of a [`Stmt::Tcgen05Cp`] (PTX ISA 9.5 9.7.18.9.2). A shape is
+/// `lanes x bits-per-lane` of tensor memory (9.7.18.2.3), so a 256-bit shape fills 8 columns and a 128-bit one 4.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Tcgen05CpShape {
+    /// `.128x256b`.
+    L128B256,
+    /// `.128x128b`.
+    L128B128,
+    /// `.4x256b`.
+    L4B256,
+    /// `.64x128b.warpx2::02_13`: multicast to warp pairs, warps 0 and 2 and warps 1 and 3.
+    L64B128Pairs02And13,
+    /// `.64x128b.warpx2::01_23`: multicast to warp pairs, warps 0 and 1 and warps 2 and 3.
+    L64B128Pairs01And23,
+    /// `.32x128b.warpx4`: multicast to all four warps.
+    L32B128Warpx4,
+}
+
+impl Tcgen05CpShape {
+    /// The tensor-memory columns (32 bits each) the shape fills.
+    #[must_use]
+    pub const fn columns(self) -> u32 {
+        match self {
+            Self::L128B256 | Self::L4B256 => 8,
+            Self::L128B128
+            | Self::L64B128Pairs02And13
+            | Self::L64B128Pairs01And23
+            | Self::L32B128Warpx4 => 4,
+        }
+    }
+}
+
+/// The decompression a [`Stmt::Tcgen05Cp`] applies on the way: `.b8x16` from a packed source format (PTX ISA 9.5
+/// 9.7.18.9.1).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Tcgen05CpUnpack {
+    /// `.b8x16.b4x16_p64`: sixteen 4-bit elements and 8 bytes of padding become sixteen 8-bit elements.
+    From4Bit,
+    /// `.b8x16.b6x16_p32`: sixteen 6-bit elements and 4 bytes of padding become sixteen 8-bit elements.
+    From6Bit,
+}
+
 /// Which block-scaled `.kind` a [`Stmt::Tcgen05Mma`] runs (PTX ISA 9.5 9.7.18.10.7, Tables 70 and 71).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tcgen05ScaleKind {
@@ -1453,7 +1495,7 @@ pub enum Stmt {
     /// columns (Layout B, "2x2").
     ///
     /// **All `tcgen05` instructions of a kernel take the same `.cta_group`** (PTX 9.7.18.10.10.1), so a kernel holding this
-    /// statement holds no [`Stmt::Tcgen05Mma`], and an emitter spells its `Tcgen05Alloc`, `Tcgen05Dealloc`,
+    /// statement holds no [`Stmt::Tcgen05Mma`] and no one-block [`Stmt::Tcgen05Cp`], and an emitter spells its `Tcgen05Alloc`, `Tcgen05Dealloc`,
     /// `Tcgen05RelinquishPermit` and `Tcgen05Commit` with `.cta_group::2` as well. The launch must name cluster
     /// dimensions with an even number of blocks.
     ///
@@ -1497,6 +1539,38 @@ pub enum Stmt {
         /// Negate every element of `B`.
         #[serde(default)]
         negate_b: bool,
+    },
+    /// `tcgen05.cp` (ROADMAP U86): an asynchronous copy from `Shared` memory into **tensor memory**, issued by one
+    /// thread (PTX ISA 9.5 9.7.18.9.2). The source is the matrix the descriptor at `src` with `layout` names; the
+    /// destination is the `shape` block of the tensor allocation `d` from column `d_col`.
+    ///
+    /// **Ordering** (PTX 9.7.18.6.2): a `cp` and a later `tcgen05.mma` of the same thread that reads what it wrote are
+    /// pipelined, so no wait is needed between them (for every shape but `.4x256b`, at the same address; for `.4x256b`,
+    /// at any). Other observers wait for completion through a [`Stmt::Tcgen05Commit`] and its `mbarrier`.
+    ///
+    /// `two_block` is `.cta_group::2`: the thread's block **and its peer** each copy from their own shared memory into
+    /// their own tensor memory. It follows the rules of [`Stmt::Tcgen05MmaPair`]: clusters of an even number of blocks,
+    /// and every `tcgen05` instruction of the kernel with the same `.cta_group`.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation. PTX does not say which source byte lands on which lane and word, and nothing here claims it.
+    Tcgen05Cp {
+        /// What is copied and how it is multicast.
+        shape: Tcgen05CpShape,
+        /// The decompression applied on the way; `None` copies the bytes as they are.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unpack: Option<Tcgen05CpUnpack>,
+        /// The first element of the source matrix: a `Place::Alloc` of a `Shared` allocation.
+        src: Place,
+        /// The shared-memory descriptor's layout: a `Canonical` one (a descriptor cannot name `RowMajor`).
+        layout: OperandLayout,
+        /// The destination `Tensor` allocation (index into [`KernelFn::allocs`]).
+        d: u32,
+        /// The first destination column. An integer expression.
+        d_col: ScalarExpr,
+        /// `.cta_group::2` (`false`, the default, is `.cta_group::1`).
+        #[serde(default)]
+        two_block: bool,
     },
     /// `tcgen05.alloc.cta_group::1` (ROADMAP U8c slice 4): allocate `ncols` columns of tensor memory, the whole of the
     /// declared `Tensor` allocation `d` (`128 * ncols` elements). PTX ISA 9.5 9.7.18.1.2 and 9.7.18.7.1: "The unit of
