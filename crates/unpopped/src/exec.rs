@@ -313,6 +313,11 @@ pub enum MemorySpace {
     /// with the same operands, and a `TileStore` is written once, by the block's first thread. IR, checker and oracle only:
     /// no emitter in this repository spells it.
     WorkgroupTile,
+    /// No one space: **which memory a pointer points into is decided while the program runs** (ROADMAP U87; a CUDA `T*`
+    /// that may name shared or global memory). Only a pointer local ([`crate::kernel::LocalDecl::pointer`]) takes it:
+    /// its [`crate::kernel::Stmt::SetPtr`] may name any base, or another pointer of any space. It is never the space of an
+    /// allocation, and a pointer of one space is never set from a pointer of this one.
+    Generic,
 }
 
 impl MemorySpace {
