@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.91.3` — `unpopped_autodiff::forward_module`, forward mode through calls (Slang union row 49)
+
+`unpopped_autodiff::forward_module(&module, entry, &wrt)` differentiates a kernel that uses `Call` or `CallTuple`: each call becomes a call of the callee's derivative, which returns the original values and then their tangents. Scalar, buffer, allocation, struct and group arguments are covered; recursive functions are refused by name. Both `forward` and `forward_module` now differentiate floating-point allocations and the `Sum` reduction collective. Tests compare the tangents with central differences of the original module under the oracle (`tests/forward_through_calls.rs`, `tests/forward_allocations.rs`).
+
+`forward` and `forward_module` accept `F16`, `Bf16`, `F32` and `F64` locals, buffers, allocations, parameters and results together in one function; the compute type is still `F32` or `F64`. A tangent has the type of its value, a float-to-float `Cast` converts the tangent too, and the constants in derivative formulas are made in the operation's type (an `F64` constant in an `F32` function is spelled by its bits, so it is not rounded to `F32` first). Saturating conversions and conversions to other float types are refused where they carry a derivative. Tests run every formula in both widths under the oracle and require the same slope (`tests/forward_mixed_floats.rs`).
+
+`reverse` differentiates a branch along the arm that ran, nested branches included: the condition's value is kept for the reverse sweep, and a local declared inside an arm is declared at the top of the produced function so that sweep can read it. Loops and early exits are still refused (`tests/reverse_matches_forward.rs`).
+
+`reverse(&kernel, &wrt)` returns a kernel that runs the original and then computes the gradient: an output's adjoint buffer holds the seed and is consumed, an input's gradient is added to its adjoint buffer, and a float scalar parameter's gradient is written to a one-element buffer. It covers one thread running `Let`, `Assign`, `Load`, `Store` and `If`; a launched kernel, allocations, loops, early exits, calls, collectives and read-write float buffers are refused by name. The partial derivatives come from the forward-mode rules. Tests require reverse mode to be the transpose of forward mode under the oracle, and check one case against central differences (`tests/reverse_matches_forward.rs`).
+
+---
+
 ## `0.91.2` — `DeviceLimits` and `check_device_limits`, a fit check from what any device reports
 
 `capability::DeviceLimits` holds the per-axis block maximum, the threads per block, the shared bytes per block and the
