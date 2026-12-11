@@ -45,6 +45,27 @@ pub(crate) fn overload_sets<'t>(root: Node<'t>, src: &str) -> HashMap<String, Ve
     all
 }
 
+/// Why a `volatile` qualifier declines. Lifting it as a plain access would let a backend remove or merge the access.
+pub(crate) const VOLATILE: &str =
+    "a `volatile` qualifier (the walker does not lift marked accesses yet)";
+
+/// The first `volatile` type qualifier under `n`, not looking inside a node `skip` accepts. `asm volatile` is not one.
+pub(crate) fn find_volatile<'t>(
+    n: Node<'t>,
+    src: &str,
+    skip: fn(Node<'_>) -> bool,
+) -> Option<Node<'t>> {
+    let mut stack = vec![n];
+    while let Some(n) = stack.pop() {
+        if n.kind() == "type_qualifier" && matches!(text(n, src), "volatile" | "__volatile__") {
+            return Some(n);
+        }
+        let mut c = n.walk();
+        stack.extend(n.children(&mut c).filter(|k| !skip(*k)));
+    }
+    None
+}
+
 /// The file-scope `constexpr` and `const` constants (namespace members included) with an initialiser, by name.
 pub(crate) fn collect_consts<'t>(root: Node<'t>, src: &str) -> HashMap<String, (String, Node<'t>)> {
     let mut out = HashMap::new();
