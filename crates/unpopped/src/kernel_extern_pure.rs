@@ -97,6 +97,7 @@ fn expr(
         decl,
         args,
         results: vec![local],
+        places: vec![],
     });
     Ok(ScalarExpr::Local(local))
 }

@@ -650,8 +650,13 @@ impl<'a> Walk<'a> {
                 self.out.launches.insert(*callee);
                 self.sites.push((*callee, args));
             }
-            Stmt::ExternCall { decl, .. } => {
+            Stmt::ExternCall { decl, places, .. } => {
                 self.out.externs.insert(*decl);
+                // the declaration is not in reach here, so each memory operand counts as read and written
+                for p in places {
+                    self.read(p);
+                    self.write(p);
+                }
             }
         }
     }
