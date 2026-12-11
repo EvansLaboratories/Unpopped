@@ -67,12 +67,7 @@ fn kernel(st: Stmt, t: ElementKind, role: BufferRole, launch: LaunchShape) -> Ke
     )
     .with_launch(launch)
     .with_allocs(vec![
-        AllocDecl::new(
-            "tile",
-            MemorySpace::Shared,
-            t,
-            Extent::Static(elems(t)),
-        ),
+        AllocDecl::new("tile", MemorySpace::Shared, t, Extent::Static(elems(t))),
         AllocDecl::new("bar", MemorySpace::Shared, U64, Extent::Static(1)),
     ])
 }
