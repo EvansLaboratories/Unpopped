@@ -133,6 +133,8 @@ variants! {
     ScheduleHint { .. },
     Fence { .. },
     Collective { .. },
+    MaskedSync { .. },
+    MaskedCollective { .. },
     CollectiveTuple { .. },
     Mma { .. },
     MatrixLoad { .. },
@@ -814,6 +816,39 @@ fn collective() -> KernelFn {
                 value: l(0),
                 result: 1,
                 scope: Scope::Subgroup,
+            },
+        ],
+    )
+    .with_launch(warp())
+}
+
+/// `MaskedSync`: the even lanes of a warp wait for each other. Only an NVIDIA emitter lowers it.
+fn masked_sync() -> KernelFn {
+    f32_kernel(
+        "masked_sync",
+        &[],
+        vec![Stmt::MaskedSync {
+            members: u(0x5555_5555),
+        }],
+    )
+    .with_launch(warp())
+}
+
+/// `MaskedCollective`: a sum over the even lanes of a warp. Only an NVIDIA emitter lowers it.
+fn masked_collective() -> KernelFn {
+    f32_kernel(
+        "masked_collective",
+        &[F32, F32],
+        vec![
+            Stmt::Let {
+                local: 0,
+                init: c(1.0),
+            },
+            Stmt::MaskedCollective {
+                kind: CollectiveKind::Reduce(ReduceOp::Sum),
+                value: l(0),
+                result: 1,
+                members: u(0x5555_5555),
             },
         ],
     )
@@ -1558,6 +1593,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("ScheduleHint", k(schedule_hint())),
         ("Fence", k(fence())),
         ("Collective", k(collective())),
+        ("MaskedSync", k(masked_sync())),
+        ("MaskedCollective", k(masked_collective())),
         ("CollectiveTuple", collective_tuple()),
         ("Mma", k(mma())),
         ("MatrixLoad", k(matrix_load())),
@@ -1861,6 +1898,7 @@ pub fn needs(name: &str) -> &'static str {
         | "AsyncWait" => "launch",
         "MulticastLoadReduce" => "multi-device launch",
         "Collective" => "warp launch",
+        "MaskedSync" | "MaskedCollective" => "warp launch",
         "Mma" => "warp launch, register fragments",
         "MatrixLoad" | "MatrixStore" => "warp launch, shared tile",
         "TileLoad" | "TileMma" | "TileFill" | "TileStore" => "launch, tile allocations",
@@ -1916,8 +1954,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 74 variants on this base
-        assert_eq!(ALL.len(), 74, "the Stmt variants this list was written for");
+        // the positive control: the enum has 76 variants on this base
+        assert_eq!(ALL.len(), 76, "the Stmt variants this list was written for");
     }
 
     #[test]

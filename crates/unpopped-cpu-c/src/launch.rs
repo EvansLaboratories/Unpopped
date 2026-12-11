@@ -130,13 +130,26 @@ pub(crate) fn admit_launch(k: &KernelFn) -> Result<(), LowerError> {
     segments.iter().try_for_each(|s| admit_stmts(s, barriers))
 }
 
-/// The name of the first statement of `b`, at any depth, that only an NVIDIA emitter lowers.
+/// The name of the first statement of `b`, at any depth, that only an NVIDIA emitter lowers. It is asked of the whole
+/// body first, because the segmenting below would spell a split `Cluster` barrier as a full one.
 fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
     b.iter().find_map(|s| match s {
         Stmt::Tcgen05MmaPair { .. } => {
             Some("a two-block tcgen05.mma (Stmt::Tcgen05MmaPair, cta_group::2)")
         }
         Stmt::Tcgen05Cp { .. } => Some("tcgen05.cp (Stmt::Tcgen05Cp)"),
+        Stmt::MaskedSync { .. } => Some("a barrier with a member mask (Stmt::MaskedSync)"),
+        Stmt::MaskedCollective { .. } => {
+            Some("a collective with a member mask (Stmt::MaskedCollective)")
+        }
+        Stmt::Barrier {
+            kind: BarrierKind::ClusterArrive { .. } | BarrierKind::ClusterWait,
+            ..
+        } => Some("a split cluster barrier (BarrierKind::ClusterArrive, ClusterWait)"),
+        Stmt::Collective {
+            scope: Scope::Cluster,
+            ..
+        } => Some("a Cluster collective"),
         Stmt::If { then, els, .. } => {
             nvidia_only_statement(&then.0).or_else(|| nvidia_only_statement(&els.0))
         }

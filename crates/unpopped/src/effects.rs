@@ -389,6 +389,8 @@ impl<'a> Walk<'a> {
             }
             Stmt::For { body, .. } | Stmt::While { body, .. } => self.block(body),
             Stmt::Barrier { scope, .. } => add_scope(&mut self.out.barriers, *scope),
+            Stmt::MaskedSync { .. } => add_scope(&mut self.out.barriers, Scope::Subgroup),
+            Stmt::MaskedCollective { kind, .. } => self.collective(kind, Scope::Subgroup),
             Stmt::AtomicRmw { place, .. } | Stmt::AtomicCas { place, .. } => self.rmw(place),
             Stmt::GridDepWait
             | Stmt::GridDepLaunchDependents

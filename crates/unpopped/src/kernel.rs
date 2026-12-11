@@ -1071,8 +1071,40 @@ pub enum Stmt {
         value: ScalarExpr,
         /// The local that receives this thread's result.
         result: u32,
-        /// The group that takes part.
+        /// The group that takes part: a `Subgroup`, a `Block`, or (`Reduce`, `Scan` and `Broadcast` only, in a launch
+        /// that names cluster dimensions) a `Cluster`, whose lanes are ordered by the block's rank in the cluster, then
+        /// by the thread's linear id in its block. A `Cluster` collective is lowered by an NVIDIA emitter only.
         scope: Scope,
+    },
+    /// A barrier of the lanes of one subgroup that the thread **names** (PTX `bar.warp.sync membermask`; CUDA
+    /// `__syncwarp(mask)`): the executing lane waits until every lane whose bit is set in `members` has executed one with
+    /// the same mask, and their memory accesses before it are visible to each other after it. Bit `i` is lane `i`. It is
+    /// undefined for a lane to execute it with its own bit clear. Unlike a [`Stmt::Barrier`] it may sit under
+    /// thread-dependent control: the mask says who takes part.
+    ///
+    /// **NVIDIA only:** only an NVIDIA emitter lowers it. The reference interpreter and every other emitter refuse it by
+    /// name.
+    MaskedSync {
+        /// The `U32` member mask.
+        members: ScalarExpr,
+    },
+    /// A [`Stmt::Collective`] over the lanes of one subgroup that the thread **names** in `members` (PTX
+    /// `shfl.sync ... membermask`; a labeled, binary or tiled partition is such a mask). It rendezvouses as
+    /// [`Stmt::MaskedSync`] does and may sit under thread-dependent control; each lane's `result` is its own.
+    /// `kind` is `Shuffle`, `Reduce`, `Scan` or `Broadcast`. A reduction and a scan fold the members only, a scan in
+    /// ascending lane order. Lane operands (`Shuffle`, `Broadcast`) are numbered over the whole subgroup, not over the
+    /// members, and reading from a lane that is not a member is undefined.
+    ///
+    /// **NVIDIA only**, as [`Stmt::MaskedSync`].
+    MaskedCollective {
+        /// Which collective.
+        kind: CollectiveKind,
+        /// The value this lane contributes.
+        value: ScalarExpr,
+        /// The local that receives this lane's result.
+        result: u32,
+        /// The `U32` member mask.
+        members: ScalarExpr,
     },
     /// A combining collective over a **tuple** state (ROADMAP R5.7 D4b, `docs/options-d4b-tuple-state-combine.md`,
     /// option B): Triton's `tl.reduce` and `tl.associative_scan` over a tuple, such as `(value, index)` for an argmax
@@ -2141,6 +2173,20 @@ pub enum BarrierKind {
         /// A count of arriving threads; threads that disagree on it trap (`KernelTrap::BarrierMismatch`).
         count: u32,
     },
+    /// `barrier.cluster.arrive`: mark this thread's arrival at the cluster's barrier without waiting for the other blocks.
+    /// `Cluster` scope only, in a launch that names cluster dimensions. Each one is followed, later in the same block of
+    /// statements, by one [`BarrierKind::ClusterWait`], with no other cross-block synchronization and no way out
+    /// between them. Both sit under control that every thread of the cluster takes alike.
+    ///
+    /// **NVIDIA only:** only an NVIDIA emitter lowers it. The reference interpreter and every other emitter refuse it by
+    /// name.
+    ClusterArrive {
+        /// `.relaxed`: the arrival orders none of this thread's earlier memory accesses. Otherwise it is a release.
+        relaxed: bool,
+    },
+    /// `barrier.cluster.wait`: wait until every thread of the cluster has arrived; an acquire. The other half of
+    /// [`BarrierKind::ClusterArrive`], and NVIDIA only as it is.
+    ClusterWait,
 }
 
 /// Which [`Stmt::Collective`] (ROADMAP U5 P5). **Shapes only** until the semantics lands.
@@ -2747,6 +2793,11 @@ pub enum KernelError {
     },
     /// A `Stmt::MatrixStore` the checker refuses: what is wrong with the launch, the fragment or the destination.
     MatrixStoreUnsupported {
+        /// What is wrong.
+        what: &'static str,
+    },
+    /// A `Stmt::MaskedSync`, a `Stmt::MaskedCollective` or a split `Cluster` barrier the checker refuses.
+    ParticipantsUnsupported {
         /// What is wrong.
         what: &'static str,
     },
