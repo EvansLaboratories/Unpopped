@@ -19,7 +19,7 @@ fn refuse(alloc: u32, why: &'static str) -> KernelError {
 /// One allocation's tile rules: a `Tile` space has a tile shape, a static extent of `rows * cols` and no layout, and no other
 /// space has a tile shape.
 pub(super) fn check_tile_alloc(a: &AllocDecl, alloc: u32) -> Result<(), KernelError> {
-    match (a.space == MemorySpace::Tile, a.tile) {
+    match (a.space.is_tile(), a.tile) {
         (false, None) => Ok(()),
         (false, Some(_)) => Err(refuse(
             alloc,
@@ -99,7 +99,7 @@ fn check_tf32_mma(
 /// The tile `alloc` of a statement: it must exist and be a `Tile` (its shape and element come back).
 fn tile_of(k: &KernelFn, alloc: u32) -> Result<(u32, u32, ElementKind), KernelError> {
     match k.allocs.get(alloc as usize) {
-        Some(a) if a.space == MemorySpace::Tile => {
+        Some(a) if a.space.is_tile() => {
             let t = a
                 .tile
                 .ok_or_else(|| refuse(alloc, "a Tile allocation without a tile shape"))?;
@@ -279,6 +279,10 @@ fn check_tile_mma(k: &KernelFn, [d, a, b, c]: [u32; 4]) -> Result<(), KernelErro
             d,
             "a TileMma whose shapes are not (m x k) (k x n) + (m x n) -> (m x n)",
         ));
+    }
+    let holder = |t: u32| k.allocs[t as usize].space;
+    if [b, c, d].into_iter().any(|t| holder(t) != holder(a)) {
+        return Err(refuse(d, "a TileMma whose tiles have different holders"));
     }
     check_tf32_mma(k, [d, a, b, c], dc.2)?;
     if bit_op(k, a) != bit_op(k, b) {

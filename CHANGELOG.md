@@ -15,6 +15,46 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.92.0` — **BREAKING**: `check_kernel` refuses three tile programs it accepted
+
+`MemorySpace::WorkgroupTile` (`AllocDecl::workgroup_tile`) is an opaque tile held by the whole block instead of one
+subgroup, used by the same `TileLoad`, `TileMma`, `TileFill` and `TileStore` statements. The tiles of one `TileMma`
+have one holder. IR, checker and oracle: in the oracle a `TileStore` is written once, by the block's first thread. No
+emitter in this repository spells it. `MemorySpace::is_tile` answers for both kinds. Tests: `tests/kernel_tile_workgroup.rs`.
+
+Three programs passed the checker and had no single meaning. A tile statement with an operand (place index, row stride,
+origin or fill value) that differs between the holders of the tile left each lane with a different tile, and a
+`TileStore` wrote only the first lane's. A tile statement after a `Return` that some holders took could silently skip
+the store. A `Tile` or `Tensor` allocation passed to a callee as a buffer was reached there with ordinary loads and
+stores. All three are now refused. Tests: `tests/kernel_tile_workgroup.rs`.
+
+---
+
+## `0.91.4` — `CollectiveKind::MatchAll` and `VoteKind::BallotWord`, for NVIDIA emitters
+
+- `CollectiveKind::MatchAll`: a subgroup's all-equal match; each lane receives the mask of all lanes when every value has the same bits, else `0`.
+- `VoteKind::BallotWord(w)`, `w` in `0..=3`: one word of a ballot wider than 32 lanes.
+- Only an NVIDIA emitter lowers these. The reference interpreter and `unpopped-cpu-c` refuse them by name. Both enums are `non_exhaustive`.
+- Union rows: part of Slang 21 and the `match_all` part of CUDA 29, CuTe 50 and Mojo 22.
+
+- `check_kernel` admits a `Full` `Barrier` of `Warpgroup` scope in a launch of whole warpgroups (32-lane subgroups, block `[x, 1, 1]`, `x` a multiple of 128). Named barriers, fences and atomics at that scope stay refused.
+- Only an NVIDIA emitter lowers it. The reference interpreter and `unpopped-cpu-c` refuse it by name.
+- Union row ThunderKittens 12.
+
+---
+
+## `0.91.3` — `unpopped_autodiff::forward_module`, forward mode through calls (Slang union row 49)
+
+`unpopped_autodiff::forward_module(&module, entry, &wrt)` differentiates a kernel that uses `Call` or `CallTuple`: each call becomes a call of the callee's derivative, which returns the original values and then their tangents. Scalar, buffer, allocation, struct and group arguments are covered; recursive functions are refused by name. Both `forward` and `forward_module` now differentiate floating-point allocations and the `Sum` reduction collective. Tests compare the tangents with central differences of the original module under the oracle (`tests/forward_through_calls.rs`, `tests/forward_allocations.rs`).
+
+`forward` and `forward_module` accept `F16`, `Bf16`, `F32` and `F64` locals, buffers, allocations, parameters and results together in one function; the compute type is still `F32` or `F64`. A tangent has the type of its value, a float-to-float `Cast` converts the tangent too, and the constants in derivative formulas are made in the operation's type (an `F64` constant in an `F32` function is spelled by its bits, so it is not rounded to `F32` first). Saturating conversions and conversions to other float types are refused where they carry a derivative. Tests run every formula in both widths under the oracle and require the same slope (`tests/forward_mixed_floats.rs`).
+
+`reverse` differentiates a branch along the arm that ran, nested branches included: the condition's value is kept for the reverse sweep, and a local declared inside an arm is declared at the top of the produced function so that sweep can read it. Loops and early exits are still refused (`tests/reverse_matches_forward.rs`).
+
+`reverse(&kernel, &wrt)` returns a kernel that runs the original and then computes the gradient: an output's adjoint buffer holds the seed and is consumed, an input's gradient is added to its adjoint buffer, and a float scalar parameter's gradient is written to a one-element buffer. It covers one thread running `Let`, `Assign`, `Load`, `Store` and `If`; a launched kernel, allocations, loops, early exits, calls, collectives and read-write float buffers are refused by name. The partial derivatives come from the forward-mode rules. Tests require reverse mode to be the transpose of forward mode under the oracle, and check one case against central differences (`tests/reverse_matches_forward.rs`).
+
+---
+
 ## `0.91.2` — `DeviceLimits` and `check_device_limits`, a fit check from what any device reports
 
 `capability::DeviceLimits` holds the per-axis block maximum, the threads per block, the shared bytes per block and the

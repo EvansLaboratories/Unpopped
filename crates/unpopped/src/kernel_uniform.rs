@@ -54,6 +54,7 @@ pub(crate) fn check_barriers(
         warp: stated_warp(k),
         lane_ctx: false,
         returned: false,
+        returned_block: false,
         changed: false,
         check: false,
     };
@@ -61,6 +62,7 @@ pub(crate) fn check_barriers(
     loop {
         w.changed = false;
         w.returned = false;
+        w.returned_block = false;
         w.block(&k.body, false, &mut false)?;
         if !w.changed {
             break;
@@ -68,7 +70,47 @@ pub(crate) fn check_barriers(
     }
     w.check = true;
     w.returned = false;
+    w.returned_block = false;
     w.block(&k.body, false, &mut false)
+}
+
+/// The expressions a `TileLoad` or a `TileStore` evaluates: its place's indices, the row stride and the origin.
+fn moved<'a>(
+    place: &'a Place,
+    per_row: &'a ScalarExpr,
+    origin: &'a [ScalarExpr; 2],
+) -> Vec<&'a ScalarExpr> {
+    let mut v: Vec<&ScalarExpr> = match place {
+        Place::Alloc { index, .. } => vec![index],
+        Place::Logical { coords, .. } => coords.iter().collect(),
+        _ => Vec::new(),
+    };
+    v.push(per_row);
+    v.extend(origin);
+    v
+}
+
+/// The tile a tile statement writes or stores, and every expression it evaluates.
+fn tile_operands(st: &Stmt) -> (u32, Vec<&ScalarExpr>) {
+    match st {
+        Stmt::TileLoad {
+            d,
+            src,
+            elements_per_row,
+            origin,
+            ..
+        } => (*d, moved(src, elements_per_row, origin)),
+        Stmt::TileStore {
+            a,
+            dst,
+            elements_per_row,
+            origin,
+            ..
+        } => (*a, moved(dst, elements_per_row, origin)),
+        Stmt::TileFill { d, value } => (*d, vec![value]),
+        Stmt::TileMma { d, .. } => (*d, Vec::new()),
+        _ => unreachable!("tile_operands is called for a tile statement"),
+    }
 }
 
 /// Whether `b` holds a `Barrier` of `Device` or `Cluster` scope: its threads span blocks, so a value read from `BlockIdx`
@@ -112,6 +154,9 @@ struct Walk<'a> {
     /// A `Return` under lane-divergent control has been walked (in program order, so far): some lanes of a subgroup may have
     /// left, and a `Subgroup` collective after it would see fewer lanes than the oracle runs it over (`CollectiveAfterReturn`).
     returned: bool,
+    /// The same for a `Return` under control that may differ between any two threads of the block: some of the holders of
+    /// a `WorkgroupTile` may have left.
+    returned_block: bool,
     changed: bool,
     check: bool,
 }
@@ -336,10 +381,10 @@ impl Walk<'_> {
     /// is not poison here (the checker has always accepted one before a barrier and the oracle traps a stranded peer).
     fn loop_body(&mut self, b: &Block, div: bool, poisoned: &mut bool) -> Result<(), KernelError> {
         let before = *poisoned;
-        let returned_before = self.returned;
+        let returned_before = (self.returned, self.returned_block);
         self.block(b, div, poisoned)?;
         // a lane that left (`Break`, `Continue`) or returned late in one pass is also gone at the start of the next
-        if (!before && *poisoned) || (!returned_before && self.returned) {
+        if (!before && *poisoned) || returned_before != (self.returned, self.returned_block) {
             self.block(b, div, poisoned)?;
         }
         *poisoned = before;
@@ -460,18 +505,28 @@ impl Walk<'_> {
             // A `Return` under control that may differ between the lanes of a subgroup takes some lanes out. It is no poison
             // for a barrier (the checker has always accepted one before a `Barrier`; the oracle traps a stranded peer), but
             // a `Subgroup` collective after it is refused (`CollectiveAfterReturn`).
-            Stmt::Return => self.returned |= self.lane_ctx,
+            Stmt::Return => {
+                self.returned |= self.lane_ctx;
+                self.returned_block |= div || *poisoned;
+            }
             // an MMA is a rendezvous of its subgroup, like a barrier; it defines no local
             Stmt::Mma { .. }
             | Stmt::Wgmma { .. }
             | Stmt::MatrixLoad { .. }
-            | Stmt::MatrixStore { .. }
-            | Stmt::TileLoad { .. }
+            | Stmt::MatrixStore { .. } => {
+                if self.check && (div || *poisoned) {
+                    return Err(KernelError::BarrierDivergent);
+                }
+            }
+            Stmt::TileLoad { .. }
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }
             | Stmt::TileStore { .. } => {
                 if self.check && (div || *poisoned) {
                     return Err(KernelError::BarrierDivergent);
+                }
+                if self.check {
+                    self.tile_site(st)?;
                 }
             }
             Stmt::Break | Stmt::Continue => *poisoned |= div,
@@ -575,6 +630,27 @@ impl Walk<'_> {
                 }
             }
             _ => unreachable!("defines is called for local-defining statements only"),
+        }
+        Ok(())
+    }
+
+    /// What the holders of a tile owe a tile statement besides reaching it: they are all still there, and they pass the
+    /// same operands. The holders are the lanes of a subgroup (`Tile`) or the threads of the block (`WorkgroupTile`).
+    fn tile_site(&self, st: &Stmt) -> Result<(), KernelError> {
+        let (tile, operands) = tile_operands(st);
+        let block = self
+            .k
+            .allocs
+            .get(tile as usize)
+            .is_some_and(|a| a.space == MemorySpace::WorkgroupTile);
+        let refuse = |why| Err(KernelError::Tile { alloc: tile, why });
+        if (block && self.returned_block) || (!block && self.returned) {
+            return refuse(
+                "a tile statement after a Return that some holders of the tile may have taken",
+            );
+        }
+        if operands.into_iter().any(|e| self.expr_at(e, !block)) {
+            return refuse("a tile statement with an operand that may differ between its holders");
         }
         Ok(())
     }

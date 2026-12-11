@@ -2,15 +2,16 @@
 //! The derivative of a scalar expression. `None` means "zero", so that a term that does not depend on a differentiated
 //! value is never built (`pow(a, b)` with a constant `b` takes no logarithm of `a`).
 
-use unpopped::ir::{BinaryOp, CastSpec, ScalarExpr as E, UnaryOp};
+use unpopped::ir::{BinaryOp, CastSpec, Saturation, ScalarExpr as E, UnaryOp};
+use unpopped_vocab::ElementKind;
 
+use crate::floats::has_tangent;
 use crate::{AutodiffError, Tangents, is_integer, variant_name};
 
 type Derivative = Result<Option<E>, AutodiffError>;
 
-fn c(v: f64) -> E {
-    E::Const(v)
-}
+/// Makes a constant in the type of the operation being differentiated.
+type Constant<'a> = &'a dyn Fn(f64) -> E;
 
 fn add(a: E, b: E) -> E {
     E::Add(Box::new(a), Box::new(b))
@@ -53,14 +54,14 @@ fn scaled(d: Option<E>, factor: &E) -> Option<E> {
 }
 
 /// Either arm's derivative, chosen by `cond`.
-fn chosen(cond: E, a: Option<E>, b: Option<E>) -> Option<E> {
+fn chosen(cond: E, (a, b): (Option<E>, Option<E>), zero: E) -> Option<E> {
     if a.is_none() && b.is_none() {
         return None;
     }
     Some(select(
         cond,
-        a.unwrap_or_else(|| c(0.0)),
-        b.unwrap_or_else(|| c(0.0)),
+        a.unwrap_or_else(|| zero.clone()),
+        b.unwrap_or(zero),
     ))
 }
 
@@ -92,15 +93,21 @@ impl Tangents {
                 self.derivative(add_to)?,
             ),
             E::Unary(op, a) => match self.derivative(a)? {
-                Some(d) => unary(*op, a, e)?.map(|slope| mul(d, slope)),
+                Some(d) => {
+                    let ty = self.ty_of(e)?;
+                    let c = |v| self.constant(v, ty);
+                    unary(*op, (a, e), &c)?.map(|slope| mul(d, slope))
+                }
                 None => None,
             },
             E::Binary(op, a, b) => self.binary(*op, (a, b), e)?,
             E::Select(cond, a, b) => {
-                chosen((**cond).clone(), self.derivative(a)?, self.derivative(b)?)
+                let arms = (self.derivative(a)?, self.derivative(b)?);
+                chosen((**cond).clone(), arms, self.constant(0.0, self.ty_of(e)?))
             }
             E::Cast(a, spec) => self.cast(a, *spec)?,
-            E::Bitcast(_, to) if is_integer(*to) => None,
+            // To an integer, or a constant spelled by its bits.
+            E::Bitcast(x, to) if is_integer(*to) || matches!(**x, E::ConstInt(..)) => None,
             other => return Err(AutodiffError::Unsupported(variant_name(other))),
         })
     }
@@ -122,11 +129,23 @@ impl Tangents {
         }
         match self.derivative(a)? {
             None => Ok(None),
-            Some(d) if spec.to == self.compute => Ok(Some(d)),
+            Some(d) if has_tangent(spec.to) && spec.sat == Saturation::Wrap => {
+                Ok(Some(self.converted(d, a, spec)?))
+            }
             Some(_) => Err(AutodiffError::Unsupported(
-                "a conversion to another float type".into(),
+                "a saturating conversion, or one to a type with no tangent,".into(),
             )),
         }
+    }
+
+    /// The tangent `d` of `a`, converted as `a` is.
+    fn converted(&self, d: E, a: &E, spec: CastSpec) -> Result<E, AutodiffError> {
+        let from: ElementKind = self.ty_of(a)?;
+        Ok(if from == spec.to {
+            d
+        } else {
+            E::Cast(Box::new(d), spec)
+        })
     }
 
     fn binary(&self, op: BinaryOp, (a, b): (&E, &E), whole: &E) -> Derivative {
@@ -139,11 +158,14 @@ impl Tangents {
             return Ok(None);
         }
         let first_wins = |cmp| bin(cmp, a.clone(), b.clone());
+        let ty = self.ty_of(a)?;
+        let zero = self.constant(0.0, ty);
         Ok(match op {
-            B::Max | B::FmaxIeee => chosen(first_wins(B::CmpGe), da, db),
-            B::Min | B::FminIeee => chosen(first_wins(B::CmpLe), da, db),
+            B::Max | B::FmaxIeee => chosen(first_wins(B::CmpGe), (da, db), zero),
+            B::Min | B::FminIeee => chosen(first_wins(B::CmpLe), (da, db), zero),
             B::Pow => {
-                let lower = bin(B::Pow, a.clone(), sub(b.clone(), c(1.0)));
+                let one = self.constant(1.0, ty);
+                let lower = bin(B::Pow, a.clone(), sub(b.clone(), one));
                 let by_base = scaled(da, &mul(b.clone(), lower));
                 let by_exponent = scaled(db, &mul(whole.clone(), un(UnaryOp::Log, a.clone())));
                 sum(by_base, by_exponent)
@@ -154,7 +176,7 @@ impl Tangents {
 }
 
 /// The slope of `op` at `x`, where `y = op(x)`. `None` for a piecewise-constant function.
-fn unary(op: UnaryOp, x: &E, y: &E) -> Derivative {
+fn unary(op: UnaryOp, (x, y): (&E, &E), c: Constant<'_>) -> Derivative {
     use UnaryOp as U;
     let x = || x.clone();
     let y = || y.clone();
@@ -196,14 +218,14 @@ fn unary(op: UnaryOp, x: &E, y: &E) -> Derivative {
             let s = un(U::Sigmoid, x());
             mul(s.clone(), add(c(1.0), mul(x(), sub(c(1.0), s))))
         }
-        U::Erf => gaussian(x()),
-        U::Erfc => un(U::Neg, gaussian(x())),
+        U::Erf => gaussian(x(), c),
+        U::Erfc => un(U::Neg, gaussian(x(), c)),
         other => return Err(AutodiffError::Unsupported(variant_name(&other))),
     }))
 }
 
 /// The slope of `erf`: `2/sqrt(pi) * exp(-x*x)`.
-fn gaussian(x: E) -> E {
+fn gaussian(x: E, c: Constant<'_>) -> E {
     mul(
         c(std::f64::consts::FRAC_2_SQRT_PI),
         un(UnaryOp::Exp, un(UnaryOp::Neg, mul(x.clone(), x))),
