@@ -171,6 +171,7 @@ variants! {
     Tcgen05Mma { .. },
     Tcgen05MmaPair { .. },
     Tcgen05Cp { .. },
+    Tcgen05Shift { .. },
     Tcgen05Commit { .. },
     Tcgen05CommitMulticast { .. },
     Tcgen05Alloc { .. },
@@ -1446,6 +1447,22 @@ fn tcgen05_ld() -> KernelFn {
     ])
 }
 
+/// `Tcgen05Shift`: `tcgen05.shift.down.cta_group::1` on the first 32 lanes, issued by thread 0.
+fn tcgen05_shift() -> KernelFn {
+    f32_kernel(
+        "tcgen05_shift",
+        &[],
+        vec![on_thread0(vec![Stmt::Tcgen05Shift {
+            d: 0,
+            lane: u(0),
+            col: u(0),
+            two_block: false,
+        }])],
+    )
+    .with_launch(warpgroup())
+    .with_allocs(vec![alloc("tmem", MemorySpace::Tensor, F32, 128 * 8)])
+}
+
 /// `CopyAsync`: a 16-byte `cp.async` from a buffer into `Shared`.
 fn copy_async() -> KernelFn {
     kernel(
@@ -2020,6 +2037,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Tcgen05Mma", k(tcgen05_mma())),
         ("Tcgen05MmaPair", k(tcgen05_mma_pair())),
         ("Tcgen05Cp", k(tcgen05_cp())),
+        ("Tcgen05Shift", k(tcgen05_shift())),
         ("Tcgen05Commit", k(tcgen05_commit())),
         ("Tcgen05CommitMulticast", k(tcgen05_commit_multicast())),
         ("Tcgen05Alloc", k(tcgen05_alloc())),
@@ -2340,6 +2358,7 @@ pub fn needs(name: &str) -> &'static str {
         "Tcgen05Mma" => "warpgroup launch, shared tiles, tensor memory, operand layouts",
         "Tcgen05MmaPair" => "warpgroup launch, two-block cluster, shared tiles, tensor memory",
         "Tcgen05Cp" => "warpgroup launch, shared source, tensor memory, operand layouts",
+        "Tcgen05Shift" => "warpgroup launch, tensor memory",
         "Tcgen05Commit" => "warpgroup launch, mbarrier",
         "Tcgen05CommitMulticast" => "warpgroup launch, two-block cluster, mbarrier",
         "Tcgen05Ld" => "warpgroup launch, tensor memory",
@@ -2384,8 +2403,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 96 variants on this base, and U92 adds two
-        assert_eq!(ALL.len(), 98, "the Stmt variants this list was written for");
+        // the positive control: the enum has 96 variants on this base; U92 adds two and U98 one
+        assert_eq!(ALL.len(), 99, "the Stmt variants this list was written for");
     }
 
     #[test]

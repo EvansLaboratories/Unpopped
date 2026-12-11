@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **What `Stmt::Tcgen05Mma` and `Stmt::Tcgen05Ld` do** (ROADMAP U7 slice S5; no descriptors, no swizzle, no `alloc`). A
+//! **What `Stmt::Tcgen05Mma`, `Stmt::Tcgen05Shift` and `Stmt::Tcgen05Ld` do** (ROADMAP U7 slice S5; no descriptors, no swizzle, no `alloc`). A
 //! tensor-memory allocation is `128 * columns` 32-bit cells in the block's array (`MemorySpace::Tensor`, stored beside
 //! `Shared`), cell `(lane, column)` at `lane * columns + column`. The issuing thread of a `Tcgen05Mma` reads the `A` tile
 //! (128 rows) and the `B` tile (`n` rows) as ordinary logged `Shared` loads, forms `D = A.B + scale_d * D` with the
@@ -12,6 +12,7 @@ use super::Val;
 use super::accum_policy::{tf32, to_f16};
 use super::float_codec::{f16_to_f64, f32_to_f16_bits};
 use super::kernel_eval::{KernelTrap, Machine};
+use super::kernel_mem::AccessKind;
 use super::kernel_wgmma::ReadMark;
 use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
@@ -20,6 +21,26 @@ use unpopped_vocab::ElementKind;
 
 /// Lanes of tensor memory, rows of `A` and of `D`.
 const M: usize = 128;
+/// Rows a `Tcgen05Shift` moves within, and the columns of its 32-byte element.
+const SHIFT_ROWS: usize = 32;
+const SHIFT_COLS: usize = 8;
+
+/// The cell moves of one `tcgen05.shift.down`, as `(from, to)`, in an order that never reads a cell already written.
+fn shift_moves(cols: usize, lane: usize, col: usize) -> impl Iterator<Item = (usize, usize)> {
+    (0..SHIFT_ROWS - 1).rev().flat_map(move |r| {
+        (col..col + SHIFT_COLS).map(move |c| ((lane + r) * cols + c, (lane + r + 1) * cols + c))
+    })
+}
+
+/// Move the cells (4 bytes each) and their initialised marks, then leave row `lane` uninitialised: PTX does not say
+/// what it holds.
+fn shift_cells(bytes: &mut [u8], init: &mut [bool], cols: usize, lane: usize, col: usize) {
+    for (from, to) in shift_moves(cols, lane, col) {
+        bytes.copy_within(4 * from..4 * from + 4, 4 * to);
+        init[to] = init[from];
+    }
+    init[lane * cols + col..lane * cols + col + SHIFT_COLS].fill(false);
+}
 
 fn cell(i: usize) -> ScalarExpr {
     ScalarExpr::ConstInt(i as i128, ElementKind::I64)
@@ -382,6 +403,43 @@ impl Machine<'_> {
         Ok(())
     }
 
+    /// Run a one-block `Tcgen05Shift`: every cell it reads or writes is a logged access of the issuing thread.
+    pub(super) fn tcgen05_shift(
+        &mut self,
+        d: u32,
+        lane: &ScalarExpr,
+        col: &ScalarExpr,
+    ) -> Result<(), KernelTrap> {
+        self.require_tmem(d)?;
+        let cols = self.tmem_columns(d);
+        let lane = usize::try_from(self.wgmma_int(lane)?)
+            .ok()
+            .filter(|l| *l < M && l % SHIFT_ROWS == 0)
+            .ok_or(KernelTrap::TmemMisuse {
+                what: "a tcgen05.shift whose lane is not 0, 32, 64 or 96",
+            })?;
+        let col = usize::try_from(self.wgmma_int(col)?)
+            .ok()
+            .filter(|c| c.checked_add(SHIFT_COLS).is_some_and(|end| end <= cols))
+            .ok_or(KernelTrap::AllocOutOfBounds { alloc: d })?;
+        let Some(c) = self.ctx.as_mut() else {
+            return Err(KernelTrap::Unsupported("tensor memory outside run_launch"));
+        };
+        for (from, to) in shift_moves(cols, lane, col) {
+            c.log_shared(d, from, MemorySpace::Tensor, AccessKind::Read)?;
+            c.log_shared_write(d, to, MemorySpace::Tensor, AccessKind::Write, false)?;
+        }
+        // row `lane` loses its value, which is a write too
+        for i in lane * cols + col..lane * cols + col + SHIFT_COLS {
+            c.log_shared_write(d, i, MemorySpace::Tensor, AccessKind::Write, false)?;
+        }
+        let m = c
+            .mem_mut(d, MemorySpace::Tensor)
+            .expect("the tensor allocation has an instance");
+        shift_cells(&mut m.bytes, &mut m.init, cols, lane, col);
+        Ok(())
+    }
+
     /// Run a `Tcgen05Ld`: this thread's lane, `count` columns from `col`, into `dst`.
     pub(super) fn tcgen05_ld(
         &mut self,
@@ -403,5 +461,51 @@ impl Machine<'_> {
             self.alloc_store(dst, &cell(j), v)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 128 rows of `cols` cells, cell `i` holding `i`.
+    fn memory(cols: usize) -> (Vec<u8>, Vec<bool>) {
+        let bytes = (0..M * cols).flat_map(|i| (i as u32).to_le_bytes());
+        (bytes.collect(), vec![true; M * cols])
+    }
+
+    fn word(bytes: &[u8], i: usize) -> usize {
+        u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()) as usize
+    }
+
+    #[test]
+    fn a_shift_moves_each_row_of_the_strip_down_one_and_nothing_else() {
+        let (cols, lane, col) = (32, 64, 8);
+        let (mut bytes, mut init) = memory(cols);
+        shift_cells(&mut bytes, &mut init, cols, lane, col);
+        for row in 0..M {
+            for c in 0..cols {
+                let i = row * cols + c;
+                let in_strip = (col..col + SHIFT_COLS).contains(&c);
+                if in_strip && row == lane {
+                    assert!(!init[i], "row {row} column {c} is left uninitialised");
+                    continue;
+                }
+                assert!(init[i]);
+                let moved = in_strip && (lane + 1..lane + SHIFT_ROWS).contains(&row);
+                let expected = if moved { i - cols } else { i };
+                assert_eq!(word(&bytes, i), expected, "row {row} column {c}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shift_carries_the_uninitialised_marks_with_the_rows() {
+        let cols = 8;
+        let (mut bytes, mut init) = memory(cols);
+        init[3 * cols..4 * cols].fill(false);
+        shift_cells(&mut bytes, &mut init, cols, 0, 0);
+        let unset: Vec<usize> = (0..M).filter(|row| !init[row * cols]).collect();
+        assert_eq!(unset, [0, 4]);
     }
 }

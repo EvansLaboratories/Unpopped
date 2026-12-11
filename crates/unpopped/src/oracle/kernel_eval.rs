@@ -493,6 +493,7 @@ impl<'a> Machine<'a> {
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
+            | Stmt::Tcgen05Shift { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
             | Stmt::Tcgen05RelinquishPermit => {
@@ -770,6 +771,19 @@ impl<'a> Machine<'a> {
             Stmt::Tcgen05Alloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, true)?,
             Stmt::Tcgen05Dealloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, false)?,
             Stmt::Tcgen05RelinquishPermit => self.tcgen05_relinquish()?,
+            Stmt::Tcgen05Shift {
+                d,
+                lane,
+                col,
+                two_block,
+            } => {
+                if *two_block {
+                    return Err(KernelTrap::Unsupported(
+                        "Tcgen05Shift with two_block (tcgen05.shift.cta_group::2)",
+                    ));
+                }
+                self.tcgen05_shift(*d, lane, col)?;
+            }
             Stmt::Tcgen05Ld {
                 src,
                 col,

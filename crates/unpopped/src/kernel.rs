@@ -1835,7 +1835,7 @@ pub enum Stmt {
     /// swizzle modes (no ISA text was read), `tcgen05.alloc`/`dealloc` (the allocation is static), tensor-memory `A`,
     /// `cta_group::2` pairs, transposed operands, sparse kinds, the block-scaled forms that [`Tcgen05BlockScale`] lists as not built,
     /// half-precision accumulate,
-    /// `tcgen05.st`/`cp`/`shift`, and ordering of an in-flight product against a later product.
+    /// `tcgen05.st`, and ordering of an in-flight product against a later product.
     Tcgen05Mma {
         /// Columns of `B` and `D`: a multiple of 8, 8 to 256.
         n: u32,
@@ -1996,6 +1996,30 @@ pub enum Stmt {
         d: u32,
         /// The first destination column. An integer expression.
         d_col: ScalarExpr,
+        /// `.cta_group::2` (`false`, the default, is `.cta_group::1`).
+        #[serde(default)]
+        two_block: bool,
+    },
+    /// `tcgen05.shift.down` (ROADMAP U98): move the rows of an 8-column (32-byte) strip of **tensor memory** down by one
+    /// row, issued by one thread for the 32 lanes from `lane` (PTX ISA 9.5 9.7.18.9.3: "the shifting of 32-byte elements
+    /// downwards across all the rows, except the last, by one row", the lane of the address "aligned to 32"). Row
+    /// `lane + r` moves to row `lane + r + 1` for `r` in `0..31`; what row `lane + 31` held is gone.
+    ///
+    /// PTX does not say what row `lane` holds afterwards, so the oracle leaves it **uninitialised**: a read of it traps
+    /// until something writes it. A `lane` that is not 0, 32, 64 or 96 traps (`KernelTrap::TmemMisuse`).
+    ///
+    /// Asynchronous: other observers wait for completion through a [`Stmt::Tcgen05Commit`] and its `mbarrier`. In the
+    /// oracle it completes at issue.
+    ///
+    /// `two_block` is `.cta_group::2` (the thread's block and its peer), under the rules of [`Stmt::Tcgen05MmaPair`]; the
+    /// oracle refuses it by name. No emitter in this repository lowers either form.
+    Tcgen05Shift {
+        /// The `Tensor` allocation shifted in place (index into [`KernelFn::allocs`]), at least 8 columns.
+        d: u32,
+        /// The first of the 32 lanes. An integer expression: 0, 32, 64 or 96.
+        lane: ScalarExpr,
+        /// The first of the 8 columns. An integer expression.
+        col: ScalarExpr,
         /// `.cta_group::2` (`false`, the default, is `.cta_group::1`).
         #[serde(default)]
         two_block: bool,

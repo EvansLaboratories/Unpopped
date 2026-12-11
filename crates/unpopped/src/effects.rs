@@ -524,6 +524,10 @@ impl<'a> Walk<'a> {
                 self.read(src);
                 self.write_alloc(*d);
             }
+            Stmt::Tcgen05Shift { d, .. } => {
+                self.read_alloc(*d);
+                self.write_alloc(*d);
+            }
             Stmt::Tcgen05Ld { src, dst, .. } => {
                 self.read_alloc(*src);
                 self.write_alloc(*dst);

@@ -259,12 +259,14 @@ fn check_cta_group(k: &KernelFn, two_block: bool) -> Result<(), KernelError> {
     Ok(())
 }
 
-/// Whether `body` holds, at any depth, a product or copy that takes two blocks (`two_block`) or one.
+/// Whether `body` holds, at any depth, a product, copy or shift that takes two blocks (`two_block`) or one.
 fn has_cta_group(body: &[Stmt], two_block: bool) -> bool {
     body.iter().any(|st| match st {
         Stmt::Tcgen05Mma { .. } => !two_block,
         Stmt::Tcgen05MmaPair { .. } => two_block,
-        Stmt::Tcgen05Cp { two_block: t, .. } => *t == two_block,
+        Stmt::Tcgen05Cp { two_block: t, .. } | Stmt::Tcgen05Shift { two_block: t, .. } => {
+            *t == two_block
+        }
         Stmt::If { then, els, .. } => {
             has_cta_group(&then.0, two_block) || has_cta_group(&els.0, two_block)
         }
@@ -315,6 +317,29 @@ fn check_cp(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     // no rows: the offsets and the start are what a descriptor carries; which bytes the copy reads is not modelled
     check_layout(k, src, layout, 0, 2 * MAX_DESCRIPTOR_OFFSET + 16, bytes).map_err(refuse)?;
     check_int(k, d_col, sc)
+}
+
+/// `tcgen05.shift` (ROADMAP U98): a tensor-memory allocation that holds a 32-byte element, integer addresses, and the
+/// `.cta_group` rules.
+fn check_shift(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::Tcgen05Shift {
+        d,
+        lane,
+        col,
+        two_block,
+    } = st
+    else {
+        unreachable!("check_shift is called for a Tcgen05Shift");
+    };
+    check_cta_group(k, *two_block)?;
+    check_tmem(k, *d)?;
+    if !matches!(k.allocs[*d as usize].extent, Extent::Static(n) if n / 128 >= 8) {
+        return Err(refuse(
+            "a shift in a tensor allocation with fewer than 8 columns",
+        ));
+    }
+    check_int(k, lane, sc)?;
+    check_int(k, col, sc)
 }
 
 /// The block-scaled operands (PTX ISA 9.5 9.7.18.10.7, Tables 70 and 71; see [`Tcgen05BlockScale`]).
@@ -456,6 +481,7 @@ pub(super) fn check_tcgen05(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), K
         }
         Stmt::Tcgen05MmaPair { .. } => check_mma_pair(k, st, sc),
         Stmt::Tcgen05Cp { .. } => check_cp(k, st, sc),
+        Stmt::Tcgen05Shift { .. } => check_shift(k, st, sc),
         Stmt::Tcgen05CommitMulticast { .. } => check_commit_multicast(k, st, sc),
         Stmt::Tcgen05Alloc { d, ncols } | Stmt::Tcgen05Dealloc { d, ncols } => {
             if k.launch.is_none() {

@@ -403,6 +403,9 @@ impl Emitter<'_> {
                     "tcgen05.cp (Tcgen05Cp) is lowered by an NVIDIA emitter only",
                 ));
             }
+            Stmt::Tcgen05Shift { .. } => {
+                return Err(refuse("tcgen05.shift (Tcgen05Shift) is not lowered here"));
+            }
             Stmt::Tcgen05CommitMulticast { .. } => {
                 return Err(refuse(
                     "tcgen05.commit.multicast::cluster (Tcgen05CommitMulticast) is lowered by an NVIDIA emitter only",
