@@ -24,7 +24,9 @@
 
 use crate::exec::{ExecId, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ScalarExpr};
-use crate::kernel::{BarrierKind, Block, CallArg, KernelError, KernelFn, Place, Stmt};
+use crate::kernel::{
+    BarrierKind, Block, CallArg, GridRegisterOp, KernelError, KernelFn, Place, Stmt,
+};
 use crate::kernel_extern::ExternSig;
 use crate::types::operands;
 use unpopped_vocab::ElementKind;
@@ -506,6 +508,9 @@ impl Walk<'_> {
             | Stmt::MaskedCollective { .. }
             | Stmt::CollectiveTuple { .. }
             | Stmt::ReadCounter { .. }
+            | Stmt::StreamKShare { .. }
+            | Stmt::WorkRequest { .. }
+            | Stmt::GridRegisters { .. }
             | Stmt::Call { .. }
             | Stmt::CallTuple { .. }
             | Stmt::ExternCall { .. } => self.defines(st, div, *poisoned)?,
@@ -538,6 +543,8 @@ impl Walk<'_> {
             | Stmt::MaskedSync { .. }
             | Stmt::CopyAsync { .. }
             | Stmt::CopyBulk { .. }
+            | Stmt::CopyBulkMulticast { .. }
+            | Stmt::MbarCluster { .. }
             | Stmt::CopyUnpack { .. }
             | Stmt::WgmmaFence
             | Stmt::WgmmaCommit
@@ -548,6 +555,7 @@ impl Walk<'_> {
             | Stmt::Tcgen05MmaPair { .. }
             | Stmt::Tcgen05Cp { .. }
             | Stmt::Tcgen05Commit { .. }
+            | Stmt::Tcgen05CommitMulticast { .. }
             | Stmt::Tcgen05Ld { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
@@ -694,6 +702,21 @@ impl Walk<'_> {
             // skip any of them; every other scope needs block-uniform control.
             // a clock differs between threads; an SM id is treated the same way (conservative)
             Stmt::ReadCounter { result, .. } => self.mark(*result),
+            Stmt::StreamKShare {
+                tiles,
+                iters_per_tile,
+                first,
+                count,
+            } => {
+                let block = self.expr(tiles) || self.expr(iters_per_tile);
+                let lane = self.expr_lane(tiles) || self.expr_lane(iters_per_tile);
+                self.mark_by(*first, block, lane);
+                self.mark_by(*count, block, lane);
+            }
+            // the block asks as one, so every thread gets the same answer: nothing is marked
+            Stmt::WorkRequest { .. } | Stmt::GridRegisters { .. } => {
+                self.collective_site(Scope::Block, skipped, skipped_lane)?;
+            }
             Stmt::Collective { result, scope, .. } => {
                 self.mark(*result);
                 self.collective_site(*scope, skipped, skipped_lane)?;
@@ -876,6 +899,18 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             | Stmt::ReadCounter { result, .. } => {
                 one(*result, defs);
             }
+            Stmt::StreamKShare { first, count, .. } => {
+                one(*first, defs);
+                one(*count, defs);
+            }
+            Stmt::WorkRequest { granted, block } => {
+                one(*granted, defs);
+                block.iter().for_each(|l| one(*l, defs));
+            }
+            Stmt::GridRegisters {
+                op: GridRegisterOp::Take { granted },
+                ..
+            } => one(*granted, defs),
             Stmt::CollectiveTuple { results, .. }
             | Stmt::CallTuple { results, .. }
             | Stmt::ExternCall { results, .. } => results.iter().for_each(|r| one(*r, defs)),

@@ -584,6 +584,19 @@ const fn default_tcgen05_m() -> u32 {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct Block(pub Vec<Stmt>);
 
+/// Which way a [`Stmt::GridRegisters`] moves registers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum GridRegisterOp {
+    /// Ask the grid's pool for registers. The pool may refuse.
+    Take {
+        /// The `U32` local, declared by the statement, that receives 1 when the registers were granted, else 0.
+        granted: u32,
+    },
+    /// Return registers to the grid's pool.
+    Give,
+}
+
 /// The register a [`Stmt::ReadCounter`] reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -633,6 +646,38 @@ pub enum SampleAddress {
     Clamp,
     /// The index modulo the extent.
     Wrap,
+}
+
+/// What a [`Stmt::MbarCluster`] does to each barrier it reaches.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum MbarClusterOp {
+    /// `mbarrier.arrive` (release); with `tx`, `mbarrier.arrive.expect_tx`, which first adds that many bytes to the
+    /// transaction count. A `U32` expression.
+    Arrive {
+        /// Bytes to expect.
+        tx: Option<ScalarExpr>,
+    },
+    /// `mbarrier.expect_tx`: add `bytes` (a `U32` expression) to the transaction count.
+    ExpectTx {
+        /// How many bytes to expect.
+        bytes: ScalarExpr,
+    },
+    /// `mbarrier.complete_tx`: subtract `bytes` (a `U32` expression) from the transaction count.
+    CompleteTx {
+        /// The bytes that landed.
+        bytes: ScalarExpr,
+    },
+}
+
+/// Which blocks of the cluster a [`Stmt::MbarCluster`] reaches.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum MbarClusterTarget {
+    /// One block, by its cluster rank (an integer expression): the address is `mapa` of `bar` into that block, and the
+    /// instruction is spelled `.shared::cluster`.
+    Block(ScalarExpr),
+    /// Every block whose bit is set in this `U32` mask, bit `i` for cluster rank `i`
+    /// (`.shared::cluster.multicast::cluster::32b`, which PTX supports on `sm_107f` and its family only).
+    Mask(ScalarExpr),
 }
 
 /// The `.shape`, with the `.multicast` it requires, of a [`Stmt::Tcgen05Cp`] (PTX ISA 9.5 9.7.18.9.2). A shape is
@@ -1067,6 +1112,49 @@ pub enum Stmt {
         /// Registers per thread, indexed by warpgroup.
         regs_per_thread: Vec<u32>,
     },
+    /// This block's **stream-K share** of `tiles` output tiles of `iters_per_tile` contracted-axis steps each. The steps of
+    /// all the tiles, laid end to end (step `s` is step `s % iters_per_tile` of tile `s / iters_per_tile`), are cut into one
+    /// contiguous run per block of the grid; `first` and `count` receive where this block's run starts and how long it is.
+    /// The runs cover every step once, and the emitter chooses how a remainder is spread. A run may begin or end inside a
+    /// tile; combining the partial results is the kernel's own work. The operands are `U32` (their product must fit one),
+    /// and `first` and `count` are `U32` locals declared by the statement.
+    ///
+    /// **NVIDIA only:** only an NVIDIA emitter lowers it. The reference interpreter and every other emitter refuse it by
+    /// name.
+    StreamKShare {
+        /// How many output tiles the launch computes.
+        tiles: ScalarExpr,
+        /// Contracted-axis steps per tile.
+        iters_per_tile: ScalarExpr,
+        /// The local that receives the first step of this block's run.
+        first: u32,
+        /// The local that receives the length of the run.
+        count: u32,
+    },
+    /// A **work request** (cluster launch control, PTX `clusterlaunchcontrol.try_cancel`): the block asks to take over a
+    /// block of this launch that has not started. If granted, `granted` is 1, that block never runs and `block` receives its
+    /// x, y and z index; otherwise `granted` is 0 and `block` is unspecified. All four are `U32` locals declared by the
+    /// statement, the same in every thread of the block. All threads of the block execute it together, in uniform control.
+    ///
+    /// **NVIDIA only**, as [`Stmt::StreamKShare`].
+    WorkRequest {
+        /// The local that receives 1 when granted, else 0.
+        granted: u32,
+        /// The locals that receive the index of the block taken over.
+        block: [u32; 3],
+    },
+    /// Move registers between this block and a **pool shared by the blocks of the grid**, so that blocks with different
+    /// roles hold different amounts. All threads of the block execute it together, in uniform control (blocks may differ
+    /// from each other). The count is per thread, a multiple of 8 from 8 to 232. It changes no value except the one a
+    /// [`GridRegisterOp::Take`] reports. The pool inside one block is [`Stmt::RegisterBudget`].
+    ///
+    /// **NVIDIA only**, as [`Stmt::StreamKShare`].
+    GridRegisters {
+        /// Take or give.
+        op: GridRegisterOp,
+        /// Registers per thread moved.
+        regs_per_thread: u32,
+    },
     /// `tl.assume(cond)` (ROADMAP U50, PM ruling Q10 A): a **value fact**. Each thread that reaches it states that `cond` holds (taken as
     /// an `If` condition is: a nonzero value, a NaN counts as true, `-0.0` as false); a thread for which it does not has undefined
     /// behaviour on a device. The oracle makes that **testable**: a false `cond` is `KernelTrap::AssumptionViolated`, so a front end that
@@ -1293,6 +1381,21 @@ pub enum Stmt {
     /// (`fence.mbarrier_init.release.cluster`). The oracle runs one proxy that sees an initialisation at once, so it does
     /// nothing there; an emitter for hardware spells it. `unpopped-cpu-c` refuses it.
     MbarInitFence,
+    /// An `mbarrier` operation on **other blocks of the cluster** (ROADMAP U93): `op` is applied to the barrier at the
+    /// same offset as `bar` in the shared memory of each block `target` names (PTX ISA 9.5 9.7.15.16.14 to .16). The
+    /// launch must name cluster dimensions.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation, so nothing it does to another block's barrier is checked here. Not modelled: `.relaxed` arrival, an
+    /// arrival count other than one, `arrive_drop`.
+    MbarCluster {
+        /// The barrier's offset, named by this block's own: a `Place::Alloc` of a `Shared` 64-bit element.
+        bar: Place,
+        /// The operation.
+        op: MbarClusterOp,
+        /// Which blocks.
+        target: MbarClusterTarget,
+    },
     /// Wait until the phase of the `mbarrier` at `bar` whose parity is `parity` (0 or 1) has completed
     /// (`mbarrier.try_wait.parity` in a loop): true once the barrier's current phase number has the other parity, so
     /// `parity` 0 waits for the first phase and `parity` 1 passes at once on a fresh barrier (the previous phase of
@@ -1702,7 +1805,7 @@ pub enum Stmt {
     ///
     /// **All `tcgen05` instructions of a kernel take the same `.cta_group`** (PTX 9.7.18.10.10.1), so a kernel holding this
     /// statement holds no [`Stmt::Tcgen05Mma`] and no one-block [`Stmt::Tcgen05Cp`], and an emitter spells its `Tcgen05Alloc`, `Tcgen05Dealloc`,
-    /// `Tcgen05RelinquishPermit` and `Tcgen05Commit` with `.cta_group::2` as well. The launch must name cluster
+    /// `Tcgen05RelinquishPermit`, `Tcgen05Commit` and `Tcgen05CommitMulticast` with `.cta_group::2` as well. The launch must name cluster
     /// dimensions with an even number of blocks.
     ///
     /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
@@ -1815,6 +1918,25 @@ pub enum Stmt {
         /// The barrier: a `Place::Alloc` of a `Shared` 64-bit element.
         bar: Place,
     },
+    /// `tcgen05.commit` with `.multicast::cluster` (ROADMAP U95): once the thread's earlier asynchronous `tcgen05`
+    /// operations have completed, one arrival on the `mbarrier` **at the same offset as `bar`** in the shared memory of
+    /// every block of the cluster that `cta_mask` names, bit `i` for cluster rank `i` (PTX ISA 9.5 9.7.18.12.1).
+    ///
+    /// `mask32` picks the qualifier: `false` is `.multicast::cluster::16b` (an emitter passes the low 16 bits of
+    /// `cta_mask`), `true` is `.multicast::cluster::32b`, which PTX supports on fewer targets. The launch must name cluster dimensions. In a kernel
+    /// with a [`Stmt::Tcgen05MmaPair`] an emitter spells it `.cta_group::2`, as every `tcgen05` instruction there.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation, so no arrival of it is checked here. Not modelled: `.sync_restrict::shared::read::mma::a`.
+    Tcgen05CommitMulticast {
+        /// The issuing block's barrier: a `Place::Alloc` of a `Shared` 64-bit element.
+        bar: Place,
+        /// Which blocks of the cluster are signalled: a `U32` expression.
+        cta_mask: ScalarExpr,
+        /// The 32-bit form (`false`, the default, is the 16-bit one).
+        #[serde(default)]
+        mask32: bool,
+    },
     /// `tcgen05.ld.32x32b`: each thread reads `count` consecutive columns from `col` of its tensor-memory lane into
     /// elements `0..count` of its `Private` allocation `dst`. Warp `w` of the block reaches lanes `32 * (w % 4)` ..
     /// `+ 32`, and its lane `l` reads lane `32 * (w % 4) + l`. Not a rendezvous in the oracle (the reads are logged
@@ -1882,6 +2004,29 @@ pub enum Stmt {
         elems: u32,
         /// The `mbarrier` (a `Shared` 64-bit element) the copy completes on.
         bar: Place,
+    },
+    /// [`Stmt::CopyBulk`] with `.multicast::cluster` (ROADMAP U93, U83): the source is copied to the same offset as
+    /// `dst` in the shared memory of every block of the cluster that `cta_mask` names (bit `i` for cluster rank `i`),
+    /// and the completion is signalled on the `mbarrier` at the same offset as `bar` in each of them (PTX ISA 9.5
+    /// 9.7.10.28.4.1). `mask32` picks `.multicast::cluster::32b`; `false` is `::16b` (an emitter passes the low 16 bits).
+    /// The launch must name cluster dimensions.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation. The tensor-map (descriptor) form of the multicast copy is not modelled.
+    CopyBulkMulticast {
+        /// The first destination element, by this block's own: a `Shared` allocation place.
+        dst: Place,
+        /// The first source element: a place of a readable global buffer of the same element type.
+        src: Place,
+        /// How many consecutive elements, as [`Stmt::CopyBulk`]'s.
+        elems: u32,
+        /// The `mbarrier` (a `Shared` 64-bit element) the copy completes on.
+        bar: Place,
+        /// Which blocks of the cluster receive it: a `U32` expression.
+        cta_mask: ScalarExpr,
+        /// The 32-bit form (`false`, the default, is the 16-bit one).
+        #[serde(default)]
+        mask32: bool,
     },
     /// Fill a bit-addressed FP4 tile: copy `groups` groups of 16 `F4E2M1` elements from the packed global buffer place `src`
     /// into the **byte** (`U8`) `Shared` allocation place `dst`, one 16-byte slot per group: the 8 data bytes (KISS packing,
@@ -2476,7 +2621,8 @@ pub struct KernelFn {
     /// work division, epilogue and cluster shape. Never what it computes: the oracle ignores it. An emitter **honours** every field
     /// the spec sets or **declines it by name** ([`crate::schedule::ScheduleSpec::set_fields`]), never silently ignoring one;
     /// `unpopped-cpu-c` honours none. `check_kernel` checks the spec ([`crate::schedule::check_schedule`]). The carrier gives
-    /// `WorkDivision::StreamK` and `Persistent` no meaning beyond their names: no emitter divides work by them (held).
+    /// `WorkDivision::StreamK` and `Persistent` no meaning beyond their names: a kernel that divides its work by stream-K
+    /// reads its share with [`Stmt::StreamKShare`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<Box<ScheduleSpec>>,
     /// Scalar parameters whose value is fixed when the kernel is built (a specialization constant), not passed at launch.
@@ -2850,6 +2996,11 @@ pub enum KernelError {
     },
     /// A [`Stmt::RegisterBudget`] the checker refuses.
     RegisterBudgetUnsupported {
+        /// What is wrong.
+        what: &'static str,
+    },
+    /// A `Stmt::StreamKShare`, `Stmt::WorkRequest` or `Stmt::GridRegisters` the checker refuses.
+    GridWorkUnsupported {
         /// What is wrong.
         what: &'static str,
     },

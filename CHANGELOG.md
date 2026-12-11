@@ -15,6 +15,45 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.104.0` — **BREAKING**: `Stmt::MbarCluster` and `Stmt::CopyBulkMulticast`, barrier operations and bulk copies that reach other blocks of a cluster
+
+`Stmt::MbarCluster { bar, op, target }` applies an `mbarrier` arrive (with or without `expect_tx`), expect-tx or
+complete-tx to the barrier at the same offset in another block of the cluster (`MbarClusterTarget::Block`) or in every
+block a mask names (`MbarClusterTarget::Mask`, the `.multicast::cluster::32b` form). `Stmt::CopyBulkMulticast` is the
+bulk copy from global to shared memory with `.multicast::cluster`. Only an NVIDIA emitter lowers them; the interpreter
+and `unpopped-cpu-c` refuse them by name. The tensor-map form of the multicast copy is not modelled. Breaking because
+`Stmt` gains two variants. ROADMAP U93, U83.
+
+`Stmt::Tcgen05CommitMulticast { bar, cta_mask, mask32 }` is `tcgen05.commit` with `.multicast::cluster` (PTX ISA 9.5
+9.7.18.12.1): after the thread's earlier asynchronous `tcgen05` operations complete, one arrival on the `mbarrier` at the
+same offset as `bar` in every block of the cluster that the `U32` `cta_mask` names. `mask32` picks the `::32b` form over
+the `::16b` one. The checker requires a launch that names clusters and a 64-bit `Shared` barrier. Only an NVIDIA emitter
+lowers it; the interpreter and `unpopped-cpu-c` refuse it by name. `.sync_restrict::shared::read::mma::a` is not
+modelled. Breaking because `Stmt` gains a variant. ROADMAP U95.
+
+---
+
+## `0.103.0` — **BREAKING**: `Stmt::StreamKShare`, `Stmt::WorkRequest` and `Stmt::GridRegisters`, sharing work and registers between the blocks of a grid
+
+Three statements that only an NVIDIA emitter lowers; the reference interpreter and `unpopped-cpu-c` refuse each by name.
+
+- `Stmt::StreamKShare` gives a block its contiguous run of the contracted-axis steps of all the output tiles. `WorkDivision::StreamK` stays a hint on the schedule.
+- `Stmt::WorkRequest` asks to take over a block of the launch that has not started (cluster launch control).
+- `Stmt::GridRegisters` takes registers from, or gives them to, a pool shared by the blocks of a grid, with the new `GridRegisterOp`. A role is a branch on the block index.
+
+New `KernelError::GridWorkUnsupported`. Verified by the checker's type, count and divergence rules and by the refusals (`tests/kernel_grid_work.rs` in `unpopped` and `unpopped-cpu-c`).
+
+---
+
+## `0.102.1` — tests for the shader clock, persistent kernels and warp specialization (Slang row 56, Triton rows 51 and 58)
+
+Tests only; no API change. Two clock reads (`Stmt::ReadCounter`) subtract to a `U64` elapsed count. A kernel whose two
+warpgroups take a producer and a consumer role, each with its own `Stmt::RegisterBudget` count, joined by a named barrier,
+runs in the reference interpreter; without the consumer's wait it does not. The whole-tile persistent loop test now names the
+Triton row it covers. Stream-K work division and cluster launch control are not covered here.
+
+---
+
 ## `0.102.0` — **BREAKING**: `Stmt::AtomicLoad` and `Stmt::AtomicStore`, ordered atomic accesses for NVIDIA emitters
 
 An atomic read or write of one element with a `MemoryOrder` and a scope, on a buffer or a `Shared` element of an
