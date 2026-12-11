@@ -1220,6 +1220,31 @@ pub enum Stmt {
         /// The bytes that landed.
         bytes: ScalarExpr,
     },
+    /// Add `bytes` to the transaction count of the `mbarrier` at `bar` without arriving (`mbarrier.expect_tx`): the
+    /// announcement half of [`Stmt::MbarArrive`]'s `tx`. A release-class atomic access like [`Stmt::MbarArrive`]; the
+    /// count reaching 0 with no arrival pending completes the phase. `unpopped-cpu-c` refuses it.
+    MbarExpectTx {
+        /// The barrier.
+        bar: Place,
+        /// How many bytes to expect.
+        bytes: ScalarExpr,
+    },
+    /// Ask whether the phase of parity `parity` of the `mbarrier` at `bar` has completed, without blocking
+    /// (`mbarrier.test_wait`): the `Bool` local `result` receives the answer. A true answer is an acquire-class access, like
+    /// a finished [`Stmt::MbarWait`]; a false one orders nothing, and the oracle lets the other threads run before this
+    /// one continues. `unpopped-cpu-c` refuses it.
+    MbarTestWait {
+        /// The barrier.
+        bar: Place,
+        /// The phase parity, 0 or 1.
+        parity: ScalarExpr,
+        /// The `Bool` local that receives whether the phase has completed.
+        result: u32,
+    },
+    /// Make this thread's earlier `mbarrier` initialisations visible to the asynchronous operations of its cluster
+    /// (`fence.mbarrier_init.release.cluster`). The oracle runs one proxy that sees an initialisation at once, so it does
+    /// nothing there; an emitter for hardware spells it. `unpopped-cpu-c` refuses it.
+    MbarInitFence,
     /// Wait until the phase of the `mbarrier` at `bar` whose parity is `parity` (0 or 1) has completed
     /// (`mbarrier.try_wait.parity` in a loop): true once the barrier's current phase number has the other parity, so
     /// `parity` 0 waits for the first phase and `parity` 1 passes at once on a fresh barrier (the previous phase of

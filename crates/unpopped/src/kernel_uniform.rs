@@ -470,6 +470,7 @@ impl Walk<'_> {
             | Stmt::Assign { .. }
             | Stmt::AtomicRmw { .. }
             | Stmt::AtomicCas { .. }
+            | Stmt::MbarTestWait { .. }
             | Stmt::MulticastLoadReduce { .. }
             | Stmt::Collective { .. }
             | Stmt::MaskedCollective { .. }
@@ -522,6 +523,8 @@ impl Walk<'_> {
             | Stmt::MbarInit { .. }
             | Stmt::MbarArrive { .. }
             | Stmt::MbarCompleteTx { .. }
+            | Stmt::MbarExpectTx { .. }
+            | Stmt::MbarInitFence
             | Stmt::MbarWait { .. } => {}
             // A `Return` under control that may differ between the lanes of a subgroup takes some lanes out. It is no poison
             // for a barrier (the checker has always accepted one before a `Barrier`; the oracle traps a stranded peer), but
@@ -656,6 +659,8 @@ impl Walk<'_> {
                     self.mark(*local);
                 }
             }
+            // whether the phase has completed depends on when this thread asks
+            Stmt::MbarTestWait { result, .. } => self.mark(*result),
             _ => unreachable!("defines is called for local-defining statements only"),
         }
         Ok(())
@@ -809,6 +814,7 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             | Stmt::CallTuple { results, .. }
             | Stmt::ExternCall { results, .. } => results.iter().for_each(|r| one(*r, defs)),
             Stmt::Call { result, .. } => result.as_slice().iter().for_each(|r| one(*r, defs)),
+            Stmt::MbarTestWait { result, .. } => one(*result, defs),
             Stmt::AtomicRmw { old, .. } | Stmt::AtomicCas { old, .. } => {
                 if let Some(l) = old {
                     one(*l, defs);
