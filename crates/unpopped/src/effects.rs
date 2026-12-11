@@ -278,6 +278,7 @@ impl<'a> Walk<'a> {
         | Stmt::Assign { value, .. }
         | Stmt::Store { value, .. }
         | Stmt::MarkedStore { value, .. }
+        | Stmt::AtomicStore { value, .. }
         | Stmt::MaskedStore { value, .. }
         | Stmt::If { cond: value, .. } = st
         {
@@ -393,6 +394,14 @@ impl<'a> Walk<'a> {
             Stmt::MaskedSync { .. } => add_scope(&mut self.out.barriers, Scope::Subgroup),
             Stmt::MaskedCollective { kind, .. } => self.collective(kind, Scope::Subgroup),
             Stmt::AtomicRmw { place, .. } | Stmt::AtomicCas { place, .. } => self.rmw(place),
+            Stmt::AtomicLoad { place, .. } => {
+                self.read(place);
+                self.atomic(place);
+            }
+            Stmt::AtomicStore { place, .. } => {
+                self.write(place);
+                self.atomic(place);
+            }
             Stmt::GridDepWait
             | Stmt::GridDepLaunchDependents
             | Stmt::Fence { .. }

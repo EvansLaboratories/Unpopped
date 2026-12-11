@@ -493,6 +493,7 @@ impl Walk<'_> {
             Stmt::Let { .. }
             | Stmt::Load { .. }
             | Stmt::MarkedLoad { .. }
+            | Stmt::AtomicLoad { .. }
             | Stmt::MaskedLoad { .. }
             | Stmt::Sample { .. }
             | Stmt::BindlessLoad { .. }
@@ -516,6 +517,7 @@ impl Walk<'_> {
             } => self.handle_site(handle, *nonuniform)?,
             Stmt::Store { .. }
             | Stmt::MarkedStore { .. }
+            | Stmt::AtomicStore { .. }
             | Stmt::SetPtr { .. }
             | Stmt::LaunchGrid { .. }
             | Stmt::MaskedStore { .. }
@@ -622,7 +624,9 @@ impl Walk<'_> {
                 );
             }
             // another thread may write the element between two threads' reads
-            Stmt::MarkedLoad { local, .. } => self.mark_by(*local, true, true),
+            Stmt::MarkedLoad { local, .. } | Stmt::AtomicLoad { local, .. } => {
+                self.mark_by(*local, true, true);
+            }
             Stmt::MaskedLoad {
                 local,
                 place,
@@ -861,6 +865,7 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             }
             Stmt::Load { local, .. }
             | Stmt::MarkedLoad { local, .. }
+            | Stmt::AtomicLoad { local, .. }
             | Stmt::MaskedLoad { local, .. }
             | Stmt::Sample { local, .. }
             | Stmt::BindlessLoad { local, .. }

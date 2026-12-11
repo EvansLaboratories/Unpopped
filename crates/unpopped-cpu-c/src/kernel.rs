@@ -282,6 +282,12 @@ impl Emitter<'_> {
             Stmt::MarkedStore { .. } => {
                 return Err(refuse("a MarkedStore is lowered only by an NVIDIA emitter"));
             }
+            Stmt::AtomicLoad { .. } => {
+                return Err(refuse("an AtomicLoad is lowered only by an NVIDIA emitter"));
+            }
+            Stmt::AtomicStore { .. } => {
+                return Err(refuse("an AtomicStore is lowered only by an NVIDIA emitter"));
+            }
             Stmt::AtomicRmw { .. } => self.atomic_rmw(s)?,
             Stmt::AtomicCas { .. } => self.atomic_cas(s)?,
             // an `Assume` is a fact for an optimiser, undefined behaviour when false: the serial C ignores it (a correct kernel

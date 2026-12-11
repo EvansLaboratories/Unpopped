@@ -9,7 +9,7 @@
 
 use super::int_val;
 use super::kernel_collective::{Contribution, TupleContribution};
-use super::kernel_eval::{KernelTrap, Machine, marked_refusal};
+use super::kernel_eval::{KernelTrap, Machine, nvidia_only_refusal};
 use super::kernel_eval::{MASKED_COLLECTIVE_REFUSAL, MASKED_SYNC_REFUSAL};
 use super::kernel_matrix::{MatrixContribution, StoreContribution};
 use super::kernel_mma::MmaContribution;
@@ -243,7 +243,10 @@ impl<'a> Machine<'a> {
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }
             | Stmt::TileStore { .. } => self.exec_tile(st)?,
-            Stmt::MarkedLoad { .. } | Stmt::MarkedStore { .. } => return Err(marked_refusal(st)),
+            Stmt::MarkedLoad { .. }
+            | Stmt::MarkedStore { .. }
+            | Stmt::AtomicLoad { .. }
+            | Stmt::AtomicStore { .. } => return Err(nvidia_only_refusal(st)),
             Stmt::MaskedSync { .. } => {
                 return Err(KernelTrap::Unsupported(MASKED_SYNC_REFUSAL));
             }
