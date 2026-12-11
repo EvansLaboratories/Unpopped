@@ -28,7 +28,8 @@ use crate::kernel::{
     CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter, KernelError,
     KernelFn, LaunchStream, LocalDecl, LocalGroup, Major, MbarClusterOp, MbarClusterTarget,
     MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase, PtrExpr,
-    SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody, Tcgen05CpShape, Unroll, check_kernel,
+    SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody, Tcgen05CpShape, TensorMapField, Unroll,
+    check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -181,6 +182,12 @@ variants! {
     CopyBulk { .. },
     CopyBulkMulticast { .. },
     CopyUnpack { .. },
+    CopyTensor { .. },
+    PrefetchTensor { .. },
+    CopyTensorStore { .. },
+    TensorMapReplace { .. },
+    TensorMapFence { .. },
+    TensorMapCopyFence { .. },
     AsyncCommit,
     AsyncWait { .. },
     CopyBulkStore { .. },
@@ -1539,6 +1546,116 @@ fn mbar_cluster() -> KernelFn {
     k
 }
 
+/// `CopyTensor`: one 1-D tile of buffer 0 into `Shared`, shaped by the tensor map in buffer 1. Only an NVIDIA emitter
+/// lowers it.
+fn copy_tensor() -> KernelFn {
+    with_tensor_map(
+        "copy_tensor",
+        vec![on_thread0(vec![Stmt::CopyTensor {
+            dst: alloc_at(0, u(0)),
+            src: 0,
+            map: tensor_map_at_0(),
+            coords: vec![u(0)],
+            bar: alloc_at(1, u(0)),
+            im2col_offsets: vec![],
+        }])],
+    )
+    .with_allocs(vec![
+        alloc("dst", MemorySpace::Shared, F32, 4),
+        alloc("bar", MemorySpace::Shared, U64, 1),
+    ])
+}
+
+/// `PrefetchTensor`: the same tile, brought into L2. Only an NVIDIA emitter lowers it.
+fn prefetch_tensor() -> KernelFn {
+    with_tensor_map(
+        "prefetch_tensor",
+        vec![on_thread0(vec![Stmt::PrefetchTensor {
+            src: 0,
+            map: tensor_map_at_0(),
+            coords: vec![u(0)],
+        }])],
+    )
+}
+
+/// `CopyTensorStore`: one 1-D tile from `Shared` into the tensor of buffer 0. Only an NVIDIA emitter lowers it.
+fn copy_tensor_store() -> KernelFn {
+    let mut k = with_tensor_map(
+        "copy_tensor_store",
+        vec![on_thread0(vec![Stmt::CopyTensorStore {
+            dst: 0,
+            map: tensor_map_at_0(),
+            coords: vec![u(0)],
+            src: alloc_at(0, u(0)),
+            reduce: None,
+            im2col: false,
+        }])],
+    )
+    .with_allocs(vec![alloc("src", MemorySpace::Shared, F32, 4)]);
+    k.params[0] = Param::buffer("dst", F32, BufferRole::Write, Some(1));
+    k
+}
+
+/// `TensorMapReplace`: change the tile size in dimension 0 of the map in buffer 1. Only an NVIDIA emitter lowers it.
+fn tensor_map_replace() -> KernelFn {
+    with_tensor_map(
+        "tensor_map_replace",
+        vec![on_thread0(vec![Stmt::TensorMapReplace {
+            map: tensor_map_at_0(),
+            field: TensorMapField::BoxDim {
+                ord: 0,
+                value: u(16),
+            },
+        }])],
+    )
+}
+
+/// `TensorMapFence`: release this thread's changes to the tensormap proxy. Only an NVIDIA emitter lowers it.
+fn tensor_map_fence() -> KernelFn {
+    with_tensor_map(
+        "tensor_map_fence",
+        vec![on_thread0(vec![Stmt::TensorMapFence {
+            scope: Scope::Device,
+            acquire: None,
+        }])],
+    )
+}
+
+/// `TensorMapCopyFence`: a map from `Shared` into buffer 1, released. Only an NVIDIA emitter lowers it.
+fn tensor_map_copy_fence() -> KernelFn {
+    with_tensor_map(
+        "tensor_map_copy_fence",
+        vec![Stmt::TensorMapCopyFence {
+            dst: tensor_map_at_0(),
+            src: alloc_at(0, u(0)),
+            scope: Scope::Device,
+        }],
+    )
+    .with_allocs(vec![alloc("map", MemorySpace::Shared, U64, 16)])
+}
+
+fn tensor_map_at_0() -> Place {
+    Place::Logical {
+        buffer: 1,
+        coords: vec![u(0)],
+    }
+}
+
+/// An `F32` buffer to copy from (0) and the buffer holding its tensor map (1).
+fn with_tensor_map(name: &str, body: Vec<Stmt>) -> KernelFn {
+    KernelFn::new(
+        name,
+        F32,
+        vec![
+            Param::buffer("src", F32, BufferRole::Read, Some(1)),
+            Param::buffer("map", U64, BufferRole::ReadWrite, Some(1)),
+        ],
+        vec![],
+        Block(body),
+    )
+    .with_launch(block32())
+}
+
 /// `Tcgen05Alloc`: `tcgen05.alloc.cta_group::1` of 32 columns. Needs a `Tensor` allocation of 128 lanes x 32 columns.
 fn tcgen05_alloc() -> KernelFn {
     f32_kernel(
@@ -1845,6 +1962,12 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("CopyBulk", k(copy_bulk())),
         ("CopyBulkMulticast", k(copy_bulk_multicast())),
         ("CopyUnpack", k(copy_unpack())),
+        ("CopyTensor", k(copy_tensor())),
+        ("PrefetchTensor", k(prefetch_tensor())),
+        ("CopyTensorStore", k(copy_tensor_store())),
+        ("TensorMapReplace", k(tensor_map_replace())),
+        ("TensorMapFence", k(tensor_map_fence())),
+        ("TensorMapCopyFence", k(tensor_map_copy_fence())),
         ("AsyncCommit", k(async_commit())),
         ("AsyncWait", k(async_wait())),
         ("CopyBulkStore", k(copy_bulk_store())),
@@ -2133,6 +2256,11 @@ pub fn needs(name: &str) -> &'static str {
         "CopyBulk" | "CopyUnpack" => "launch, shared tile, mbarrier",
         "CopyBulkMulticast" => "launch, two-block cluster, shared tile, mbarrier",
         "MbarCluster" => "launch, two-block cluster, mbarrier",
+        "CopyTensor" => "launch, shared tile, mbarrier, tensor map",
+        "PrefetchTensor" => "launch, tensor map",
+        "CopyTensorStore" => "launch, shared tile, tensor map",
+        "TensorMapReplace" | "TensorMapFence" => "launch, tensor map",
+        "TensorMapCopyFence" => "launch, shared array, tensor map",
         "Wgmma" => "warpgroup launch, shared tiles, operand layouts",
         "WgmmaFence" | "WgmmaCommit" | "WgmmaWait" => "warpgroup launch",
         "Tcgen05Mma" => "warpgroup launch, shared tiles, tensor memory, operand layouts",
@@ -2182,8 +2310,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 89 variants on this base
-        assert_eq!(ALL.len(), 89, "the Stmt variants this list was written for");
+        // the positive control: the enum has 95 variants on this base
+        assert_eq!(ALL.len(), 95, "the Stmt variants this list was written for");
     }
 
     #[test]

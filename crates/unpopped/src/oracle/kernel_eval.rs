@@ -54,6 +54,19 @@ use unpopped_vocab::ElementKind;
 const PAIR_REFUSAL: &str =
     "Tcgen05MmaPair (a two-block tcgen05.mma, cta_group::2): only an NVIDIA emitter lowers it";
 
+/// Why the interpreter does not run the tensor-map statements (ROADMAP U82).
+const TENSOR_COPY_REFUSAL: &str =
+    "CopyTensor (cp.async.bulk.tensor): only an NVIDIA emitter lowers it";
+const TENSOR_PREFETCH_REFUSAL: &str =
+    "PrefetchTensor (cp.async.bulk.prefetch.tensor): only an NVIDIA emitter lowers it";
+const TENSOR_STORE_REFUSAL: &str =
+    "CopyTensorStore (cp.async.bulk.tensor): only an NVIDIA emitter lowers it";
+const MAP_REPLACE_REFUSAL: &str =
+    "TensorMapReplace (tensormap.replace): only an NVIDIA emitter lowers it";
+const MAP_FENCE_REFUSAL: &str =
+    "TensorMapFence (fence.proxy.tensormap::generic): only an NVIDIA emitter lowers it";
+const MAP_COPY_FENCE_REFUSAL: &str =
+    "TensorMapCopyFence (tensormap.cp_fenceproxy): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a copy into tensor memory (ROADMAP U86).
 const CP_REFUSAL: &str = "Tcgen05Cp (tcgen05.cp): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a commit that signals other blocks of a cluster (ROADMAP U95).
@@ -428,6 +441,24 @@ impl<'a> Machine<'a> {
             Stmt::Tcgen05MmaPair { .. } => {
                 return Err(KernelTrap::Unsupported(PAIR_REFUSAL));
             }
+            Stmt::CopyTensor { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_COPY_REFUSAL));
+            }
+            Stmt::PrefetchTensor { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_PREFETCH_REFUSAL));
+            }
+            Stmt::CopyTensorStore { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_STORE_REFUSAL));
+            }
+            Stmt::TensorMapReplace { .. } => {
+                return Err(KernelTrap::Unsupported(MAP_REPLACE_REFUSAL));
+            }
+            Stmt::TensorMapFence { .. } => {
+                return Err(KernelTrap::Unsupported(MAP_FENCE_REFUSAL));
+            }
+            Stmt::TensorMapCopyFence { .. } => {
+                return Err(KernelTrap::Unsupported(MAP_COPY_FENCE_REFUSAL));
+            }
             Stmt::Tcgen05Cp { .. } => {
                 return Err(KernelTrap::Unsupported(CP_REFUSAL));
             }
@@ -677,6 +708,24 @@ impl<'a> Machine<'a> {
             } => self.copy_unpack(dst, src, *groups, bar)?,
             Stmt::Tcgen05Mma { .. } => self.tcgen05_mma(st)?,
             Stmt::Tcgen05MmaPair { .. } => return Err(KernelTrap::Unsupported(PAIR_REFUSAL)),
+            Stmt::CopyTensor { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_COPY_REFUSAL));
+            }
+            Stmt::PrefetchTensor { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_PREFETCH_REFUSAL));
+            }
+            Stmt::CopyTensorStore { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_STORE_REFUSAL));
+            }
+            Stmt::TensorMapReplace { .. } => {
+                return Err(KernelTrap::Unsupported(MAP_REPLACE_REFUSAL));
+            }
+            Stmt::TensorMapFence { .. } => {
+                return Err(KernelTrap::Unsupported(MAP_FENCE_REFUSAL));
+            }
+            Stmt::TensorMapCopyFence { .. } => {
+                return Err(KernelTrap::Unsupported(MAP_COPY_FENCE_REFUSAL));
+            }
             Stmt::Tcgen05Cp { .. } => return Err(KernelTrap::Unsupported(CP_REFUSAL)),
             Stmt::Tcgen05CommitMulticast { .. } => {
                 return Err(KernelTrap::Unsupported(COMMIT_MULTICAST_REFUSAL));

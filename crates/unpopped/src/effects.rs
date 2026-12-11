@@ -237,6 +237,15 @@ impl<'a> Walk<'a> {
         self.atomic(p);
     }
 
+    /// A tile read through a tensor map: the map itself, and the buffer it describes.
+    fn tensor_read(&mut self, buffer: u32, map: &Place, coords: &[ScalarExpr]) {
+        self.read(map);
+        self.read(&Place::Logical {
+            buffer,
+            coords: coords.to_vec(),
+        });
+    }
+
     fn read_alloc(&mut self, a: u32) {
         self.out.reads.insert(Storage::Alloc(a));
     }
@@ -414,6 +423,7 @@ impl<'a> Walk<'a> {
             | Stmt::GridDepLaunchDependents
             | Stmt::Fence { .. }
             | Stmt::ProxyFence { .. }
+            | Stmt::TensorMapFence { .. }
             | Stmt::WgmmaFence
             | Stmt::WgmmaCommit
             | Stmt::WgmmaWait { .. }
@@ -530,6 +540,46 @@ impl<'a> Walk<'a> {
                 self.read(src);
                 self.write(dst);
                 self.rmw(bar);
+                self.out.ordering = true;
+            }
+            Stmt::CopyTensor {
+                dst,
+                src,
+                map,
+                coords,
+                bar,
+                ..
+            } => {
+                self.tensor_read(*src, map, coords);
+                self.write(dst);
+                self.rmw(bar);
+                self.out.ordering = true;
+            }
+            Stmt::PrefetchTensor { src, map, coords } => self.tensor_read(*src, map, coords),
+            Stmt::TensorMapReplace { map, .. } => self.write(map),
+            Stmt::CopyTensorStore {
+                dst,
+                map,
+                coords,
+                src,
+                reduce,
+                ..
+            } => {
+                self.read(map);
+                self.read(src);
+                let tensor = Place::Logical {
+                    buffer: *dst,
+                    coords: coords.clone(),
+                };
+                if reduce.is_some() {
+                    self.rmw(&tensor);
+                } else {
+                    self.write(&tensor);
+                }
+            }
+            Stmt::TensorMapCopyFence { dst, src, .. } => {
+                self.read(src);
+                self.write(dst);
                 self.out.ordering = true;
             }
             Stmt::Call { callee, args, .. } | Stmt::CallTuple { callee, args, .. } => {

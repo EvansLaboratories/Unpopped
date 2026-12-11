@@ -437,6 +437,36 @@ impl Emitter<'_> {
                     "a multicast bulk copy (CopyBulkMulticast) is lowered by an NVIDIA emitter only",
                 ));
             }
+            Stmt::CopyTensor { .. } => {
+                return Err(refuse(
+                    "a tensor-map copy (CopyTensor) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::PrefetchTensor { .. } => {
+                return Err(refuse(
+                    "a tensor-map prefetch (PrefetchTensor) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::CopyTensorStore { .. } => {
+                return Err(refuse(
+                    "a tensor-map store (CopyTensorStore) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::TensorMapReplace { .. } => {
+                return Err(refuse(
+                    "a tensor-map change (TensorMapReplace) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::TensorMapFence { .. } => {
+                return Err(refuse(
+                    "a tensor-map fence (TensorMapFence) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::TensorMapCopyFence { .. } => {
+                return Err(refuse(
+                    "a tensor-map copy and fence (TensorMapCopyFence) is lowered by an NVIDIA emitter only",
+                ));
+            }
             Stmt::CopyBulk { .. } => {
                 return Err(refuse(
                     "a bulk copy completes on an mbarrier, which the serial C cannot block a thread on",

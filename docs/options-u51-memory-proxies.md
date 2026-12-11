@@ -22,7 +22,7 @@ Written 2026-11-29 by `unpopped-leaves`. Source: the PTX ISA 9.5, sections 8.6.1
 | the opposite hazard (an async-proxy read then a generic write of the same bytes) | not modelled (the `ProxyFence` doc says so) | additive oracle rule; stricter on kernels it has not trapped before |
 | `.async.shared::cluster` and the uni-directional `release`/`acquire` forms with a scope | none | **breaking**: `ProxyFence` gains a direction, a scope and a `sync_restrict` (a field added to an exhaustive `Stmt` variant); the oracle's cluster sync model gains a proxy dimension |
 | `.alias` (a generic-to-generic fence for virtually aliased addresses) | none | the IR has no virtual aliasing, so there is nothing for it to order: a **no-op**, build it only when an address model that aliases exists |
-| `.tensormap::generic` | none | **held**: it orders a tensor-map object, and the patent conditions on record forbid a tensor-map object in the IR |
+| `.tensormap::generic` | `Stmt::TensorMapFence` (release and acquire) and `Stmt::TensorMapCopyFence` (`tensormap.cp_fenceproxy`), NVIDIA only (ROADMAP U82); the oracle refuses them, so no missing fence is trapped | built |
 | fabric proxy (`.generic::fabric`, sm_100 and later) | none | **held**: no IR model of a fabric (multi-node NVLink) memory exists |
 
 `Stmt::ProxyFence` appears in files at each repo's origin/main (fetched 2026-11-29; control: files naming `Stmt::Assume` at the same refs): baracuda 2 (control 2), bonefish 2 (1), vulkane 4 (12), openclownfish 0 (2), fishstringer 4 (2), rockfish 2 (2), fuel 0 (0), Unpopped 14 (9). A change to the variant is a breaking release for those, so it batches with the next one.
@@ -33,6 +33,6 @@ The IR **has** a cluster scope and cluster dimensions: `Scope::Cluster` is named
 
 ## Recommendation
 
-Build the two **additive** rows when asked, in this order: `.async.global` (admit `Global` and track it; one slice) and the opposite hazard (one oracle rule). Batch the uni-directional forms into the next breaking release only if a consumer needs a cluster-scope proxy release/acquire (TMA multicast kernels would). Record `.alias` as a documented no-op, and hold tensormap and fabric by the existing conditions. **Decision for the PM:** which additive slices to schedule, and whether the uni-directional forms are wanted before a consumer asks.
+Build the two **additive** rows when asked, in this order: `.async.global` (admit `Global` and track it; one slice) and the opposite hazard (one oracle rule). Batch the uni-directional forms into the next breaking release only if a consumer needs a cluster-scope proxy release/acquire (TMA multicast kernels would). Record `.alias` as a documented no-op, and hold fabric by the existing conditions (the tensormap fences were built later, ROADMAP U82). **Decision for the PM:** which additive slices to schedule, and whether the uni-directional forms are wanted before a consumer asks.
 
 — lane: unpopped-leaves
