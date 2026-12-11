@@ -359,6 +359,8 @@ impl<'a> Walk<'a> {
             }
             Stmt::For { body, .. } | Stmt::While { body, .. } => self.block(body),
             Stmt::Barrier { scope, .. } => add_scope(&mut self.out.barriers, *scope),
+            Stmt::MaskedSync { .. } => add_scope(&mut self.out.barriers, Scope::Subgroup),
+            Stmt::MaskedCollective { kind, .. } => self.collective(kind, Scope::Subgroup),
             Stmt::AtomicRmw { place, .. } | Stmt::AtomicCas { place, .. } => self.rmw(place),
             Stmt::AtomicLoad { place, .. } => {
                 self.read(place);
@@ -402,11 +404,13 @@ impl<'a> Walk<'a> {
             }
             Stmt::MbarArrive { bar, .. }
             | Stmt::MbarCompleteTx { bar, .. }
+            | Stmt::MbarExpectTx { bar, .. }
             | Stmt::Tcgen05Commit { bar } => {
                 self.rmw(bar);
                 self.out.ordering = true;
             }
-            Stmt::MbarWait { bar, .. } => {
+            Stmt::MbarInitFence => self.out.ordering = true,
+            Stmt::MbarWait { bar, .. } | Stmt::MbarTestWait { bar, .. } => {
                 self.read(bar);
                 self.atomic(bar);
                 self.out.ordering = true;

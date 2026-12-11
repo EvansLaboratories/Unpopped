@@ -56,6 +56,11 @@ const PAIR_REFUSAL: &str =
 
 /// Why the interpreter does not run a copy into tensor memory (ROADMAP U86).
 const CP_REFUSAL: &str = "Tcgen05Cp (tcgen05.cp): only an NVIDIA emitter lowers it";
+/// Why the interpreter does not run a statement that names its participants: refused by name, never emulated.
+pub(super) const MASKED_SYNC_REFUSAL: &str =
+    "MaskedSync (a barrier with a member mask): only an NVIDIA emitter lowers it";
+pub(super) const MASKED_COLLECTIVE_REFUSAL: &str =
+    "MaskedCollective (a collective with a member mask): only an NVIDIA emitter lowers it";
 
 /// A buffer map entry at or above this is not a root argument but the entry's allocation `entry - ALLOC_BIND`:
 /// a callee's buffer parameter bound to a `Shared` or `Private` array passed as a `CallArg::Alloc`.
@@ -387,6 +392,12 @@ impl<'a> Machine<'a> {
             Stmt::Collective { .. } | Stmt::CollectiveTuple { .. } => {
                 return Err(KernelTrap::Unsupported("Collective"));
             }
+            Stmt::MaskedSync { .. } => {
+                return Err(KernelTrap::Unsupported(MASKED_SYNC_REFUSAL));
+            }
+            Stmt::MaskedCollective { .. } => {
+                return Err(KernelTrap::Unsupported(MASKED_COLLECTIVE_REFUSAL));
+            }
             Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } | Stmt::StoreAggregate { .. } => {
                 return Err(KernelTrap::Unsupported("an unresolved aggregate statement"));
             }
@@ -420,6 +431,9 @@ impl<'a> Machine<'a> {
             Stmt::MbarInit { .. }
             | Stmt::MbarArrive { .. }
             | Stmt::MbarCompleteTx { .. }
+            | Stmt::MbarExpectTx { .. }
+            | Stmt::MbarTestWait { .. }
+            | Stmt::MbarInitFence
             | Stmt::MbarWait { .. } => {
                 return Err(KernelTrap::Unsupported("an mbarrier statement"));
             }
@@ -1985,7 +1999,6 @@ impl<'a> Machine<'a> {
     }
 }
 
-/// A 128-bit operand of an atomic as the raw pattern the step works on; any other value as it is.
 /// The refusal of a marked access or an ordered atomic load or store, naming which: only an NVIDIA emitter lowers one.
 pub(super) fn nvidia_only_refusal(st: &Stmt) -> KernelTrap {
     KernelTrap::Unsupported(match st {
@@ -1996,6 +2009,7 @@ pub(super) fn nvidia_only_refusal(st: &Stmt) -> KernelTrap {
     })
 }
 
+/// A 128-bit operand of an atomic as the raw pattern the step works on; any other value as it is.
 fn atomic_operand(v: Val) -> Val {
     match v {
         Val::Wide(w, dt) => Val::Raw(w.low_u128(), dt),

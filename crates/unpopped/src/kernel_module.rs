@@ -9,6 +9,7 @@ use crate::exec::{LaunchShape, MemorySpace};
 use crate::kernel::{Block, CollectiveKind, ExternDecl, KernelError, KernelFn, Module, Stmt};
 use crate::kernel_check::{CalleeSig, check_kernel_with};
 use crate::kernel_extern::ExternSig;
+use crate::kernel_uniform::syncs_across_blocks;
 
 /// Check every function of `m`, with `entry` the function a launch starts at.
 ///
@@ -242,6 +243,8 @@ fn holds_barrier(b: &Block, externs: &[ExternDecl]) -> bool {
     b.0.iter().any(|st| match st {
         Stmt::Barrier { .. }
         | Stmt::Collective { .. }
+        | Stmt::MaskedSync { .. }
+        | Stmt::MaskedCollective { .. }
         | Stmt::CollectiveTuple { .. }
         | Stmt::Mma { .. }
         | Stmt::Wgmma { .. }
@@ -276,11 +279,27 @@ fn extern_sigs(m: &Module) -> Vec<ExternSig> {
 /// Whether each function reaches a barrier, directly or through its calls: iterated to a fixed point, since the call graph
 /// may have cycles.
 fn reaches_barrier(m: &Module, edges: &[Vec<u32>]) -> Vec<bool> {
-    let mut reach: Vec<bool> = m
+    let holds = m
         .fns
         .iter()
         .map(|f| holds_barrier(&f.body, &m.externs))
         .collect();
+    through_calls(holds, edges)
+}
+
+/// Whether each function reaches a synchronization across blocks, directly or through its calls.
+fn reaches_across_blocks(m: &Module, edges: &[Vec<u32>]) -> Vec<bool> {
+    let externs = extern_sigs(m);
+    let holds = m
+        .fns
+        .iter()
+        .map(|f| syncs_across_blocks(&f.body, &externs, &[]))
+        .collect();
+    through_calls(holds, edges)
+}
+
+/// `reach` extended to every function that calls one it marks.
+fn through_calls(mut reach: Vec<bool>, edges: &[Vec<u32>]) -> Vec<bool> {
     loop {
         let mut changed = false;
         for (f, callees) in edges.iter().enumerate() {
@@ -297,10 +316,11 @@ fn reaches_barrier(m: &Module, edges: &[Vec<u32>]) -> Vec<bool> {
 
 fn signatures(m: &Module, edges: &[Vec<u32>]) -> Result<Vec<CalleeSig>, KernelError> {
     let barrier = reaches_barrier(m, edges);
+    let cross = reaches_across_blocks(m, edges);
     m.fns
         .iter()
-        .zip(barrier)
-        .map(|(f, barrier)| {
+        .zip(barrier.into_iter().zip(cross))
+        .map(|(f, (barrier, cross_block))| {
             let result = match f.result {
                 None => None,
                 Some(l) => match f.locals.get(l as usize) {
@@ -321,6 +341,7 @@ fn signatures(m: &Module, edges: &[Vec<u32>]) -> Result<Vec<CalleeSig>, KernelEr
                 result,
                 extra,
                 barrier,
+                cross_block,
             })
         })
         .collect()

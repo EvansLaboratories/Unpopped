@@ -352,6 +352,9 @@ impl Emitter<'_> {
             Stmt::MbarInit { .. }
             | Stmt::MbarArrive { .. }
             | Stmt::MbarCompleteTx { .. }
+            | Stmt::MbarExpectTx { .. }
+            | Stmt::MbarTestWait { .. }
+            | Stmt::MbarInitFence
             | Stmt::MbarWait { .. } => {
                 return Err(refuse(
                     "an mbarrier waits for another thread, and the serial C runs the threads of a block one after another",
@@ -363,6 +366,11 @@ impl Emitter<'_> {
             Stmt::Wgmma { .. } | Stmt::WgmmaFence | Stmt::WgmmaCommit | Stmt::WgmmaWait { .. } => {
                 return Err(refuse(
                     "a wgmma is a warpgroup-wide asynchronous operation the serial C does not spell",
+                ));
+            }
+            Stmt::MaskedSync { .. } | Stmt::MaskedCollective { .. } => {
+                return Err(refuse(
+                    "a barrier or collective with a member mask is lowered by an NVIDIA emitter only",
                 ));
             }
             Stmt::Tcgen05MmaPair { .. } => {

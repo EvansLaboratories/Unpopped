@@ -15,6 +15,35 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.98.0` — **BREAKING**: `Stmt::MaskedSync`, `Stmt::MaskedCollective`, a split cluster barrier and a `Cluster` collective
+
+* `Stmt::MaskedSync { members }`: a barrier of the lanes of a subgroup that a `U32` mask names. It may sit under
+  thread-dependent control.
+* `Stmt::MaskedCollective { kind, value, result, members }`: `Shuffle`, `Reduce`, `Scan` or `Broadcast` over those
+  lanes. A labeled, binary or tiled partition is such a mask.
+* `BarrierKind::ClusterArrive { relaxed }` and `BarrierKind::ClusterWait`: the cluster barrier split in two, each
+  arrive paired with a later wait in the same block of statements.
+* `Stmt::Collective` takes `Scope::Cluster` for `Reduce`, `Scan` and `Broadcast`.
+* New `KernelError::ParticipantsUnsupported`.
+
+All four are checked, and lowered by an NVIDIA emitter only: the reference interpreter and `unpopped-cpu-c` refuse
+each by name.
+
+**Fixed:** a call (or a `sync` extern) that reaches a cross-block synchronization could sit under a branch on
+`BlockIdx`, so that some blocks of a cluster or device never arrived. `check_module` now refuses it with
+`BarrierDivergent`.
+
+---
+
+## `0.97.0` — **BREAKING**: `Stmt::MbarExpectTx`, `MbarTestWait` and `MbarInitFence` (U89)
+
+Three `mbarrier` statements (ROADMAP U89): `Stmt::MbarExpectTx` adds to the transaction count without arriving,
+`Stmt::MbarTestWait` asks whether a phase has completed without blocking and binds a `Bool` local, and
+`Stmt::MbarInitFence` publishes initialised barriers to the cluster (it does nothing in the interpreter).
+`unpopped-cpu-c` refuses all three. `Stmt` is exhaustive, so a `match` over it needs the new arms.
+
+---
+
 ## `0.96.0` — **BREAKING**: `Stmt::MarkedLoad` and `Stmt::MarkedStore`, volatile and coherent accesses for NVIDIA emitters
 
 A plain read or write can now carry an `AccessMark`: `Volatile` (CUDA and Triton `volatile`) on a buffer or a `Shared`

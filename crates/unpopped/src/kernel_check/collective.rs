@@ -9,7 +9,7 @@
 
 use unpopped_vocab::ElementKind;
 
-use super::{Scope, check_expr, declare};
+use super::{Scope, check_expr, declare, scope_ok};
 use crate::exec::Scope as ExecScope;
 use crate::ir::{ReduceOp, ScalarExpr};
 use crate::kernel::{CollectiveKind, KernelError, KernelFn, ParamKind, Stmt, VoteKind};
@@ -34,8 +34,21 @@ pub(super) fn check_collective(
     if k.launch.is_none() {
         return Err(KernelError::ExecWithoutLaunch);
     }
-    if !matches!(scope, ExecScope::Subgroup | ExecScope::Block) {
-        return Err(KernelError::BadBarrierScope);
+    match scope {
+        ExecScope::Subgroup | ExecScope::Block => {}
+        ExecScope::Cluster if scope_ok(k, *scope) => {
+            if !matches!(
+                kind,
+                CollectiveKind::Reduce(_)
+                    | CollectiveKind::Scan { .. }
+                    | CollectiveKind::Broadcast { .. }
+            ) {
+                return Err(refuse(
+                    "a Cluster collective other than Reduce, Scan and Broadcast",
+                ));
+            }
+        }
+        _ => return Err(KernelError::BadBarrierScope),
     }
     let Ty::Scalar(t) = check_expr(k, value, sc)? else {
         return Err(refuse("a packed collective value"));
@@ -191,9 +204,9 @@ fn check_tuple_combine(sc: &Scope, callee: u32, tys: &[ElementKind]) -> Result<(
     Ok(())
 }
 
-const VALUE_TYPES: &str = "a collective value outside integers, F16, Bf16, F32 and F64";
+pub(super) const VALUE_TYPES: &str = "a collective value outside integers, F16, Bf16, F32 and F64";
 
-fn value_type(t: ElementKind) -> bool {
+pub(super) fn value_type(t: ElementKind) -> bool {
     use ElementKind::{Bf16, F16, F32, F64};
     types::int_range(t).is_some() || matches!(t, F16 | Bf16 | F32 | F64)
 }
@@ -203,7 +216,7 @@ fn refuse(what: &'static str) -> KernelError {
 }
 
 /// A lane index, distance or mask is an integer.
-fn lane_operand(k: &KernelFn, e: &ScalarExpr, sc: &Scope) -> Result<(), KernelError> {
+pub(super) fn lane_operand(k: &KernelFn, e: &ScalarExpr, sc: &Scope) -> Result<(), KernelError> {
     match check_expr(k, e, sc)? {
         Ty::Scalar(t) if types::int_range(t).is_some() => Ok(()),
         _ => Err(KernelError::TypeMismatch {
@@ -213,7 +226,7 @@ fn lane_operand(k: &KernelFn, e: &ScalarExpr, sc: &Scope) -> Result<(), KernelEr
 }
 
 /// The fold of a reduction or scan over values of type `t`.
-fn fold_op(op: ReduceOp, t: ElementKind) -> Result<(), KernelError> {
+pub(super) fn fold_op(op: ReduceOp, t: ElementKind) -> Result<(), KernelError> {
     let int = types::int_range(t).is_some();
     let ok = match op {
         ReduceOp::Sum | ReduceOp::Max | ReduceOp::Min | ReduceOp::Prod => true,

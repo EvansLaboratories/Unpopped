@@ -10,6 +10,7 @@
 use super::int_val;
 use super::kernel_collective::{Contribution, TupleContribution};
 use super::kernel_eval::{KernelTrap, Machine, nvidia_only_refusal};
+use super::kernel_eval::{MASKED_COLLECTIVE_REFUSAL, MASKED_SYNC_REFUSAL};
 use super::kernel_matrix::{MatrixContribution, StoreContribution};
 use super::kernel_mma::MmaContribution;
 use super::kernel_wgmma::WgmmaContribution;
@@ -240,6 +241,20 @@ impl<'a> Machine<'a> {
             | Stmt::MarkedStore { .. }
             | Stmt::AtomicLoad { .. }
             | Stmt::AtomicStore { .. } => return Err(nvidia_only_refusal(st)),
+            Stmt::MaskedSync { .. } => {
+                return Err(KernelTrap::Unsupported(MASKED_SYNC_REFUSAL));
+            }
+            Stmt::MaskedCollective { .. } => {
+                return Err(KernelTrap::Unsupported(MASKED_COLLECTIVE_REFUSAL));
+            }
+            Stmt::Collective {
+                scope: Scope::Cluster,
+                ..
+            } => {
+                return Err(KernelTrap::Unsupported(
+                    "a Cluster Collective is lowered only by an NVIDIA emitter",
+                ));
+            }
             Stmt::Collective { .. } => return self.collective_stop(st).map(Some),
             Stmt::CollectiveTuple { scope, .. } => {
                 return Ok(Some(Stop::Tuple {
@@ -278,6 +293,9 @@ impl<'a> Machine<'a> {
             | Stmt::MbarArrive { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::MbarCompleteTx { .. }
+            | Stmt::MbarExpectTx { .. }
+            | Stmt::MbarTestWait { .. }
+            | Stmt::MbarInitFence
             | Stmt::MbarWait { .. } => return self.mbar_stmt(st, stack),
             Stmt::MatrixStore { .. } => {
                 return Ok(Some(Stop::MatrixStore {
@@ -337,6 +355,14 @@ impl<'a> Machine<'a> {
             } => return self.named_barrier(*id, *count, false),
             Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } | Stmt::StoreAggregate { .. } => {
                 return Err(KernelTrap::Unsupported("an unresolved aggregate statement"));
+            }
+            Stmt::Barrier {
+                kind: BarrierKind::ClusterArrive { .. } | BarrierKind::ClusterWait,
+                ..
+            } => {
+                return Err(KernelTrap::Unsupported(
+                    "a split cluster barrier (ClusterArrive, ClusterWait) is lowered only by an NVIDIA emitter",
+                ));
             }
             Stmt::Barrier {
                 scope: Scope::Warpgroup,
