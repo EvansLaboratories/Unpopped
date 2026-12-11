@@ -530,6 +530,22 @@ impl<'a> Walk<'a> {
                 self.read(src);
                 self.write(dst);
             }
+            Stmt::CopyBulkReduce { dst, src, .. } => {
+                self.read(src);
+                self.rmw(dst);
+            }
+            Stmt::CopyBulkCluster {
+                dst, src, op, bar, ..
+            } => {
+                self.read(src);
+                if op.is_some() {
+                    self.rmw(dst);
+                } else {
+                    self.write(dst);
+                }
+                self.rmw(bar);
+                self.out.ordering = true;
+            }
             Stmt::CopyBulk { dst, src, bar, .. }
             | Stmt::CopyBulkMulticast { dst, src, bar, .. }
             | Stmt::CopyUnpack { dst, src, bar, .. } => {

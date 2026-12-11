@@ -227,6 +227,8 @@ impl<'a> Machine<'a> {
             | Stmt::AsyncCommit
             | Stmt::AsyncWait { .. }
             | Stmt::CopyBulkStore { .. }
+            | Stmt::CopyBulkReduce { .. }
+            | Stmt::CopyBulkCluster { .. }
             | Stmt::BulkCommit
             | Stmt::BulkWait { .. }
             | Stmt::GridDepWait

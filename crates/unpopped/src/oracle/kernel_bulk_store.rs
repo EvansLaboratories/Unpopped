@@ -24,6 +24,11 @@ impl Machine<'_> {
         src: &Place,
         elems: u32,
     ) -> Result<(), KernelTrap> {
+        if matches!(dst, Place::Peer { .. }) {
+            return Err(KernelTrap::Unsupported(
+                "CopyBulkStore into a peer device: only an NVIDIA emitter lowers it",
+            ));
+        }
         let Place::Alloc { alloc, index } = src else {
             return Err(KernelTrap::Unsupported(
                 "a bulk store from something other than an allocation",

@@ -4,6 +4,7 @@
 
 mod async_copy;
 mod bindless;
+mod bulk_peer;
 mod collective;
 mod extern_call;
 mod grid_work;
@@ -731,6 +732,8 @@ fn check_sync_stmt(
         Stmt::MbarCluster { .. } => mbar::check_mbar_cluster(k, st, sc)?,
         Stmt::CopyUnpack { .. } => mbar::check_copy_unpack(k, st, sc)?,
         Stmt::CopyBulkStore { .. } => mbar::check_copy_bulk_store(k, st, sc)?,
+        Stmt::CopyBulkReduce { .. } => bulk_peer::check_copy_bulk_reduce(k, st, sc)?,
+        Stmt::CopyBulkCluster { .. } => bulk_peer::check_copy_bulk_cluster(k, st, sc)?,
         Stmt::BulkCommit | Stmt::BulkWait { .. } => {}
         Stmt::CopyTensor { .. }
         | Stmt::PrefetchTensor { .. }
@@ -1143,6 +1146,8 @@ fn check_stmt(
         | Stmt::AsyncCommit
         | Stmt::AsyncWait { .. }
         | Stmt::CopyBulkStore { .. }
+        | Stmt::CopyBulkReduce { .. }
+        | Stmt::CopyBulkCluster { .. }
         | Stmt::BulkCommit
         | Stmt::BulkWait { .. }
         | Stmt::Call { .. }

@@ -2240,15 +2240,63 @@ pub enum Stmt {
     /// a thread that stored it needs [`Stmt::ProxyFence`] over `Shared` first, and an earlier generic store to the
     /// destination needs one over `Global`. A thread that finishes without having waited is `KernelTrap::AsyncUnwaited`.
     /// The oracle reads the source at issue and writes the destination at the wait. `unpopped-cpu-c` refuses it.
+    ///
+    /// A [`Place::Peer`] destination writes another device's copy of the buffer (ROADMAP U94). **Only an NVIDIA emitter
+    /// lowers that form**; the interpreter refuses it by name.
     CopyBulkStore {
-        /// The first destination element: a place of a writable global buffer.
+        /// The first destination element: a place of a writable global buffer, this device's or a peer's.
         dst: Place,
         /// The first source element: a `Shared` allocation place of the same element type.
         src: Place,
         /// How many consecutive elements; `elems` times the element size is a multiple of 16 bytes.
         elems: u32,
     },
-    /// Close this thread's open [`Stmt::CopyBulkStore`] copies into one bulk group (`cp.async.bulk.commit_group`). A
+    /// [`Stmt::CopyBulkStore`] that combines each source element into the destination element with `op` instead of
+    /// overwriting it (`cp.reduce.async.bulk.global.shared::cta.bulk_group`; ROADMAP U94). It joins the same bulk
+    /// group. Each element's combine is atomic on its own (PTX ISA 9.5 9.7.10.28.4.2; the default `.relaxed.sys` is the
+    /// only form modelled), and `Add` on `F16`/`Bf16` is `.add.noftz`.
+    ///
+    /// `op` and the element type: `Add` takes `U32`, `I32`, `U64`, `F16`, `Bf16`, `F32`, `F64`; `Min` and `Max` take
+    /// `U32`, `I32`, `U64`, `I64`, `F16`, `Bf16`; `Inc` and `Dec` take `U32`; `And`, `Or` and `Xor` take 32 or 64-bit
+    /// integers. `Exchange` is not a reduction.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation.
+    CopyBulkReduce {
+        /// The first destination element: a place of a read-write global buffer, this device's or a peer's.
+        dst: Place,
+        /// The first source element: a `Shared` allocation place of the same element type.
+        src: Place,
+        /// How many consecutive elements; `elems` times the element size is a multiple of 16 bytes.
+        elems: u32,
+        /// The combine.
+        op: AtomicOp,
+    },
+    /// A bulk copy from this block's `Shared` memory into the `Shared` memory of **another block of the cluster**,
+    /// completing on an `mbarrier` of that block (`cp.async.bulk.shared::cluster.shared::cta`, and with `op`
+    /// `cp.reduce.async.bulk.shared::cluster.shared::cta`; PTX ISA 9.5 9.7.10.28.4.1 and .2; ROADMAP U94). The
+    /// destination must be a different block from the one that runs it (PTX leaves the same block undefined; the rank
+    /// is a run-time value, so the checker cannot see it). The launch must name cluster dimensions.
+    ///
+    /// With `op`: `Add` takes `U32`, `I32`, `U64`; `Min` and `Max` take `U32`, `I32`; `Inc` and `Dec` take `U32`; `And`,
+    /// `Or` and `Xor` take 32-bit integers. These are fewer than a global destination's.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation.
+    CopyBulkCluster {
+        /// The first destination element: a [`Place::ClusterPeer`].
+        dst: Place,
+        /// The first source element: a `Shared` allocation place of the same element type.
+        src: Place,
+        /// How many consecutive elements; `elems` times the element size is a multiple of 16 bytes.
+        elems: u32,
+        /// The combine, or `None` to overwrite.
+        #[serde(default)]
+        op: Option<AtomicOp>,
+        /// The `mbarrier` the copy completes on: the one at this `Shared` 64-bit place **in the destination block**.
+        bar: Place,
+    },
+    /// Close this thread's open [`Stmt::CopyBulkStore`] and [`Stmt::CopyBulkReduce`] copies into one bulk group (`cp.async.bulk.commit_group`). A
     /// commit with no open copy still makes a group. These groups are separate from the [`Stmt::AsyncCommit`] ones.
     BulkCommit,
     /// Wait until at most `pending` of this thread's committed bulk groups are still in flight

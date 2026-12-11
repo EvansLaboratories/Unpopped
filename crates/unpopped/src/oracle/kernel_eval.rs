@@ -77,6 +77,11 @@ const MBAR_CLUSTER_REFUSAL: &str =
     "MbarCluster (an mbarrier operation on other blocks): only an NVIDIA emitter lowers it";
 const BULK_MULTICAST_REFUSAL: &str =
     "CopyBulkMulticast (cp.async.bulk.multicast::cluster): only an NVIDIA emitter lowers it";
+/// Why the interpreter does not run a bulk copy that combines at the destination or lands in another block (ROADMAP U94).
+const BULK_REDUCE_REFUSAL: &str =
+    "CopyBulkReduce (cp.reduce.async.bulk): only an NVIDIA emitter lowers it";
+const BULK_CLUSTER_REFUSAL: &str =
+    "CopyBulkCluster (a bulk copy into another block): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a statement that names its participants: refused by name, never emulated.
 pub(super) const MASKED_SYNC_REFUSAL: &str =
     "MaskedSync (a barrier with a member mask): only an NVIDIA emitter lowers it";
@@ -470,6 +475,12 @@ impl<'a> Machine<'a> {
             Stmt::CopyBulkMulticast { .. } => {
                 return Err(KernelTrap::Unsupported(BULK_MULTICAST_REFUSAL));
             }
+            Stmt::CopyBulkReduce { .. } => {
+                return Err(KernelTrap::Unsupported(BULK_REDUCE_REFUSAL));
+            }
+            Stmt::CopyBulkCluster { .. } => {
+                return Err(KernelTrap::Unsupported(BULK_CLUSTER_REFUSAL));
+            }
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
@@ -734,6 +745,12 @@ impl<'a> Machine<'a> {
             }
             Stmt::CopyBulkMulticast { .. } => {
                 return Err(KernelTrap::Unsupported(BULK_MULTICAST_REFUSAL));
+            }
+            Stmt::CopyBulkReduce { .. } => {
+                return Err(KernelTrap::Unsupported(BULK_REDUCE_REFUSAL));
+            }
+            Stmt::CopyBulkCluster { .. } => {
+                return Err(KernelTrap::Unsupported(BULK_CLUSTER_REFUSAL));
             }
             Stmt::Tcgen05Alloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, true)?,
             Stmt::Tcgen05Dealloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, false)?,
