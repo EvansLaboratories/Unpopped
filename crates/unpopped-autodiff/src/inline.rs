@@ -222,26 +222,7 @@ impl Inliner<'_> {
             buffers: vec![0; f.params.len()],
         };
         self.locals.extend_from_slice(&f.locals);
-        for (p, (param, arg)) in f.params.iter().zip(args).enumerate() {
-            match (&param.kind, arg) {
-                (ParamKind::Buffer { .. }, CallArg::Buffer(b)) => {
-                    inner.buffers[p] = at.buffers[*b as usize];
-                }
-                (ParamKind::Scalar { local, .. }, CallArg::Scalar(e)) => out.push(Stmt::Let {
-                    local: inner.local(*local),
-                    init: at.expr(e),
-                }),
-                (ParamKind::Struct { fields }, arg) => {
-                    for (j, field) in fields.iter().enumerate() {
-                        out.push(Stmt::Let {
-                            local: inner.local(field.local),
-                            init: at.expr(&field_value(caller, arg, j)?),
-                        });
-                    }
-                }
-                _ => return Err(unsupported("reverse mode of this form of call argument")),
-            }
-        }
+        bind_arguments(&f, (caller, at), args, &mut inner, out)?;
         out.extend(self.block(&f, &inner, &f.body)?.0);
         for (&dst, src) in results.iter().zip(f.all_results()) {
             out.push(Stmt::Let {
@@ -391,6 +372,37 @@ impl Inliner<'_> {
         }
         Ok(f)
     }
+}
+
+/// Bind the parameters of `f`, whose body takes the frame `inner`, to the arguments of a call made at `at` in `caller`.
+fn bind_arguments(
+    f: &KernelFn,
+    (caller, at): (&KernelFn, &Frame),
+    args: &[CallArg],
+    inner: &mut Frame,
+    out: &mut Vec<Stmt>,
+) -> Result<(), AutodiffError> {
+    for (p, (param, arg)) in f.params.iter().zip(args).enumerate() {
+        match (&param.kind, arg) {
+            (ParamKind::Buffer { .. }, CallArg::Buffer(b)) => {
+                inner.buffers[p] = at.buffers[*b as usize];
+            }
+            (ParamKind::Scalar { local, .. }, CallArg::Scalar(e)) => out.push(Stmt::Let {
+                local: inner.local(*local),
+                init: at.expr(e),
+            }),
+            (ParamKind::Struct { fields }, arg) => {
+                for (j, field) in fields.iter().enumerate() {
+                    out.push(Stmt::Let {
+                        local: inner.local(field.local),
+                        init: at.expr(&field_value(caller, arg, j)?),
+                    });
+                }
+            }
+            _ => return Err(unsupported("reverse mode of this form of call argument")),
+        }
+    }
+    Ok(())
 }
 
 /// A call, in `caller` inlined at `at`, of a function whose reverse derivative the caller supplied.
