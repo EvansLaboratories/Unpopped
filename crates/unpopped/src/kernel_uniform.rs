@@ -43,7 +43,27 @@ pub(crate) fn check_barriers(
     externs: &[ExternSig],
     entry: bool,
 ) -> Result<(), KernelError> {
+    walk(k, barrier_callees, cross_callees, externs, entry, None).map(|_| ())
+}
+
+/// [`check_barriers`] for one entry function, also holding every statement equal to `call` to the rule of a `Subgroup`
+/// collective (all lanes of the subgroup reach it). `Ok(false)`: no statement of `k` equals `call`.
+pub(crate) fn check_subgroup_site(k: &KernelFn, call: &Stmt) -> Result<bool, KernelError> {
+    walk(k, &[], &[], &[], true, Some(call))
+}
+
+/// The two passes: taint to a fixed point, then check. Returns whether `site` was seen.
+fn walk(
+    k: &KernelFn,
+    barrier_callees: &[bool],
+    cross_callees: &[bool],
+    externs: &[ExternSig],
+    entry: bool,
+    site: Option<&Stmt>,
+) -> Result<bool, KernelError> {
     let mut w = Walk {
+        site,
+        site_seen: false,
         k,
         barrier_callees,
         externs,
@@ -72,7 +92,8 @@ pub(crate) fn check_barriers(
     w.check = true;
     w.returned = false;
     w.returned_block = false;
-    w.block(&k.body, false, &mut false)
+    w.block(&k.body, false, &mut false)?;
+    Ok(w.site_seen)
 }
 
 /// The expressions a `TileLoad` or a `TileStore` evaluates: its place's indices, the row stride and the origin.
@@ -173,6 +194,9 @@ struct Walk<'a> {
     returned_block: bool,
     changed: bool,
     check: bool,
+    /// A statement every lane of a subgroup must reach ([`check_subgroup_site`]).
+    site: Option<&'a Stmt>,
+    site_seen: bool,
 }
 
 impl Walk<'_> {
@@ -461,6 +485,10 @@ impl Walk<'_> {
     }
 
     fn stmt(&mut self, st: &Stmt, div: bool, poisoned: &mut bool) -> Result<(), KernelError> {
+        if self.check && self.site == Some(st) {
+            self.site_seen = true;
+            self.collective_site(Scope::Subgroup, div, self.lane_ctx || *poisoned)?;
+        }
         match st {
             Stmt::Let { .. }
             | Stmt::Load { .. }
