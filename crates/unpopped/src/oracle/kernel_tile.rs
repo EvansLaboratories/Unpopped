@@ -6,6 +6,9 @@
 //! `TileStore` is performed by the subgroup's first lane only, so the race log sees one writer; `TileMma` is the contract of
 //! `Stmt::Mma`: exact `f64` products, the sum of `C` and the products taken in ascending `k`, rounded once to the accumulator;
 //! an integer accumulator is exact and wraps. A TF32 tile's elements are rounded with the atom path's `tf32` first.
+//!
+//! A [`MemorySpace::WorkgroupTile`] is the same with the block in the subgroup's place: every thread holds a copy of the
+//! one value, and `TileStore` is performed by the block's first thread only.
 
 use super::accum_policy::tf32;
 use super::kernel_eval::{KernelTrap, Machine, wrap};
@@ -68,7 +71,8 @@ impl Machine<'_> {
         Ok(())
     }
 
-    /// `TileStore`: the tile must be fully written; one writer for the whole subgroup, its first lane.
+    /// `TileStore`: the tile must be fully written; one writer for all its holders, the subgroup's first lane or the
+    /// block's first thread.
     fn tile_store(
         &mut self,
         a: u32,
@@ -79,7 +83,7 @@ impl Machine<'_> {
         let (rows, cols) = self.tile_shape(a)?;
         let at = self.tile_origin(per_row, origin)?;
         let vals = self.private_all(a)?;
-        if self.exec_val(ExecId::LaneId)? == 0 {
+        if self.tile_writer(a)? {
             for r in 0..rows {
                 for c in 0..cols {
                     let p = self.tile_place(dst, at.element(r, c, transpose))?;
@@ -88,6 +92,27 @@ impl Machine<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Whether this thread is the one holder of `tile` that writes it to memory.
+    fn tile_writer(&self, tile: u32) -> Result<bool, KernelTrap> {
+        if self.tile_space(tile)? != MemorySpace::WorkgroupTile {
+            return Ok(self.exec_val(ExecId::LaneId)? == 0);
+        }
+        for axis in 0..3 {
+            if self.exec_val(ExecId::ThreadIdx(axis))? != 0 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn tile_space(&self, tile: u32) -> Result<MemorySpace, KernelTrap> {
+        self.alloc_k
+            .allocs
+            .get(tile as usize)
+            .map(|a| a.space)
+            .ok_or(KernelTrap::Unsupported("a tile statement over a non-Tile"))
     }
 
     fn tile_shape(&self, tile: u32) -> Result<(u32, u32), KernelTrap> {
@@ -165,12 +190,13 @@ impl Machine<'_> {
 
     /// Set element `i` of the tile `tile`.
     fn tile_write(&mut self, tile: u32, i: usize, v: Val) -> Result<(), KernelTrap> {
+        let space = self.tile_space(tile)?;
         let c = self
             .ctx
             .as_mut()
             .ok_or(KernelTrap::Unsupported("a tile outside run_launch"))?;
         let m = c
-            .mem_mut(tile, MemorySpace::Tile)
+            .mem_mut(tile, space)
             .ok_or(KernelTrap::Unsupported("a tile with no storage"))?;
         store_val(v, m.dtype, &mut m.bytes, i);
         m.init[i] = true;

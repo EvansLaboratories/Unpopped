@@ -308,6 +308,19 @@ pub enum MemorySpace {
     /// `TileMma`, `TileFill`, `TileStore`) read and write it, and the program cannot name an element. The declaration carries
     /// its shape in [`AllocDecl::tile`].
     Tile,
+    /// A [`MemorySpace::Tile`] held by the whole block (workgroup) instead of one subgroup (Slang row 25): the same
+    /// declaration and the same tile statements, but one value per block. Every thread of the block reaches each statement
+    /// with the same operands, and a `TileStore` is written once, by the block's first thread. IR, checker and oracle only:
+    /// no emitter in this repository spells it.
+    WorkgroupTile,
+}
+
+impl MemorySpace {
+    /// Whether this is an opaque tile, held by a subgroup ([`Self::Tile`]) or by a block ([`Self::WorkgroupTile`]).
+    #[must_use]
+    pub const fn is_tile(self) -> bool {
+        matches!(self, Self::Tile | Self::WorkgroupTile)
+    }
 }
 
 /// How many elements an allocation holds.
@@ -341,7 +354,7 @@ pub struct AllocDecl {
     /// a swizzled allocation states an alignment that is a multiple of the swizzle's period.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align_bytes: Option<u32>,
-    /// The shape of a [`MemorySpace::Tile`] allocation (`None` on every other space; `check_kernel` requires the two to agree).
+    /// The shape of a [`MemorySpace::Tile`] or [`MemorySpace::WorkgroupTile`] allocation (`None` on every other space; `check_kernel` requires the two to agree).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile: Option<TileShape>,
     /// A layout whose shape and stride leaves may be scalar parameters of the kernel (ROADMAP row CuTe 3/66,
@@ -526,6 +539,19 @@ impl AllocDecl {
             Extent::Static(rows.saturating_mul(cols)),
         );
         a.tile = Some(TileShape::new(rows, cols));
+        a
+    }
+
+    /// [`AllocDecl::tile`] held by the whole block ([`MemorySpace::WorkgroupTile`]).
+    #[must_use]
+    pub fn workgroup_tile(
+        name: impl Into<String>,
+        elem: ElementKind,
+        rows: u32,
+        cols: u32,
+    ) -> Self {
+        let mut a = Self::tile(name, elem, rows, cols);
+        a.space = MemorySpace::WorkgroupTile;
         a
     }
 

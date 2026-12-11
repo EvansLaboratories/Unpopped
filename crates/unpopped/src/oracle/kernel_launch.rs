@@ -865,7 +865,7 @@ fn instances(k: &KernelFn, lens: &[usize], space: MemorySpace) -> Vec<Option<All
             let here = a.space == space
                 || (space == MemorySpace::Shared
                     && matches!(a.space, MemorySpace::Tensor | MemorySpace::Constant))
-                || (space == MemorySpace::Private && a.space == MemorySpace::Tile);
+                || (space == MemorySpace::Private && a.space.is_tile());
             here.then(|| AllocMem::from_init(a.elem, n, a.init.as_deref()))
         })
         .collect()
