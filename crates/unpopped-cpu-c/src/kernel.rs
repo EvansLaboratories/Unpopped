@@ -359,6 +359,11 @@ impl Emitter<'_> {
                     "a wgmma is a warpgroup-wide asynchronous operation the serial C does not spell",
                 ));
             }
+            Stmt::MaskedSync { .. } | Stmt::MaskedCollective { .. } => {
+                return Err(refuse(
+                    "a barrier or collective with a member mask is lowered by an NVIDIA emitter only",
+                ));
+            }
             Stmt::Tcgen05MmaPair { .. } => {
                 return Err(refuse(
                     "a two-block tcgen05.mma (Tcgen05MmaPair, cta_group::2) is lowered by an NVIDIA emitter only",

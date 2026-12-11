@@ -243,6 +243,7 @@ fn carries_no_value(s: &Stmt) -> bool {
     matches!(
         s,
         Stmt::Barrier { .. }
+            | Stmt::MaskedSync { .. }
             | Stmt::Fence { .. }
             | Stmt::Break
             | Stmt::Continue

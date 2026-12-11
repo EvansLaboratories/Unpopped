@@ -33,12 +33,13 @@ use unpopped_vocab::ElementKind;
 ///
 /// `barrier_callees[i]` is whether function `i` of the module reaches a barrier: a `Call` of it is a barrier
 /// site (it must sit in uniform control and pass uniform scalar arguments, since the callee was checked
-/// with its scalar parameters uniform).
+/// with its scalar parameters uniform). `cross_callees[i]` is whether it reaches a synchronization across blocks.
 ///
 /// `entry`: nothing calls `k`, so its buffer parameters are distinct storage the launcher bound (see `read_only`).
 pub(crate) fn check_barriers(
     k: &KernelFn,
     barrier_callees: &[bool],
+    cross_callees: &[bool],
     externs: &[ExternSig],
     entry: bool,
 ) -> Result<(), KernelError> {
@@ -47,7 +48,7 @@ pub(crate) fn check_barriers(
         barrier_callees,
         externs,
         entry,
-        device: holds_device_barrier(&k.body),
+        device: syncs_across_blocks(&k.body, externs, cross_callees),
         divergent: vec![false; k.locals.len()],
         lane: vec![false; k.locals.len()],
         tid_like: vec![false; k.locals.len()],
@@ -113,15 +114,28 @@ fn tile_operands(st: &Stmt) -> (u32, Vec<&ScalarExpr>) {
     }
 }
 
-/// Whether `b` holds a `Barrier` of `Device` or `Cluster` scope: its threads span blocks, so a value read from `BlockIdx`
-/// differs between them (the conservative rule for a `Cluster` barrier, whose blocks differ within the cluster).
-fn holds_device_barrier(b: &Block) -> bool {
+/// Whether `b` synchronizes across blocks: a `Barrier` or `Collective` of `Cluster` scope or wider, an `ExternCall`
+/// declared `sync` at such a scope, or a call of a function that does (`cross_callees`). Its threads then span blocks, so a
+/// value read from `BlockIdx` differs between them (the conservative rule for a `Cluster` barrier, whose blocks differ
+/// within the cluster).
+pub(crate) fn syncs_across_blocks(
+    b: &Block,
+    externs: &[ExternSig],
+    cross_callees: &[bool],
+) -> bool {
+    let wide = |s: &Scope| matches!(s, Scope::Device | Scope::Cluster | Scope::System);
+    let inner = |b: &Block| syncs_across_blocks(b, externs, cross_callees);
     b.0.iter().any(|st| match st {
-        Stmt::Barrier { scope, .. } => {
-            matches!(scope, Scope::Device | Scope::Cluster | Scope::System)
-        }
-        Stmt::If { then, els, .. } => holds_device_barrier(then) || holds_device_barrier(els),
-        Stmt::For { body, .. } | Stmt::While { body, .. } => holds_device_barrier(body),
+        Stmt::Barrier { scope, .. } | Stmt::Collective { scope, .. } => wide(scope),
+        Stmt::ExternCall { decl, .. } => externs
+            .get(*decl as usize)
+            .is_some_and(|e| e.sync.as_ref().is_some_and(wide)),
+        Stmt::Call { callee, .. } | Stmt::CallTuple { callee, .. } => cross_callees
+            .get(*callee as usize)
+            .copied()
+            .unwrap_or(false),
+        Stmt::If { then, els, .. } => inner(then) || inner(els),
+        Stmt::For { body, .. } | Stmt::While { body, .. } => inner(body),
         _ => false,
     })
 }
@@ -139,7 +153,7 @@ struct Walk<'a> {
     externs: &'a [ExternSig],
     /// Nothing calls this function: its buffer parameters are distinct storage (`read_only` relies on it).
     entry: bool,
-    /// The kernel holds a `Device` barrier, so `BlockIdx` is divergent.
+    /// The kernel synchronizes across blocks, so `BlockIdx` is divergent.
     device: bool,
     divergent: Vec<bool>,
     /// Per local: may differ between the lanes of one subgroup (a subset of `divergent`).
@@ -458,6 +472,7 @@ impl Walk<'_> {
             | Stmt::AtomicCas { .. }
             | Stmt::MulticastLoadReduce { .. }
             | Stmt::Collective { .. }
+            | Stmt::MaskedCollective { .. }
             | Stmt::CollectiveTuple { .. }
             | Stmt::ReadCounter { .. }
             | Stmt::Call { .. }
@@ -484,6 +499,8 @@ impl Walk<'_> {
             | Stmt::ScheduleHint { .. }
             | Stmt::Fence { .. }
             | Stmt::ProxyFence { .. }
+            // its mask names who takes part, so it may sit under thread-dependent control
+            | Stmt::MaskedSync { .. }
             | Stmt::CopyAsync { .. }
             | Stmt::CopyBulk { .. }
             | Stmt::CopyUnpack { .. }
@@ -624,6 +641,8 @@ impl Walk<'_> {
                 self.mark(*result);
                 self.collective_site(*scope, skipped, skipped_lane)?;
             }
+            // its mask names who takes part: no control rule, and a lane's result is its own
+            Stmt::MaskedCollective { result, .. } => self.mark(*result),
             Stmt::CollectiveTuple { results, scope, .. } => {
                 for r in results {
                     self.mark(*r);
@@ -781,7 +800,9 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             | Stmt::Sample { local, .. }
             | Stmt::Assign { local, .. }
             | Stmt::MulticastLoadReduce { local, .. } => one(*local, defs),
-            Stmt::Collective { result, .. } | Stmt::ReadCounter { result, .. } => {
+            Stmt::Collective { result, .. }
+            | Stmt::MaskedCollective { result, .. }
+            | Stmt::ReadCounter { result, .. } => {
                 one(*result, defs);
             }
             Stmt::CollectiveTuple { results, .. }

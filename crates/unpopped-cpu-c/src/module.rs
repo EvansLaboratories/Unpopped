@@ -109,6 +109,8 @@ fn holds_barrier(b: &Block) -> bool {
     b.0.iter().any(|st| match st {
         Stmt::Barrier { .. }
         | Stmt::Collective { .. }
+        | Stmt::MaskedSync { .. }
+        | Stmt::MaskedCollective { .. }
         | Stmt::CollectiveTuple { .. }
         | Stmt::Mma { .. }
         | Stmt::MatrixLoad { .. }
