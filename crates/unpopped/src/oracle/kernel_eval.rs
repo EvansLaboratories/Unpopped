@@ -56,6 +56,9 @@ const PAIR_REFUSAL: &str =
 
 /// Why the interpreter does not run a copy into tensor memory (ROADMAP U86).
 const CP_REFUSAL: &str = "Tcgen05Cp (tcgen05.cp): only an NVIDIA emitter lowers it";
+/// Why the interpreter does not run a commit that signals other blocks of a cluster (ROADMAP U95).
+const COMMIT_MULTICAST_REFUSAL: &str =
+    "Tcgen05CommitMulticast (tcgen05.commit.multicast::cluster): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a statement that names its participants: refused by name, never emulated.
 pub(super) const MASKED_SYNC_REFUSAL: &str =
     "MaskedSync (a barrier with a member mask): only an NVIDIA emitter lowers it";
@@ -422,6 +425,9 @@ impl<'a> Machine<'a> {
             Stmt::Tcgen05Cp { .. } => {
                 return Err(KernelTrap::Unsupported(CP_REFUSAL));
             }
+            Stmt::Tcgen05CommitMulticast { .. } => {
+                return Err(KernelTrap::Unsupported(COMMIT_MULTICAST_REFUSAL));
+            }
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
@@ -660,6 +666,9 @@ impl<'a> Machine<'a> {
             Stmt::Tcgen05Mma { .. } => self.tcgen05_mma(st)?,
             Stmt::Tcgen05MmaPair { .. } => return Err(KernelTrap::Unsupported(PAIR_REFUSAL)),
             Stmt::Tcgen05Cp { .. } => return Err(KernelTrap::Unsupported(CP_REFUSAL)),
+            Stmt::Tcgen05CommitMulticast { .. } => {
+                return Err(KernelTrap::Unsupported(COMMIT_MULTICAST_REFUSAL));
+            }
             Stmt::Tcgen05Alloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, true)?,
             Stmt::Tcgen05Dealloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, false)?,
             Stmt::Tcgen05RelinquishPermit => self.tcgen05_relinquish()?,

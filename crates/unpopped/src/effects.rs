@@ -447,7 +447,8 @@ impl<'a> Walk<'a> {
             Stmt::MbarArrive { bar, .. }
             | Stmt::MbarCompleteTx { bar, .. }
             | Stmt::MbarExpectTx { bar, .. }
-            | Stmt::Tcgen05Commit { bar } => {
+            | Stmt::Tcgen05Commit { bar }
+            | Stmt::Tcgen05CommitMulticast { bar, .. } => {
                 self.rmw(bar);
                 self.out.ordering = true;
             }

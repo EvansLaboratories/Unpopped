@@ -700,6 +700,7 @@ fn check_sync_stmt(
         Stmt::Tcgen05Mma { .. }
         | Stmt::Tcgen05MmaPair { .. }
         | Stmt::Tcgen05Cp { .. }
+        | Stmt::Tcgen05CommitMulticast { .. }
         | Stmt::Tcgen05Ld { .. }
         | Stmt::Tcgen05Alloc { .. }
         | Stmt::Tcgen05Dealloc { .. }
@@ -1095,6 +1096,7 @@ fn check_stmt(
         | Stmt::Tcgen05MmaPair { .. }
         | Stmt::Tcgen05Cp { .. }
         | Stmt::Tcgen05Commit { .. }
+        | Stmt::Tcgen05CommitMulticast { .. }
         | Stmt::Tcgen05Ld { .. }
         | Stmt::Tcgen05Alloc { .. }
         | Stmt::Tcgen05Dealloc { .. }

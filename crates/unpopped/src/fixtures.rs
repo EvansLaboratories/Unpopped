@@ -170,6 +170,7 @@ variants! {
     Tcgen05MmaPair { .. },
     Tcgen05Cp { .. },
     Tcgen05Commit { .. },
+    Tcgen05CommitMulticast { .. },
     Tcgen05Alloc { .. },
     Tcgen05Dealloc { .. },
     Tcgen05RelinquishPermit,
@@ -1392,6 +1393,27 @@ fn tcgen05_commit() -> KernelFn {
     .with_allocs(vec![mbar_alloc()])
 }
 
+/// `Tcgen05CommitMulticast`: `tcgen05.commit.multicast::cluster::16b` to both blocks of a two-block cluster. Only an
+/// NVIDIA emitter lowers it.
+fn tcgen05_commit_multicast() -> KernelFn {
+    let mut k = f32_kernel(
+        "tcgen05_commit_multicast",
+        &[],
+        vec![on_thread0(vec![Stmt::Tcgen05CommitMulticast {
+            bar: bar(),
+            cta_mask: u(3),
+            mask32: false,
+        }])],
+    )
+    .with_launch(warpgroup())
+    .with_allocs(vec![mbar_alloc()]);
+    k.launch = k.launch.map(|mut l| {
+        l.grid = [2, 1, 1];
+        l.with_cluster([2, 1, 1])
+    });
+    k
+}
+
 /// `Tcgen05Ld`: `tcgen05.ld.32x32b` of 8 columns. Needs a `Tensor` allocation.
 fn tcgen05_ld() -> KernelFn {
     f32_kernel(
@@ -1747,6 +1769,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Tcgen05MmaPair", k(tcgen05_mma_pair())),
         ("Tcgen05Cp", k(tcgen05_cp())),
         ("Tcgen05Commit", k(tcgen05_commit())),
+        ("Tcgen05CommitMulticast", k(tcgen05_commit_multicast())),
         ("Tcgen05Alloc", k(tcgen05_alloc())),
         ("Tcgen05Dealloc", k(tcgen05_dealloc())),
         ("Tcgen05RelinquishPermit", k(tcgen05_relinquish_permit())),
@@ -1945,10 +1968,10 @@ pub fn fixtures_integer() -> Vec<(&'static str, Fixture)> {
 
 /// The fixtures whose `Shared` 64-bit `mbarrier` (or a copy's barrier) wants a **`U64` compute type** (ROADMAP U62, vulkane: spirv
 /// stops them at "not a static shared array of the compute dtype"): `MbarInit`, `MbarArrive`, `MbarCompleteTx`, `MbarWait`,
-/// `MbarExpectTx`, `MbarTestWait`, `MbarInitFence`, `CopyBulk`, `CopyUnpack` and `Tcgen05Commit`, with a `U64` compute type, at their simplest launch.
+/// `MbarExpectTx`, `MbarTestWait`, `MbarInitFence`, `CopyBulk`, `CopyUnpack`, `Tcgen05Commit` and `Tcgen05CommitMulticast`, with a `U64` compute type, at their simplest launch.
 #[must_use]
 pub fn fixtures_u64_compute() -> Vec<(&'static str, Fixture)> {
-    const NAMES: [&str; 10] = [
+    const NAMES: [&str; 11] = [
         "MbarInit",
         "MbarArrive",
         "MbarCompleteTx",
@@ -1959,6 +1982,7 @@ pub fn fixtures_u64_compute() -> Vec<(&'static str, Fixture)> {
         "CopyBulk",
         "CopyUnpack",
         "Tcgen05Commit",
+        "Tcgen05CommitMulticast",
     ];
     fixtures_simplest()
         .into_iter()
@@ -2041,6 +2065,7 @@ pub fn needs(name: &str) -> &'static str {
         "Tcgen05MmaPair" => "warpgroup launch, two-block cluster, shared tiles, tensor memory",
         "Tcgen05Cp" => "warpgroup launch, shared source, tensor memory, operand layouts",
         "Tcgen05Commit" => "warpgroup launch, mbarrier",
+        "Tcgen05CommitMulticast" => "warpgroup launch, two-block cluster, mbarrier",
         "Tcgen05Ld" => "warpgroup launch, tensor memory",
         "Tcgen05Alloc" | "Tcgen05Dealloc" => "warpgroup launch, tensor memory",
         "Tcgen05RelinquishPermit" => "warpgroup launch",
@@ -2083,8 +2108,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 85 variants on this base
-        assert_eq!(ALL.len(), 85, "the Stmt variants this list was written for");
+        // the positive control: the enum has 86 variants on this base
+        assert_eq!(ALL.len(), 86, "the Stmt variants this list was written for");
     }
 
     #[test]
@@ -2288,6 +2313,7 @@ mod tests {
             "CopyBulk",
             "CopyUnpack",
             "Tcgen05Commit",
+            "Tcgen05CommitMulticast",
         ];
         want.sort_unstable();
         assert_eq!(names, want);

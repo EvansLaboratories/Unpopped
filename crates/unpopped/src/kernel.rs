@@ -1758,7 +1758,7 @@ pub enum Stmt {
     ///
     /// **All `tcgen05` instructions of a kernel take the same `.cta_group`** (PTX 9.7.18.10.10.1), so a kernel holding this
     /// statement holds no [`Stmt::Tcgen05Mma`] and no one-block [`Stmt::Tcgen05Cp`], and an emitter spells its `Tcgen05Alloc`, `Tcgen05Dealloc`,
-    /// `Tcgen05RelinquishPermit` and `Tcgen05Commit` with `.cta_group::2` as well. The launch must name cluster
+    /// `Tcgen05RelinquishPermit`, `Tcgen05Commit` and `Tcgen05CommitMulticast` with `.cta_group::2` as well. The launch must name cluster
     /// dimensions with an even number of blocks.
     ///
     /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
@@ -1870,6 +1870,25 @@ pub enum Stmt {
     Tcgen05Commit {
         /// The barrier: a `Place::Alloc` of a `Shared` 64-bit element.
         bar: Place,
+    },
+    /// `tcgen05.commit` with `.multicast::cluster` (ROADMAP U95): once the thread's earlier asynchronous `tcgen05`
+    /// operations have completed, one arrival on the `mbarrier` **at the same offset as `bar`** in the shared memory of
+    /// every block of the cluster that `cta_mask` names, bit `i` for cluster rank `i` (PTX ISA 9.5 9.7.18.12.1).
+    ///
+    /// `mask32` picks the qualifier: `false` is `.multicast::cluster::16b` (an emitter passes the low 16 bits of
+    /// `cta_mask`), `true` is `.multicast::cluster::32b`, which PTX supports on fewer targets. The launch must name cluster dimensions. In a kernel
+    /// with a [`Stmt::Tcgen05MmaPair`] an emitter spells it `.cta_group::2`, as every `tcgen05` instruction there.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation, so no arrival of it is checked here. Not modelled: `.sync_restrict::shared::read::mma::a`.
+    Tcgen05CommitMulticast {
+        /// The issuing block's barrier: a `Place::Alloc` of a `Shared` 64-bit element.
+        bar: Place,
+        /// Which blocks of the cluster are signalled: a `U32` expression.
+        cta_mask: ScalarExpr,
+        /// The 32-bit form (`false`, the default, is the 16-bit one).
+        #[serde(default)]
+        mask32: bool,
     },
     /// `tcgen05.ld.32x32b`: each thread reads `count` consecutive columns from `col` of its tensor-memory lane into
     /// elements `0..count` of its `Private` allocation `dst`. Warp `w` of the block reaches lanes `32 * (w % 4)` ..

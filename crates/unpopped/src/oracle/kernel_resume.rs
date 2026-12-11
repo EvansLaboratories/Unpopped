@@ -211,6 +211,7 @@ impl<'a> Machine<'a> {
             | Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05MmaPair { .. }
             | Stmt::Tcgen05Cp { .. }
+            | Stmt::Tcgen05CommitMulticast { .. }
             | Stmt::Tcgen05Ld { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
