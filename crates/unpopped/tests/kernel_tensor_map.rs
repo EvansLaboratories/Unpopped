@@ -117,6 +117,11 @@ fn each_field_is_admitted_with_a_value_of_its_width_and_range() {
             "{field:?}"
         );
     }
+}
+
+#[test]
+fn a_value_of_another_width_or_out_of_range_is_refused() {
+    use TensorMapField as F;
     let wrong = [
         F::Rank(wide()),
         F::BoxDim {
