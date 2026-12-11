@@ -404,6 +404,14 @@ pub enum ScheduleHint {
     /// body and is refused outside one. It states no partition, count or register budget, and changes no result: the oracle and
     /// `unpopped-cpu-c` ignore it. A separate variant so `Loop` keeps its fields.
     LoopWarpSpecialize,
+    /// Interleave the block's subgroups in `phases` staggered phases, so that while one phase waits on memory another does
+    /// arithmetic (ThunderKittens on AMD, "ping-pong" wave scheduling). Which subgroup is in which phase is the target's
+    /// choice. It adds no synchronisation: nothing may rely on one phase running before another. `phases` below 2 is
+    /// refused.
+    Interleave {
+        /// The number of phases (at least 2).
+        phases: u32,
+    },
 }
 
 /// The unroll hint of a [`Stmt::For`] (ROADMAP U18): a request to the emitter, never a meaning.

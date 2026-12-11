@@ -202,3 +202,19 @@ fn a_loop_hint_outside_a_loop_or_with_no_stage_is_refused() {
         );
     }
 }
+
+#[test]
+fn an_interleave_changes_no_byte_and_needs_two_phases() {
+    let interleave = |phases| vec![hint(ScheduleHint::Interleave { phases })];
+    assert_eq!(run(&kernel(interleave(2))), run(&kernel(vec![])));
+    assert_eq!(check_kernel(&kernel(interleave(8))), Ok(()));
+    for phases in [0, 1] {
+        assert!(
+            matches!(
+                check_kernel(&kernel(interleave(phases))),
+                Err(KernelError::ScheduleHint { .. })
+            ),
+            "{phases}"
+        );
+    }
+}

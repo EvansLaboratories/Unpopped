@@ -1163,6 +1163,7 @@ fn check_schedule_hint(hint: crate::kernel::ScheduleHint, sc: &Scope) -> Result<
         H::Loop {
             stages: Some(0), ..
         } => "a loop has at least one pipeline stage",
+        H::Interleave { phases: 0 | 1 } => "an interleave has at least two phases",
         _ => return Ok(()),
     };
     Err(KernelError::ScheduleHint { why })
