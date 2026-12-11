@@ -15,6 +15,28 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.100.0` — **BREAKING**: `Stmt::RegisterBudget`, a register budget per warpgroup inside one block
+
+`Stmt::RegisterBudget { regs_per_thread }` says how many registers each thread of each warpgroup may use from that point
+(PTX `setmaxnreg`). The registers move between the warpgroups of one block only. Every thread executes it together, in a
+launch of whole warpgroups, with one count per warpgroup, each a multiple of 8 from 24 to 256; the new error is
+`KernelError::RegisterBudgetUnsupported`. It changes no value, so the oracle and `unpopped-cpu-c` ignore it. Verified by
+an exchange between two warpgroups against a hand reference (with a wrong-partner mutant), the checker's refusals, and the
+C being identical with and without the statement.
+
+---
+
+## `0.99.0` — **BREAKING**: `Stmt::BindlessLoad` and `Stmt::BindlessStore`, buffer access through a runtime handle (Slang row 9)
+
+A handle is a `U32` index into a table of buffer parameters that the statement names: it holds no address, and a kernel
+may keep it in a buffer or compute it. The table's entries share one element type and one stated rank. Unless the
+statement sets `nonuniform`, the lanes of a subgroup must pass the same handle, and `check_kernel` refuses one it cannot
+show to be so. The interpreter traps a handle past the table (`KernelTrap::BindlessHandle`); `unpopped-cpu-c` refuses
+both statements by name. Both enum additions are breaking for an exhaustive match. Textures through a handle are not part
+of this.
+
+---
+
 ## `0.98.0` — **BREAKING**: `Stmt::MaskedSync`, `Stmt::MaskedCollective`, a split cluster barrier and a `Cluster` collective
 
 * `Stmt::MaskedSync { members }`: a barrier of the lanes of a subgroup that a `U32` mask names. It may sit under

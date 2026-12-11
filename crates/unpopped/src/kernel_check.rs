@@ -3,6 +3,7 @@
 //! `kernel.rs` so neither file outgrows the size the analysers accept.
 
 mod async_copy;
+mod bindless;
 mod collective;
 mod extern_call;
 mod launch_grid;
@@ -12,6 +13,7 @@ mod mbar;
 mod mma;
 mod participants;
 mod pointer;
+mod register_budget;
 mod sample;
 mod tcgen05;
 mod tile;
@@ -1135,7 +1137,11 @@ fn check_stmt(
                 declared_here,
             )?;
         }
+        Stmt::RegisterBudget { regs_per_thread } => register_budget::check(k, regs_per_thread)?,
         Stmt::Sample { .. } => sample::check_sample(k, st, sc, declared_here)?,
+        Stmt::BindlessLoad { .. } | Stmt::BindlessStore { .. } => {
+            bindless::check_bindless(k, st, sc, declared_here)?;
+        }
         Stmt::MatVec { .. } | Stmt::OuterAccumulate { .. } => matvec::check_matvec(k, st, sc)?,
         Stmt::Print { parts } => check_print(k, parts, sc)?,
         Stmt::ScheduleHint { hint } => check_schedule_hint(*hint, sc)?,

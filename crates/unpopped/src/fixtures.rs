@@ -131,6 +131,7 @@ variants! {
     Print { .. },
     Sleep { .. },
     ReadCounter { .. },
+    RegisterBudget { .. },
     Assume { .. },
     ScheduleHint { .. },
     Fence { .. },
@@ -152,6 +153,8 @@ variants! {
     TileMma { .. },
     TileFill { .. },
     TileStore { .. },
+    BindlessLoad { .. },
+    BindlessStore { .. },
     Sample { .. },
     MatVec { .. },
     OuterAccumulate { .. },
@@ -620,6 +623,38 @@ fn trap() -> KernelFn {
     .with_launch(block32())
 }
 
+/// `BindlessLoad`: each thread reads its element through the one-entry table.
+fn bindless_load() -> KernelFn {
+    f32_kernel(
+        "bindless_load",
+        &[F32],
+        vec![Stmt::BindlessLoad {
+            local: 0,
+            table: vec![0],
+            handle: ScalarExpr::ConstInt(0, ElementKind::U32),
+            coords: vec![tid()],
+            nonuniform: false,
+        }],
+    )
+    .with_launch(block32())
+}
+
+/// `BindlessStore`: each thread writes its element through the one-entry table.
+fn bindless_store() -> KernelFn {
+    f32_kernel(
+        "bindless_store",
+        &[],
+        vec![Stmt::BindlessStore {
+            table: vec![0],
+            handle: ScalarExpr::ConstInt(0, ElementKind::U32),
+            coords: vec![tid()],
+            value: c(1.0),
+            nonuniform: false,
+        }],
+    )
+    .with_launch(block32())
+}
+
 /// `Sample`: a nearest read of a one-texel buffer.
 fn sample() -> KernelFn {
     kernel(
@@ -746,6 +781,18 @@ fn read_counter() -> KernelFn {
         }],
     )
     .with_launch(block32())
+}
+
+/// `RegisterBudget`: one warpgroup states its registers per thread.
+fn register_budget() -> KernelFn {
+    f32_kernel(
+        "register_budget",
+        &[],
+        vec![Stmt::RegisterBudget {
+            regs_per_thread: vec![64],
+        }],
+    )
+    .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32))
 }
 
 /// `Assume`: a value fact that holds (a thread index is below 32), so the oracle does not trap.
@@ -1587,6 +1634,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Print", k(print())),
         ("Sleep", k(sleep())),
         ("ReadCounter", k(read_counter())),
+        ("RegisterBudget", k(register_budget())),
         ("Assume", k(assume())),
         ("ScheduleHint", k(schedule_hint())),
         ("Fence", k(fence())),
@@ -1608,6 +1656,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("TileMma", k(tile_mma())),
         ("TileFill", k(tile_fill())),
         ("TileStore", k(tile_store())),
+        ("BindlessLoad", k(bindless_load())),
+        ("BindlessStore", k(bindless_store())),
         ("Sample", k(sample())),
         ("MatVec", k(mat_vec())),
         ("OuterAccumulate", k(outer_accumulate())),
@@ -1951,8 +2001,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 76 variants on this base
-        assert_eq!(ALL.len(), 76, "the Stmt variants this list was written for");
+        // the positive control: the enum has 79 variants on this base
+        assert_eq!(ALL.len(), 79, "the Stmt variants this list was written for");
     }
 
     #[test]
