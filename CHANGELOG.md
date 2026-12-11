@@ -15,6 +15,19 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.91.4` — `CollectiveKind::MatchAll` and `VoteKind::BallotWord`, for NVIDIA emitters
+
+- `CollectiveKind::MatchAll`: a subgroup's all-equal match; each lane receives the mask of all lanes when every value has the same bits, else `0`.
+- `VoteKind::BallotWord(w)`, `w` in `0..=3`: one word of a ballot wider than 32 lanes.
+- Only an NVIDIA emitter lowers these. The reference interpreter and `unpopped-cpu-c` refuse them by name. Both enums are `non_exhaustive`.
+- Union rows: part of Slang 21 and the `match_all` part of CUDA 29, CuTe 50 and Mojo 22.
+
+- `check_kernel` admits a `Full` `Barrier` of `Warpgroup` scope in a launch of whole warpgroups (32-lane subgroups, block `[x, 1, 1]`, `x` a multiple of 128). Named barriers, fences and atomics at that scope stay refused.
+- Only an NVIDIA emitter lowers it. The reference interpreter and `unpopped-cpu-c` refuse it by name.
+- Union row ThunderKittens 12.
+
+---
+
 ## `0.91.3` — `unpopped_autodiff::forward_module`, forward mode through calls (Slang union row 49)
 
 `unpopped_autodiff::forward_module(&module, entry, &wrt)` differentiates a kernel that uses `Call` or `CallTuple`: each call becomes a call of the callee's derivative, which returns the original values and then their tangents. Scalar, buffer, allocation, struct and group arguments are covered; recursive functions are refused by name. Both `forward` and `forward_module` now differentiate floating-point allocations and the `Sum` reduction collective. Tests compare the tangents with central differences of the original module under the oracle (`tests/forward_through_calls.rs`, `tests/forward_allocations.rs`).
