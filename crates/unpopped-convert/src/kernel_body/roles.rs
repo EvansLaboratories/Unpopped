@@ -14,6 +14,7 @@ fn writes(b: &Block, out: &mut BTreeSet<u32>) -> bool {
     for s in &b.0 {
         match s {
             Stmt::Store { place, .. }
+            | Stmt::MarkedStore { place, .. }
             | Stmt::AtomicRmw { place, .. }
             | Stmt::AtomicCas { place, .. } => {
                 if let Place::Logical { buffer, .. } | Place::Raw { buffer, .. } = place {
@@ -30,6 +31,7 @@ fn writes(b: &Block, out: &mut BTreeSet<u32>) -> bool {
             Stmt::Let { .. }
             | Stmt::Assign { .. }
             | Stmt::Load { .. }
+            | Stmt::MarkedLoad { .. }
             | Stmt::Barrier { .. }
             | Stmt::CopyAsync { .. }
             | Stmt::AsyncCommit

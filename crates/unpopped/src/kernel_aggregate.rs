@@ -271,6 +271,7 @@ fn statement(st: &mut Stmt, locals: &mut Locals<'_>) -> bool {
         Stmt::Let { init: e, .. }
         | Stmt::Assign { value: e, .. }
         | Stmt::Store { value: e, .. }
+        | Stmt::MarkedStore { value: e, .. }
         | Stmt::MaskedStore { value: e, .. } => rewrite(e),
         Stmt::If {
             cond, then, els, ..

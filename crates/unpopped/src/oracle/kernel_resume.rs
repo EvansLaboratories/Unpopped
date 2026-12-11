@@ -9,7 +9,7 @@
 
 use super::int_val;
 use super::kernel_collective::{Contribution, TupleContribution};
-use super::kernel_eval::{KernelTrap, Machine};
+use super::kernel_eval::{KernelTrap, Machine, marked_refusal};
 use super::kernel_matrix::{MatrixContribution, StoreContribution};
 use super::kernel_mma::MmaContribution;
 use super::kernel_wgmma::WgmmaContribution;
@@ -236,6 +236,7 @@ impl<'a> Machine<'a> {
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }
             | Stmt::TileStore { .. } => self.exec_tile(st)?,
+            Stmt::MarkedLoad { .. } | Stmt::MarkedStore { .. } => return Err(marked_refusal(st)),
             Stmt::Collective { .. } => return self.collective_stop(st).map(Some),
             Stmt::CollectiveTuple { scope, .. } => {
                 return Ok(Some(Stop::Tuple {

@@ -450,6 +450,7 @@ impl Walk<'_> {
         match st {
             Stmt::Let { .. }
             | Stmt::Load { .. }
+            | Stmt::MarkedLoad { .. }
             | Stmt::MaskedLoad { .. }
             | Stmt::Sample { .. }
             | Stmt::Assign { .. }
@@ -466,6 +467,7 @@ impl Walk<'_> {
                 self.control(st, div, poisoned)?;
             }
             Stmt::Store { .. }
+            | Stmt::MarkedStore { .. }
             | Stmt::SetPtr { .. }
             | Stmt::LaunchGrid { .. }
             | Stmt::MaskedStore { .. }
@@ -563,6 +565,8 @@ impl Walk<'_> {
                     self.load_divergent(place, true),
                 );
             }
+            // another thread may write the element between two threads' reads
+            Stmt::MarkedLoad { local, .. } => self.mark_by(*local, true, true),
             Stmt::MaskedLoad {
                 local,
                 place,
@@ -772,6 +776,7 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
                 lets[*local as usize] = Some(init);
             }
             Stmt::Load { local, .. }
+            | Stmt::MarkedLoad { local, .. }
             | Stmt::MaskedLoad { local, .. }
             | Stmt::Sample { local, .. }
             | Stmt::Assign { local, .. }

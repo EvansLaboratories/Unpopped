@@ -277,6 +277,7 @@ impl<'a> Walk<'a> {
         if let Stmt::Let { init: value, .. }
         | Stmt::Assign { value, .. }
         | Stmt::Store { value, .. }
+        | Stmt::MarkedStore { value, .. }
         | Stmt::MaskedStore { value, .. }
         | Stmt::If { cond: value, .. } = st
         {
@@ -319,9 +320,12 @@ impl<'a> Walk<'a> {
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. } => {}
             Stmt::Load { place, .. }
+            | Stmt::MarkedLoad { place, .. }
             | Stmt::MaskedLoad { place, .. }
             | Stmt::MulticastLoadReduce { place, .. } => self.read(place),
-            Stmt::Store { place, .. } | Stmt::MaskedStore { place, .. } => self.write(place),
+            Stmt::Store { place, .. }
+            | Stmt::MarkedStore { place, .. }
+            | Stmt::MaskedStore { place, .. } => self.write(place),
             Stmt::Sample { buffer, coords, .. } => self.read(&Place::Logical {
                 buffer: *buffer,
                 coords: coords.clone(),

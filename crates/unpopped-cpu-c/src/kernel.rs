@@ -273,6 +273,12 @@ impl Emitter<'_> {
                 return Err(refuse("a matrix-vector statement: no lowering yet"));
             }
             Stmt::Barrier { .. } => return Err(refuse("a Barrier needs a launch (U3 row 4)")),
+            Stmt::MarkedLoad { .. } => {
+                return Err(refuse("a MarkedLoad is lowered only by an NVIDIA emitter"));
+            }
+            Stmt::MarkedStore { .. } => {
+                return Err(refuse("a MarkedStore is lowered only by an NVIDIA emitter"));
+            }
             Stmt::AtomicRmw { .. } => self.atomic_rmw(s)?,
             Stmt::AtomicCas { .. } => self.atomic_cas(s)?,
             // an `Assume` is a fact for an optimiser, undefined behaviour when false: the serial C ignores it (a correct kernel
