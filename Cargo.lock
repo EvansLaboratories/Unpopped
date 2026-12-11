@@ -302,7 +302,7 @@ checksum = "d245f478577f809a851594d02313b640fb437e0bb33866753cff937863096954"
 
 [[package]]
 name = "unpopped"
-version = "0.106.0"
+version = "0.107.0"
 dependencies = [
  "half",
  "kiss-classify-vocab",
@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "unpopped-autodiff"
-version = "0.106.0"
+version = "0.107.0"
 dependencies = [
  "unpopped",
  "unpopped-vocab",
@@ -324,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "unpopped-conformance"
-version = "0.106.0"
+version = "0.107.0"
 dependencies = [
  "unpopped",
  "unpopped-cpu-c",
@@ -333,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "unpopped-convert"
-version = "0.106.0"
+version = "0.107.0"
 dependencies = [
  "tree-sitter",
  "tree-sitter-cpp",
@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "unpopped-cpu-c"
-version = "0.106.0"
+version = "0.107.0"
 dependencies = [
  "kiss-ref-core",
  "unpopped",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "unpopped-vocab"
-version = "0.106.0"
+version = "0.107.0"
 dependencies = [
  "float8",
  "half",

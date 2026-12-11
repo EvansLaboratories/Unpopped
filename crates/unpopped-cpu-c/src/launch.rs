@@ -145,6 +145,14 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
         Stmt::Tcgen05CommitMulticast { .. } => {
             Some("a multicast tcgen05.commit (Stmt::Tcgen05CommitMulticast)")
         }
+        Stmt::CopyTensor { .. } => Some("a tensor-map copy (Stmt::CopyTensor)"),
+        Stmt::PrefetchTensor { .. } => Some("a tensor-map prefetch (Stmt::PrefetchTensor)"),
+        Stmt::CopyTensorStore { .. } => Some("a tensor-map store (Stmt::CopyTensorStore)"),
+        Stmt::TensorMapReplace { .. } => Some("a tensor-map change (Stmt::TensorMapReplace)"),
+        Stmt::TensorMapFence { .. } => Some("a tensor-map fence (Stmt::TensorMapFence)"),
+        Stmt::TensorMapCopyFence { .. } => {
+            Some("a tensor-map copy and fence (Stmt::TensorMapCopyFence)")
+        }
         Stmt::MaskedSync { .. } => Some("a barrier with a member mask (Stmt::MaskedSync)"),
         Stmt::StreamKShare { .. } => Some("a stream-K work share (Stmt::StreamKShare)"),
         Stmt::WorkRequest { .. } => Some("a work request (Stmt::WorkRequest)"),

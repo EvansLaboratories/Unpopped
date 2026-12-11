@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Statements: blocks, assignments, `if`/`while`/counted `for`, `#pragma unroll` (ROADMAP U19).
 
+use super::globals::fold_with;
 use super::*;
 
 /// A value and its element type.
@@ -389,6 +390,18 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return self.not_yet(n, "an `if` of an unexpected shape");
         };
+        if let Some(taken) = self.constexpr_choice(n, c)? {
+            let arm = if taken {
+                Some(then)
+            } else {
+                n.child_by_field_name("alternative")
+                    .and_then(|a| a.named_child(0))
+            };
+            if let Some(arm) = arm {
+                out.extend(self.block_of(arm)?.0);
+            }
+            return Ok(());
+        }
         let cond = self.condition(c)?;
         self.flush(out);
         let then = self.block_of(then)?;
@@ -401,6 +414,60 @@ impl<'s, 't> Walker<'s, 't> {
         };
         out.push(Stmt::If { cond, then, els });
         Ok(())
+    }
+
+    /// Which arm of an `if constexpr` the source's own constants choose. `None` for a plain `if`, for a condition that is
+    /// not such a constant, and when the context supplies values of its own: both arms are then lifted.
+    fn constexpr_choice(&mut self, n: Node<'_>, condition: Node<'_>) -> R<Option<bool>> {
+        let mut cursor = n.walk();
+        let constexpr = n
+            .children(&mut cursor)
+            .any(|k| text(k, self.src) == "constexpr");
+        if !constexpr || !self.source_constants_only {
+            return Ok(None);
+        }
+        self.constant_truth(condition)
+    }
+
+    /// The truth of a constant condition. `!`, `&&` and `||` are read from the syntax, since their lifted forms select between
+    /// constants of the compute type, which need not be an integer.
+    fn constant_truth(&mut self, n: Node<'_>) -> R<Option<bool>> {
+        let wrapper = matches!(n.kind(), "condition_clause" | "parenthesized_expression");
+        if wrapper
+            && n.named_child_count() == 1
+            && let Some(inner) = n.named_child(0)
+        {
+            return self.constant_truth(inner);
+        }
+        let op = n.child_by_field_name("operator").map(|o| text(o, self.src));
+        let left = n.child_by_field_name("left");
+        let right = n.child_by_field_name("right");
+        match (n.kind(), op, left, right) {
+            ("unary_expression", Some("!"), ..) => match n.child_by_field_name("argument") {
+                Some(a) => Ok(self.constant_truth(a)?.map(|t| !t)),
+                None => Ok(None),
+            },
+            ("binary_expression", Some(op @ ("&&" | "||")), Some(l), Some(r)) => {
+                // `false && r` and `true || r` are decided without `r`
+                match self.constant_truth(l)? {
+                    Some(t) if t == (op == "||") => Ok(Some(t)),
+                    Some(_) => self.constant_truth(r),
+                    None => Ok(None),
+                }
+            }
+            _ => self.folded_truth(n),
+        }
+    }
+
+    fn folded_truth(&mut self, n: Node<'_>) -> R<Option<bool>> {
+        let mark = self.hoisted.len();
+        let lifted = self.condition(n);
+        self.hoisted.truncate(mark);
+        let known = fold_with(&lifted?, &|x| match x {
+            ScalarExpr::Local(l) => self.known_local(*l),
+            _ => None,
+        });
+        Ok(known.map(|v| v != 0))
     }
     // ---- expressions ----
 }
