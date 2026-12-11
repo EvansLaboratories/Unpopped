@@ -403,6 +403,11 @@ impl Emitter<'_> {
                     "tcgen05.cp (Tcgen05Cp) is lowered by an NVIDIA emitter only",
                 ));
             }
+            Stmt::Tcgen05CommitMulticast { .. } => {
+                return Err(refuse(
+                    "tcgen05.commit.multicast::cluster (Tcgen05CommitMulticast) is lowered by an NVIDIA emitter only",
+                ));
+            }
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
@@ -420,6 +425,16 @@ impl Emitter<'_> {
             }
             Stmt::CopyBulkStore { .. } | Stmt::BulkCommit | Stmt::BulkWait { .. } => {
                 return Err(refuse("the serial C does not lower a bulk store or its group"));
+            }
+            Stmt::MbarCluster { .. } => {
+                return Err(refuse(
+                    "an mbarrier operation on other blocks (MbarCluster) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::CopyBulkMulticast { .. } => {
+                return Err(refuse(
+                    "a multicast bulk copy (CopyBulkMulticast) is lowered by an NVIDIA emitter only",
+                ));
             }
             Stmt::CopyBulk { .. } => {
                 return Err(refuse(

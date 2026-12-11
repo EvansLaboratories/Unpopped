@@ -426,6 +426,27 @@ fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     check_int(k, col, sc)
 }
 
+/// `tcgen05.commit` with `.multicast::cluster` (ROADMAP U95): the barrier rules of `tcgen05.commit`, a launch that
+/// names clusters, and a `U32` mask.
+fn check_commit_multicast(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::Tcgen05CommitMulticast { bar, cta_mask, .. } = st else {
+        unreachable!("check_commit_multicast is called for a Tcgen05CommitMulticast");
+    };
+    let Some(launch) = k.launch.as_ref() else {
+        return Err(KernelError::ExecWithoutLaunch);
+    };
+    if launch.cluster.is_none() {
+        return Err(refuse(
+            "a multicast commit in a launch that does not name clusters",
+        ));
+    }
+    super::mbar::check_mbar(k, &Stmt::Tcgen05Commit { bar: bar.clone() }, sc)?;
+    match check_expr(k, cta_mask, sc)? {
+        Ty::Scalar(ElementKind::U32) => Ok(()),
+        _ => Err(refuse("a multicast mask that is not U32")),
+    }
+}
+
 /// Check a `tcgen05` statement.
 pub(super) fn check_tcgen05(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     match st {
@@ -435,6 +456,7 @@ pub(super) fn check_tcgen05(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), K
         }
         Stmt::Tcgen05MmaPair { .. } => check_mma_pair(k, st, sc),
         Stmt::Tcgen05Cp { .. } => check_cp(k, st, sc),
+        Stmt::Tcgen05CommitMulticast { .. } => check_commit_multicast(k, st, sc),
         Stmt::Tcgen05Alloc { d, ncols } | Stmt::Tcgen05Dealloc { d, ncols } => {
             if k.launch.is_none() {
                 return Err(KernelError::ExecWithoutLaunch);

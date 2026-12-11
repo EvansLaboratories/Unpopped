@@ -138,6 +138,13 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
             Some("a two-block tcgen05.mma (Stmt::Tcgen05MmaPair, cta_group::2)")
         }
         Stmt::Tcgen05Cp { .. } => Some("tcgen05.cp (Stmt::Tcgen05Cp)"),
+        Stmt::MbarCluster { .. } => {
+            Some("an mbarrier operation on other blocks (Stmt::MbarCluster)")
+        }
+        Stmt::CopyBulkMulticast { .. } => Some("a multicast bulk copy (Stmt::CopyBulkMulticast)"),
+        Stmt::Tcgen05CommitMulticast { .. } => {
+            Some("a multicast tcgen05.commit (Stmt::Tcgen05CommitMulticast)")
+        }
         Stmt::MaskedSync { .. } => Some("a barrier with a member mask (Stmt::MaskedSync)"),
         Stmt::StreamKShare { .. } => Some("a stream-K work share (Stmt::StreamKShare)"),
         Stmt::WorkRequest { .. } => Some("a work request (Stmt::WorkRequest)"),
