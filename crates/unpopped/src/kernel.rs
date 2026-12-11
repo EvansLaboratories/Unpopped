@@ -2296,6 +2296,43 @@ pub enum Stmt {
         /// The `mbarrier` the copy completes on: the one at this `Shared` 64-bit place **in the destination block**.
         bar: Place,
     },
+    /// Store one element into the `Shared` memory of **another block of the cluster** and complete its size in bytes on
+    /// an `mbarrier` of that block (`st.async.shared::cluster.mbarrier::complete_tx::bytes`, PTX ISA 9.5 9.7.10.12);
+    /// with `op`, combine the value into the element instead (`red.async.relaxed.cluster.shared::cluster`, 9.7.15.7).
+    /// ROADMAP U92. The launch must name cluster dimensions, and the cluster must have more than one block. With `op`
+    /// the destination must be a different block from the one that runs it (the rank is a run-time value, so the checker
+    /// cannot see it).
+    ///
+    /// Without `op` the element is 32 or 64 bits. With `op`: `Add` takes `U32`, `I32`, `U64`; `Min` and `Max` take
+    /// `U32`, `I32`; `Inc` and `Dec` take `U32`; `And`, `Or` and `Xor` take 32-bit integers.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation. Not modelled: the `.release` forms into global memory, the `.vec` and `.b128` forms.
+    StoreAsyncCluster {
+        /// The destination element: a [`Place::ClusterPeer`].
+        dst: Place,
+        /// The value, of the destination's element type.
+        value: ScalarExpr,
+        /// The combine, or `None` to overwrite.
+        #[serde(default)]
+        op: Option<AtomicOp>,
+        /// The `mbarrier` the store completes on: the one at this `Shared` 64-bit place **in the destination block**.
+        bar: Place,
+    },
+    /// Make the `mbarrier` at `bar`, in this block's own `Shared` memory, receive an arrival when every
+    /// [`Stmt::CopyAsync`] this thread issued earlier has landed (`cp.async.mbarrier.arrive`, PTX ISA 9.5
+    /// 9.7.15.16.18; ROADMAP U92). Without `noinc` it first adds one to the pending count, so the arrival nets to zero
+    /// in the current phase; with `noinc` the barrier's initial count must already include it. The thread does not block.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation.
+    AsyncCopyArrive {
+        /// The barrier: a `Place::Alloc` of a `Shared` 64-bit element.
+        bar: Place,
+        /// Whether to leave the pending count alone (`.noinc`).
+        #[serde(default)]
+        noinc: bool,
+    },
     /// Close this thread's open [`Stmt::CopyBulkStore`] and [`Stmt::CopyBulkReduce`] copies into one bulk group (`cp.async.bulk.commit_group`). A
     /// commit with no open copy still makes a group. These groups are separate from the [`Stmt::AsyncCommit`] ones.
     BulkCommit,

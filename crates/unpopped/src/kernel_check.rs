@@ -17,6 +17,7 @@ mod participants;
 mod pointer;
 mod register_budget;
 mod sample;
+mod store_async;
 mod tcgen05;
 mod tensor_map;
 mod tile;
@@ -709,6 +710,8 @@ fn check_sync_stmt(
         Stmt::CopyBulkStore { .. } => mbar::check_copy_bulk_store(k, st, sc)?,
         Stmt::CopyBulkReduce { .. } => bulk_peer::check_copy_bulk_reduce(k, st, sc)?,
         Stmt::CopyBulkCluster { .. } => bulk_peer::check_copy_bulk_cluster(k, st, sc)?,
+        Stmt::StoreAsyncCluster { .. } => store_async::check_store_async_cluster(k, st, sc)?,
+        Stmt::AsyncCopyArrive { .. } => mbar::check_mbar(k, st, sc)?,
         Stmt::BulkCommit | Stmt::BulkWait { .. } => {}
         Stmt::CopyTensor { .. }
         | Stmt::PrefetchTensor { .. }
@@ -1123,6 +1126,8 @@ fn check_stmt(
         | Stmt::CopyBulkStore { .. }
         | Stmt::CopyBulkReduce { .. }
         | Stmt::CopyBulkCluster { .. }
+        | Stmt::StoreAsyncCluster { .. }
+        | Stmt::AsyncCopyArrive { .. }
         | Stmt::BulkCommit
         | Stmt::BulkWait { .. }
         | Stmt::Call { .. }

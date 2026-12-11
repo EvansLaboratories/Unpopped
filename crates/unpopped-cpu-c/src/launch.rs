@@ -146,6 +146,12 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
         Stmt::CopyBulkCluster { .. } => {
             Some("a bulk copy into another block (Stmt::CopyBulkCluster)")
         }
+        Stmt::AsyncCopyArrive { .. } => {
+            Some("a barrier arrival after asynchronous copies (Stmt::AsyncCopyArrive)")
+        }
+        Stmt::StoreAsyncCluster { .. } => {
+            Some("a store into another block (Stmt::StoreAsyncCluster)")
+        }
         Stmt::Tcgen05CommitMulticast { .. } => {
             Some("a multicast tcgen05.commit (Stmt::Tcgen05CommitMulticast)")
         }

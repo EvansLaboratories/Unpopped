@@ -436,6 +436,16 @@ impl Emitter<'_> {
                     "a bulk copy into another block (CopyBulkCluster) is lowered by an NVIDIA emitter only",
                 ));
             }
+            Stmt::StoreAsyncCluster { .. } => {
+                return Err(refuse(
+                    "a store into another block (StoreAsyncCluster) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::AsyncCopyArrive { .. } => {
+                return Err(refuse(
+                    "a barrier arrival after asynchronous copies (AsyncCopyArrive) is lowered by an NVIDIA emitter only",
+                ));
+            }
             Stmt::MbarCluster { .. } => {
                 return Err(refuse(
                     "an mbarrier operation on other blocks (MbarCluster) is lowered by an NVIDIA emitter only",

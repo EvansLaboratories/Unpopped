@@ -82,6 +82,9 @@ const BULK_REDUCE_REFUSAL: &str =
     "CopyBulkReduce (cp.reduce.async.bulk): only an NVIDIA emitter lowers it";
 const BULK_CLUSTER_REFUSAL: &str =
     "CopyBulkCluster (a bulk copy into another block): only an NVIDIA emitter lowers it";
+const STORE_ASYNC_CLUSTER_REFUSAL: &str = "StoreAsyncCluster (st.async or red.async into another block): only an NVIDIA emitter lowers it";
+const COPY_ARRIVE_REFUSAL: &str =
+    "AsyncCopyArrive (cp.async.mbarrier.arrive): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a statement that names its participants: refused by name, never emulated.
 pub(super) const MASKED_SYNC_REFUSAL: &str =
     "MaskedSync (a barrier with a member mask): only an NVIDIA emitter lowers it";
@@ -481,6 +484,12 @@ impl<'a> Machine<'a> {
             Stmt::CopyBulkCluster { .. } => {
                 return Err(KernelTrap::Unsupported(BULK_CLUSTER_REFUSAL));
             }
+            Stmt::StoreAsyncCluster { .. } => {
+                return Err(KernelTrap::Unsupported(STORE_ASYNC_CLUSTER_REFUSAL));
+            }
+            Stmt::AsyncCopyArrive { .. } => {
+                return Err(KernelTrap::Unsupported(COPY_ARRIVE_REFUSAL));
+            }
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
@@ -751,6 +760,12 @@ impl<'a> Machine<'a> {
             }
             Stmt::CopyBulkCluster { .. } => {
                 return Err(KernelTrap::Unsupported(BULK_CLUSTER_REFUSAL));
+            }
+            Stmt::StoreAsyncCluster { .. } => {
+                return Err(KernelTrap::Unsupported(STORE_ASYNC_CLUSTER_REFUSAL));
+            }
+            Stmt::AsyncCopyArrive { .. } => {
+                return Err(KernelTrap::Unsupported(COPY_ARRIVE_REFUSAL));
             }
             Stmt::Tcgen05Alloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, true)?,
             Stmt::Tcgen05Dealloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, false)?,

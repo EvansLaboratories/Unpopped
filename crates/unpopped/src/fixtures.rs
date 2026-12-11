@@ -192,6 +192,8 @@ variants! {
     CopyBulkStore { .. },
     CopyBulkReduce { .. },
     CopyBulkCluster { .. },
+    StoreAsyncCluster { .. },
+    AsyncCopyArrive { .. },
     BulkCommit,
     BulkWait { .. },
     Call { .. },
@@ -1766,6 +1768,44 @@ fn copy_bulk_cluster() -> KernelFn {
     ])
 }
 
+/// `StoreAsyncCluster`: a store into the other block of a two-block cluster, completing on its barrier. Only an NVIDIA
+/// emitter lowers it.
+fn store_async_cluster() -> KernelFn {
+    f32_kernel(
+        "store_async_cluster",
+        &[],
+        vec![Stmt::StoreAsyncCluster {
+            dst: Place::ClusterPeer {
+                alloc: 0,
+                block: u(1),
+                index: u(0),
+            },
+            value: ScalarExpr::Const(1.0),
+            op: None,
+            bar: alloc_at(1, u(0)),
+        }],
+    )
+    .with_launch(LaunchShape::new([32, 1, 1], [2, 1, 1]).with_cluster([2, 1, 1]))
+    .with_allocs(vec![
+        alloc("tile", MemorySpace::Shared, F32, 4),
+        alloc("bar", MemorySpace::Shared, U64, 1),
+    ])
+}
+
+/// `AsyncCopyArrive`: `cp.async.mbarrier.arrive`. Only an NVIDIA emitter lowers it.
+fn async_copy_arrive() -> KernelFn {
+    f32_kernel(
+        "async_copy_arrive",
+        &[],
+        vec![Stmt::AsyncCopyArrive {
+            bar: alloc_at(0, u(0)),
+            noinc: false,
+        }],
+    )
+    .with_launch(block32())
+    .with_allocs(vec![alloc("bar", MemorySpace::Shared, U64, 1)])
+}
+
 /// `BulkCommit`: `cp.async.bulk.commit_group`.
 fn bulk_commit() -> KernelFn {
     f32_kernel("bulk_commit", &[], vec![Stmt::BulkCommit]).with_launch(block32())
@@ -2001,6 +2041,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("CopyBulkStore", k(copy_bulk_store())),
         ("CopyBulkReduce", k(copy_bulk_reduce())),
         ("CopyBulkCluster", k(copy_bulk_cluster())),
+        ("StoreAsyncCluster", k(store_async_cluster())),
+        ("AsyncCopyArrive", k(async_copy_arrive())),
         ("BulkCommit", k(bulk_commit())),
         ("BulkWait", k(bulk_wait())),
         ("Call", call()),
@@ -2159,6 +2201,7 @@ fn retype_block(b: &mut Block, to: ElementKind) {
             | Stmt::Store { value: e, .. }
             | Stmt::MarkedStore { value: e, .. }
             | Stmt::AtomicStore { value: e, .. }
+            | Stmt::StoreAsyncCluster { value: e, .. }
             | Stmt::MaskedStore { value: e, .. }
             | Stmt::MaskedLoad { fill: e, .. }
             | Stmt::AtomicRmw { value: e, .. }
@@ -2279,9 +2322,11 @@ pub fn needs(name: &str) -> &'static str {
         "MatrixLoad" | "MatrixStore" => "warp launch, shared tile",
         "TileLoad" | "TileMma" | "TileFill" | "TileStore" => "launch, tile allocations",
         "MbarInit" | "MbarArrive" | "MbarCompleteTx" | "MbarWait" | "MbarExpectTx"
-        | "MbarTestWait" | "MbarInitFence" => "launch, mbarrier",
+        | "MbarTestWait" | "MbarInitFence" | "AsyncCopyArrive" => "launch, mbarrier",
         "CopyAsync" | "CopyBulkStore" | "CopyBulkReduce" => "launch, shared tile",
-        "CopyBulkCluster" => "launch, two-block cluster, shared tile, mbarrier",
+        "CopyBulkCluster" | "StoreAsyncCluster" => {
+            "launch, two-block cluster, shared tile, mbarrier"
+        }
         "CopyBulk" | "CopyUnpack" => "launch, shared tile, mbarrier",
         "CopyBulkMulticast" => "launch, two-block cluster, shared tile, mbarrier",
         "MbarCluster" => "launch, two-block cluster, mbarrier",
@@ -2339,8 +2384,8 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 94 variants on this base, and U94 adds two
-        assert_eq!(ALL.len(), 96, "the Stmt variants this list was written for");
+        // the positive control: the enum has 96 variants on this base, and U92 adds two
+        assert_eq!(ALL.len(), 98, "the Stmt variants this list was written for");
     }
 
     #[test]

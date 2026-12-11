@@ -22,7 +22,7 @@ fn global_reduction(op: AtomicOp, t: ElementKind) -> bool {
 }
 
 /// Whether `op` on elements of type `t` is a listed reduction into another block's `Shared` memory.
-fn cluster_reduction(op: AtomicOp, t: ElementKind) -> bool {
+pub(super) fn cluster_reduction(op: AtomicOp, t: ElementKind) -> bool {
     match op {
         AtomicOp::Add => matches!(t, U32 | I32 | U64),
         AtomicOp::Min | AtomicOp::Max => matches!(t, U32 | I32),

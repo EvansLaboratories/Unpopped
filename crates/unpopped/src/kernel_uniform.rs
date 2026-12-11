@@ -607,6 +607,8 @@ impl Walk<'_> {
             | Stmt::CopyBulkStore { .. }
             | Stmt::CopyBulkReduce { .. }
             | Stmt::CopyBulkCluster { .. }
+            | Stmt::StoreAsyncCluster { .. }
+            | Stmt::AsyncCopyArrive { .. }
             | Stmt::BulkCommit
             | Stmt::BulkWait { .. }
             | Stmt::MbarInit { .. }
