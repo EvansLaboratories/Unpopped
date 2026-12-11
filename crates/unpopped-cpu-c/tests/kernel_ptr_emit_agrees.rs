@@ -210,3 +210,72 @@ fn a_pointer_into_each_threads_private_array_agrees() {
     );
     launch_run::agree_launch("ptr_private", &k, args());
 }
+
+/// ROADMAP U87: thread 0's `Generic` pointer lands in `Shared`, every other thread's in a buffer. `swap` reverses that.
+fn generic(swap: bool) -> KernelFn {
+    let id = ScalarExpr::Exec(unpopped::exec::ExecId::ThreadIdx(0));
+    let from = |base| PtrExpr::Base { base, index: n(0) };
+    let (then, els) = if swap { (1, 0) } else { (0, 1) };
+    let out = Place::Logical {
+        buffer: 2,
+        coords: vec![id.clone()],
+    };
+    let body = vec![
+        Stmt::Store {
+            place: Place::Alloc {
+                alloc: 0,
+                index: id.clone(),
+            },
+            value: id.clone(),
+        },
+        Stmt::barrier(unpopped::exec::Scope::Block),
+        set(0, from(PtrBase::Buffer(1))),
+        set(1, from(PtrBase::Alloc(0))),
+        set(
+            2,
+            PtrExpr::Select {
+                cond: id.clone(),
+                then,
+                els,
+            },
+        ),
+        Stmt::Load {
+            local: 3,
+            place: Place::Ptr {
+                local: 2,
+                offset: id,
+            },
+        },
+        Stmt::Store {
+            place: out,
+            value: ScalarExpr::Local(3),
+        },
+    ];
+    let mut k = kernel(MemorySpace::Generic, body)
+        .with_launch(LaunchShape::new([4, 1, 1], [1, 1, 1]))
+        .with_allocs(vec![AllocDecl::new(
+            "t",
+            MemorySpace::Shared,
+            U32,
+            Extent::Static(4),
+        )]);
+    k.locals[0] = LocalDecl::pointer(U32, MemorySpace::Global);
+    k.locals[1] = LocalDecl::pointer(U32, MemorySpace::Shared);
+    k.locals[4] = LocalDecl::scalar(U32);
+    k
+}
+
+#[test]
+fn a_pointer_decided_at_run_time_agrees_with_the_interpreter() {
+    for (tag, swap, expected) in [
+        ("ptr_generic", false, [0u32, 101, 102, 103]),
+        ("ptr_generic_swapped", true, [100, 1, 2, 3]),
+    ] {
+        let k = generic(swap);
+        let mut want = args();
+        run_launch(&k, &mut want).expect("the interpreter finishes");
+        let bytes: Vec<u8> = expected.iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert_eq!(launch_run::written(&k, &want).0[0], bytes, "{tag}");
+        launch_run::agree_launch(tag, &k, args());
+    }
+}

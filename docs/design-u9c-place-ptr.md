@@ -114,4 +114,16 @@ trigger if the interpreter grows such arrays (slice 3 and anything like it).
 * `unpopped-cpu-c` (`src/pointer.rs`): a native `T*`, per thread in a launch; displacement is integer arithmetic, so an
   out-of-bounds intermediate offset is not C undefined behaviour. No base id, no bounds check on a dereference.
 
+## 11. A pointer whose memory kind is decided at run time (ROADMAP U87, 2026-12-11)
+
+* `MemorySpace::Generic`, on a pointer local only. It says "no one space is stated"; it is not a list of the spaces the
+  pointer may name, and no allocation can have it.
+* A `Generic` pointer takes any base and any source pointer of the same pointee. A pointer of one space never takes a
+  `Generic` source (there is no narrowing and no test of which memory a pointer is in).
+* Roles, effects and races are unchanged: they already follow every base a `SetPtr` of the local can name. No access
+  is rewritten according to what that finds: a `Place::Ptr` through a `Generic` local stays one access.
+* `unpopped-cpu-c` needs nothing new: C has one address space, so the local is the same native `T*`.
+* Not here: arrays of pointers in memory, pointer/integer conversion, pointers as parameters, and the source walker.
+
+
 — lane: unpopped-conformance
