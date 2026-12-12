@@ -740,6 +740,12 @@ mod layout_only_guard {
                 rank: _,
             } => {}
             ParamKind::Scalar { ty: _, local: _ } => {}
+            // U107: element type, pointee access role and length; no thread-set, memory-kind or copy-count annotation.
+            ParamKind::PtrArray {
+                elem: _,
+                role: _,
+                len: _,
+            } => {}
             ParamKind::Struct { fields } => {
                 for f in fields {
                     let StructField {
