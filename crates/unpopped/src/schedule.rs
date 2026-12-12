@@ -68,6 +68,116 @@ pub enum StageCount {
     Fixed(u32),
 }
 
+/// The part a thread group plays in a pipeline of stages (CUTLASS `ThreadCategory`, CUDA 26, Mojo 35). Data only: it says
+/// nothing about waiting or signalling.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum PipelineRole {
+    /// Fills stages.
+    Producer,
+    /// Drains stages.
+    Consumer,
+    /// Does both.
+    ProducerConsumer,
+    /// Takes no part in the pipeline.
+    NonParticipant,
+}
+
+/// The group of threads that counts as one participant of a pipeline.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum PipelineScope {
+    /// One thread.
+    Thread,
+    /// One warp.
+    Warp,
+    /// One warp group (four warps).
+    WarpGroup,
+    /// One block.
+    Block,
+    /// One cluster of blocks.
+    Cluster,
+}
+
+/// Whether a participant may leave the pipeline before its end (CUDA 26 `quit`, Mojo 35). Data only: the IR has no statement
+/// that executes a quit.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum PipelineQuit {
+    /// Stays in the pipeline to the end.
+    Never,
+    /// May leave early.
+    Early,
+}
+
+/// A pipeline participant: its role, the scope that counts as one participant, and whether it may quit early.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PipelineSpec {
+    /// The part played.
+    pub role: PipelineRole,
+    /// The group that counts as one participant.
+    pub scope: PipelineScope,
+    /// Whether it may quit early.
+    pub quit: PipelineQuit,
+}
+
+/// Where a pipeline stands: how many stages it has, which stage is current and which phase (the parity that flips each time
+/// the index wraps) it is in. A plain value: it holds no barrier and has no effect on a kernel.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PipelineState {
+    stages: u32,
+    index: u32,
+    phase: u32,
+}
+
+impl PipelineState {
+    /// The state at the start: stage 0, phase 0. `None` for zero stages.
+    #[must_use]
+    pub fn new(stages: u32) -> Option<Self> {
+        (stages > 0).then_some(Self {
+            stages,
+            index: 0,
+            phase: 0,
+        })
+    }
+
+    /// The stage count.
+    #[must_use]
+    pub fn stages(self) -> u32 {
+        self.stages
+    }
+
+    /// The current stage, below [`PipelineState::stages`].
+    #[must_use]
+    pub fn index(self) -> u32 {
+        self.index
+    }
+
+    /// The current phase, 0 or 1.
+    #[must_use]
+    pub fn phase(self) -> u32 {
+        self.phase
+    }
+
+    /// The state one stage on: the index steps by one, and wrapping past the last stage returns it to 0 and flips the phase.
+    #[must_use]
+    pub fn advance(self) -> Self {
+        let next = self.index + 1;
+        if next == self.stages {
+            Self {
+                index: 0,
+                phase: self.phase ^ 1,
+                ..self
+            }
+        } else {
+            Self {
+                index: next,
+                ..self
+            }
+        }
+    }
+}
+
 /// How the output tiles are divided among the blocks (CUDA 13, CUTLASS 54).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -114,6 +224,8 @@ pub struct ScheduleSpec {
     pub epilogue: Option<EpilogueSchedule>,
     /// The cluster shape `[x, y, z]`, when stated.
     pub cluster: Option<[u32; 3]>,
+    /// The pipeline part the kernel's threads play, when stated (CUDA 26, Mojo 35).
+    pub pipeline: Option<PipelineSpec>,
 }
 
 impl Default for ScheduleSpec {
@@ -126,6 +238,7 @@ impl Default for ScheduleSpec {
             work: WorkDivision::DataParallel,
             epilogue: None,
             cluster: None,
+            pipeline: None,
         }
     }
 }
@@ -150,6 +263,8 @@ pub enum ScheduleField {
     Epilogue,
     /// [`ScheduleSpec::cluster`].
     Cluster,
+    /// [`ScheduleSpec::pipeline`].
+    Pipeline,
 }
 
 impl ScheduleField {
@@ -165,6 +280,7 @@ impl ScheduleField {
             Self::WorkDivision => "work division",
             Self::Epilogue => "epilogue schedule",
             Self::Cluster => "cluster shape",
+            Self::Pipeline => "pipeline role",
         }
     }
 }
@@ -199,6 +315,9 @@ impl ScheduleSpec {
         if self.cluster.is_some() {
             out.push(ScheduleField::Cluster);
         }
+        if self.pipeline.is_some() {
+            out.push(ScheduleField::Pipeline);
+        }
         out
     }
 }
@@ -224,6 +343,8 @@ pub enum ScheduleError {
     BadEpilogue,
     /// A cluster extent is zero.
     ZeroCluster,
+    /// A pipeline spec that is a non-participant yet may quit.
+    QuitWithoutRole,
 }
 
 /// Check a [`ScheduleSpec`]. It checks the spec's own consistency (extents are positive, the tile levels nest, counts are
@@ -284,6 +405,11 @@ pub fn check_schedule(s: &ScheduleSpec) -> Result<(), ScheduleError> {
     if s.cluster.is_some_and(|c| c.contains(&0)) {
         return Err(ScheduleError::ZeroCluster);
     }
+    if let Some(p) = s.pipeline {
+        if p.role == PipelineRole::NonParticipant && p.quit == PipelineQuit::Early {
+            return Err(ScheduleError::QuitWithoutRole);
+        }
+    }
     Ok(())
 }
 
@@ -306,6 +432,11 @@ pub fn schedule_fixtures() -> Vec<(&'static str, ScheduleSpec, Result<(), Schedu
             subtile: Some([64, 16]),
         }),
         cluster: Some([2, 1, 1]),
+        pipeline: Some(PipelineSpec {
+            role: PipelineRole::Consumer,
+            scope: PipelineScope::WarpGroup,
+            quit: PipelineQuit::Early,
+        }),
     };
     let with = |f: fn(&mut ScheduleSpec)| {
         let mut s = full.clone();
@@ -333,6 +464,17 @@ pub fn schedule_fixtures() -> Vec<(&'static str, ScheduleSpec, Result<(), Schedu
             "SplitKOfOne",
             with(|s| s.work = WorkDivision::SplitK { slices: 1 }),
             Err(ScheduleError::SplitKNeedsTwoSlices),
+        ),
+        (
+            "NonParticipantThatQuits",
+            with(|s| {
+                s.pipeline = Some(PipelineSpec {
+                    role: PipelineRole::NonParticipant,
+                    scope: PipelineScope::Block,
+                    quit: PipelineQuit::Early,
+                });
+            }),
+            Err(ScheduleError::QuitWithoutRole),
         ),
     ]
 }

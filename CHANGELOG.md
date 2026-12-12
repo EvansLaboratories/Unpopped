@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.115.1` — feat
+
+`if constexpr` whose condition calls a `constexpr` function of the source's own constants now lifts only the taken arm (U90, CuTe 64). A call with a run-time argument, or a context that supplies values, keeps both arms.
+
+---
+
+## `0.115.0` — feat!
+
+Pipeline role, scope and quit as schedule data (`ScheduleSpec::pipeline`, `PipelineSpec`), and a `PipelineState` value (stage count, index, phase, `advance`). Data only: no wait, no signal, no execution effect. Union rows CUDA 26 and Mojo 35.
+
+---
+
 ## `0.114.0` — **BREAKING**: `Stmt::LoadGroup`, a whole-aggregate load (ROADMAP U52)
 
 `Stmt::LoadGroup { group, buffer, byte_offset, members }` declares every local of a `LocalGroup` by reading a buffer: local `i` is the `members[i].elem` at byte `byte_offset + members[i].offset`, the mirror of `Stmt::StoreAggregate`. `KernelFn::resolve_aggregates` rewrites it into one `Stmt::Load` of a `Place::Raw` per member; the reads are separate, in member order, not atomic, and padding is not read. `check_kernel` refuses a group the function lacks, a member count other than the group's, and no member (`KernelError::AggregateStatement`). `Stmt` is exhaustive, so a downstream `match` needs an arm; `unpopped-cpu-c` and the interpreter decline an unresolved one by name. Effects report a read of the buffer. Verified by four new tests in `tests/kernel_aggregate_statements.rs` (a store-then-load round trip at a non-zero offset, the effects read, three malformed forms, the rewrite shape), the one-fixture-per-variant test, and two seeded mutants (member offset dropped; the effects read dropped), each caught. This closes shape A1 of U52.

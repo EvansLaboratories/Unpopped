@@ -162,6 +162,7 @@ fn set_fields_lists_exactly_what_a_spec_sets_in_a_fixed_order() {
             ScheduleField::WorkDivision,
             ScheduleField::Epilogue,
             ScheduleField::Cluster,
+            ScheduleField::Pipeline,
         ]
     );
     // each name is distinct: an emitter's decline names exactly one field
@@ -178,6 +179,7 @@ fn set_fields_lists_exactly_what_a_spec_sets_in_a_fixed_order() {
     quiet.work = WorkDivision::DataParallel;
     quiet.epilogue = None;
     quiet.cluster = None;
+    quiet.pipeline = None;
     assert!(quiet.set_fields().is_empty());
 }
 
