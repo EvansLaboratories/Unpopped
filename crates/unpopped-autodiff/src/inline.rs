@@ -16,7 +16,7 @@ use unpopped_vocab::ElementKind;
 use crate::custom::{self, CustomDerivative};
 use crate::floats::has_tangent;
 use crate::reverse::{transform, unsupported};
-use crate::{AutodiffError, variant_name};
+use crate::{AutodiffError, scalar_locals, variant_name};
 
 /// The most calls that may be inlined. Functions that each call the next one twice double the count at every level.
 const MOST_CALLS: u32 = 1 << 10;
@@ -264,7 +264,7 @@ impl Inliner<'_> {
         } = site;
         let f = self.callee(caller, callee)?;
         let d = self.callee(caller, derivative)?;
-        let held = self.hold(at, &f, args, out)?;
+        let held = self.hold((caller, at), &f, args, out)?;
         let rules = std::mem::take(&mut self.rules);
         let arguments: Vec<u32> = held.iter().map(|&(local, _)| local).collect();
         let (primal, values) = self.body(&f, &arguments)?;
@@ -307,33 +307,30 @@ impl Inliner<'_> {
         seeds
     }
 
-    /// Copy the arguments of a call of `f` into new locals: the derivative reads them as they were passed, so they are
-    /// held where nothing assigns them again. Returns each local with its type.
+    /// Copy the arguments of a call of `f` into new locals, a struct's fields one by one: the derivative reads them as
+    /// they were passed, so they are held where nothing assigns them again. Returns each local with its type.
     fn hold(
         &mut self,
-        at: &Frame,
+        (caller, at): (&KernelFn, &Frame),
         f: &KernelFn,
         args: &[CallArg],
         out: &mut Vec<Stmt>,
     ) -> Result<Vec<(u32, ElementKind)>, AutodiffError> {
         let mut held = Vec::new();
-        for (param, arg) in f.params.iter().zip(args) {
-            let (ParamKind::Scalar { local, .. }, CallArg::Scalar(e)) = (&param.kind, arg) else {
-                return Err(unsupported("reverse mode of this form of call argument"));
-            };
-            let decl = f.locals[*local as usize];
+        for (local, e) in custom::scalar_arguments(f, args, caller)? {
+            let decl = f.locals[local as usize];
             let copy = self.fresh(decl);
             out.push(Stmt::Let {
                 local: copy,
-                init: at.expr(e),
+                init: at.expr(&e),
             });
             held.push((copy, decl.elem));
         }
         Ok(held)
     }
 
-    /// The body of `f`, a function of scalar parameters, inlined with its parameters set to the locals `arguments`; and
-    /// the locals that then hold what it returns.
+    /// The body of `f`, a function of scalar and struct parameters, inlined with its scalars and fields set to the
+    /// locals `arguments`; and the locals that then hold what it returns.
     fn body(
         &mut self,
         f: &KernelFn,
@@ -346,10 +343,7 @@ impl Inliner<'_> {
         };
         self.locals.extend_from_slice(&f.locals);
         let mut out = Vec::new();
-        for (param, &argument) in f.params.iter().zip(arguments) {
-            let ParamKind::Scalar { local, .. } = param.kind else {
-                return Err(unsupported("reverse mode of this form of call argument"));
-            };
+        for (local, &argument) in f.params.iter().flat_map(scalar_locals).zip(arguments) {
             out.push(Stmt::Let {
                 local: frame.local(local),
                 init: E::Local(argument),
@@ -456,7 +450,7 @@ struct CustomSite<'a> {
 }
 
 /// The value `arg`, an argument of a struct parameter, gives field `j`.
-fn field_value(caller: &KernelFn, arg: &CallArg, j: usize) -> Result<E, AutodiffError> {
+pub(crate) fn field_value(caller: &KernelFn, arg: &CallArg, j: usize) -> Result<E, AutodiffError> {
     match arg {
         CallArg::Struct(values) => Ok(values[j].clone()),
         CallArg::Group(g) => Ok(E::Local(caller.groups[*g as usize].locals[j])),

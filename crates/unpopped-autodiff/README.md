@@ -72,7 +72,8 @@ forward  (a, b, da, db)     -> (u, v, du, dv)
 reverse  (a, b, u_bar, v_bar) -> (a_bar, b_bar)
 ```
 
-All three take scalar parameters only and have the same compute type. Integer parameters and values are passed on but
+The function may take scalar and struct parameters, a struct counting as its fields in order; the derivatives take scalar
+parameters only. All three have the same compute type. Integer parameters and values are passed on but
 have no tangent or adjoint. In reverse mode the function and its derivative are both inlined,
 so each may use only `Let`, `Assign`, `If`, `For` and calls.
 
