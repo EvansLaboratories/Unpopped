@@ -60,6 +60,9 @@ impl<'s, 't> Walker<'s, 't> {
             let step = self.scaled_by(i, size * i64::from(p.lanes), at)?;
             base = ScalarExpr::Add(Box::new(base), Box::new(step));
         }
+        let (super::pointer::PBase::Buffer(_) | super::pointer::PBase::Alloc(_)) = p.base else {
+            return self.not_yet(at, "a vector read through a pointer from a pointer array");
+        };
         Ok((0..i64::from(p.lanes))
             .map(|k| {
                 let byte_offset = ScalarExpr::Add(
@@ -76,6 +79,11 @@ impl<'s, 't> Walker<'s, 't> {
                         alloc,
                         byte_offset,
                         elem: p.pointee,
+                    },
+                    // refused above
+                    super::pointer::PBase::Loaded(local) => Place::Ptr {
+                        local,
+                        offset: byte_offset,
                     },
                 }
             })

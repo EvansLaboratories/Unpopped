@@ -111,6 +111,7 @@ mod parameters;
 mod places;
 mod pointer;
 mod pointer_ops;
+mod pointer_values;
 mod returns;
 mod roles;
 mod scalars;
@@ -334,6 +335,8 @@ enum Sym {
     Struct(std::rc::Rc<structs::StructInst>),
     /// A pointer local or parameter (slice 4c-4): a base, a pointee type and a byte offset, resolved in the walker.
     Pointer(pointer::PtrVal),
+    /// An array of pointers (`T* a[N]`, ROADMAP U104): its array local and the pointee type.
+    PtrArray(u32, E),
     /// A buffer parameter: its index in `KernelFn::params`, element type and whether the source made it `const`.
     Buffer(u32, E),
     /// A local of a CUDA vector type (`float4`, `int2`, ...), **scalarized**: one scalar local per lane (the first `lanes` of
@@ -434,6 +437,8 @@ struct Walker<'s, 't> {
     /// `const` integer locals whose initialiser is known at lift time (a launch extent or a constant), by local: what a constant
     /// loop may unroll over. Keyed by the local's id, so a shadowing name cannot pick up another's value.
     known: HashMap<u32, i128>,
+    /// Byte-offset locals known to be multiples of a power of two (`Walker::divisor`).
+    aligned: HashMap<u32, i64>,
     allocs: Vec<AllocDecl>,
     /// What the source declared `bool` (see `bools.rs`).
     bools: bools::Bools,
@@ -480,6 +485,7 @@ impl<'s, 't> Walker<'s, 't> {
             traits: HashMap::new(),
             consts: HashMap::new(),
             known: HashMap::new(),
+            aligned: HashMap::new(),
             allocs: Vec::new(),
             bools: bools::Bools::default(),
             pending_unroll: Unroll::None,

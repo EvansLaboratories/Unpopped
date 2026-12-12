@@ -245,7 +245,17 @@ impl<'s, 't> Walker<'s, 't> {
             .strip_prefix("static_cast<")
             .and_then(|r| r.strip_suffix('>'))
             .map_or(name, str::trim);
+        let cast_to = name
+            .strip_prefix("reinterpret_cast<")
+            .and_then(|r| r.strip_suffix('>'))
+            .map_or(cast_to, str::trim);
         if let (Ok(to), 1) = (self.ctype(cast_to), args.len()) {
+            if let Some(r) = self.pointer_to_integer(args[0], to, n)? {
+                return Ok(r);
+            }
+            if name.starts_with("reinterpret_cast<") {
+                return self.not_yet(n, "a `reinterpret_cast` of a value to a scalar type");
+            }
             let (v, from) = self.expr(args[0])?;
             let boolean = self.is_bool_name(cast_to);
             return Ok((self.convert_c(v, (from, to), boolean, n)?, to));

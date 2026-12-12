@@ -115,7 +115,7 @@ impl<'s, 't> Walker<'s, 't> {
                 Ok((ScalarExpr::Local(local), t))
             }
             Some(Sym::Struct(i)) => self.struct_as_value(&i, n),
-            Some(Sym::Buffer(..) | Sym::Alloc(..) | Sym::Pointer(..) | Sym::ParamArray(..)) => {
+            Some(Sym::Buffer(..) | Sym::Alloc(..) | Sym::Pointer(..) | Sym::ParamArray(..) | Sym::PtrArray(..)) => {
                 self.not_yet(n, format!("the array or pointer `{name}` used as a value"))
             }
             // a scalar kept in memory because its address is taken: a load
@@ -578,6 +578,9 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let to = self.type_of(ty.child_by_field_name("type"), ty)?;
         let boolean = self.declared_bool(ty);
+        if let Some(r) = self.pointer_to_integer(v, to, n)? {
+            return Ok(r);
+        }
         let (e, from) = self.expr(v)?;
         Ok((self.convert_c(e, (from, to), boolean, n)?, to))
     }
