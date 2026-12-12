@@ -5,10 +5,14 @@
 //! thing the oracle can run (it cannot execute asm), so a declaration with none traps with a typed `Unsupported`,
 //! and the tests pin that the *reference* is what produced the number: change the reference and the answer changes.
 
-use unpopped::exec::{ExecId, LaunchShape};
-use unpopped::ir::ScalarExpr;
+use std::collections::BTreeSet;
+
+use unpopped::effects::effects;
+use unpopped::exec::{ExecId, LaunchShape, Scope};
+use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::{
-    Block, BufferRole, Effects, ExternDecl, KernelFn, LocalDecl, Module, Param, Place, Stmt,
+    BarrierKind, Block, BufferRole, Effects, ExternDecl, KernelError, KernelFn, LocalDecl, Module,
+    Param, Place, Stmt, Unroll, check_module,
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
@@ -344,4 +348,119 @@ fn an_extern_pure_of_an_impure_declaration_or_another_type_is_refused() {
         let got = run_module(&m, 0, &mut [buffer(1)]);
         assert!(format!("{got:?}").contains("ExternPure"), "{got:?}");
     }
+}
+
+fn inc_pure(x: ScalarExpr) -> ScalarExpr {
+    ScalarExpr::ExternPure {
+        decl: 0,
+        ty: U32,
+        args: vec![x],
+    }
+}
+
+fn lt(a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
+    ScalarExpr::Binary(BinaryOp::CmpLt, Box::new(a), Box::new(b))
+}
+
+fn assign(to: u32, value: ScalarExpr) -> Stmt {
+    Stmt::Assign { local: to, value }
+}
+
+/// `main` with `body`; `inc` is `x + 1` through its reference.
+fn loop_module(locals: usize, body: Vec<Stmt>) -> Module {
+    Module::new(vec![main_fn(locals, false, body), plus(1)])
+        .with_externs(vec![inc_decl().with_reference(1)])
+}
+
+#[test]
+fn a_pure_extern_in_a_while_condition_is_called_on_every_pass_also_after_continue() {
+    // while inc(i) < 6 { i = i + 1; if i < 3 { continue; } n = n + 1; }  stores i * 10 + n
+    let body = vec![
+        Stmt::Let {
+            local: 0,
+            init: cu(0),
+        },
+        Stmt::Let {
+            local: 1,
+            init: cu(0),
+        },
+        Stmt::While {
+            cond: lt(inc_pure(local(0)), cu(6)),
+            body: Block(vec![
+                assign(0, add(local(0), cu(1))),
+                Stmt::If {
+                    cond: lt(local(0), cu(3)),
+                    then: Block(vec![Stmt::Continue]),
+                    els: Block(vec![]),
+                },
+                assign(1, add(local(1), cu(1))),
+            ]),
+        },
+        store(cu(0), add(add(local(0), sub(local(1), local(1))), cu(0))),
+    ];
+    let mut args = [buffer(1)];
+    run_module(&loop_module(2, body), 0, &mut args).unwrap();
+    assert_eq!(words(&args[0]), [5]);
+}
+
+#[test]
+fn pure_externs_in_for_bounds_are_called() {
+    // for i in inc(0) .. inc(3) step inc(0): a[i] = 7   so slots 1, 2, 3
+    let body = vec![Stmt::For {
+        local: 0,
+        start: inc_pure(cu(0)),
+        end: inc_pure(cu(3)),
+        step: inc_pure(cu(0)),
+        unroll: Unroll::None,
+        body: Block(vec![store(local(0), cu(7))]),
+    }];
+    let mut args = [buffer(5)];
+    run_module(&loop_module(1, body), 0, &mut args).unwrap();
+    assert_eq!(words(&args[0]), [0, 7, 7, 7, 0]);
+}
+
+#[test]
+fn effects_list_a_pure_extern_that_only_a_loop_header_holds() {
+    let loops = [
+        Stmt::While {
+            cond: inc_pure(cu(0)),
+            body: Block(vec![Stmt::Break]),
+        },
+        Stmt::For {
+            local: 0,
+            start: cu(0),
+            end: inc_pure(cu(0)),
+            step: cu(1),
+            unroll: Unroll::None,
+            body: Block(vec![]),
+        },
+    ];
+    for st in loops {
+        let k = main_fn(1, false, vec![st]);
+        assert_eq!(effects(&k).externs, BTreeSet::from([0]));
+    }
+}
+
+/// `while inc(x) < 3 { barrier; break; }` in a launched kernel: the barrier is refused when `x` differs between threads.
+#[test]
+fn a_barrier_in_a_loop_with_a_pure_extern_condition_follows_the_arguments() {
+    let module = |x: ScalarExpr| {
+        let body = vec![Stmt::While {
+            cond: lt(inc_pure(x), cu(3)),
+            body: Block(vec![
+                Stmt::Barrier {
+                    scope: Scope::Block,
+                    kind: BarrierKind::Full,
+                },
+                Stmt::Break,
+            ]),
+        }];
+        Module::new(vec![main_fn(0, true, body), plus(1)])
+            .with_externs(vec![inc_decl().with_reference(1)])
+    };
+    assert_eq!(check_module(&module(cu(0)), 0), Ok(()));
+    assert_eq!(
+        check_module(&module(tid()), 0),
+        Err(KernelError::BarrierDivergent)
+    );
 }

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `ScalarExpr::ExternPure` (ROADMAP U11): a pure extern call used as a value. A pure declaration may be reordered,
 //! duplicated or dropped by its own words, so each such node is **hoisted** into a [`Stmt::ExternCall`] on a fresh local
-//! just before its statement, and the checker, the oracle and cpu-c then see only the statement form.
+//! just before its statement, and the checker, the oracle and cpu-c then see only the statement form. A `While`
+//! condition is evaluated on every pass, so its calls move to the top of the body, followed by
+//! `if cond {} else { break; }`; a `continue` comes back to them.
 //!
-//! v1 hoists from the value of a `Let`, `Assign`, `Store` or `MaskedStore` and from an `If` condition. A node anywhere else
-//! (a loop condition or bound, an index, a mask) stays where it is and type inference refuses it.
+//! It hoists from the value of a `Let`, `Assign`, `Store` or `MaskedStore`, from an `If` or `While` condition and from the
+//! bounds of a `For`. A node anywhere else (an index, a mask) stays where it is and type inference refuses it.
 
 use std::borrow::Cow;
 
@@ -63,6 +65,14 @@ fn block(m: &Module, f: &mut KernelFn, b: Block) -> Result<Block, KernelError> {
             | Stmt::StoreAsyncCluster { value, .. }
             | Stmt::MaskedStore { value, .. }
             | Stmt::If { cond: value, .. } => *value = expr(m, f, value, &mut out)?,
+            // evaluated once, before the first pass, in this order
+            Stmt::For {
+                start, end, step, ..
+            } => {
+                for bound in [start, end, step] {
+                    *bound = expr(m, f, bound, &mut out)?;
+                }
+            }
             _ => {}
         }
         match &mut st {
@@ -70,14 +80,40 @@ fn block(m: &Module, f: &mut KernelFn, b: Block) -> Result<Block, KernelError> {
                 *then = block(m, f, std::mem::take(then))?;
                 *els = block(m, f, std::mem::take(els))?;
             }
-            Stmt::For { body, .. } | Stmt::While { body, .. } => {
+            Stmt::For { body, .. } => *body = block(m, f, std::mem::take(body))?,
+            Stmt::While { cond, body } => {
                 *body = block(m, f, std::mem::take(body))?;
+                while_cond(m, f, cond, body)?;
             }
             _ => {}
         }
         out.push(st);
     }
     Ok(Block(out))
+}
+
+/// The calls of a `While` condition, made on every pass: they go to the top of `body` with the test behind them,
+/// and the loop's own condition becomes true.
+fn while_cond(
+    m: &Module,
+    f: &mut KernelFn,
+    cond: &mut ScalarExpr,
+    body: &mut Block,
+) -> Result<(), KernelError> {
+    let mut pre = Vec::new();
+    let test = expr(m, f, cond, &mut pre)?;
+    if pre.is_empty() {
+        return Ok(());
+    }
+    pre.push(Stmt::If {
+        cond: test,
+        then: Block(vec![]),
+        els: Block(vec![Stmt::Break]),
+    });
+    pre.append(&mut body.0);
+    body.0 = pre;
+    *cond = ScalarExpr::ConstInt(1, ElementKind::I32);
+    Ok(())
 }
 
 fn expr(

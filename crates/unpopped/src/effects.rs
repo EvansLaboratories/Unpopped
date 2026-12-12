@@ -299,9 +299,18 @@ impl<'a> Walk<'a> {
         | Stmt::AtomicStore { value, .. }
         | Stmt::StoreAsyncCluster { value, .. }
         | Stmt::MaskedStore { value, .. }
-        | Stmt::If { cond: value, .. } = st
+        | Stmt::If { cond: value, .. }
+        | Stmt::While { cond: value, .. } = st
         {
             self.pure_calls(value);
+        }
+        if let Stmt::For {
+            start, end, step, ..
+        } = st
+        {
+            for bound in [start, end, step] {
+                self.pure_calls(bound);
+            }
         }
         match st {
             Stmt::Trap => self.out.traps = true,
