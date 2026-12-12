@@ -133,6 +133,8 @@ pub(super) struct Machine<'a> {
     pub(super) k: &'a KernelFn,
     pub(super) local_tys: Vec<Ty>,
     pub(super) locals: Vec<Option<Val>>,
+    /// The frame's pointer arrays, kept apart from `locals`.
+    pub(super) ptr_arrays: super::kernel_ptr::PtrArrays,
     pub(super) args: &'a mut [KernelArg],
     /// The module a `Call` resolves in (`run_module` only).
     pub(super) module: Option<&'a crate::kernel::Module>,
@@ -185,6 +187,7 @@ impl<'a> Machine<'a> {
             k,
             local_tys: k.locals.iter().map(|d| d.ty()).collect(),
             locals: vec![None; k.locals.len()],
+            ptr_arrays: super::kernel_ptr::frame_arrays(k),
             args,
             module: None,
             bufmap: Vec::new(),
@@ -442,6 +445,8 @@ impl<'a> Machine<'a> {
             | Stmt::Store { .. }
             | Stmt::MaskedStore { .. }
             | Stmt::SetPtr { .. }
+            | Stmt::StorePtr { .. }
+            | Stmt::PtrToInt { .. }
             | Stmt::AtomicRmw { .. }
             | Stmt::AtomicCas { .. }
             | Stmt::MulticastLoadReduce { .. }
@@ -632,6 +637,8 @@ impl<'a> Machine<'a> {
     pub(super) fn exec_simple(&mut self, st: &Stmt) -> Result<(), KernelTrap> {
         match st {
             Stmt::SetPtr { local, value } => self.set_ptr(*local, value)?,
+            Stmt::StorePtr { array, index, from } => self.store_ptr(*array, index, *from)?,
+            Stmt::PtrToInt { local, from } => self.ptr_to_int(*local, *from)?,
             Stmt::Let { local, init } => {
                 let v = self.eval_value(*local, init)?;
                 self.locals[*local as usize] = Some(self.settle(*local, v));
@@ -1144,7 +1151,7 @@ impl<'a> Machine<'a> {
 
     pub(super) fn load(&mut self, place: &Place) -> Result<Val, KernelTrap> {
         if let Place::Ptr { local, offset } = place {
-            let at = self.ptr_place(*local, offset)?;
+            let at = self.ptr_place(*local, offset, false)?;
             return self.load(&at);
         }
         if let Some(at) = self.bound_raw(place) {
@@ -1435,7 +1442,7 @@ impl<'a> Machine<'a> {
 
     pub(super) fn store(&mut self, place: &Place, v: Val) -> Result<(), KernelTrap> {
         if let Place::Ptr { local, offset } = place {
-            let at = self.ptr_place(*local, offset)?;
+            let at = self.ptr_place(*local, offset, true)?;
             return self.store(&at, v);
         }
         if let Some(at) = self.bound_raw(place) {
@@ -2036,7 +2043,7 @@ impl<'a> Machine<'a> {
         (elem, lanes): (ElementKind, u8),
     ) -> Result<Val, KernelTrap> {
         if let Place::Ptr { local, offset } = place {
-            let at = self.ptr_place(*local, offset)?;
+            let at = self.ptr_place(*local, offset, false)?;
             return self.load_packed(&at, (elem, lanes));
         }
         if let Some(at) = self.bound_raw(place) {
@@ -2107,7 +2114,7 @@ impl<'a> Machine<'a> {
         (elem, lanes): (ElementKind, u8),
     ) -> Result<(), KernelTrap> {
         if let Place::Ptr { local, offset } = place {
-            let at = self.ptr_place(*local, offset)?;
+            let at = self.ptr_place(*local, offset, true)?;
             return self.store_packed(&at, value, (elem, lanes));
         }
         let width =

@@ -26,9 +26,21 @@ fn pointee(k: &KernelFn, local: u32) -> Result<(ElementKind, MemorySpace), Kerne
     let Some(d) = k.locals.get(local as usize) else {
         return Err(KernelError::UnknownLocal { local });
     };
-    match d.pointer {
-        Some(space) => Ok((d.elem, space)),
-        None => refuse(local, "a local that is not declared as a pointer"),
+    match (d.pointer, d.array) {
+        (Some(space), None) => Ok((d.elem, space)),
+        (_, Some(_)) => refuse(local, "a pointer array used as one pointer"),
+        (None, None) => refuse(local, "a local that is not declared as a pointer"),
+    }
+}
+
+/// The pointee element and space of the pointer array `local`.
+fn array(k: &KernelFn, local: u32) -> Result<(ElementKind, MemorySpace), KernelError> {
+    let Some(d) = k.locals.get(local as usize) else {
+        return Err(KernelError::UnknownLocal { local });
+    };
+    match (d.pointer, d.array) {
+        (Some(space), Some(_)) => Ok((d.elem, space)),
+        _ => refuse(local, "a local that is not declared as a pointer array"),
     }
 }
 
@@ -39,6 +51,12 @@ pub(super) fn check_decls(k: &KernelFn) -> Result<(), KernelError> {
             return refuse(
                 i as u32,
                 "a pointer to something other than a scalar of a whole number of bytes",
+            );
+        }
+        if d.array.is_some_and(|n| n == 0 || d.pointer.is_none()) {
+            return refuse(
+                i as u32,
+                "a local array that is not a pointer array of a positive length",
             );
         }
     }
@@ -53,7 +71,9 @@ pub(super) fn check_decls(k: &KernelFn) -> Result<(), KernelError> {
     Ok(())
 }
 
-/// Every base each local may point at, over all `SetPtr` statements, whatever the control flow.
+/// Every base each local (a pointer, or a pointer array's elements) may point at, over all `SetPtr` and `StorePtr`
+/// statements, whatever the control flow. A pointer made from an integer adds nothing here: what it names is known only
+/// when it runs, and the interpreter applies the base's role then.
 pub(super) fn bases(k: &KernelFn) -> Vec<Vec<PtrBase>> {
     let mut sets = Vec::new();
     collect(&k.body, &mut sets);
@@ -61,16 +81,21 @@ pub(super) fn bases(k: &KernelFn) -> Vec<Vec<PtrBase>> {
     let mut changed = true;
     while changed {
         changed = false;
-        for &(local, value) in &sets {
-            let new: Vec<PtrBase> = match value {
-                PtrExpr::Base { base, .. } => vec![*base],
-                PtrExpr::FromArray { array, .. } => array_targets(k, *array),
-                PtrExpr::Offset { from, .. } => of(&out, *from),
-                PtrExpr::Select { then, els, .. } => {
-                    let mut v = of(&out, *then);
-                    v.extend(of(&out, *els));
-                    v
-                }
+        for &(local, from) in &sets {
+            let new: Vec<PtrBase> = match from {
+                Source::Local(from) => of(&out, from),
+                Source::Expr(value) => match value {
+                    PtrExpr::Base { base, .. } => vec![*base],
+                    PtrExpr::FromArray { array, .. } => array_targets(k, *array),
+                    PtrExpr::Offset { from, .. } => of(&out, *from),
+                    PtrExpr::Select { then, els, .. } => {
+                        let mut v = of(&out, *then);
+                        v.extend(of(&out, *els));
+                        v
+                    }
+                    PtrExpr::Element { array, .. } => of(&out, *array),
+                    PtrExpr::FromInt { .. } => Vec::new(),
+                },
             };
             let Some(have) = out.get_mut(local as usize) else {
                 continue;
@@ -84,6 +109,36 @@ pub(super) fn bases(k: &KernelFn) -> Vec<Vec<PtrBase>> {
         }
     }
     out
+}
+
+/// Every base an integer converted to a pointer of `elem` in `space` may name: a buffer of that element type (space
+/// `Global`), or a `Shared`, `Private` or `Constant` allocation of it without a layout.
+pub(crate) fn int_targets(k: &KernelFn, elem: ElementKind, space: MemorySpace) -> Vec<PtrBase> {
+    let buffers = k
+        .params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| match &p.kind {
+            ParamKind::Buffer { elem: e, .. }
+                if *e == elem && takes(space, MemorySpace::Global) =>
+            {
+                Some(PtrBase::Buffer(i as u32))
+            }
+            _ => None,
+        });
+    let allocs = k.allocs.iter().enumerate().filter_map(|(i, a)| {
+        let kind = matches!(
+            a.space,
+            MemorySpace::Shared | MemorySpace::Private | MemorySpace::Constant
+        );
+        (kind
+            && a.elem == elem
+            && a.layout.is_none()
+            && a.dyn_layout.is_none()
+            && takes(space, a.space))
+        .then_some(PtrBase::Alloc(i as u32))
+    });
+    buffers.chain(allocs).collect()
 }
 
 /// Every buffer parameter a pointer from the array parameter `array` may name: same element type, and a role that allows
@@ -112,10 +167,18 @@ fn of(out: &[Vec<PtrBase>], local: u32) -> Vec<PtrBase> {
     out.get(local as usize).cloned().unwrap_or_default()
 }
 
-fn collect<'k>(b: &'k Block, sets: &mut Vec<(u32, &'k PtrExpr)>) {
+/// What a pointer (or an array element) is assigned from.
+#[derive(Clone, Copy)]
+enum Source<'k> {
+    Expr(&'k PtrExpr),
+    Local(u32),
+}
+
+fn collect<'k>(b: &'k Block, sets: &mut Vec<(u32, Source<'k>)>) {
     for st in &b.0 {
         match st {
-            Stmt::SetPtr { local, value } => sets.push((*local, value)),
+            Stmt::SetPtr { local, value } => sets.push((*local, Source::Expr(value))),
+            Stmt::StorePtr { array, from, .. } => sets.push((*array, Source::Local(*from))),
             Stmt::If { then, els, .. } => {
                 collect(then, sets);
                 collect(els, sets);
@@ -172,6 +235,21 @@ pub(super) fn check_set_ptr(
             source(k, local, *then, want, sc)?;
             source(k, local, *els, want, sc)?;
         }
+        PtrExpr::Element { array: from, index } => {
+            let have = array(k, *from)?;
+            matches_want(local, have, want)?;
+            integer(k, local, index, sc)?;
+        }
+        PtrExpr::FromInt { value } => {
+            entry_only(local, sc)?;
+            if int_targets(k, want.0, want.1).is_empty() {
+                return refuse(
+                    local,
+                    "a pointer from an integer with no memory it could name",
+                );
+            }
+            integer(k, local, value, sc)?;
+        }
     }
     let i = local as usize;
     if !sc.in_scope[i] {
@@ -218,6 +296,14 @@ fn source(
 ) -> Result<(), KernelError> {
     let have = pointee(k, from)?;
     in_scope(k, from, sc)?;
+    matches_want(local, have, want)
+}
+
+fn matches_want(
+    local: u32,
+    have: (ElementKind, MemorySpace),
+    want: (ElementKind, MemorySpace),
+) -> Result<(), KernelError> {
     if have.0 == want.0 && takes(want.1, have.1) {
         Ok(())
     } else {
@@ -226,6 +312,35 @@ fn source(
             "a source pointer of another pointee element or memory space",
         )
     }
+}
+
+/// Pointer and integer conversion is the entry function's only: an integer names memory by the entry's parameters.
+fn entry_only(local: u32, sc: &Scope) -> Result<(), KernelError> {
+    if sc.entry {
+        Ok(())
+    } else {
+        refuse(local, "pointer and integer conversion in a called function")
+    }
+}
+
+/// A `StorePtr`: a set pointer the array's elements take, at an integer index.
+pub(super) fn check_store_ptr(
+    k: &KernelFn,
+    into: u32,
+    index: &ScalarExpr,
+    from: u32,
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let want = array(k, into)?;
+    source(k, into, from, want, sc)?;
+    integer(k, into, index, sc)
+}
+
+/// The pointer a `PtrToInt` converts: a set one, in the entry function.
+pub(super) fn check_ptr_to_int(k: &KernelFn, from: u32, sc: &Scope) -> Result<(), KernelError> {
+    pointee(k, from)?;
+    entry_only(from, sc)?;
+    in_scope(k, from, sc)
 }
 
 fn check_base(

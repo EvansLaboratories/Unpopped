@@ -45,6 +45,8 @@ struct Scope {
     /// For each local, every base a `SetPtr` can give it.
     ptr_bases: Vec<Vec<crate::kernel::PtrBase>>,
     loop_depth: u32,
+    /// Whether nothing in the module calls the function being checked.
+    entry: bool,
     /// The signatures of the module's functions; empty outside a module (a `Call` is then refused).
     callees: Vec<CalleeSig>,
     /// The signatures of the module's extern declarations.
@@ -102,9 +104,15 @@ pub(crate) fn check_kernel_with(
         tys: k.locals.iter().map(|d| d.ty()).collect(),
         ptr_bases: pointer::bases(k),
         loop_depth: 0,
+        entry,
         callees,
         externs,
     };
+    for (i, d) in k.locals.iter().enumerate() {
+        // a pointer array is in scope everywhere, as an allocation is
+        sc.in_scope[i] = d.array.is_some();
+        sc.ever_declared[i] = d.array.is_some();
+    }
     for p in &k.params {
         match &p.kind {
             ParamKind::Scalar { ty, local } => declare_param_local(k, &mut sc, *ty, *local)?,
@@ -1158,6 +1166,13 @@ fn check_stmt(
         | Stmt::Barrier { .. } => check_sync_stmt(k, st, sc, declared_here)?,
         Stmt::SetPtr { local, value } => {
             pointer::check_set_ptr(k, *local, value, sc, declared_here)?;
+        }
+        Stmt::StorePtr { array, index, from } => {
+            pointer::check_store_ptr(k, *array, index, *from, sc)?;
+        }
+        Stmt::PtrToInt { local, from } => {
+            pointer::check_ptr_to_int(k, *from, sc)?;
+            declare(k, *local, Ty::Scalar(ElementKind::U64), sc, declared_here)?;
         }
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
         Stmt::Trap => {}

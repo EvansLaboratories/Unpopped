@@ -153,30 +153,48 @@ fn walk(k: &KernelFn) -> Walk<'_> {
     let mut sets = Vec::new();
     pointer_sets(&k.body, &mut sets);
     let mut pointers: BTreeMap<u32, BTreeSet<Storage>> = BTreeMap::new();
+    let storage = |b: PtrBase| match b {
+        PtrBase::Buffer(b) => Storage::Buffer(b),
+        PtrBase::Alloc(a) => Storage::Alloc(a),
+    };
     let mut changed = true;
     while changed {
         changed = false;
         for (local, value) in &sets {
-            let from: Vec<Storage> = match value {
-                PtrExpr::Base { base, .. } => vec![match base {
-                    PtrBase::Buffer(b) => Storage::Buffer(*b),
-                    PtrBase::Alloc(a) => Storage::Alloc(*a),
-                }],
-                PtrExpr::FromArray { array, .. } => {
-                    crate::kernel_check::pointer::array_targets(k, *array)
-                        .into_iter()
-                        .filter_map(|b| match b {
-                            PtrBase::Buffer(b) => Some(Storage::Buffer(b)),
-                            PtrBase::Alloc(_) => None,
-                        })
-                        .collect()
-                }
-                PtrExpr::Offset { from, .. } => bases(&pointers, *from),
-                PtrExpr::Select { then, els, .. } => {
-                    let mut v = bases(&pointers, *then);
-                    v.extend(bases(&pointers, *els));
-                    v
-                }
+            let from: Vec<Storage> = match *value {
+                Err(from) => bases(&pointers, from),
+                Ok(value) => match value {
+                    PtrExpr::Base { base, .. } => vec![match base {
+                        PtrBase::Buffer(b) => Storage::Buffer(*b),
+                        PtrBase::Alloc(a) => Storage::Alloc(*a),
+                    }],
+                    PtrExpr::FromArray { array, .. } => {
+                        crate::kernel_check::pointer::array_targets(k, *array)
+                            .into_iter()
+                            .filter_map(|b| match b {
+                                PtrBase::Buffer(b) => Some(Storage::Buffer(b)),
+                                PtrBase::Alloc(_) => None,
+                            })
+                            .collect()
+                    }
+                    PtrExpr::Offset { from, .. } => bases(&pointers, *from),
+                    PtrExpr::Select { then, els, .. } => {
+                        let mut v = bases(&pointers, *then);
+                        v.extend(bases(&pointers, *els));
+                        v
+                    }
+                    PtrExpr::Element { array, .. } => bases(&pointers, *array),
+                    PtrExpr::FromInt { .. } => match k.locals.get(*local as usize) {
+                        // an integer may name any memory of the pointee the space takes
+                        Some(d) => d.pointer.map_or_else(Vec::new, |space| {
+                            crate::kernel_check::pointer::int_targets(k, d.elem, space)
+                                .into_iter()
+                                .map(storage)
+                                .collect()
+                        }),
+                        None => Vec::new(),
+                    },
+                },
             };
             let set = pointers.entry(*local).or_default();
             for s in from {
@@ -197,10 +215,15 @@ fn bases(p: &BTreeMap<u32, BTreeSet<Storage>>, local: u32) -> Vec<Storage> {
     p.get(&local).into_iter().flatten().copied().collect()
 }
 
-fn pointer_sets<'a>(b: &'a Block, out: &mut Vec<(u32, &'a PtrExpr)>) {
+/// Every assignment to a pointer or to an element of a pointer array: `Ok` a `SetPtr` value, `Err` the local a
+/// `StorePtr` copies.
+type PointerSets<'a> = Vec<(u32, Result<&'a PtrExpr, u32>)>;
+
+fn pointer_sets<'a>(b: &'a Block, out: &mut PointerSets<'a>) {
     for st in &b.0 {
         match st {
-            Stmt::SetPtr { local, value } => out.push((*local, value)),
+            Stmt::SetPtr { local, value } => out.push((*local, Ok(value))),
+            Stmt::StorePtr { array, from, .. } => out.push((*array, Err(*from))),
             Stmt::If { then, els, .. } => {
                 pointer_sets(then, out);
                 pointer_sets(els, out);
@@ -346,6 +369,8 @@ impl<'a> Walk<'a> {
             }
             Stmt::Let { .. }
             | Stmt::SetPtr { .. }
+            | Stmt::StorePtr { .. }
+            | Stmt::PtrToInt { .. }
             | Stmt::Assign { .. }
             | Stmt::Break
             | Stmt::Continue
