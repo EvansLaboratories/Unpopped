@@ -11,6 +11,7 @@ mod kernel_run;
 #[path = "support/launch_run.rs"]
 mod launch_run;
 
+use unpopped::Backend;
 use unpopped::exec::{AllocDecl, Extent, LaunchShape, MemorySpace};
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{
@@ -18,6 +19,7 @@ use unpopped::kernel::{
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
+use unpopped_cpu_c::CpuC;
 use unpopped_vocab::ElementKind;
 
 const U32: ElementKind = ElementKind::U32;
@@ -132,6 +134,13 @@ fn args() -> Vec<KernelArg> {
 fn serial() -> KernelFn {
     let src = [PtrBase::Buffer(0), PtrBase::Buffer(1)];
     kernel(MemorySpace::Global, [n(0), n(4)], src, 2)
+}
+
+/// The array is native pointers, not (buffer, offset) pairs.
+#[test]
+fn the_c_declares_an_array_of_native_pointers() {
+    let g = CpuC.lower_kernel(&serial()).expect("lowers");
+    assert!(g.source.contains("unsigned int * l3[2]"), "{}", g.source);
 }
 
 #[test]
