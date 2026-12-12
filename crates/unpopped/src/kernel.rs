@@ -3125,6 +3125,30 @@ pub struct KernelFn {
     /// of the call graph; ROADMAP U49, `docs/design-bounded-recursion.md`). A call past it traps `DepthExceeded`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_depth: Option<u32>,
+    /// The program model the kernel is written in (ROADMAP U65, `docs/options-u65-block-spmd.md` option A). A declaration
+    /// only: the one value today is [`ProgramModel::ThreadSpmd`], the thread layer every kernel is written in, and it is not
+    /// serialized, so a kernel keeps its text and its revision hash. Nothing lowers from another model yet.
+    #[serde(default, skip_serializing_if = "ProgramModel::is_thread_spmd")]
+    pub program_model: ProgramModel,
+}
+
+/// The program model a [`KernelFn`] is written in (ROADMAP U65). The one value is the model the kernel layer has always
+/// had; a block-level model (`BlockSpmd`) is a separate value that is added with its own lowering, after its read
+/// (`docs/options-u65-block-spmd.md` option B).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ProgramModel {
+    /// The program is one thread's: it reads `threadIdx` and the grid.
+    #[default]
+    ThreadSpmd,
+}
+
+impl ProgramModel {
+    /// Whether this is the default, which is not serialized.
+    #[must_use]
+    pub fn is_thread_spmd(&self) -> bool {
+        matches!(self, Self::ThreadSpmd)
+    }
 }
 
 /// The value a [`SpecConst`] takes when nothing overrides it.
@@ -3295,7 +3319,15 @@ impl KernelFn {
             spec_consts: Vec::new(),
             groups: Vec::new(),
             max_depth: None,
+            program_model: ProgramModel::ThreadSpmd,
         }
+    }
+
+    /// The same kernel declared in `model` (see [`ProgramModel`]).
+    #[must_use]
+    pub fn with_program_model(mut self, model: ProgramModel) -> Self {
+        self.program_model = model;
+        self
     }
 
     /// The same function with at most `depth` activations at once, so it may call itself (see [`KernelFn::max_depth`]).
