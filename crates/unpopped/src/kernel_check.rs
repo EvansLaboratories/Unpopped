@@ -1012,6 +1012,11 @@ fn check_stmt(
                 why: "not an aggregate with one leaf per member, and at least one member",
             });
         }
+        Stmt::LoadGroup { .. } => {
+            return Err(KernelError::AggregateStatement {
+                why: "no such group, or not one member per local of it, and at least one",
+            });
+        }
         Stmt::Store { place, value } => check_store(k, place, value, sc)?,
         Stmt::MarkedLoad { local, place, mark } => {
             marked_place(k, place, *mark)?;

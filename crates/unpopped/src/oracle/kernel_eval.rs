@@ -439,7 +439,10 @@ impl<'a> Machine<'a> {
             Stmt::MaskedCollective { .. } => {
                 return Err(KernelTrap::Unsupported(MASKED_COLLECTIVE_REFUSAL));
             }
-            Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } | Stmt::StoreAggregate { .. } => {
+            Stmt::LetGroup { .. }
+            | Stmt::AssignGroup { .. }
+            | Stmt::StoreAggregate { .. }
+            | Stmt::LoadGroup { .. } => {
                 return Err(KernelTrap::Unsupported("an unresolved aggregate statement"));
             }
             Stmt::Mma { .. } => return Err(KernelTrap::Unsupported("Mma")),

@@ -109,6 +109,7 @@ variants! {
     LetGroup { .. },
     AssignGroup { .. },
     StoreAggregate { .. },
+    LoadGroup { .. },
     MarkedLoad { .. },
     MarkedStore { .. },
     AtomicLoad { .. },
@@ -785,6 +786,19 @@ fn store_aggregate() -> KernelFn {
             byte_offset: u(0),
             members: vec![AggregateMember::new(0, U32), AggregateMember::new(4, U32)],
             value: pair(1, 2),
+        }],
+    )
+}
+
+/// `LoadGroup`: both locals of the group read from the buffer.
+fn load_group() -> KernelFn {
+    pair_kernel(
+        "load_group",
+        vec![Stmt::LoadGroup {
+            group: 0,
+            buffer: 0,
+            byte_offset: u(0),
+            members: vec![AggregateMember::new(0, U32), AggregateMember::new(4, U32)],
         }],
     )
 }
@@ -2035,6 +2049,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("LetGroup", k(let_group())),
         ("AssignGroup", k(assign_group())),
         ("StoreAggregate", k(store_aggregate())),
+        ("LoadGroup", k(load_group())),
         ("MarkedLoad", k(marked_load())),
         ("MarkedStore", k(marked_store())),
         ("AtomicLoad", k(atomic_load())),
@@ -2469,10 +2484,10 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
-        // and U103 two more
+        // and U103 two more, and U52's whole-aggregate load one
         assert_eq!(
             ALL.len(),
-            102,
+            103,
             "the Stmt variants this list was written for"
         );
     }
