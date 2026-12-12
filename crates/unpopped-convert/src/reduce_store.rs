@@ -34,10 +34,12 @@ pub(crate) fn lift_reduce_store(
     };
     let idx_var = first_input_index(body_node, src, names)
         .ok_or_else(|| LiftError::Unrecognized("reduction body reads no inK[idx]".into()))?;
-    if enclosing_for(body_node)
-        .and_then(|f| consecutive_loop(f, src))
-        .is_none()
-    {
+    let consecutive = enclosing_for(body_node).is_some_and(|f| {
+        consecutive_loop(f, src).is_some()
+            || (row.is_none()
+                && seeded_by_element_zero(tree.root_node(), src, &acc, f, body_node, names))
+    });
+    if !consecutive {
         return Err(LiftError::Unrecognized(
             "the reduction loop is not a `for` over consecutive elements from one end".into(),
         ));
@@ -60,6 +62,72 @@ pub(crate) fn lift_reduce_store(
         OpDef::reduction(name, n_inputs, dtypes, Expr(body), op),
         n_inputs,
     ))
+}
+
+/// Whether the loop `for_node` may start at `1` because `acc` was seeded with element 0 of the operand the body reads:
+/// `acc = inK[0]; for (i = 1; i < n; ++i) acc = fmaxf(acc, inK[i]);` reduces elements `0..n`. It is that only when the
+/// per-element body is exactly `inK[i]` (so element 0 of the body is the seed), the seed is a statement just before the
+/// loop in the same block, and nothing else writes `acc` or takes its address.
+pub(crate) fn seeded_by_element_zero(
+    root: Node,
+    src: &str,
+    acc: &str,
+    for_node: Node,
+    body_node: Node,
+    names: &Names,
+) -> bool {
+    if ascends_from(for_node, src, "1") != Some(true) {
+        return false;
+    }
+    let Some((var, _)) = unit_step(for_node, src) else {
+        return false;
+    };
+    let body = squeezed(Some(body_node), src);
+    let Some(base) = body.strip_suffix(&format!("[{var}]")) else {
+        return false;
+    };
+    if names.input(base).is_none() {
+        return false;
+    }
+    let mut writes = Vec::new();
+    collect_writes(root, src, acc, &mut writes);
+    let seed_value = format!("{base}[0]");
+    let is_seed = |(node, value): &(Node, Option<Node>)| {
+        squeezed(*value, src) == seed_value
+            && node.parent().is_some_and(|statement| {
+                statement.parent() == for_node.parent()
+                    && statement.end_byte() <= for_node.start_byte()
+            })
+    };
+    let in_loop = |(node, _): &(Node, Option<Node>)| {
+        node.start_byte() >= for_node.start_byte() && node.end_byte() <= for_node.end_byte()
+    };
+    writes.len() == 2 && writes.iter().any(is_seed) && writes.iter().any(in_loop)
+}
+
+/// Every place `acc` is written or has its address taken, with the value written where there is one.
+fn collect_writes<'t>(
+    node: Node<'t>,
+    src: &str,
+    acc: &str,
+    out: &mut Vec<(Node<'t>, Option<Node<'t>>)>,
+) {
+    let is_acc = |field: &str| squeezed(node.child_by_field_name(field), src) == acc;
+    match node.kind() {
+        "init_declarator" if is_acc("declarator") => {
+            out.push((node, node.child_by_field_name("value")));
+        }
+        "assignment_expression" if is_acc("left") => {
+            out.push((node, node.child_by_field_name("right")));
+        }
+        "update_expression" if is_acc("argument") => out.push((node, None)),
+        "pointer_expression" if is_acc("argument") => out.push((node, None)),
+        _ => {}
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        collect_writes(child, src, acc, out);
+    }
 }
 
 /// Find a `{out_name}[<number>] = <ident>` store and return the stored accumulator

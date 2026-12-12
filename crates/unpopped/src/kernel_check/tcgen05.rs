@@ -352,30 +352,7 @@ fn check_raw_descriptor(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Kerne
     if a_desc.is_none() && b_desc.is_none() {
         return Err(refuse("a raw-descriptor multiply that gives no descriptor"));
     }
-    let (a_layout, b_layout, a_free) = match &**op {
-        Stmt::Wgmma {
-            a_layout,
-            b_layout,
-            a_regs,
-            ..
-        } => (a_layout, b_layout, a_regs.is_some()),
-        Stmt::Tcgen05Mma {
-            a_layout,
-            b_layout,
-            block_scale,
-            ..
-        } => {
-            if block_scale.is_some() {
-                return Err(refuse("a descriptor word on a block-scaled multiply"));
-            }
-            (a_layout, b_layout, false)
-        }
-        _ => {
-            return Err(refuse(
-                "a raw descriptor on a statement that is not a Wgmma or a Tcgen05Mma",
-            ));
-        }
-    };
+    let (a_layout, b_layout, a_free) = descriptor_operands(op)?;
     if a_free && a_desc.is_some() {
         return Err(refuse("a descriptor word for an A that is in registers"));
     }
@@ -397,6 +374,33 @@ fn check_raw_descriptor(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Kerne
         }
     }
     Ok(())
+}
+
+/// The `A` and `B` layouts of the multiply a [`Stmt::MmaRawDescriptor`] wraps, and whether its `A` is in registers.
+/// Any other statement, and a block-scaled multiply, is refused.
+fn descriptor_operands(op: &Stmt) -> Result<(&OperandLayout, &OperandLayout, bool), KernelError> {
+    match op {
+        Stmt::Wgmma {
+            a_layout,
+            b_layout,
+            a_regs,
+            ..
+        } => Ok((a_layout, b_layout, a_regs.is_some())),
+        Stmt::Tcgen05Mma {
+            a_layout,
+            b_layout,
+            block_scale,
+            ..
+        } => {
+            if block_scale.is_some() {
+                return Err(refuse("a descriptor word on a block-scaled multiply"));
+            }
+            Ok((a_layout, b_layout, false))
+        }
+        _ => Err(refuse(
+            "a raw descriptor on a statement that is not a Wgmma or a Tcgen05Mma",
+        )),
+    }
 }
 
 /// The block-scaled operands (PTX ISA 9.5 9.7.18.10.7, Tables 70 and 71; see [`Tcgen05BlockScale`]).

@@ -7,7 +7,7 @@ use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope}
 use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
 use unpopped::kernel::{
     AtomicOp, BarrierKind, Block, BufferRole, CallArg, KernelFn, LocalDecl, MemoryOrder, Module,
-    Param, Place, Stmt, check_kernel,
+    Param, Place, PtrBase, PtrExpr, Stmt, check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
@@ -830,5 +830,79 @@ fn a_bitcast_packed_value_of_four_bit_lanes_agrees() {
             k.params[1] = Param::buffer("out", ElementKind::I32, BufferRole::ReadWrite, Some(1));
             agree(&format!("bc_{elem:?}x{lanes}"), &k, nibble_args(elem));
         }
+    }
+}
+
+/// A callee's vector `Load` of its allocation-bound parameter reads the allocation, in C as in the interpreter.
+#[test]
+fn a_vector_access_of_a_bound_allocation_in_a_callee_agrees() {
+    let callee = KernelFn::new(
+        "from_bound",
+        F32,
+        vec![
+            Param::buffer("t", F32, BufferRole::ReadWrite, Some(1)),
+            Param::buffer("out", F32, BufferRole::ReadWrite, Some(1)),
+        ],
+        vec![LocalDecl::packed(F32, 4)],
+        Block(vec![load(0, at(0, 4)), store(at(1, 0), local(0))]),
+    );
+    let fill = store(tile(4), local(0));
+    let call = Stmt::Call {
+        callee: 1,
+        args: vec![CallArg::Alloc(0), CallArg::Buffer(1)],
+        result: None,
+    };
+    let entry = kernel(
+        F32,
+        4,
+        MemorySpace::Shared,
+        vec![load(0, at(0, 0)), fill, call],
+    );
+    module_agrees(
+        "packed_bound",
+        &Module::new(vec![entry, callee]),
+        f32_args(32),
+    );
+}
+
+/// The vector forms at a byte offset or through a pointer are not spelled: declined by name, never miscompiled.
+#[test]
+fn a_vector_access_at_a_byte_offset_or_through_a_pointer_is_declined() {
+    let raw = Place::Raw {
+        buffer: 0,
+        byte_offset: u(16),
+        elem: F32,
+    };
+    let by_byte = kernel(F32, 4, MemorySpace::Shared, vec![load(0, raw)]);
+    let mut by_pointer = kernel(
+        F32,
+        4,
+        MemorySpace::Shared,
+        vec![
+            Stmt::SetPtr {
+                local: 2,
+                value: PtrExpr::Base {
+                    base: PtrBase::Buffer(0),
+                    index: u(4),
+                },
+            },
+            load(
+                0,
+                Place::Ptr {
+                    local: 2,
+                    offset: u(0),
+                },
+            ),
+        ],
+    );
+    by_pointer
+        .locals
+        .push(LocalDecl::pointer(F32, MemorySpace::Global));
+    for (k, names) in [(by_byte, "Place::Raw"), (by_pointer, "vector access")] {
+        assert_eq!(check_kernel(&k), Ok(()), "the checker admits it");
+        let err = lower_module(&Module::new(vec![k]), 0)
+            .map(|_| ())
+            .expect_err("declined");
+        assert!(format!("{err}").contains(names), "{names}: {err}");
     }
 }

@@ -15,6 +15,56 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.116.6` — a reduction loop seeded with element 0 lifts again (`unpopped-convert`)
+
+`acc = inK[0]; for (i = 1; i < n; ++i) acc = fmaxf(acc, inK[i]);` (and the `fminf`, `+=` forms) lifts as the reduction over every element again. It declined since the recognisers began to require an ascending loop to start at 0 (0.83.0). It is read that way only when the per-element body is exactly `inK[i]`, the seed is a statement just before the loop in the same block, and nothing else writes the accumulator or takes its address; every other loop from 1 still declines. Verified by two tests in `tests/reduce_scan_loop_steps.rs`.
+
+---
+
+## `0.116.5` — internal: a long checker function split in two, no behaviour change
+
+The operand-layout rules for `Stmt::MmaRawDescriptor` moved out of `check_raw_descriptor` into their own function.
+The refusals and their messages are unchanged; the `kernel_mma_raw_descriptor` tests pass as before.
+
+---
+
+## `0.116.4` — `MmaAtom` constructors for the 2:4 sparse `m16n8k16` atoms
+
+`MmaAtom::nvidia_m16n8k16_sparse_f16_f32` and `nvidia_m16n8k16_sparse_bf16_f32` build the PTX
+`mma.sp::ordered_metadata` atoms (ROADMAP U109), so a consumer no longer spells their fragment layouts itself. The
+layouts are the ones Baracuda's device test compares with the dense product on a GPU; a test here checks each lane's
+elements against the written rule. Only an NVIDIA emitter lowers them: the interpreter and `unpopped-cpu-c` refuse them
+by name.
+
+---
+
+## `0.116.3` — vector `Load`/`Store` at a byte offset or through a pointer; byte-offset access of an allocation-bound parameter (ROADMAP U15)
+
+A `Load` into a packed local and a `Store` of a packed value now also take `Place::Raw`, `Place::AllocRaw` and
+`Place::Ptr` (`*(float4*)(p + off)` in CUDA). It is one access: the byte position is a multiple of the whole vector's size
+(`UnalignedVectorAccess`), and the whole vector is in range before any lane is written. `check_kernel` accepts more;
+no type changed. A two-lane atomic still names an element (`Logical` or `Alloc`). `unpopped-cpu-c` declines the new forms
+by name; another emitter that meets them must spell them or decline.
+
+In the interpreter, a `Place::Raw` access and a vector access of a callee's buffer parameter bound to an allocation
+(`CallArg::Alloc`) read and write that allocation. Any other access that has no allocation form (an atomic at a `Raw`
+place, a `CopyAsync` from one) is a typed `Unsupported` trap. Verified:
+`tests/kernel_vector_access.rs`, `tests/kernel_module_alloc.rs` and `unpopped-cpu-c`'s `kernel_packed_emit_agrees.rs`.
+
+---
+
+## `0.116.2` — docs: CUTLASS does have `UE5M3`
+
+Correction to two design notes, which said CUTLASS lacks the `UE5M3` scale type. At CUTLASS `4c307811`, `include/cutlass/float8.h` defines `float_ue5m3_t` (bias 15) and `mma_sm107_desc.hpp` gives it scale format 2; the sm100 descriptor's `ScaleFormat` enum lists only `UE4M3` and `UE8M0`. Docs only.
+
+---
+
+## `0.116.1` — `ParamKind::PtrArray` and `PtrExpr::FromArray`, a pointer array the host builds (ROADMAP U107)
+
+A kernel parameter can now be an array of pointers the host fills before launch: each element names a bound buffer parameter of the array's element type and an element offset into it, and the kernel reads element `i` into a pointer local with `PtrExpr::FromArray`. The array is read-only to the kernel; its role says what the pointees allow, so a store through a pointer from a read array is refused statically, and effects and races follow every buffer the array may name. The interpreter checks each element at launch (a parameter that is not a matching, role-compatible buffer is refused), traps an index past the array, and bounds-checks each dereference against the named buffer. `ParamKind` and `PtrExpr` are `non_exhaustive`, so the change is additive and no `Stmt` changes. `unpopped-cpu-c` and the other emitters decline it by name. Adds ROADMAP row U107. Verified by `tests/kernel_ptr_array.rs` (nine tests), an effects test, and two seeded mutants (the role filter and the effects arm), each caught.
+
+---
+
 ## `0.116.0` — **BREAKING**: `Stmt::TileConvert`, a tile converted between layouts (ROADMAP U108)
 
 New statement `Stmt::TileConvert { d, a }`: element `(r, c)` of the tile `d` becomes element `(r, c)` of the tile `a`. A tile

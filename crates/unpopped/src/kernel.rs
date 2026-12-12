@@ -77,6 +77,18 @@ pub enum ParamKind {
         /// The local id it is bound to.
         local: u32,
     },
+    /// An array of `len` pointers the host fills before launch (ROADMAP U107, `docs/design-u9c-place-ptr.md` section 12). Each
+    /// element names a bound buffer parameter of element type `elem` and an element offset into it. The kernel only reads
+    /// the array, through [`PtrExpr::FromArray`]; `role` says what the **pointees** allow.
+    PtrArray {
+        /// Element type of every pointee.
+        #[serde(with = "crate::text::ek")]
+        elem: ElementKind,
+        /// Which accesses through the pointers are legal.
+        role: BufferRole,
+        /// The number of pointers.
+        len: u32,
+    },
     /// A group of scalar arguments passed together (ROADMAP U23): each field is readable as its own local, exactly as a
     /// [`ParamKind::Scalar`] is. The group describes a layout (offsets, size, alignment) and carries no thread-set, memory-kind
     /// or copy-count annotation and chooses no storage: that no-annotation rule is the U23 patent guard (`docs/PATENT-SWEEP.md`,
@@ -124,6 +136,20 @@ pub struct Param {
 }
 
 impl Param {
+    /// A pointer-array parameter of `len` pointers to buffers of `elem`, whose accesses `role` allows (ROADMAP U107).
+    #[must_use]
+    pub fn ptr_array(
+        name: impl Into<String>,
+        elem: ElementKind,
+        role: BufferRole,
+        len: u32,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            kind: ParamKind::PtrArray { elem, role, len },
+        }
+    }
+
     /// A buffer parameter.
     #[must_use]
     pub fn buffer(
@@ -243,6 +269,13 @@ pub enum PtrExpr {
         /// An integer expression.
         by: ScalarExpr,
     },
+    /// The pointer the host stored at `index` of the [`ParamKind::PtrArray`] parameter `array`.
+    FromArray {
+        /// Parameter index of a pointer array.
+        array: u32,
+        /// An integer expression.
+        index: ScalarExpr,
+    },
     /// `then` where `cond != 0`, else `els`.
     Select {
         /// Any scalar type, tested `!= 0`.
@@ -285,7 +318,8 @@ pub enum Place {
     /// elements: every element the bytes touch is logged, so two threads writing different bytes of one wider element are
     /// reported as a race the hardware would not have (conservative). Taken by `Load`, `Store`, `MaskedLoad` and `MaskedStore`,
     /// by `AtomicRmw` and `AtomicCas` (one indivisible step at the byte offset, logged as an atomic, so concurrent atomics on
-    /// the same bytes do not race), and as the source of a `CopyAsync`.
+    /// the same bytes do not race), and as the source of a `CopyAsync`. A `Load` into or a `Store` of a packed value here is
+    /// one vector access (ROADMAP U15): the byte position is a multiple of the whole vector's size.
     Raw {
         /// Index into [`KernelFn::params`]; a buffer.
         buffer: u32,
@@ -301,7 +335,7 @@ pub enum Place {
     /// detector sees every allocation element the bytes touch. An element is initialized once a store has covered all of its
     /// bytes; a load of an element not yet fully covered is the usual uninitialized-read trap (so a byte-wise fill of a wider
     /// element never initializes it: conservative). `Constant` and `Tensor` allocations are refused. Taken by `Load`, `Store`,
-    /// `MaskedLoad` and `MaskedStore`.
+    /// `MaskedLoad` and `MaskedStore`; a packed value is a vector access, as for [`Place::Raw`].
     AllocRaw {
         /// Index into [`KernelFn::allocs`].
         alloc: u32,

@@ -7,7 +7,8 @@
 use unpopped::exec::{AllocDecl, AllocLayout, Extent, LaunchShape, MemorySpace};
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{
-    Block, BufferRole, KernelError, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel,
+    Block, BufferRole, KernelError, KernelFn, LocalDecl, Param, Place, PtrBase, PtrExpr, Stmt,
+    check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
@@ -290,4 +291,161 @@ fn a_vector_access_of_a_laid_out_allocation_traps() {
     }]);
     k.allocs[0].layout = Some("(2,4):(4,1)".parse::<AllocLayout>().expect("a layout"));
     assert!(matches!(run(&k, 8), Err(KernelTrap::Unsupported(w)) if w.contains("laid-out")));
+}
+
+fn raw(buffer: u32, byte: i64) -> Place {
+    Place::Raw {
+        buffer,
+        byte_offset: u(byte),
+        elem: F32,
+    }
+}
+
+fn alloc_raw(byte: i64) -> Place {
+    Place::AllocRaw {
+        alloc: 0,
+        byte_offset: u(byte),
+        elem: F32,
+    }
+}
+
+fn load_from(local: u32, place: Place) -> Stmt {
+    Stmt::Load { local, place }
+}
+
+fn store_to(place: Place, local: u32) -> Stmt {
+    Stmt::Store {
+        place,
+        value: ScalarExpr::Local(local),
+    }
+}
+
+#[test]
+fn a_vector_access_at_a_byte_offset_of_a_buffer_moves_the_same_lanes() {
+    // bytes 16..32 of `in` are elements 4..8; written to bytes 16..32 of `out`
+    let k = kernel(vec![load_from(0, raw(0, 16)), store_to(raw(1, 16), 0)]);
+    assert_eq!(
+        run(&k, 8).unwrap(),
+        [0.0, 0.0, 0.0, 0.0, 5.0, 6.0, 7.0, 8.0]
+    );
+}
+
+#[test]
+fn a_byte_offset_vector_access_is_aligned_to_the_whole_vector_and_bounded() {
+    let load_at = |b| kernel(vec![load_from(0, raw(0, b))]);
+    // byte 4 is aligned for one f32 and not for four
+    assert_eq!(
+        run(&load_at(4), 8),
+        Err(KernelTrap::UnalignedVectorAccess { lanes: 4 })
+    );
+    assert!(run(&load_at(16), 8).is_ok(), "the control: byte 16");
+    assert!(matches!(
+        run(&load_at(16), 6),
+        Err(KernelTrap::OutOfBounds { buffer: 0 })
+    ));
+    let store_at = |b| kernel(vec![load(0, 0, 0), store_to(raw(1, b), 0)]);
+    assert_eq!(
+        run(&store_at(8), 8),
+        Err(KernelTrap::UnalignedVectorAccess { lanes: 4 })
+    );
+    // `out` has 32 bytes: a vector at byte 32 is past it
+    assert!(matches!(
+        run(&store_at(32), 8),
+        Err(KernelTrap::OutOfBounds { buffer: 1 })
+    ));
+}
+
+#[test]
+fn a_vector_access_at_a_byte_offset_of_an_allocation_round_trips() {
+    let k = kernel(vec![
+        load(0, 0, 0),
+        store_to(alloc_raw(16), 0),
+        load_from(1, alloc_raw(16)),
+        store_to(at(1, 0), 1),
+    ]);
+    assert_eq!(run(&k, 8).unwrap()[..4], [1.0, 2.0, 3.0, 4.0]);
+    let at_byte = |b| kernel(vec![load(0, 0, 0), store_to(alloc_raw(b), 0)]);
+    assert_eq!(
+        run(&at_byte(8), 8),
+        Err(KernelTrap::UnalignedVectorAccess { lanes: 4 })
+    );
+    assert_eq!(
+        run(&at_byte(32), 8),
+        Err(KernelTrap::AllocOutOfBounds { alloc: 0 })
+    );
+    // two elements stored, four loaded: the other two were never written
+    let half = kernel(vec![
+        Stmt::Store {
+            place: alloc_raw(0),
+            value: ScalarExpr::Const(1.0),
+        },
+        Stmt::Store {
+            place: alloc_raw(4),
+            value: ScalarExpr::Const(2.0),
+        },
+        load_from(1, alloc_raw(0)),
+    ]);
+    assert_eq!(
+        run(&half, 8),
+        Err(KernelTrap::UninitializedShared { alloc: 0 })
+    );
+}
+
+#[test]
+fn a_vector_access_through_a_pointer_reads_and_writes_its_pointee() {
+    let via = |base, start: i64, space| {
+        let mut k = kernel(vec![
+            Stmt::SetPtr {
+                local: 3,
+                value: PtrExpr::Base {
+                    base,
+                    index: u(start),
+                },
+            },
+            load_from(
+                0,
+                Place::Ptr {
+                    local: 3,
+                    offset: u(0),
+                },
+            ),
+            store_to(at(1, 0), 0),
+        ]);
+        k.locals.push(LocalDecl::pointer(F32, space));
+        k
+    };
+    let buffer = |i| via(PtrBase::Buffer(0), i, MemorySpace::Global);
+    assert_eq!(run(&buffer(4), 8).unwrap()[..4], [5.0, 6.0, 7.0, 8.0]);
+    assert_eq!(
+        run(&buffer(2), 8),
+        Err(KernelTrap::UnalignedVectorAccess { lanes: 4 })
+    );
+    // a pointer into the shared tile: stored through the pointer, read back by element
+    let mut k = kernel(vec![
+        load(0, 0, 0),
+        Stmt::SetPtr {
+            local: 3,
+            value: PtrExpr::Base {
+                base: PtrBase::Alloc(0),
+                index: u(4),
+            },
+        },
+        store_to(
+            Place::Ptr {
+                local: 3,
+                offset: u(0),
+            },
+            0,
+        ),
+        load_from(
+            1,
+            Place::Alloc {
+                alloc: 0,
+                index: u(4),
+            },
+        ),
+        store_to(at(1, 4), 1),
+    ]);
+    k.locals.push(LocalDecl::pointer(F32, MemorySpace::Shared));
+    assert_eq!(run(&k, 8).unwrap()[4..], [1.0, 2.0, 3.0, 4.0]);
 }

@@ -264,6 +264,23 @@ fn a_2_4_sparse_atom_is_refused_by_name() {
     }
 }
 
+/// The shipped sparse atoms need a 32-lane launch to reach the refusal.
+#[test]
+fn the_shipped_sparse_atoms_are_refused_by_name() {
+    use unpopped::backend::Backend;
+    use unpopped::exec::LaunchShape;
+    use unpopped::mma::MmaAtom;
+    for atom in [
+        MmaAtom::nvidia_m16n8k16_sparse_f16_f32(E::U32).unwrap(),
+        MmaAtom::nvidia_m16n8k16_sparse_bf16_f32(E::I32).unwrap(),
+    ] {
+        let k = kernel(&atom)
+            .with_launch(LaunchShape::new([32, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
+        let got = unpopped_cpu_c::CpuC.lower_kernel(&k);
+        assert!(format!("{got:?}").contains("with_sparse_24"), "{got:?}");
+    }
+}
+
 #[test]
 fn a_broadcast_scale_agrees_with_the_oracle() {
     // SFB held twice per lane: slot v and v + 2 are one logical element
