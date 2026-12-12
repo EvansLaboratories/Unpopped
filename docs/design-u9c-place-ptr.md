@@ -154,3 +154,8 @@ trigger if the interpreter grows such arrays (slice 3 and anything like it).
   a pointer passed as a call argument or result, pointers to host memory or another device.
 * **Open question for patents-1:** does binding an array element to (buffer, offset) in the interpreter count as the
   section 1 tag shape? The ruling in section 1 already treats the oracle as "yes", so this adds no new exposure.
+* **Dependency recorded (patents-1 read 2026-12-11, `.lane-state/patent-reasoning/u104-ptrarray-design-read-20261211.md`).**
+  This section is outside as read **conditional on the status read at the release staying as it was** (secondary read
+  only so far). The step that turns a host-named (buffer, offset) into a native `T*` belongs to the **launcher**
+  (harness, Baracuda), not to the IR, the checker or any emitter: no compiler or emitter text may claim it. If the
+  status changes, this section goes back to patents-1 before release.
