@@ -3,6 +3,7 @@
 //! reverse sweep sees one function and needs no rule of its own for a call. A call of a function with a custom reverse
 //! derivative stays one step: its body and the derivative are both inlined, but set aside for the two sweeps.
 
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 use unpopped::exec::{AllocDecl, Extent};
@@ -14,6 +15,7 @@ use unpopped::types::map_children;
 use unpopped_vocab::ElementKind;
 
 use crate::custom::{self, CustomDerivative, Passed};
+use crate::exits;
 use crate::floats::has_tangent;
 use crate::reverse::{transform, unsupported};
 use crate::{AutodiffError, is_integer, scalar_locals, variant_name};
@@ -30,8 +32,8 @@ const MOST_CALLS: u32 = 1 << 10;
 ///
 /// # Errors
 ///
-/// An [`AutodiffError`] naming what cannot be differentiated. Recursive functions, callees with early
-/// returns or other kinds of allocation, and more than 1024 calls after inlining are refused.
+/// An [`AutodiffError`] naming what cannot be differentiated. Recursive functions, callees with other
+/// kinds of allocation, and more than 1024 calls after inlining are refused.
 pub fn reverse_module(m: &Module, entry: u32, wrt: &[usize]) -> Result<KernelFn, AutodiffError> {
     reverse_module_with(m, entry, wrt, &[])
 }
@@ -74,7 +76,9 @@ fn inlined(
 ) -> Result<KernelFn, AutodiffError> {
     check_module(m, entry).map_err(AutodiffError::Invalid)?;
     custom::check(m, entry, custom)?;
-    let source = m.fns[entry as usize].resolve_aggregates().into_owned();
+    let mut source = m.fns[entry as usize].resolve_aggregates().into_owned();
+    let mut flags = BTreeSet::new();
+    exits::lower(&mut source, &mut flags);
     if source.max_depth.is_some() {
         return Err(unsupported("a recursive function"));
     }
@@ -85,6 +89,7 @@ fn inlined(
         calls: 0,
         rules: custom,
         custom: Vec::new(),
+        flags,
         entry: &source,
         wrt,
     };
@@ -96,12 +101,13 @@ fn inlined(
             .collect(),
     };
     let body = inliner.block(&source, &frame, &source.body)?;
-    let (locals, allocs, customs) = (inliner.locals, inliner.allocs, inliner.custom);
+    let (locals, allocs) = (inliner.locals, inliner.allocs);
+    let (customs, flags) = (inliner.custom, inliner.flags);
     let mut flat = source;
     flat.body = body;
     flat.locals = locals;
     flat.allocs = allocs;
-    transform(flat, wrt, (&customs, most_passes))
+    transform(flat, wrt, (&customs, &flags, most_passes))
 }
 
 /// A call whose reverse derivative the author supplied.
@@ -198,6 +204,8 @@ struct Inliner<'a> {
     rules: &'a [CustomDerivative],
     /// The calls that use one, in the order their placeholders name them.
     custom: Vec<Custom>,
+    /// The flags, among the locals of the result, that rewriting early exits added.
+    flags: BTreeSet<u32>,
     /// The locals of the result.
     locals: Vec<LocalDecl>,
     /// The allocations of the result: the entry's, then a copy of the callee's for each inlined call.
@@ -283,6 +291,7 @@ impl Inliner<'_> {
                 body: self.block(f, at, body)?,
             },
             Stmt::AtomicRmw { .. } => at.atomic(s)?,
+            Stmt::Trap => Stmt::Trap,
             other => {
                 let what = format!("reverse mode of this {} statement", variant_name(other));
                 return Err(unsupported(what));
@@ -310,7 +319,9 @@ impl Inliner<'_> {
             };
             return self.custom_call(site, out);
         }
-        let f = self.callee(caller, callee)?;
+        let (f, flags) = self.callee(caller, callee)?;
+        let base = self.locals.len() as u32;
+        self.flags.extend(flags.iter().map(|flag| base + flag));
         let mut inner = Frame {
             base: self.locals.len() as u32,
             first_alloc: self.adopt(&f, out),
@@ -343,8 +354,8 @@ impl Inliner<'_> {
             args,
             results,
         } = site;
-        let f = self.callee(caller, callee)?;
-        let d = self.callee(caller, derivative)?;
+        let (f, _) = self.callee(caller, callee)?;
+        let (d, _) = self.callee(caller, derivative)?;
         let (primal_to, adjoints) = self.hold((caller, at), &f, args, out)?;
         let held = primal_to.scalars.clone();
         let rules = std::mem::take(&mut self.rules);
@@ -506,11 +517,17 @@ impl Inliner<'_> {
         first
     }
 
-    /// Function `callee`, if it can be inlined into `caller`.
-    fn callee(&mut self, caller: &KernelFn, callee: u32) -> Result<KernelFn, AutodiffError> {
-        let f = self.module.fns[callee as usize]
+    /// Function `callee`, if it can be inlined into `caller`, with its early exits rewritten and the flags that took.
+    fn callee(
+        &mut self,
+        caller: &KernelFn,
+        callee: u32,
+    ) -> Result<(KernelFn, BTreeSet<u32>), AutodiffError> {
+        let mut f = self.module.fns[callee as usize]
             .resolve_aggregates()
             .into_owned();
+        let mut flags = BTreeSet::new();
+        exits::lower(&mut f, &mut flags);
         if f.max_depth.is_some() {
             return Err(unsupported("a recursive function"));
         }
@@ -526,7 +543,7 @@ impl Inliner<'_> {
                 "reverse mode of more than {MOST_CALLS} inlined calls"
             )));
         }
-        Ok(f)
+        Ok((f, flags))
     }
 }
 

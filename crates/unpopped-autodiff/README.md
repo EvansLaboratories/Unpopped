@@ -41,11 +41,18 @@ parameters in `wrt`. Parameter `kernel.params.len() + i` of the result belongs t
 - for a float scalar, a write-only one-element buffer that receives the gradient.
 
 It covers a kernel whose threads run `Let`, `Assign`, `Load`, `Store`, `If` and `For` on float and integer
-buffers and `Private` allocations (and reads `Constant` ones), with the same types and expressions as forward mode. The gradient is the one of the arms that ran. A `For`
+buffers and `Private`, `Shared` and `Global` allocations (and reads `Constant` ones), with the same types and expressions as forward mode. The gradient is the one of the arms that ran. A `For`
 needs integer constants as its bounds, and the loops of one nest may make at most 65536 passes together. A float
-`Private` allocation must have a fixed size and no layout; it gets an adjoint allocation that starts as zeros. Float
-`Shared` and `Global` allocations, early exits, barriers, collectives, atomics and read-write float buffers are
-refused.
+`Private` allocation must have a fixed size and no layout; it gets an adjoint allocation that starts as zeros. A float
+`Shared` or `Global` allocation gets an adjoint allocation in the same memory, which doubles what the kernel uses of
+it; the forward sweep zeroes an element of the adjoint wherever it stores to the original. Barriers, collectives,
+atomics, read-write float buffers and a `Bool` local declared in a branch or a loop are refused, so in a kernel with no
+data race one thread uses each element of a `Shared` or `Global` allocation, and its adjoint needs no atomic. `Trap`
+stays where it is.
+
+`Break`, `Continue` and `Return` are first rewritten as `u32` flags that the statements after them are tested against,
+so the gradient is that of what ran. A loop that may `Break` or `Return` keeps counting through its range, a `For`
+doing nothing on the passes left over.
 
 `reverse` refuses a `While`: it cannot know how many passes to hold. `reverse_bounded(&kernel, &wrt, most_passes)`, and
 `reverse_module_bounded` for a module, cover it. Each time a `While` is reached it may make `most_passes` passes; the
@@ -60,7 +67,8 @@ or `Bf16` is refused.
 is one function: each call is replaced by the body of its callee, so a call costs what its body costs. A callee must
 have the caller's compute type. Each call gets its own copy of the callee's allocations: they may only be `Private`
 ones of a fixed size. One with initial values has them stored into it at the start of every call. An allocation may be
-passed to a call. Recursive functions, other callee allocations and more than 1024 calls after inlining are refused.
+passed to a call. A callee's `Return` returns from that call. Recursive functions, other callee allocations and more than 1024 calls
+after inlining are refused.
 
 A kernel with a loop gets `Private` allocations that hold what each pass keeps, one element for each pass. The oracle
 runs a kernel with allocations only under `run_launch`, so it needs a one-thread launch there.
@@ -80,7 +88,7 @@ reverse  (a, b, u_bar, v_bar) -> (a_bar, b_bar)
 The function may take scalar, struct and buffer parameters, a struct counting as its fields in order; the derivatives
 take scalar and buffer parameters only. All three have the same compute type. Integer parameters and values are passed on
 but have no tangent or adjoint. In reverse mode the function and its derivative are both inlined, so each may use only
-`Let`, `Assign`, `Load`, `Store`, atomic updates, `If`, `For`, `While` and calls.
+`Let`, `Assign`, `Load`, `Store`, atomic updates, `If`, `For`, `While`, early exits and calls.
 
 A buffer parameter stays a buffer of the same element type, role and rank:
 

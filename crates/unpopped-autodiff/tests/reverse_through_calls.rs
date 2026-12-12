@@ -396,8 +396,6 @@ fn calling(callee: KernelFn) -> Module {
 
 #[test]
 fn what_cannot_be_inlined_is_refused() {
-    let returns = two_argument(0, vec![Stmt::Return]);
-    assert!(refusal(&calling(returns)).contains("Return"));
     let recursive = two_argument(0, vec![]).with_max_depth(2);
     assert_eq!(refusal(&calling(recursive)), "a recursive function");
     let mut single = two_argument(0, vec![]);

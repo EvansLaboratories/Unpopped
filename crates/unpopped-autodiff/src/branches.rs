@@ -5,8 +5,8 @@
 
 use std::collections::BTreeSet;
 
-use unpopped::ir::{BinaryOp, ScalarExpr as E};
-use unpopped::kernel::{Block, KernelFn, Stmt};
+use unpopped::ir::ScalarExpr as E;
+use unpopped::kernel::{Block, KernelFn, Place, Stmt};
 use unpopped_vocab::ElementKind;
 
 use crate::floats::{constant_in, has_tangent};
@@ -19,9 +19,6 @@ use crate::{AutodiffError, Tangents, add_local};
 fn zero(compute: ElementKind, elem: ElementKind) -> E {
     if has_tangent(elem) {
         constant_in(compute, 0.0, elem)
-    } else if elem == ElementKind::Bool {
-        let n = || Box::new(E::ConstInt(0, ElementKind::U32));
-        E::Binary(BinaryOp::CmpNe, n(), n())
     } else {
         E::ConstInt(0, elem)
     }
@@ -52,6 +49,10 @@ pub(crate) fn hoist(mut k: KernelFn) -> Result<KernelFn, AutodiffError> {
             return Err(unsupported(
                 "a vector or pointer local declared in a branch or a loop",
             ));
+        }
+        // No expression of the IR is a constant `Bool`, so there is nothing to declare it with.
+        if decl.elem == ElementKind::Bool {
+            return Err(unsupported("a Bool local declared in a branch or a loop"));
         }
         let init = zero(k.compute, decl.elem);
         body.push(Stmt::Let { local, init });
@@ -152,12 +153,28 @@ pub(crate) struct Nest {
     pub(crate) passes: Option<(u32, u32)>,
 }
 
+/// What the forward sweep is told.
+pub(crate) struct Given<'a> {
+    pub(crate) rules: &'a Tangents,
+    /// What each `Call` in the function stands for.
+    pub(crate) custom: &'a [Custom],
+    /// Locals the reverse sweep never reads, whose old values are not kept.
+    pub(crate) flags: &'a BTreeSet<u32>,
+    /// The most passes one entry of a `While` may make, if the caller gave a bound.
+    pub(crate) most_passes: Option<u32>,
+    /// See [`crate::memory::zeroed_by_stores`].
+    pub(crate) unzeroed: Vec<Option<(u32, ElementKind)>>,
+}
+
 pub(crate) struct Forward<'a> {
     rules: &'a Tangents,
     /// What each `Call` in the function stands for.
     custom: &'a [Custom],
+    /// Locals the reverse sweep never reads, whose old values are not kept.
+    flags: &'a BTreeSet<u32>,
     /// The most passes one entry of a `While` may make, if the caller gave a bound.
     pub(crate) most_passes: Option<u32>,
+    unzeroed: Vec<Option<(u32, ElementKind)>>,
     pub(crate) out: &'a mut KernelFn,
     /// Declarations, at the top, of the values kept from inside a branch and of the pass counts of loops.
     pub(crate) kept: Vec<Stmt>,
@@ -168,13 +185,15 @@ impl<'a> Forward<'a> {
     /// each loop counter.
     pub(crate) fn run(
         k: &KernelFn,
-        (rules, custom, most_passes): (&'a Tangents, &'a [Custom], Option<u32>),
+        given: Given<'a>,
         out: &'a mut KernelFn,
     ) -> Result<(Vec<Stmt>, Vec<Step>), AutodiffError> {
         let mut sweep = Self {
-            rules,
-            custom,
-            most_passes,
+            rules: given.rules,
+            custom: given.custom,
+            flags: given.flags,
+            most_passes: given.most_passes,
+            unzeroed: given.unzeroed,
             out,
             kept: Vec::new(),
         };
@@ -211,16 +230,36 @@ impl<'a> Forward<'a> {
                 continue;
             }
             let saved = match s {
-                Stmt::Assign { local, .. } => {
+                Stmt::Assign { local, .. } if !self.flags.contains(local) => {
                     let elem = self.out.locals[*local as usize].elem;
                     Some(self.keep(elem, E::Local(*local), nest, &mut body))
                 }
                 _ => None,
             };
             body.push(s.clone());
+            body.extend(self.zeroing(s));
             steps.push(Step::One(Box::new(s.clone()), saved));
         }
         Ok((Block(body), steps))
+    }
+
+    /// The store that zeroes the adjoint of the element `s` writes, if nothing else makes it zero.
+    fn zeroing(&self, s: &Stmt) -> Option<Stmt> {
+        let Stmt::Store {
+            place: Place::Alloc { alloc, index },
+            ..
+        } = s
+        else {
+            return None;
+        };
+        let (adjoint, elem) = self.unzeroed.get(*alloc as usize).copied().flatten()?;
+        Some(Stmt::Store {
+            place: Place::Alloc {
+                alloc: adjoint,
+                index: index.clone(),
+            },
+            value: self.rules.constant(0.0, elem),
+        })
     }
 
     fn branch(

@@ -319,10 +319,4 @@ fn an_unbounded_or_over_long_nest_is_refused() {
             Err(AutodiffError::Unsupported(what)) if what.contains("65536")
         ));
     }
-    // An early exit is still refused.
-    let exits = kernel(&[], vec![repeat(below(int(0), int(1)), vec![Stmt::Break])]);
-    assert!(matches!(
-        reverse_bounded(&exits, &[0, 1], 4),
-        Err(AutodiffError::Unsupported(what)) if what.contains("Break")
-    ));
 }
