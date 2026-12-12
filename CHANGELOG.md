@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.116.9` — additive: reverse mode of callees with `Private` allocations (U54)
+
+`unpopped_autodiff::reverse_module` now takes callees that read and write `Private` allocations of a fixed size without
+initial values; each inlined call gets its own copy. Other callee allocations are still refused by name. Checked against
+central differences through the oracle, for a call in a loop and with a custom reverse derivative.
+
+A function given an `unpopped_autodiff::CustomDerivative` may now take struct parameters. A struct counts as its fields, in
+order: the derivatives take scalar parameters only. Both modes are checked through the oracle against the derivative of
+the body.
+
+---
+
 ## `0.116.8` — additive: reverse mode of a kernel with `Private` allocations (U54)
 
 `unpopped_autodiff::reverse` and `reverse_module` now take a kernel that reads and writes `Private` allocations and reads
