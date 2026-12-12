@@ -14,7 +14,7 @@ mod matvec;
 mod mbar;
 mod mma;
 mod participants;
-mod pointer;
+pub(crate) mod pointer;
 mod register_budget;
 mod sample;
 mod store_async;
@@ -113,7 +113,7 @@ pub(crate) fn check_kernel_with(
                     declare_param_local(k, &mut sc, f.ty, f.local)?;
                 }
             }
-            ParamKind::Buffer { .. } => {}
+            ParamKind::Buffer { .. } | ParamKind::PtrArray { .. } => {}
         }
     }
     check_allocs(k)?;

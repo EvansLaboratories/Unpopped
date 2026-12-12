@@ -64,6 +64,7 @@ pub(super) fn bases(k: &KernelFn) -> Vec<Vec<PtrBase>> {
         for &(local, value) in &sets {
             let new: Vec<PtrBase> = match value {
                 PtrExpr::Base { base, .. } => vec![*base],
+                PtrExpr::FromArray { array, .. } => array_targets(k, *array),
                 PtrExpr::Offset { from, .. } => of(&out, *from),
                 PtrExpr::Select { then, els, .. } => {
                     let mut v = of(&out, *then);
@@ -83,6 +84,28 @@ pub(super) fn bases(k: &KernelFn) -> Vec<Vec<PtrBase>> {
         }
     }
     out
+}
+
+/// Every buffer parameter a pointer from the array parameter `array` may name: same element type, and a role that allows
+/// whatever the array's role allows (ROADMAP U104). Empty when `array` is not a pointer array.
+pub(crate) fn array_targets(k: &KernelFn, array: u32) -> Vec<PtrBase> {
+    let Some(ParamKind::PtrArray { elem, role, .. }) =
+        k.params.get(array as usize).map(|p| &p.kind)
+    else {
+        return Vec::new();
+    };
+    k.params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| match &p.kind {
+            ParamKind::Buffer {
+                elem: e, role: r, ..
+            } if e == elem && (!role.reads() || r.reads()) && (!role.writes() || r.writes()) => {
+                Some(PtrBase::Buffer(i as u32))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn of(out: &[Vec<PtrBase>], local: u32) -> Vec<PtrBase> {
@@ -116,6 +139,28 @@ pub(super) fn check_set_ptr(
     match value {
         PtrExpr::Base { base, index } => {
             check_base(k, local, *base, want, sc)?;
+            integer(k, local, index, sc)?;
+        }
+        PtrExpr::FromArray { array, index } => {
+            match k.params.get(*array as usize).map(|p| &p.kind) {
+                Some(ParamKind::PtrArray { elem, .. }) if *elem == want.0 => {}
+                Some(ParamKind::PtrArray { .. }) => {
+                    return refuse(
+                        local,
+                        "an array pointer whose element type is not the pointee",
+                    );
+                }
+                _ => return Err(KernelError::BadPlace { buffer: *array }),
+            }
+            if !takes(want.1, MemorySpace::Global) {
+                return refuse(
+                    local,
+                    "an array pointer set into a pointer of another memory space",
+                );
+            }
+            if array_targets(k, *array).is_empty() {
+                return refuse(local, "a pointer array no buffer parameter can satisfy");
+            }
             integer(k, local, index, sc)?;
         }
         PtrExpr::Offset { from, by } => {

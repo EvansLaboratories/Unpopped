@@ -162,6 +162,15 @@ fn walk(k: &KernelFn) -> Walk<'_> {
                     PtrBase::Buffer(b) => Storage::Buffer(*b),
                     PtrBase::Alloc(a) => Storage::Alloc(*a),
                 }],
+                PtrExpr::FromArray { array, .. } => {
+                    crate::kernel_check::pointer::array_targets(k, *array)
+                        .into_iter()
+                        .filter_map(|b| match b {
+                            PtrBase::Buffer(b) => Some(Storage::Buffer(b)),
+                            PtrBase::Alloc(_) => None,
+                        })
+                        .collect()
+                }
                 PtrExpr::Offset { from, .. } => bases(&pointers, *from),
                 PtrExpr::Select { then, els, .. } => {
                     let mut v = bases(&pointers, *then);
