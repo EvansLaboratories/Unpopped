@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! `For` in reverse mode. The forward sweep numbers the passes of each loop as they run and writes what a pass keeps,
-//! its counter included, to that element of a tape. The reverse loop makes as many passes, counting the number back down.
+//! `For` and `While` in reverse mode. The forward sweep numbers the passes of each loop as they run and writes what a
+//! pass keeps, a `For`'s counter included, to that element of a tape. The reverse loop makes as many passes, counting
+//! the number back down. A `While` also keeps how many passes it made each time it was reached.
 
 use std::collections::BTreeSet;
 
 use unpopped::exec::{AllocDecl, Extent, MemorySpace};
-use unpopped::ir::ScalarExpr as E;
+use unpopped::ir::{BinaryOp, ScalarExpr as E};
 use unpopped::kernel::{Block, KernelFn, Place, Stmt, Unroll};
 use unpopped_vocab::ElementKind;
 
@@ -45,14 +46,22 @@ impl Kept {
     }
 }
 
-/// What the reverse sweep needs to undo a `For`.
+/// How many passes a loop made each time it was reached.
+#[derive(Clone, Copy)]
+pub(crate) enum Count {
+    /// A `For`: its bounds say.
+    Fixed(u32),
+    /// A `While`: the forward sweep counted.
+    Made(Kept),
+}
+
+/// What the reverse sweep needs to undo a loop.
 pub(crate) struct Loop {
     /// The local that numbers its passes.
     pub(crate) pass: u32,
-    /// How many passes it makes each time it is reached.
-    pub(crate) trips: u32,
-    /// Its counter, and the counter's value on each pass.
-    pub(crate) counter: (u32, Kept),
+    pub(crate) count: Count,
+    /// The counter of a `For`, and the counter's value on each pass.
+    pub(crate) counter: Option<(u32, Kept)>,
     pub(crate) body: Vec<Step>,
 }
 
@@ -120,6 +129,7 @@ fn declarations(block: &Block, counters: &mut BTreeSet<u32>, others: &mut BTreeS
                 counters.insert(*local);
                 declarations(body, counters, others);
             }
+            Stmt::While { body, .. } => declarations(body, counters, others),
             _ => {}
         }
     }
@@ -179,10 +189,7 @@ impl Forward<'_> {
         let kept = self.keep(elem, E::Local(*local), inside, &mut pass_body);
         let (forward, steps) = self.block(inner, inside)?;
         pass_body.extend(forward.0);
-        pass_body.push(Stmt::Assign {
-            local: pass,
-            value: E::Add(Box::new(E::Local(pass)), Box::new(word(1))),
-        });
+        pass_body.push(next(pass));
         body.push(Stmt::For {
             local: *local,
             start: start.clone(),
@@ -193,10 +200,72 @@ impl Forward<'_> {
         });
         Ok(Step::Loop(Box::new(Loop {
             pass,
-            trips,
-            counter: (*local, kept),
+            count: Count::Fixed(trips),
+            counter: Some((*local, kept)),
             body: steps,
         })))
+    }
+
+    /// The `While`, trapping past the caller's bound, numbering its passes and keeping how many it made.
+    pub(crate) fn repeated(
+        &mut self,
+        (cond, inner): (&E, &Block),
+        nest: Nest,
+        body: &mut Vec<Stmt>,
+    ) -> Result<Step, AutodiffError> {
+        let Some(bound) = self.most_passes else {
+            return Err(unsupported(
+                "reverse mode of a While without a bound on its passes (`reverse_bounded` takes one)",
+            ));
+        };
+        let most = passes_in_all(nest, bound)?;
+        let pass = self.top(ElementKind::U32, word(0));
+        let made = self.top(ElementKind::U32, word(0));
+        body.push(Stmt::Assign {
+            local: made,
+            value: word(0),
+        });
+        let inside = Nest {
+            inner: true,
+            passes: Some((pass, most)),
+        };
+        let (forward, steps) = self.block(inner, inside)?;
+        let mut pass_body = vec![trap_at(made, bound)];
+        pass_body.extend(forward.0);
+        pass_body.extend([next(pass), next(made)]);
+        body.push(Stmt::While {
+            cond: cond.clone(),
+            body: Block(pass_body),
+        });
+        let made = self.keep(ElementKind::U32, E::Local(made), nest, body);
+        Ok(Step::Loop(Box::new(Loop {
+            pass,
+            count: Count::Made(made),
+            counter: None,
+            body: steps,
+        })))
+    }
+}
+
+/// Add one to the `u32` local `local`.
+fn next(local: u32) -> Stmt {
+    Stmt::Assign {
+        local,
+        value: E::Add(Box::new(E::Local(local)), Box::new(word(1))),
+    }
+}
+
+/// Trap if `made` passes have already run and another is starting.
+fn trap_at(made: u32, bound: u32) -> Stmt {
+    let full = E::Binary(
+        BinaryOp::CmpGe,
+        Box::new(E::Local(made)),
+        Box::new(word(bound)),
+    );
+    Stmt::If {
+        cond: full,
+        then: Block(vec![Stmt::Trap]),
+        els: Block(Vec::new()),
     }
 }
 
@@ -209,26 +278,29 @@ fn passes_in_all(nest: Nest, trips: u32) -> Result<u32, AutodiffError> {
         .ok_or_else(too_long)
 }
 
-/// The reverse loop: each pass steps the pass number back, puts the counter back, and runs `undo`.
-pub(crate) fn backwards(lp: &Loop, undo: Vec<Stmt>, out: &mut KernelFn) -> Stmt {
-    let mut body = vec![Stmt::Assign {
+/// The reverse loop: each pass steps the pass number back, puts a `For`'s counter back, and runs `undo`.
+pub(crate) fn backwards(lp: &Loop, undo: Vec<Stmt>, out: &mut KernelFn, body: &mut Vec<Stmt>) {
+    let mut pass_body = vec![Stmt::Assign {
         local: lp.pass,
         value: E::Sub(Box::new(E::Local(lp.pass)), Box::new(word(1))),
     }];
-    let (counter, kept) = lp.counter;
-    if let Kept::Tape { alloc, pass, .. } = kept {
-        body.push(Stmt::Load {
+    if let Some((counter, Kept::Tape { alloc, pass, .. })) = lp.counter {
+        pass_body.push(Stmt::Load {
             local: counter,
             place: element(alloc, pass),
         });
     }
-    body.extend(undo);
-    Stmt::For {
+    pass_body.extend(undo);
+    let end = match lp.count {
+        Count::Fixed(trips) => word(trips),
+        Count::Made(made) => E::Local(made.fetch(out, body)),
+    };
+    body.push(Stmt::For {
         local: add_local(out, ElementKind::U32),
         start: word(0),
-        end: word(lp.trips),
+        end,
         step: word(1),
         unroll: Unroll::default(),
-        body: Block(body),
-    }
+        body: Block(pass_body),
+    });
 }

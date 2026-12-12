@@ -47,6 +47,31 @@ pub fn reverse_module_with(
     wrt: &[usize],
     custom: &[CustomDerivative],
 ) -> Result<KernelFn, AutodiffError> {
+    inlined(m, (entry, wrt), (custom, None))
+}
+
+/// [`reverse_module_with`] of functions that may also hold `While`, each making at most `most_passes` passes each time
+/// it is reached, as [`crate::reverse_bounded`] says. A `While` of a custom derivative's two functions is not reversed,
+/// and the bound does not apply to it.
+///
+/// # Errors
+///
+/// As [`reverse_module_with`] and [`crate::reverse_bounded`].
+pub fn reverse_module_bounded(
+    m: &Module,
+    entry: u32,
+    wrt: &[usize],
+    custom: &[CustomDerivative],
+    most_passes: u32,
+) -> Result<KernelFn, AutodiffError> {
+    inlined(m, (entry, wrt), (custom, Some(most_passes)))
+}
+
+fn inlined(
+    m: &Module,
+    (entry, wrt): (u32, &[usize]),
+    (custom, most_passes): (&[CustomDerivative], Option<u32>),
+) -> Result<KernelFn, AutodiffError> {
     check_module(m, entry).map_err(AutodiffError::Invalid)?;
     custom::check(m, entry, custom)?;
     let source = m.fns[entry as usize].resolve_aggregates().into_owned();
@@ -76,7 +101,7 @@ pub fn reverse_module_with(
     flat.body = body;
     flat.locals = locals;
     flat.allocs = allocs;
-    transform(flat, wrt, &customs)
+    transform(flat, wrt, (&customs, most_passes))
 }
 
 /// A call whose reverse derivative the author supplied.
@@ -251,6 +276,10 @@ impl Inliner<'_> {
                 end: at.expr(end),
                 step: at.expr(step),
                 unroll: *unroll,
+                body: self.block(f, at, body)?,
+            },
+            Stmt::While { cond, body } => Stmt::While {
+                cond: at.expr(cond),
                 body: self.block(f, at, body)?,
             },
             Stmt::AtomicRmw { .. } => at.atomic(s)?,

@@ -44,8 +44,12 @@ It covers a kernel whose threads run `Let`, `Assign`, `Load`, `Store`, `If` and 
 buffers and `Private` allocations (and reads `Constant` ones), with the same types and expressions as forward mode. The gradient is the one of the arms that ran. A `For`
 needs integer constants as its bounds, and the loops of one nest may make at most 65536 passes together. A float
 `Private` allocation must have a fixed size and no layout; it gets an adjoint allocation that starts as zeros. Float
-`Shared` and `Global` allocations, `While`, early exits, barriers, collectives, atomics and read-write float buffers are
+`Shared` and `Global` allocations, early exits, barriers, collectives, atomics and read-write float buffers are
 refused.
+
+`reverse` refuses a `While`: it cannot know how many passes to hold. `reverse_bounded(&kernel, &wrt, most_passes)`, and
+`reverse_module_bounded` for a module, cover it. Each time a `While` is reached it may make `most_passes` passes; the
+produced kernel traps before the next one. In the 65536-pass limit of a loop nest a `While` counts as `most_passes`.
 
 In a launched kernel many threads may read one input element or the same scalar, so every gradient is added with a
 relaxed atomic add. The order of the additions is unspecified, so the last bits of a sum may differ between runs. A
@@ -76,7 +80,7 @@ reverse  (a, b, u_bar, v_bar) -> (a_bar, b_bar)
 The function may take scalar, struct and buffer parameters, a struct counting as its fields in order; the derivatives
 take scalar and buffer parameters only. All three have the same compute type. Integer parameters and values are passed on
 but have no tangent or adjoint. In reverse mode the function and its derivative are both inlined, so each may use only
-`Let`, `Assign`, `Load`, `Store`, atomic updates, `If`, `For` and calls.
+`Let`, `Assign`, `Load`, `Store`, atomic updates, `If`, `For`, `While` and calls.
 
 A buffer parameter stays a buffer of the same element type, role and rank:
 
