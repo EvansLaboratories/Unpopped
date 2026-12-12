@@ -73,10 +73,23 @@ forward  (a, b, da, db)     -> (u, v, du, dv)
 reverse  (a, b, u_bar, v_bar) -> (a_bar, b_bar)
 ```
 
-The function may take scalar and struct parameters, a struct counting as its fields in order; the derivatives take scalar
-parameters only. All three have the same compute type. Integer parameters and values are passed on but
-have no tangent or adjoint. In reverse mode the function and its derivative are both inlined,
-so each may use only `Let`, `Assign`, `If`, `For` and calls.
+The function may take scalar, struct and buffer parameters, a struct counting as its fields in order; the derivatives
+take scalar and buffer parameters only. All three have the same compute type. Integer parameters and values are passed on
+but have no tangent or adjoint. In reverse mode the function and its derivative are both inlined, so each may use only
+`Let`, `Assign`, `Load`, `Store`, atomic updates, `If`, `For` and calls.
+
+A buffer parameter stays a buffer of the same element type, role and rank:
+
+```text
+f        (x, y, k)                       y[i] = g(x[i], k)
+forward  (x, y, k, dx, dy, dk)
+reverse  (x, y, k, x_bar, y_bar) -> (k_bar)
+```
+
+Forward mode passes only differentiated floating-point buffers and allocations. Reverse mode passes only the entry's
+`Read` and `Write` buffers, the floating-point ones listed in `wrt`, because the derivative runs after the whole kernel
+and must still find the values the call saw. A reverse derivative treats its adjoint buffers as `reverse` does: it adds
+to those of the inputs, atomically in a launched kernel, and takes and zeroes those of the elements the function stores.
 
 ## Preconditions
 

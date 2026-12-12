@@ -8,7 +8,7 @@ use unpopped::kernel::{
     check_module,
 };
 
-use crate::custom::{self, CustomDerivative};
+use crate::custom::{self, CustomDerivative, Passed};
 use crate::floats::has_tangent;
 use crate::{AutodiffError, Tangents, add_local, declare, variant_name};
 
@@ -276,25 +276,46 @@ impl Tangents {
         })
     }
 
-    /// The arguments of a custom forward derivative: each scalar and struct field passed to `f`, then the tangent of
-    /// each float one.
+    /// The arguments of a custom forward derivative: each scalar, struct field and buffer passed to `f`, then the
+    /// tangent of each float one.
     fn custom_args(
         &self,
         f: &KernelFn,
         args: &[CallArg],
         caller: &KernelFn,
     ) -> Result<Vec<CallArg>, AutodiffError> {
-        let scalars = custom::scalar_arguments(f, args, caller)?;
-        let mut out: Vec<CallArg> = scalars
+        let passed = custom::arguments(f, args, caller)?;
+        let mut out: Vec<CallArg> = passed
             .iter()
-            .map(|(_, e)| CallArg::Scalar(e.clone()))
+            .map(|p| match p {
+                Passed::Scalar(_, e) => CallArg::Scalar(e.clone()),
+                Passed::Buffer(_, arg) => (*arg).clone(),
+            })
             .collect();
-        for (local, e) in &scalars {
-            if has_tangent(f.locals[*local as usize].elem) {
-                out.push(CallArg::Scalar(self.or_zero(e)?));
+        for p in &passed {
+            match p {
+                Passed::Scalar(local, e) if has_tangent(f.locals[*local as usize].elem) => {
+                    out.push(CallArg::Scalar(self.or_zero(e)?));
+                }
+                Passed::Buffer(elem, arg) if has_tangent(*elem) => {
+                    out.push(self.tangent_memory(arg).ok_or_else(|| {
+                        let what = "a float buffer passed to a custom forward derivative that is not differentiated";
+                        AutodiffError::Unsupported(what.into())
+                    })?);
+                }
+                _ => {}
             }
         }
         Ok(out)
+    }
+
+    /// The tangent of the buffer or allocation `arg`, where it has one.
+    fn tangent_memory(&self, arg: &CallArg) -> Option<CallArg> {
+        match arg {
+            CallArg::Buffer(b) => self.buffers[*b as usize].map(CallArg::Buffer),
+            CallArg::Alloc(a) => self.allocs[*a as usize].1.map(CallArg::Alloc),
+            _ => None,
+        }
     }
 
     /// Which buffer and scalar parameters of `f` are differentiated by this call, and their tangent arguments.
@@ -307,11 +328,8 @@ impl Tangents {
         let mut out = Vec::new();
         for (p, (arg, param)) in args.iter().zip(&f.params).enumerate() {
             let tangent = match (&param.kind, arg) {
-                (ParamKind::Buffer { elem, .. }, CallArg::Buffer(b)) if has_tangent(*elem) => {
-                    self.buffers[*b as usize].map(CallArg::Buffer)
-                }
-                (ParamKind::Buffer { elem, .. }, CallArg::Alloc(a)) if has_tangent(*elem) => {
-                    self.allocs[*a as usize].1.map(CallArg::Alloc)
+                (ParamKind::Buffer { elem, .. }, arg) if has_tangent(*elem) => {
+                    self.tangent_memory(arg)
                 }
                 (ParamKind::Scalar { ty, .. }, CallArg::Scalar(e)) if has_tangent(*ty) => {
                     Some(CallArg::Scalar(self.or_zero(e)?))

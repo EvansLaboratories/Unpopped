@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.116.13` — custom derivatives of functions with buffer parameters
+
+`unpopped_autodiff::CustomDerivative` now accepts a function with buffer parameters. Its derivatives take the buffers as
+they are, then a tangent buffer (forward) or a read-write adjoint buffer (reverse) for each floating-point one. Forward
+mode refuses a float buffer that is not differentiated. Reverse mode passes only the entry's `Read` and `Write` buffers,
+so the derivative reads the values the call saw, and accepts atomic updates in the derivative. Checked against the
+generated derivatives.
+
+---
+
 ## `0.116.12` — reverse mode of callee allocations with initial values
 
 `unpopped_autodiff::reverse_module` and `reverse_module_with` accept a callee's `Private` allocation with initial values:
