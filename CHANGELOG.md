@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.115.1` — feat
+
+`if constexpr` whose condition calls a `constexpr` function of the source's own constants now lifts only the taken arm (U90, CuTe 64). A call with a run-time argument, or a context that supplies values, keeps both arms.
+
+---
+
 ## `0.115.0` — feat!
 
 Pipeline role, scope and quit as schedule data (`ScheduleSpec::pipeline`, `PipelineSpec`), and a `PipelineState` value (stage count, index, phase, `advance`). Data only: no wait, no signal, no execution effect. Union rows CUDA 26 and Mojo 35.
