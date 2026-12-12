@@ -15,6 +15,13 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.116.10` — additive: reverse mode through allocations passed to a call (U54)
+
+`unpopped_autodiff::reverse_module` now takes calls that pass an allocation to a buffer parameter, as forward mode does.
+Checked against central differences through the oracle, with an array of the entry and one of a callee.
+
+---
+
 ## `0.116.9` — additive: reverse mode of callees with `Private` allocations (U54)
 
 `unpopped_autodiff::reverse_module` now takes callees that read and write `Private` allocations of a fixed size without
