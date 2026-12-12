@@ -26,10 +26,10 @@ use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AccessMark, AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg,
     CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter, KernelError,
-    KernelFn, LaunchStream, LocalDecl, LocalGroup, Major, MbarClusterOp, MbarClusterTarget,
-    MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase, PtrExpr,
-    SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody, Tcgen05CpShape, TensorMapField, Unroll,
-    check_kernel,
+    KernelFn, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major, MbarClusterOp,
+    MbarClusterTarget, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart,
+    PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody, Tcgen05CpShape,
+    TensorMapField, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -1614,6 +1614,7 @@ fn copy_tensor() -> KernelFn {
             coords: vec![u(0)],
             bar: alloc_at(1, u(0)),
             im2col_offsets: vec![],
+            l2: Some(L2Eviction::Last),
         }])],
     )
     .with_allocs(vec![
@@ -1630,6 +1631,7 @@ fn prefetch_tensor() -> KernelFn {
             src: 0,
             map: tensor_map_at_0(),
             coords: vec![u(0)],
+            l2: None,
         }])],
     )
 }
@@ -1683,6 +1685,7 @@ fn copy_tensor_store() -> KernelFn {
             src: alloc_at(0, u(0)),
             reduce: None,
             im2col: false,
+            l2: None,
         }])],
     )
     .with_allocs(vec![alloc("src", MemorySpace::Shared, F32, 4)]);

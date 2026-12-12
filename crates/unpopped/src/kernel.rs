@@ -882,6 +882,23 @@ impl CacheOperator {
     }
 }
 
+/// The L2 eviction priority of a tensor-map copy (`Stmt::CopyTensor`, `Stmt::PrefetchTensor`, `Stmt::CopyTensorStore`;
+/// ROADMAP U101): a performance hint, never a meaning. An emitter builds it with `createpolicy.fractional` (PTX ISA 9.5)
+/// at fraction 1.0 and passes it as the `cache_policy` operand. The range-based policy, a fraction below 1.0, a chosen
+/// secondary priority and the policy converted from a CUDA access property are not modelled.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum L2Eviction {
+    /// `.L2::evict_normal`.
+    Normal,
+    /// `.L2::evict_unchanged`.
+    Unchanged,
+    /// `.L2::evict_first`.
+    First,
+    /// `.L2::evict_last`.
+    Last,
+}
+
 /// The L1 eviction priority of an [`AccessMark::Evict`] (`.L1::...`; PTX ISA 9.5 9.7.10.8 and .11).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2302,6 +2319,10 @@ pub enum Stmt {
         /// not modelled.
         #[serde(default)]
         im2col_offsets: Vec<ScalarExpr>,
+        /// An L2 eviction priority for the global memory the copy touches (the `cache_policy` operand with
+        /// `.L2::cache_hint`; see [`L2Eviction`]). A hint: it changes no value.
+        #[serde(default)]
+        l2: Option<L2Eviction>,
     },
     /// Ask for one tile of a tensor to be brought into the L2 cache, with the tensor map and coordinates of a
     /// [`Stmt::CopyTensor`] (`cp.async.bulk.prefetch.tensor.{1d..5d}.L2.global`; ROADMAP U82). It changes no value
@@ -2314,6 +2335,10 @@ pub enum Stmt {
         map: Place,
         /// Where the tile starts, as in [`Stmt::CopyTensor`].
         coords: Vec<ScalarExpr>,
+        /// An L2 eviction priority for the global memory the prefetch touches (the `cache_policy` operand with
+        /// `.L2::cache_hint`; see [`L2Eviction`]). A hint: it changes no value.
+        #[serde(default)]
+        l2: Option<L2Eviction>,
     },
     /// A bulk copy of one tile from the `Shared` allocation place `src` into the tensor a tensor map describes, issued
     /// by one thread (`cp.async.bulk.tensor.{1d..5d}.global.shared::cta.bulk_group`, and with `reduce`
@@ -2338,6 +2363,10 @@ pub enum Stmt {
         /// there are 3 to 5 `coords`. `.im2col_no_offs::w` is not modelled.
         #[serde(default)]
         im2col: bool,
+        /// An L2 eviction priority for the global memory the store touches (the `cache_policy` operand with
+        /// `.L2::cache_hint`; see [`L2Eviction`]). A hint: it changes no value.
+        #[serde(default)]
+        l2: Option<L2Eviction>,
     },
     /// A bulk copy of **four rows** of a two-dimensional tensor, picked by the program, into the `Shared` allocation place
     /// `dst`, issued by one thread and completing on an `mbarrier` as [`Stmt::CopyTensor`] does

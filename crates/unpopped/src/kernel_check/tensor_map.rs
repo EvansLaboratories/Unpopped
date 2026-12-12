@@ -28,7 +28,9 @@ enum Map {
 pub(super) fn check_tensor_map(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     match st {
         Stmt::CopyTensor { .. } => check_load(k, st, sc),
-        Stmt::PrefetchTensor { src, map, coords } => {
+        Stmt::PrefetchTensor {
+            src, map, coords, ..
+        } => {
             if !check_tensor(k, *src, map, coords, sc)?.1.reads() {
                 return Err(KernelError::ReadFromWriteOnly { buffer: *src });
             }
@@ -69,6 +71,7 @@ fn check_load(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
         coords,
         bar,
         im2col_offsets,
+        l2: _,
     } = st
     else {
         unreachable!("check_load is called for CopyTensor");
@@ -101,6 +104,7 @@ fn check_store(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
         src,
         reduce,
         im2col,
+        l2: _,
     } = st
     else {
         unreachable!("check_store is called for CopyTensorStore");
