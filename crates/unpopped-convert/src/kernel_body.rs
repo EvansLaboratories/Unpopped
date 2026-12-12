@@ -522,7 +522,10 @@ impl<'s, 't> Walker<'s, 't> {
 
     fn new_local(&mut self, ty: E) -> u32 {
         self.locals.push(LocalDecl::scalar(ty));
-        u32::try_from(self.locals.len() - 1).unwrap_or(u32::MAX)
+        let id = u32::try_from(self.locals.len() - 1).unwrap_or(u32::MAX);
+        // a speculative lift drops its locals, so an id can come back
+        self.aligned.remove(&id);
+        id
     }
 
     fn lookup(&self, name: &str) -> Option<Sym> {
