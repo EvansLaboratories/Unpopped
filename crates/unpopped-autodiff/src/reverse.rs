@@ -15,20 +15,22 @@ use unpopped::kernel::{
 };
 use unpopped_vocab::ElementKind;
 
-use crate::branches::{Forward, Step, hoist};
+use crate::branches::{Forward, Given, Step, hoist};
 use crate::exits;
 use crate::floats::{has_tangent, rounded};
 use crate::inline::Custom;
 use crate::loops::{Kept, backwards};
-use crate::memory::declare_adjoints;
+use crate::memory::{declare_adjoints, zeroed_by_stores};
 use crate::{AutodiffError, Tangents, add_local, check_types, local_ty, variant_name};
 
 /// The kernel that computes `kernel` and then the gradient with respect to the parameters `wrt` (indices into
 /// `kernel.params`), for a kernel whose threads run `Let`, `Assign`, `Load`, `Store`, `If` and `For` with integer
 /// constants as its bounds.
 ///
-/// The kernel may read and write `Private` allocations, and read `Constant` ones. Each float `Private` allocation must
-/// have a fixed size and no layout, and gets an adjoint allocation of its own.
+/// The kernel may read and write `Private`, `Shared` and `Global` allocations, and read `Constant` ones. Each float one
+/// gets an adjoint allocation of its own in the same memory; a `Private` one must have a fixed size and no layout.
+/// Barriers and atomics are refused, so in a kernel with no data race one thread uses each element of a `Shared` or
+/// `Global` allocation.
 ///
 /// A kernel with a loop gets `Private` allocations that hold what each pass keeps. The oracle runs a kernel with
 /// allocations only under `run_launch`, so it needs a one-thread launch there.
@@ -91,8 +93,14 @@ pub(crate) fn transform(
     let source = hoist(source)?;
     let mut out = source.clone();
     let mut sweep = Reverse::declare(&source, wrt, &mut out)?;
-    let rules = (&sweep.rules, custom, flags, most_passes);
-    let (mut body, steps) = Forward::run(&source, rules, &mut out)?;
+    let given = Given {
+        rules: &sweep.rules,
+        custom,
+        flags,
+        most_passes,
+        unzeroed: zeroed_by_stores(&source, &sweep.allocs),
+    };
+    let (mut body, steps) = Forward::run(&source, given, &mut out)?;
     sweep.start(&mut out, &mut body);
     sweep.steps(&steps, &mut out, &mut body)?;
     sweep.scalar_gradients(&mut body);
@@ -402,7 +410,7 @@ impl Reverse {
         let Some(place) = self.adjoint_place(place) else {
             return;
         };
-        // An allocation is private to its thread.
+        // An element of an allocation is used by one thread: barriers and atomics are refused, so nothing orders two.
         if self.shared && matches!(place, Place::Logical { .. }) {
             body.push(Stmt::atomic_rmw(AtomicOp::Add, place, E::Local(taken)));
             return;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Reverse mode through allocations must be the transpose of forward mode through them, both run by the oracle.
 
-use unpopped::exec::{AllocDecl, Extent, LaunchShape, MemorySpace};
+use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace};
 use unpopped::ir::{BinaryOp, ScalarExpr as E, UnaryOp};
 use unpopped::kernel::{
     Block, BufferRole, CallArg, KernelFn, LocalDecl, Module, Param, Place, Stmt, Unroll,
@@ -9,7 +9,7 @@ use unpopped::kernel::{
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
 use unpopped::oracle::kernel_launch::run_launch;
-use unpopped_autodiff::{AutodiffError, forward, reverse, reverse_module};
+use unpopped_autodiff::{forward, reverse, reverse_module};
 use unpopped_vocab::ElementKind as K;
 
 const X: [f64; 2] = [0.8, 1.7];
@@ -129,6 +129,14 @@ fn assert_transposes(name: &str, k: &KernelFn) {
     );
 }
 
+fn assert_in_every_space(name: &str, body: &[Stmt]) {
+    use MemorySpace::{Global, Private, Shared};
+    for space in [Private, Shared, Global] {
+        let k = kernel(array(space), body.to_vec());
+        assert_transposes(&format!("{name}, {space:?}"), &k);
+    }
+}
+
 #[test]
 fn an_element_written_twice_keeps_each_values_adjoint_apart() {
     let mut body = vec![
@@ -139,7 +147,7 @@ fn an_element_written_twice_keeps_each_values_adjoint_apart() {
         store(cell(index(1)), mul(local(3), local(1))),
     ];
     body.extend(copy_out());
-    assert_transposes("twice", &kernel(array(MemorySpace::Private), body));
+    assert_in_every_space("twice", &body);
 }
 
 /// `for i in 0..2 { v = x[i]; a[i] = v * v; w = a[i]; a[i] = sin(w) * x0 }`.
@@ -160,7 +168,7 @@ fn a_loop_indexes_the_allocation_by_its_counter() {
         body: Block(pass),
     }];
     body.extend(copy_out());
-    assert_transposes("loop", &kernel(array(MemorySpace::Private), body));
+    assert_in_every_space("loop", &body);
 }
 
 /// The index of a store is a local that is assigned again afterwards.
@@ -180,7 +188,7 @@ fn a_reassigned_index_is_put_back() {
         store(cell(local(6)), sin(local(1))),
     ];
     body.extend(copy_out());
-    assert_transposes("index", &kernel(array(MemorySpace::Private), body));
+    assert_in_every_space("index", &body);
 }
 
 #[test]
@@ -196,7 +204,7 @@ fn a_branch_writes_the_allocation() {
         },
     ];
     body.extend(copy_out());
-    assert_transposes("branch", &kernel(array(MemorySpace::Private), body));
+    assert_in_every_space("branch", &body);
 }
 
 /// The values a table starts with have no gradient, and a `Constant` table needs no adjoint.
@@ -221,18 +229,22 @@ fn tables_give_no_gradient_of_their_own() {
     }
 }
 
+/// Two threads, each with its own element of the allocation: `y[t] = sin(a[t])` with `a[t] = x[t] * x[t]`.
 #[test]
-fn a_shared_allocation_is_refused() {
-    let mut body = vec![
-        store(cell(index(0)), local(0)),
-        store(cell(index(1)), local(1)),
+fn threads_with_their_own_elements_transpose() {
+    let thread = || E::Exec(ExecId::ThreadIdx(0));
+    let body = vec![
+        load(0, at(0, thread())),
+        store(cell(thread()), mul(local(0), local(0))),
+        load(1, cell(thread())),
+        store(at(1, thread()), sin(local(1))),
     ];
-    body.extend(copy_out());
-    let refused = reverse(&kernel(array(MemorySpace::Shared), body), &[0, 1]);
-    let Err(AutodiffError::Unsupported(what)) = refused else {
-        panic!("not refused: {refused:?}");
-    };
-    assert_eq!(what, "reverse mode of a float Shared allocation");
+    for space in [MemorySpace::Shared, MemorySpace::Global] {
+        let mut k = kernel(array(space), Vec::new());
+        k.body = Block(body.clone());
+        let k = k.with_launch(LaunchShape::new([2, 1, 1], [1, 1, 1]));
+        assert_transposes(&format!("{space:?}"), &k);
+    }
 }
 
 /// A call is inlined beside the entry's own allocation.

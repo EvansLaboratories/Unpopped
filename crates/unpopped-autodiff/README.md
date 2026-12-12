@@ -41,11 +41,14 @@ parameters in `wrt`. Parameter `kernel.params.len() + i` of the result belongs t
 - for a float scalar, a write-only one-element buffer that receives the gradient.
 
 It covers a kernel whose threads run `Let`, `Assign`, `Load`, `Store`, `If` and `For` on float and integer
-buffers and `Private` allocations (and reads `Constant` ones), with the same types and expressions as forward mode. The gradient is the one of the arms that ran. A `For`
+buffers and `Private`, `Shared` and `Global` allocations (and reads `Constant` ones), with the same types and expressions as forward mode. The gradient is the one of the arms that ran. A `For`
 needs integer constants as its bounds, and the loops of one nest may make at most 65536 passes together. A float
-`Private` allocation must have a fixed size and no layout; it gets an adjoint allocation that starts as zeros. Float
-`Shared` and `Global` allocations, barriers, collectives, atomics, read-write float buffers and a `Bool` local declared
-in a branch or a loop are refused. `Trap` stays where it is.
+`Private` allocation must have a fixed size and no layout; it gets an adjoint allocation that starts as zeros. A float
+`Shared` or `Global` allocation gets an adjoint allocation in the same memory, which doubles what the kernel uses of
+it; the forward sweep zeroes an element of the adjoint wherever it stores to the original. Barriers, collectives,
+atomics, read-write float buffers and a `Bool` local declared in a branch or a loop are refused, so in a kernel with no
+data race one thread uses each element of a `Shared` or `Global` allocation, and its adjoint needs no atomic. `Trap`
+stays where it is.
 
 `Break`, `Continue` and `Return` are first rewritten as `u32` flags that the statements after them are tested against,
 so the gradient is that of what ran. A loop that may `Break` or `Return` keeps counting through its range, a `For`
