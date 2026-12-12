@@ -14,8 +14,8 @@ mod reverse;
 
 pub use calls::{forward_module, forward_module_with};
 pub use custom::CustomDerivative;
-pub use inline::{reverse_module, reverse_module_with};
-pub use reverse::reverse;
+pub use inline::{reverse_module, reverse_module_bounded, reverse_module_with};
+pub use reverse::{reverse, reverse_bounded};
 
 use std::fmt;
 

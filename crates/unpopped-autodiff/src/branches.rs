@@ -38,7 +38,7 @@ pub(crate) fn hoist(mut k: KernelFn) -> Result<KernelFn, AutodiffError> {
                 declared(then, &mut moved);
                 declared(els, &mut moved);
             }
-            Stmt::For { body, .. } => declared(body, &mut moved),
+            Stmt::For { body, .. } | Stmt::While { body, .. } => declared(body, &mut moved),
             _ => {}
         }
     }
@@ -71,7 +71,7 @@ fn declared(block: &Block, found: &mut BTreeSet<u32>) {
                 declared(then, found);
                 declared(els, found);
             }
-            Stmt::For { body, .. } => declared(body, found),
+            Stmt::For { body, .. } | Stmt::While { body, .. } => declared(body, found),
             _ => {}
         }
     }
@@ -117,6 +117,10 @@ fn assigning(block: Block, moved: &BTreeSet<u32>, k: &mut KernelFn) -> Block {
                 unroll,
                 body: assigning(body, moved, k),
             }),
+            Stmt::While { cond, body } => out.push(Stmt::While {
+                cond,
+                body: assigning(body, moved, k),
+            }),
             other => out.push(other),
         }
     }
@@ -133,7 +137,7 @@ pub(crate) enum Step {
         then: Vec<Step>,
         els: Vec<Step>,
     },
-    /// A `For`.
+    /// A `For` or a `While`.
     Loop(Box<Loop>),
     /// A call with a custom derivative.
     Custom(Box<Custom>),
@@ -152,6 +156,8 @@ pub(crate) struct Forward<'a> {
     rules: &'a Tangents,
     /// What each `Call` in the function stands for.
     custom: &'a [Custom],
+    /// The most passes one entry of a `While` may make, if the caller gave a bound.
+    pub(crate) most_passes: Option<u32>,
     pub(crate) out: &'a mut KernelFn,
     /// Declarations, at the top, of the values kept from inside a branch and of the pass counts of loops.
     pub(crate) kept: Vec<Stmt>,
@@ -162,12 +168,13 @@ impl<'a> Forward<'a> {
     /// each loop counter.
     pub(crate) fn run(
         k: &KernelFn,
-        (rules, custom): (&'a Tangents, &'a [Custom]),
+        (rules, custom, most_passes): (&'a Tangents, &'a [Custom], Option<u32>),
         out: &'a mut KernelFn,
     ) -> Result<(Vec<Stmt>, Vec<Step>), AutodiffError> {
         let mut sweep = Self {
             rules,
             custom,
+            most_passes,
             out,
             kept: Vec::new(),
         };
@@ -191,6 +198,10 @@ impl<'a> Forward<'a> {
             }
             if let Stmt::For { .. } = s {
                 steps.push(self.looped(s, nest, &mut body)?);
+                continue;
+            }
+            if let Stmt::While { cond, body: inner } = s {
+                steps.push(self.repeated((cond, inner), nest, &mut body)?);
                 continue;
             }
             if let Stmt::Call { callee, .. } = s {
