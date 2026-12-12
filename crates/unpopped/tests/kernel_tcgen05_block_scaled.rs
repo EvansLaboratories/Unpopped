@@ -29,6 +29,7 @@ const E4: ElementKind = ElementKind::Fp8E4M3FN;
 const E5: ElementKind = ElementKind::Fp8E5M2;
 const UE8: ElementKind = ElementKind::F8E8M0;
 const UE4: ElementKind = ElementKind::F8UE4M3;
+const UE5: ElementKind = ElementKind::F8UE5M3;
 
 fn u(v: i64) -> ScalarExpr {
     ScalarExpr::ConstInt(i128::from(v), U32)
@@ -494,6 +495,9 @@ fn input(sc: Sc, ty: ElementKind, rows: usize, f: impl Fn(usize, usize) -> (u8, 
 fn scale_byte(sty: ElementKind, is_a: bool, x: usize, c: usize) -> u8 {
     if sty == UE4 {
         0x30 + ((x * 7 + c * 5 + 3 + usize::from(!is_a)) % 16) as u8
+    } else if sty == UE5 {
+        // exponents 13 and 14 of 15: as the top byte of a word, still a normal float
+        0x68 + ((x * 7 + c * 5 + 3 + usize::from(!is_a)) % 16) as u8
     } else if c == 3 {
         if is_a {
             0x3F + (x % 3) as u8
@@ -510,6 +514,10 @@ fn scale_value(sty: ElementKind, byte: u8) -> f64 {
         // ue4m3: exponent bits 6:3 (bias 7), mantissa bits 2:0; every byte here has a nonzero exponent
         let (e, m) = (i32::from(byte >> 3) & 0xF, f64::from(byte & 7));
         (1.0 + m / 8.0) * 2f64.powi(e - 7)
+    } else if sty == UE5 {
+        // ue5m3: exponent bits 7:3 (bias 15), mantissa bits 2:0; every byte here has a nonzero exponent
+        let (e, m) = (i32::from(byte >> 3), f64::from(byte & 7));
+        (1.0 + m / 8.0) * 2f64.powi(e - 15)
     } else {
         2f64.powi(i32::from(byte) - 127)
     }
@@ -716,8 +724,8 @@ fn mxf4_packed_fp4_with_two_scales_per_row() {
 }
 
 #[test]
-fn mxf4nvf4_takes_both_scale_types_and_both_vector_sizes() {
-    for (vec, sty) in [(2, UE8), (2, UE4), (4, UE8), (4, UE4)] {
+fn mxf4nvf4_takes_every_scale_type_and_both_vector_sizes() {
+    for (vec, sty) in [(2, UE8), (2, UE4), (2, UE5), (4, UE8), (4, UE4), (4, UE5)] {
         for n in [8u32, 128] {
             let sc = Sc::mxf4(Tcgen05ScaleKind::Mxf4Nvf4, vec, sty, n);
             assert_eq!(
@@ -800,12 +808,13 @@ fn the_checker_applies_the_table_70_and_71_rules() {
     assert!(refused(two, &|b| b.vec = 4), "mxf4 is 2X only");
     assert!(refused(two, &|b| b.sfa_id = 1), "SFA_ID is 0 or 2 for 2X");
     assert!(refused(two, &|b| b.scale_ty = UE4), "mxf4 scales are ue8m0");
+    assert!(refused(two, &|b| b.scale_ty = UE5), "mxf4 has no ue5m3");
+    assert!(
+        refused(base, &|b| b.scale_ty = UE5),
+        "mxf8f6f4 has no ue5m3"
+    );
     let nv = Sc::mxf4(Tcgen05ScaleKind::Mxf4Nvf4, 4, UE4, 8);
     assert_eq!(check_kernel(&kernel(nv)), Ok(()));
-    assert!(
-        refused(nv, &|b| b.scale_ty = ElementKind::F8UE5M3),
-        "the statement has no ue5m3 scale form"
-    );
     assert!(refused(nv, &|b| b.sfa_id = 2), "SFA_ID is 0 for 4X");
     assert!(refused(nv, &|b| b.vec = 3), "no 3X");
     assert!(
@@ -858,6 +867,7 @@ fn k_96_takes_three_or_six_scales_per_row() {
     for ids in [(0, 0), (2, 2)] {
         matches_reference(wide(NVF4, 96, 6, UE8, 8, ids));
         matches_reference(wide(NVF4, 96, 6, UE4, 64, ids));
+        matches_reference(wide(NVF4, 96, 6, UE5, 8, ids));
     }
     matches_reference(wide(NVF4, 96, 3, UE4, 64, (1, 2)));
 }

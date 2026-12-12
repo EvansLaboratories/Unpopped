@@ -431,7 +431,10 @@ fn check_block_scale(
             fp4(ab) && fp4(bt),
             wide_k,
             bs.vec == bs.k / 32 || bs.vec == bs.k / 16,
-            matches!(bs.scale_ty, ElementKind::F8E8M0 | ElementKind::F8UE4M3),
+            matches!(
+                bs.scale_ty,
+                ElementKind::F8E8M0 | ElementKind::F8UE4M3 | ElementKind::F8UE5M3
+            ),
         ),
     };
     if !types_ok {
@@ -451,7 +454,7 @@ fn check_block_scale(
     }
     if !scale_ok {
         return Err(refuse(
-            "a scale type that PTX does not give the kind (ue8m0; ue4m3 for mxf4nvf4 only)",
+            "a scale type that PTX does not give the kind (ue8m0; ue4m3 and ue5m3 for mxf4nvf4 only)",
         ));
     }
     // SFA_ID / SFB_ID by scales per row (PTX ISA 9.5 9.7.18.10.7.2 and .3 and their figures)

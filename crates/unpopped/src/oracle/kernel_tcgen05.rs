@@ -261,12 +261,10 @@ impl Machine<'_> {
             .ok()
             .filter(|c| c + (groups - 1) * stride + words <= cols)
             .ok_or(KernelTrap::AllocOutOfBounds { alloc })?;
-        let decode = |byte: u32| {
-            if bs.scale_ty == ElementKind::F8UE4M3 {
-                crate::cast_ref::decode_ue4m3(u128::from(byte))
-            } else {
-                crate::cast_ref::decode_e8m0(u128::from(byte))
-            }
+        let decode = |byte: u32| match bs.scale_ty {
+            ElementKind::F8UE4M3 => crate::cast_ref::decode_ue4m3(u128::from(byte)),
+            ElementKind::F8UE5M3 => crate::cast_ref::decode_ue5m3(u128::from(byte)),
+            _ => crate::cast_ref::decode_e8m0(u128::from(byte)),
         };
         let mut out = Vec::with_capacity(count);
         for i in 0..count {

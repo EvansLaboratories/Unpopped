@@ -798,7 +798,7 @@ pub enum Tcgen05ScaleKind {
     /// scale type `F8E8M0`.
     Mxf4,
     /// `.kind::mxf4nvf4`: `K` is 64, 96 or 128, packed FP4 as [`Tcgen05ScaleKind::Mxf4`], one scale per 32 `k` (`.block32`)
-    /// or per 16 (`.block16`), the scale type `F8E8M0` or `F8UE4M3`.
+    /// or per 16 (`.block16`), the scale type `F8E8M0`, `F8UE4M3` or `F8UE5M3`.
     Mxf4Nvf4,
 }
 
@@ -824,7 +824,8 @@ pub struct Tcgen05BlockScale {
     /// Scale factors per row of `A` and per column of `B`: `K / 32` (`.block32`; 1 for `.kind::mxf8f6f4`) or `K / 16`
     /// (`.block16`, `.kind::mxf4nvf4` only).
     pub vec: u32,
-    /// The scale type: `F8E8M0` (`.ue8m0`) or `F8UE4M3` (`.ue4m3`, `.kind::mxf4nvf4` only).
+    /// The scale type: `F8E8M0` (`.ue8m0`), or for `.kind::mxf4nvf4` only also `F8UE4M3` (`.ue4m3`; with `.block32`
+    /// it needs `sm_107f`) or `F8UE5M3` (`.ue5m3`; `sm_107f`).
     #[serde(with = "crate::text::ek")]
     pub scale_ty: ElementKind,
     /// The `Tensor` allocation (index into [`KernelFn::allocs`], 32-bit elements) holding the scale of `A`.
