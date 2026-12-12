@@ -8,10 +8,10 @@
 
 use unpopped::backend::LowerError;
 use unpopped::exec::{ExecId, LaunchShape};
-use unpopped::ir::ScalarExpr;
+use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::{
     Block, BodyText, BufferRole, Effects, ExternDecl, KernelFn, LocalDecl, Module, Param,
-    ParamKind, Place, Stmt, TargetBody,
+    ParamKind, Place, Stmt, TargetBody, Unroll,
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
@@ -354,4 +354,40 @@ fn a_pure_extern_in_an_expression_agrees_with_the_oracle() {
     ])
     .with_externs(vec![inc_decl().with_reference(1)]);
     agree("x_pure_expr", &m, 4);
+}
+
+#[test]
+fn a_pure_extern_in_loop_headers_agrees_with_the_oracle() {
+    let inc = |x| ScalarExpr::ExternPure {
+        decl: 0,
+        ty: U32,
+        args: vec![x],
+    };
+    // while inc(n) < 4 { n = n + 1; a[0] = inc(n) }  then  for i in inc(0) .. inc(2) step inc(0) { a[i] = inc(i) }
+    let n = || local(0);
+    let step_n = Stmt::Assign {
+        local: 0,
+        value: ScalarExpr::Add(Box::new(n()), Box::new(cu(1))),
+    };
+    let body = vec![
+        Stmt::Let {
+            local: 0,
+            init: cu(0),
+        },
+        Stmt::While {
+            cond: ScalarExpr::Binary(BinaryOp::CmpLt, Box::new(inc(n())), Box::new(cu(4))),
+            body: Block(vec![step_n, store(cu(0), inc(n()))]),
+        },
+        Stmt::For {
+            local: 1,
+            start: inc(cu(0)),
+            end: inc(cu(2)),
+            step: inc(cu(0)),
+            unroll: Unroll::None,
+            body: Block(vec![store(local(1), inc(local(1)))]),
+        },
+    ];
+    let m = Module::new(vec![main_fn(2, false, body), plus_one()])
+        .with_externs(vec![inc_decl().with_reference(1)]);
+    agree("x_pure_loops", &m, 4);
 }

@@ -112,7 +112,7 @@ Built: the declaration, the checker, the oracle and cpu-c running the `reference
 | Pointer/descriptor operands (section 2) | **built as `Place` operands** (ROADMAP U105): `ExternDecl::mem`, a `Place` per operand at the call, no view value, no reference run. Descriptors (tensor maps) as operands are not built |
 | The PTX device leg (build order 3) | an emitter that spells `Asm`; this repository has none, so **every `Asm` body is unexercised** |
 | Link-time constants (section 5) | unblocked, ranked lower |
-| `ScalarExpr::ExternPure` outside a `Let`, `Assign`, `Store` or `MaskedStore` value or an `If` condition (built there, hoisted to an `ExternCall`) | loop conditions need the call repeated per iteration; unblocked, ranked lower |
+| `ScalarExpr::ExternPure` in an index or a mask (built in a `Let`, `Assign`, `Store` or `MaskedStore` value, an `If` or `While` condition and a `For` bound, hoisted to an `ExternCall`) | unblocked, ranked lower |
 | Triton's `pack` (elements per asm instance) | no field says it yet; unblocked, ranked lower |
 
 ## Decisions for the PM
