@@ -159,3 +159,28 @@ trigger if the interpreter grows such arrays (slice 3 and anything like it).
   only so far). The step that turns a host-named (buffer, offset) into a native `T*` belongs to the **launcher**
   (harness, Baracuda), not to the IR, the checker or any emitter: no compiler or emitter text may claim it. If the
   status changes, this section goes back to patents-1 before release.
+
+## 13. Pointers built inside a kernel (ROADMAP U104, 2026-12-12; union rows CUDA 76, Mojo 6, Slang 6, Triton 8)
+
+* **A pointer array** is a per-thread local: `LocalDecl::pointer_array(elem, space, len)`. It holds pointers only, and
+  the element type states their space (`Generic` allowed, on the footing of section 11). It is in scope in the whole
+  function, as an allocation is. `Stmt::StorePtr { array, index, from }` writes an element and
+  `PtrExpr::Element { array, index }` reads one. No other statement takes an array.
+* **Pointer to integer:** `Stmt::PtrToInt { local, from }` declares a `U64` local holding the address in bytes.
+* **Integer to pointer:** `PtrExpr::FromInt { value }`, in the space the destination local declares. Adding a multiple
+  of the element size moves by that many elements. The integer is meaningful only in the launch that made it. Both
+  conversions are the entry function's only.
+* **Rules.** An element never stored, an index out of the array, an integer that names no memory this thread can reach,
+  and an address that splits an element all trap. The checker cannot know the base behind an integer, so the interpreter
+  applies that base's role at the access. Effects take such a pointer as may-alias every memory of its pointee the space
+  takes.
+* **Interpreter.** An array element is the same (base, offset) a pointer local holds, stored apart from the other locals.
+  An address is a region for the base and its owner (the buffer, the block's `Shared`, the thread's `Private`) plus a
+  byte offset, so another block's or thread's memory is not named. The values are not those of any device.
+* **`unpopped-cpu-c`** lowers to an array of native `T*` and to casts.
+* **Every other emitter declines both by name.** No (buffer id, offset) lowering of either is built, and section 1's
+  form does not extend to them.
+* **Not here:** a pointer array in `Shared` memory, arrays the host builds (section 12), pointer comparison, a generic
+  space with an inference pass, the source walker.
+
+— lane: unpopped

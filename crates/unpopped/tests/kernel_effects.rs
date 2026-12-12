@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use unpopped::effects::{Storage, effects, module_effects};
-use unpopped::exec::{ExecId, Scope};
+use unpopped::exec::{ExecId, MemorySpace, Scope};
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{
     AtomicOp, BarrierKind, Block, BufferRole, CallArg, Effects, ExternDecl, KernelFn, LocalDecl,
@@ -118,6 +118,51 @@ fn a_pointer_access_reaches_every_base_the_pointer_can_have() {
     let e = effects(&k);
     assert_eq!(e.writes, buffers(&[0, 2]));
     assert!(e.reads.is_empty());
+}
+
+/// A pointer read from a kernel's own array may be any pointer stored into it, and one made from an integer may name
+/// any memory of its element type (ROADMAP U104).
+#[test]
+fn a_pointer_from_a_local_array_or_an_integer_reaches_what_it_may_name() {
+    let base = |local, b| Stmt::SetPtr {
+        local,
+        value: PtrExpr::Base {
+            base: PtrBase::Buffer(b),
+            index: cu(0),
+        },
+    };
+    let through = |local, value| {
+        vec![
+            Stmt::SetPtr { local, value },
+            store(Place::Ptr {
+                local,
+                offset: cu(0),
+            }),
+        ]
+    };
+    let mut body = vec![
+        base(0, 2),
+        Stmt::StorePtr {
+            array: 3,
+            index: cu(0),
+            from: 0,
+        },
+    ];
+    body.extend(through(
+        1,
+        PtrExpr::Element {
+            array: 3,
+            index: cu(0),
+        },
+    ));
+    let mut k = func(3, body);
+    k.locals
+        .push(LocalDecl::pointer_array(U32, MemorySpace::Global, 1));
+    assert_eq!(effects(&k).writes, buffers(&[2]));
+    // what an integer may name depends on the pointee, so the local must be declared as a pointer
+    k.locals[1] = LocalDecl::pointer(U32, MemorySpace::Global);
+    k.body = Block(through(1, PtrExpr::FromInt { value: cu(0) }));
+    assert_eq!(effects(&k).writes, buffers(&[0, 1, 2]));
 }
 
 /// A pointer read from a host-built array may name any buffer parameter of its element type whose role the array's allows

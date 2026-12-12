@@ -561,6 +561,8 @@ impl Walk<'_> {
             | Stmt::MarkedStore { .. }
             | Stmt::AtomicStore { .. }
             | Stmt::SetPtr { .. }
+            | Stmt::StorePtr { .. }
+            | Stmt::PtrToInt { .. }
             | Stmt::LaunchGrid { .. }
             | Stmt::MaskedStore { .. }
             | Stmt::Assume { .. }
