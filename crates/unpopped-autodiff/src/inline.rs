@@ -5,6 +5,7 @@
 
 use std::convert::Infallible;
 
+use unpopped::exec::{AllocDecl, Extent, MemorySpace};
 use unpopped::ir::ScalarExpr as E;
 use unpopped::kernel::{
     Block, CallArg, KernelFn, LocalDecl, Module, ParamKind, Place, Stmt, check_module,
@@ -23,12 +24,13 @@ const MOST_CALLS: u32 = 1 << 10;
 /// The kernel that computes function `entry` of `m` and then the gradient with respect to the parameters `wrt` of that
 /// function, with the parameters laid out as [`crate::reverse`] lays them out.
 ///
-/// The result is one function: each call is replaced by the body of its callee.
+/// The result is one function: each call is replaced by the body of its callee, and each inlined call gets its own copy
+/// of the callee's allocations, which may only be `Private` ones of a fixed size without initial values.
 ///
 /// # Errors
 ///
-/// An [`AutodiffError`] naming what cannot be differentiated. Recursive functions, callees with allocations or early
-/// returns, and more than 1024 calls after inlining are refused.
+/// An [`AutodiffError`] naming what cannot be differentiated. Recursive functions, callees with early
+/// returns or other kinds of allocation, and more than 1024 calls after inlining are refused.
 pub fn reverse_module(m: &Module, entry: u32, wrt: &[usize]) -> Result<KernelFn, AutodiffError> {
     reverse_module_with(m, entry, wrt, &[])
 }
@@ -53,18 +55,21 @@ pub fn reverse_module_with(
     let mut inliner = Inliner {
         module: m,
         locals: source.locals.clone(),
+        allocs: source.allocs.clone(),
         calls: 0,
         rules: custom,
         custom: Vec::new(),
     };
     let frame = Frame {
         base: 0,
+        first_alloc: 0,
         buffers: (0..source.params.len() as u32).collect(),
     };
     let body = inliner.block(&source, &frame, &source.body)?;
     let mut flat = source;
     flat.body = body;
     flat.locals = inliner.locals;
+    flat.allocs = inliner.allocs;
     transform(flat, wrt, &inliner.custom)
 }
 
@@ -85,6 +90,8 @@ pub(crate) struct Custom {
 struct Frame {
     /// Its local `i` becomes local `base + i`.
     base: u32,
+    /// Its allocation `i` becomes allocation `first_alloc + i`.
+    first_alloc: u32,
     /// The entry's buffer parameter that each of its buffer parameters names.
     buffers: Vec<u32>,
 }
@@ -108,9 +115,8 @@ impl Frame {
                 buffer: self.buffers[*buffer as usize],
                 coords: coords.iter().map(|c| self.expr(c)).collect(),
             },
-            // Only the entry has allocations (`Inliner::callee`), so the number stays.
             Place::Alloc { alloc, index } => Place::Alloc {
-                alloc: *alloc,
+                alloc: self.first_alloc + alloc,
                 index: self.expr(index),
             },
             other => {
@@ -129,6 +135,8 @@ struct Inliner<'a> {
     custom: Vec<Custom>,
     /// The locals of the result.
     locals: Vec<LocalDecl>,
+    /// The allocations of the result: the entry's, then a copy of the callee's for each inlined call.
+    allocs: Vec<AllocDecl>,
     /// How many calls have been inlined.
     calls: u32,
 }
@@ -224,6 +232,7 @@ impl Inliner<'_> {
         let f = self.callee(caller, callee)?;
         let mut inner = Frame {
             base: self.locals.len() as u32,
+            first_alloc: self.adopt(&f),
             buffers: vec![0; f.params.len()],
         };
         self.locals.extend_from_slice(&f.locals);
@@ -332,6 +341,7 @@ impl Inliner<'_> {
     ) -> Result<(Block, Vec<u32>), AutodiffError> {
         let frame = Frame {
             base: self.locals.len() as u32,
+            first_alloc: self.adopt(f),
             buffers: Vec::new(),
         };
         self.locals.extend_from_slice(&f.locals);
@@ -355,6 +365,16 @@ impl Inliner<'_> {
         (self.locals.len() - 1) as u32
     }
 
+    /// Append a copy of the allocations of `f` for one inlined call, and return the index of the first.
+    fn adopt(&mut self, f: &KernelFn) -> u32 {
+        let first = self.allocs.len() as u32;
+        self.allocs.extend(f.allocs.iter().cloned().map(|mut a| {
+            a.name = format!("{}_{}{}", a.name, f.name, self.calls);
+            a
+        }));
+        first
+    }
+
     /// Function `callee`, if it can be inlined into `caller`.
     fn callee(&mut self, caller: &KernelFn, callee: u32) -> Result<KernelFn, AutodiffError> {
         let f = self.module.fns[callee as usize]
@@ -366,8 +386,8 @@ impl Inliner<'_> {
         if f.compute != caller.compute {
             return Err(AutodiffError::MixedFloat(format!("function {callee}")));
         }
-        if !f.allocs.is_empty() {
-            return Err(unsupported("reverse mode of a callee with allocations"));
+        for a in &f.allocs {
+            check_adoptable(a)?;
         }
         self.calls += 1;
         if self.calls > MOST_CALLS {
@@ -377,6 +397,21 @@ impl Inliner<'_> {
         }
         Ok(f)
     }
+}
+
+/// Refuse a callee's allocation that its copy in the caller would not stand for. A call starts with the initial values
+/// again, which a copy that a loop runs through more than once does not; a size that names a parameter would name the
+/// caller's.
+fn check_adoptable(a: &AllocDecl) -> Result<(), AutodiffError> {
+    let fixed = matches!(a.extent, Extent::Static(_)) && a.dyn_layout.is_none();
+    let what = match a.space {
+        MemorySpace::Private if a.init.is_some() => "with initial values",
+        MemorySpace::Private if fixed => return Ok(()),
+        MemorySpace::Private => "sized by a parameter",
+        _ => "that is not Private",
+    };
+    let what = format!("reverse mode of a callee allocation {what}");
+    Err(unsupported(what))
 }
 
 /// Bind the parameters of `f`, whose body takes the frame `inner`, to the arguments of a call made at `at` in `caller`.
