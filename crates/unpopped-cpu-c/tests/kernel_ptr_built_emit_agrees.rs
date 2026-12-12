@@ -157,8 +157,8 @@ fn seeded_mutants_of_the_array_and_address_code_change_the_output() {
     let mutants = [
         (
             "element",
-            "l3[(long long)(((int)(1LL)))]",
-            "l3[(long long)(((int)(0LL)))]",
+            "*)l3[(long long)(((int)(1LL)))]",
+            "*)l3[(long long)(((int)(0LL)))]",
         ),
         (
             "stored",
