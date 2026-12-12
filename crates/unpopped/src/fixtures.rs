@@ -2483,10 +2483,10 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
-        // and U103 two more
+        // and U103 two more, and U52's whole-aggregate load one
         assert_eq!(
             ALL.len(),
-            102,
+            103,
             "the Stmt variants this list was written for"
         );
     }

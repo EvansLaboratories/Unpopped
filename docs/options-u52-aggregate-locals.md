@@ -50,7 +50,9 @@ Two nodes, not the nine and the type table sketched above: `Aggregate(fields)` a
 value, and an enum's tag and payload, are fields by position, so they need no node of their own. A field is resolved by
 rewriting the expression, so there is no `Ty` case, no new statement and no oracle value kind. A `LocalGroup` is the aggregate local: `Stmt::LetGroup` declares it from one value,
 `Stmt::AssignGroup` replaces it (all leaves read before any is written) and `Stmt::StoreAggregate` writes one to a buffer at
-member offsets the statement carries. All three are rewritten into scalar statements. Still open: a whole-aggregate load
-(spelled as one `Load` per member).
+member offsets the statement carries. All three are rewritten into scalar statements. **Whole-aggregate load built:** `Stmt::LoadGroup { group, buffer, byte_offset,
+members }` declares each local of the group from the buffer at `byte_offset + members[i].offset`, rewritten into one `Load` of a
+`Place::Raw` per member (not atomic, padding not read); a malformed one (no such group, a member count other than the group's,
+no member) is refused by `check_kernel`. A1 has nothing open.
 
 — lane: unpopped-leaves
