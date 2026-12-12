@@ -5,6 +5,7 @@
 mod branches;
 mod calls;
 mod custom;
+mod exits;
 mod expr;
 mod floats;
 mod inline;
