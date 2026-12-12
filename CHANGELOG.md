@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.118.0` — **BREAKING**: `ElementKind::F8UE5M3`, the unsigned FP8 E5M3 scale type (U47)
+
+`unpopped_vocab::ElementKind` gains `F8UE5M3` (token `f8ue5m3`, KISS-CLASSIFY 6.1-0022), appended last, so no earlier ordinal and no key byte moves and `sk8` stays. The enum is exhaustive, so a downstream `match` needs the new arm. Exponent 5, mantissa 3, bias 15, no sign bit, no infinity, the single NaN `0xFF`, largest finite 114688 (NVIDIA/cutlass `float8.h`; the bias has that one source). It is a stored element like `F8UE4M3`: held, read and written through a `Cast` (which must be `ClampFinite` into it: NaN to `0xFF`, at or below zero to 0, overflow to `0xFE`; the IR's rule, not checked against a vendor conversion), declined as a compute type and at operand 0 of a `structure_key`. Not built: it is no scale of `Tcgen05Mma`'s `block_scale` or of the block-scaled MMA atoms, and no emitter here lowers it (`unpopped-cpu-c` declines it by name). The vendored KISS manifest and key vectors move to KISS `6eb6cc6` (0.35.0 proposed). The dev-dependencies `kiss-ref-core`, `kiss-ops-vocab` and `kiss-classify-vocab` move from 0.4.0 to 0.7.1; none of the released ones carries this token yet.
+
+---
+
 ## `0.117.1` — reverse mode of early exits and of `Shared` and `Global` allocations
 
 `unpopped-autodiff` reverse mode covers `Break`, `Continue`, `Return`, in the entry and in called functions, and `Trap`,
