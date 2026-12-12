@@ -740,7 +740,7 @@ mod layout_only_guard {
                 rank: _,
             } => {}
             ParamKind::Scalar { ty: _, local: _ } => {}
-            // U104: element type, pointee access role and length; no thread-set, memory-kind or copy-count annotation.
+            // U107: element type, pointee access role and length; no thread-set, memory-kind or copy-count annotation.
             ParamKind::PtrArray {
                 elem: _,
                 role: _,

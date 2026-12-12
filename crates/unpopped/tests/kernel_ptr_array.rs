@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **A pointer array the host builds** (ROADMAP U104, `docs/design-u9c-place-ptr.md` section 12): `ParamKind::PtrArray` and
+//! **A pointer array the host builds** (ROADMAP U107, `docs/design-u9c-place-ptr.md` section 12): `ParamKind::PtrArray` and
 //! `PtrExpr::FromArray`. Every buffer holds distinct values (`a[i] = 10 + i`, `b[i] = 100 + i`), so a wrong element of the
 //! array, a wrong buffer or a wrong offset shows in the value read.
 

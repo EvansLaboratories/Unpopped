@@ -129,7 +129,7 @@ trigger if the interpreter grows such arrays (slice 3 and anything like it).
 
 — lane: unpopped-conformance
 
-## 12. A pointer array the host builds (ROADMAP U104 slice, design 2026-12-12; union rows CUTLASS 12, Slang 6)
+## 12. A pointer array the host builds (ROADMAP U107, design 2026-12-12; union rows CUTLASS 12, Slang 6)
 
 *Design only; no code until patents-1 has read this and pm-kernels has re-checked at the release (board 616 A).*
 

@@ -77,7 +77,7 @@ pub enum ParamKind {
         /// The local id it is bound to.
         local: u32,
     },
-    /// An array of `len` pointers the host fills before launch (ROADMAP U104, `docs/design-u9c-place-ptr.md` section 12). Each
+    /// An array of `len` pointers the host fills before launch (ROADMAP U107, `docs/design-u9c-place-ptr.md` section 12). Each
     /// element names a bound buffer parameter of element type `elem` and an element offset into it. The kernel only reads
     /// the array, through [`PtrExpr::FromArray`]; `role` says what the **pointees** allow.
     PtrArray {
@@ -136,7 +136,7 @@ pub struct Param {
 }
 
 impl Param {
-    /// A pointer-array parameter of `len` pointers to buffers of `elem`, whose accesses `role` allows (ROADMAP U104).
+    /// A pointer-array parameter of `len` pointers to buffers of `elem`, whose accesses `role` allows (ROADMAP U107).
     #[must_use]
     pub fn ptr_array(
         name: impl Into<String>,

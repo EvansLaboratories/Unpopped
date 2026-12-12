@@ -117,7 +117,7 @@ pub enum KernelArg {
     Float(f64),
     /// A struct parameter's field values, in field order (`Int` or `Float` each).
     Struct(Vec<KernelArg>),
-    /// A pointer-array parameter (ROADMAP U104): per pointer, the buffer parameter it names (by parameter index) and an element
+    /// A pointer-array parameter (ROADMAP U107): per pointer, the buffer parameter it names (by parameter index) and an element
     /// offset into it. Each named parameter must be a buffer of the array's element type whose role allows the array's.
     PtrArray(Vec<(u32, i64)>),
 }

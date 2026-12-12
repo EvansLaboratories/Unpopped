@@ -87,7 +87,7 @@ pub(super) fn bases(k: &KernelFn) -> Vec<Vec<PtrBase>> {
 }
 
 /// Every buffer parameter a pointer from the array parameter `array` may name: same element type, and a role that allows
-/// whatever the array's role allows (ROADMAP U104). Empty when `array` is not a pointer array.
+/// whatever the array's role allows (ROADMAP U107). Empty when `array` is not a pointer array.
 pub(crate) fn array_targets(k: &KernelFn, array: u32) -> Vec<PtrBase> {
     let Some(ParamKind::PtrArray { elem, role, .. }) =
         k.params.get(array as usize).map(|p| &p.kind)

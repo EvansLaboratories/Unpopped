@@ -121,7 +121,7 @@ fn a_pointer_access_reaches_every_base_the_pointer_can_have() {
 }
 
 /// A pointer read from a host-built array may name any buffer parameter of its element type whose role the array's allows
-/// (ROADMAP U104): a write array reaches the writable ones only, a read array every readable one.
+/// (ROADMAP U107): a write array reaches the writable ones only, a read array every readable one.
 #[test]
 fn a_pointer_from_a_host_array_reaches_every_buffer_its_array_may_name() {
     let mut k = func(
