@@ -4,6 +4,7 @@
 
 mod async_copy;
 mod bindless;
+mod bulk_peer;
 mod collective;
 mod extern_call;
 mod grid_work;
@@ -16,6 +17,7 @@ mod participants;
 mod pointer;
 mod register_budget;
 mod sample;
+mod store_async;
 mod tcgen05;
 mod tensor_map;
 mod tile;
@@ -124,40 +126,15 @@ pub(crate) fn check_kernel_with(
     crate::kernel_uniform::check_barriers(k, &barrier_callees, &cross_callees, &sc.externs, entry)
 }
 
-/// A kernel declares no dtype of union batch 1 (`types::is_union_batch1`): they are storage and key identity only until the casts,
-/// the wide integer and the software binary128 land, so one is declined by name here and the oracle never meets a value it cannot
-/// hold. Covers the compute type, every parameter (buffer element, scalar, struct field), every local and every allocation.
+/// The stored-only floats are no compute type: `F8E3M4` (ROADMAP U68), `F8UE4M3` (U47, the NVFP4 scale) and `F8E8M0` (the MX
+/// block scale). A parameter, local or allocation of one is held in one byte, copied, and read and written through a `Cast`
+/// (`types::node_ty` refuses arithmetic on it).
 fn check_declared_dtypes(k: &KernelFn) -> Result<(), KernelError> {
-    let refuse = |dtype| Err(KernelError::DtypeNotComputed { dtype });
-    // the four wide integers are computed (ROADMAP E2) and so is `F128` (ROADMAP E3: the soft binary128 of `oracle/kernel_f128.rs`,
-    // which runs every node `types::check_f128_node` admits and nothing else); the rest of union batch 1 is declined by name (the two
-    // 6-bit floats are held in an 8-bit container by the oracle since f6-oracle-storage and are no longer declined)
-    let declined = |t: ElementKind| {
-        types::is_union_batch1(t)
-            && !types::is_wide_int(t)
-            && !matches!(t, ElementKind::F128 | ElementKind::F8UE4M3)
-    };
-    // `F8UE4M3` (ROADMAP U47, the NVFP4 scale) is declared as a stored element, held in one byte and read through a `Cast`;
-    // nothing computes IN it, so it stays declined as the compute type
-    // `F8E8M0` (the MX block scale) is the same: stored, copied and a `Cast` source
-    if declined(k.compute) || matches!(k.compute, ElementKind::F8UE4M3 | ElementKind::F8E8M0) {
-        return refuse(k.compute);
-    }
-    for p in &k.params {
-        let tys: Vec<ElementKind> = match &p.kind {
-            ParamKind::Buffer { elem, .. } => vec![*elem],
-            ParamKind::Scalar { ty, .. } => vec![*ty],
-            ParamKind::Struct { fields } => fields.iter().map(|f| f.ty).collect(),
-        };
-        if let Some(t) = tys.into_iter().find(|t| declined(*t)) {
-            return refuse(t);
-        }
-    }
-    if let Some(l) = k.locals.iter().find(|l| declined(l.elem)) {
-        return refuse(l.elem);
-    }
-    if let Some(a) = k.allocs.iter().find(|a| declined(a.elem)) {
-        return refuse(a.elem);
+    if matches!(
+        k.compute,
+        ElementKind::F8E3M4 | ElementKind::F8UE4M3 | ElementKind::F8E8M0
+    ) {
+        return Err(KernelError::DtypeNotComputed { dtype: k.compute });
     }
     Ok(())
 }
@@ -706,6 +683,8 @@ fn check_sync_stmt(
         Stmt::Tcgen05Mma { .. }
         | Stmt::Tcgen05MmaPair { .. }
         | Stmt::Tcgen05Cp { .. }
+        | Stmt::Tcgen05Shift { .. }
+        | Stmt::MmaRawDescriptor { .. }
         | Stmt::Tcgen05CommitMulticast { .. }
         | Stmt::Tcgen05Ld { .. }
         | Stmt::Tcgen05Alloc { .. }
@@ -732,10 +711,16 @@ fn check_sync_stmt(
         Stmt::MbarCluster { .. } => mbar::check_mbar_cluster(k, st, sc)?,
         Stmt::CopyUnpack { .. } => mbar::check_copy_unpack(k, st, sc)?,
         Stmt::CopyBulkStore { .. } => mbar::check_copy_bulk_store(k, st, sc)?,
+        Stmt::CopyBulkReduce { .. } => bulk_peer::check_copy_bulk_reduce(k, st, sc)?,
+        Stmt::CopyBulkCluster { .. } => bulk_peer::check_copy_bulk_cluster(k, st, sc)?,
+        Stmt::StoreAsyncCluster { .. } => store_async::check_store_async_cluster(k, st, sc)?,
+        Stmt::AsyncCopyArrive { .. } => mbar::check_mbar(k, st, sc)?,
         Stmt::BulkCommit | Stmt::BulkWait { .. } => {}
         Stmt::CopyTensor { .. }
         | Stmt::PrefetchTensor { .. }
         | Stmt::CopyTensorStore { .. }
+        | Stmt::GatherTensor { .. }
+        | Stmt::ScatterTensor { .. }
         | Stmt::TensorMapReplace { .. }
         | Stmt::TensorMapFence { .. }
         | Stmt::TensorMapCopyFence { .. } => {
@@ -745,7 +730,8 @@ fn check_sync_stmt(
             decl,
             args,
             results,
-        } => extern_call::check_extern_call(k, (*decl, args, results), sc, declared_here)?,
+            places,
+        } => extern_call::check_extern_call(k, (*decl, args, results, places), sc, declared_here)?,
         Stmt::Call {
             callee,
             args,
@@ -1027,9 +1013,19 @@ fn check_stmt(
                 why: "not an aggregate with one leaf per member, and at least one member",
             });
         }
+        Stmt::LoadGroup { .. } => {
+            return Err(KernelError::AggregateStatement {
+                why: "no such group, or not one member per local of it, and at least one",
+            });
+        }
         Stmt::Store { place, value } => check_store(k, place, value, sc)?,
         Stmt::MarkedLoad { local, place, mark } => {
             marked_place(k, place, *mark)?;
+            if matches!(mark, AccessMark::Cache(op) if !op.on_load()) {
+                return Err(KernelError::TypeMismatch {
+                    what: "a cache operator that a load does not take",
+                });
+            }
             let elem = check_load_elem(k, place, sc)?;
             declare(k, *local, Ty::Scalar(elem), sc, declared_here)?;
         }
@@ -1111,6 +1107,8 @@ fn check_stmt(
         | Stmt::Tcgen05Mma { .. }
         | Stmt::Tcgen05MmaPair { .. }
         | Stmt::Tcgen05Cp { .. }
+        | Stmt::Tcgen05Shift { .. }
+        | Stmt::MmaRawDescriptor { .. }
         | Stmt::Tcgen05Commit { .. }
         | Stmt::Tcgen05CommitMulticast { .. }
         | Stmt::Tcgen05Ld { .. }
@@ -1138,6 +1136,8 @@ fn check_stmt(
         | Stmt::CopyTensor { .. }
         | Stmt::PrefetchTensor { .. }
         | Stmt::CopyTensorStore { .. }
+        | Stmt::GatherTensor { .. }
+        | Stmt::ScatterTensor { .. }
         | Stmt::TensorMapReplace { .. }
         | Stmt::TensorMapFence { .. }
         | Stmt::TensorMapCopyFence { .. }
@@ -1145,6 +1145,10 @@ fn check_stmt(
         | Stmt::AsyncCommit
         | Stmt::AsyncWait { .. }
         | Stmt::CopyBulkStore { .. }
+        | Stmt::CopyBulkReduce { .. }
+        | Stmt::CopyBulkCluster { .. }
+        | Stmt::StoreAsyncCluster { .. }
+        | Stmt::AsyncCopyArrive { .. }
         | Stmt::BulkCommit
         | Stmt::BulkWait { .. }
         | Stmt::Call { .. }
@@ -1367,6 +1371,11 @@ fn check_marked_store(
     sc: &Scope,
 ) -> Result<(), KernelError> {
     marked_place(k, place, mark)?;
+    if matches!(mark, AccessMark::Cache(op) if !op.on_store()) {
+        return Err(KernelError::TypeMismatch {
+            what: "a cache operator that a store does not take",
+        });
+    }
     if !matches!(check_expr(k, value, sc)?, Ty::Scalar(_)) {
         return Err(KernelError::TypeMismatch {
             what: "a packed value in a MarkedStore",

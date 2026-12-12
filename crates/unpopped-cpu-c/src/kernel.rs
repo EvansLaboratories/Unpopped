@@ -253,7 +253,10 @@ impl Emitter<'_> {
             Stmt::Break | Stmt::Continue => self.escape(matches!(s, Stmt::Break))?,
             Stmt::Return => self.ret()?,
             Stmt::Trap => self.line("return 3;"),
-            Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } | Stmt::StoreAggregate { .. } => {
+            Stmt::LetGroup { .. }
+            | Stmt::AssignGroup { .. }
+            | Stmt::StoreAggregate { .. }
+            | Stmt::LoadGroup { .. } => {
                 return Err(refuse(
                     "a whole-aggregate statement: call KernelFn::resolve_aggregates first",
                 ));
@@ -350,7 +353,8 @@ impl Emitter<'_> {
                 decl,
                 args,
                 results,
-            } => self.extern_stmt(*decl, args, results)?,
+                places,
+            } => self.extern_stmt(*decl, args, results, places)?,
             // CireSnave 2026-12-02 (board 539): only CUDA targets spell a device-side launch (`docs/PATENT-SWEEP.md`)
             Stmt::LaunchGrid { .. } => {
                 return Err(refuse(
@@ -404,6 +408,14 @@ impl Emitter<'_> {
                     "tcgen05.cp (Tcgen05Cp) is lowered by an NVIDIA emitter only",
                 ));
             }
+            Stmt::MmaRawDescriptor { .. } => {
+                return Err(refuse(
+                    "a matrix multiply given descriptor words (MmaRawDescriptor) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::Tcgen05Shift { .. } => {
+                return Err(refuse("tcgen05.shift (Tcgen05Shift) is not lowered here"));
+            }
             Stmt::Tcgen05CommitMulticast { .. } => {
                 return Err(refuse(
                     "tcgen05.commit.multicast::cluster (Tcgen05CommitMulticast) is lowered by an NVIDIA emitter only",
@@ -426,6 +438,26 @@ impl Emitter<'_> {
             }
             Stmt::CopyBulkStore { .. } | Stmt::BulkCommit | Stmt::BulkWait { .. } => {
                 return Err(refuse("the serial C does not lower a bulk store or its group"));
+            }
+            Stmt::CopyBulkReduce { .. } => {
+                return Err(refuse(
+                    "a reducing bulk copy (CopyBulkReduce) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::CopyBulkCluster { .. } => {
+                return Err(refuse(
+                    "a bulk copy into another block (CopyBulkCluster) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::StoreAsyncCluster { .. } => {
+                return Err(refuse(
+                    "a store into another block (StoreAsyncCluster) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::AsyncCopyArrive { .. } => {
+                return Err(refuse(
+                    "a barrier arrival after asynchronous copies (AsyncCopyArrive) is lowered by an NVIDIA emitter only",
+                ));
             }
             Stmt::MbarCluster { .. } => {
                 return Err(refuse(
@@ -450,6 +482,16 @@ impl Emitter<'_> {
             Stmt::CopyTensorStore { .. } => {
                 return Err(refuse(
                     "a tensor-map store (CopyTensorStore) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::GatherTensor { .. } => {
+                return Err(refuse(
+                    "a four-row tensor-map gather (GatherTensor) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::ScatterTensor { .. } => {
+                return Err(refuse(
+                    "a four-row tensor-map scatter (ScatterTensor) is lowered by an NVIDIA emitter only",
                 ));
             }
             Stmt::TensorMapReplace { .. } => {
@@ -494,7 +536,13 @@ impl Emitter<'_> {
         decl: u32,
         args: &[unpopped::ir::ScalarExpr],
         results: &[u32],
+        places: &[Place],
     ) -> Result<(), LowerError> {
+        if !places.is_empty() {
+            return Err(refuse(
+                "an ExternCall with memory operands (ExternCall) is lowered by a target body only",
+            ));
+        }
         let Some(m) = self.module else {
             return Err(refuse("an ExternCall outside a module (use lower_module)"));
         };

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Whole-aggregate statements** (union row Slang 36): `Stmt::LetGroup` declares a group from one aggregate value,
-//! `Stmt::AssignGroup` replaces it, `Stmt::StoreAggregate` writes an aggregate to a byte buffer. All three are rewritten
+//! `Stmt::AssignGroup` replaces it, `Stmt::StoreAggregate` writes an aggregate to a byte buffer and `Stmt::LoadGroup` reads one back
+//! into a group. All four are rewritten
 //! into scalar statements by `KernelFn::resolve_aggregates`.
 
 use unpopped::effects::effects;
@@ -193,4 +194,81 @@ fn resolving_leaves_the_scalar_statements() {
             ..
         }
     )));
+}
+
+fn load(group: u32, byte_offset: u32) -> Stmt {
+    Stmt::LoadGroup {
+        group,
+        buffer: 0,
+        byte_offset: int(byte_offset),
+        members: members(),
+    }
+}
+
+/// What a whole store wrote at byte 4 comes back through a whole load from byte 4: leaf `i` from `byte_offset + offset_i`.
+#[test]
+fn a_whole_load_reads_what_a_whole_store_wrote() {
+    let mut k = kernel(Vec::new());
+    let p = k.group_value(0).expect("group p");
+    k.body = Block(vec![store(4, pair(5, 6)), load(0, 4), store(16, p)]);
+    assert_eq!(run(&k), [0.0, 5.0, 0.0, 6.0, 5.0, 0.0, 6.0, 0.0]);
+}
+
+#[test]
+fn a_whole_load_is_reported_as_a_read_of_its_buffer() {
+    let k = kernel(vec![load(0, 0)]);
+    assert_eq!(effects(&k).reads.len(), 1);
+    assert!(effects(&k).writes.is_empty());
+}
+
+#[test]
+fn malformed_whole_loads_are_refused() {
+    let bad = [
+        // no such group
+        load(9, 0),
+        // one member for a two-local group
+        Stmt::LoadGroup {
+            group: 0,
+            buffer: 0,
+            byte_offset: int(0),
+            members: vec![AggregateMember::new(0, K::U32)],
+        },
+        Stmt::LoadGroup {
+            group: 0,
+            buffer: 0,
+            byte_offset: int(0),
+            members: Vec::new(),
+        },
+    ];
+    for st in bad {
+        let k = kernel(vec![st.clone()]);
+        assert!(
+            matches!(
+                check_kernel(&k),
+                Err(unpopped::kernel::KernelError::AggregateStatement { .. })
+            ),
+            "accepted or refused for another reason: {st:?}"
+        );
+    }
+}
+
+/// The rewrite is one `Load` of a `Raw` place per member, each declaring its local.
+#[test]
+fn resolving_a_whole_load_leaves_one_load_per_member() {
+    let r = kernel(vec![load(0, 4)]).resolve_aggregates().into_owned();
+    assert_eq!(r.body.0.len(), 2);
+    for (st, (local, offset)) in r.body.0.iter().zip([(0, 4), (1, 12)]) {
+        let Stmt::Load {
+            local: l,
+            place: Place::Raw { byte_offset, .. },
+        } = st
+        else {
+            panic!("not a raw load: {st:?}");
+        };
+        assert_eq!(*l, local);
+        assert_eq!(
+            byte_offset,
+            &E::Add(Box::new(int(4)), Box::new(E::ConstInt(offset - 4, K::U32)))
+        );
+    }
 }

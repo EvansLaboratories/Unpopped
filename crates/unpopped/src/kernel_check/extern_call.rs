@@ -3,9 +3,10 @@
 //! exists in the module, the arguments are the declared scalar types in order, the result locals are declared by the
 //! statement with the declared result types, and a `sync` effect names a scope the launch has.
 
-use super::{ExternSig, Scope, check_expr, declare, scope_ok};
+use super::{ExternSig, Scope, check_expr, check_place, declare, scope_ok};
+use crate::exec::MemorySpace;
 use crate::ir::ScalarExpr;
-use crate::kernel::{KernelError, KernelFn};
+use crate::kernel::{KernelError, KernelFn, Place};
 use crate::types::Ty;
 
 fn refuse(what: &'static str) -> KernelError {
@@ -15,7 +16,7 @@ fn refuse(what: &'static str) -> KernelError {
 /// Check a `Stmt::ExternCall` and declare its result locals.
 pub(super) fn check_extern_call(
     k: &KernelFn,
-    (decl, args, results): (u32, &[ScalarExpr], &[u32]),
+    (decl, args, results, places): (u32, &[ScalarExpr], &[u32], &[Place]),
     sc: &mut Scope,
     declared_here: &mut Vec<usize>,
 ) -> Result<(), KernelError> {
@@ -28,6 +29,7 @@ pub(super) fn check_extern_call(
         return Err(KernelError::BadExtern { decl });
     };
     check_signature(k, (args, results), &sig, sc)?;
+    check_places(k, places, &sig, sc)?;
     if sig.sync.is_some_and(|scope| !scope_ok(k, scope)) {
         return Err(KernelError::SyncUnsupported {
             what: "an extern's sync scope the launch does not have",
@@ -35,6 +37,59 @@ pub(super) fn check_extern_call(
     }
     for (local, ty) in results.iter().zip(&sig.results) {
         declare(k, *local, Ty::Scalar(*ty), sc, declared_here)?;
+    }
+    Ok(())
+}
+
+/// The memory space a place operand is in, when it is one place of a fixed space.
+fn place_space(k: &KernelFn, p: &Place) -> Option<MemorySpace> {
+    match p {
+        Place::Logical { .. } | Place::Peer { .. } | Place::Raw { .. } => Some(MemorySpace::Global),
+        Place::Alloc { alloc, .. }
+        | Place::AllocRaw { alloc, .. }
+        | Place::ClusterPeer { alloc, .. } => k.allocs.get(*alloc as usize).map(|a| a.space),
+        _ => None,
+    }
+}
+
+/// One place per declared memory operand, of its element type, with the role its access needs, in a space the
+/// declaration lists.
+fn check_places(
+    k: &KernelFn,
+    places: &[Place],
+    sig: &ExternSig,
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    if places.len() != sig.mem.len() {
+        return Err(refuse(
+            "an ExternCall with a different number of places than the declaration has memory operands",
+        ));
+    }
+    for (p, want) in places.iter().zip(&sig.mem) {
+        let (elem, role) = check_place(k, p, sc)?;
+        if elem != want.elem {
+            return Err(KernelError::TypeMismatch {
+                what: "an ExternCall memory operand and its declared element type",
+            });
+        }
+        if (want.access.reads() && !role.reads()) || (want.access.writes() && !role.writes()) {
+            return Err(refuse(
+                "a memory operand without the role the declaration uses it with",
+            ));
+        }
+        let Some(space) = place_space(k, p) else {
+            return Err(refuse(
+                "a memory operand that is not one place of a fixed space",
+            ));
+        };
+        let listed = |spaces: &[MemorySpace]| spaces.contains(&space);
+        if (want.access.reads() && !listed(&sig.reads))
+            || (want.access.writes() && !listed(&sig.writes))
+        {
+            return Err(refuse(
+                "a memory operand in a space the declaration does not list",
+            ));
+        }
     }
     Ok(())
 }

@@ -256,25 +256,9 @@ fn case(atom: &MmaAtom) -> Case {
     }
 }
 
-/// The dense `M x K` `A`: expanded from the compressed one through the metadata when the atom is sparse.
-fn dense_a(atom: &MmaAtom, c: &Case) -> Vec<f64> {
-    if !atom.is_sparse() {
-        return c.a.clone();
-    }
-    let mut full = vec![0.0; (M * K) as usize];
-    for g in 0..(K / 4) as usize {
-        for r in 0..M as usize {
-            let (i0, i1) = pair(r, g);
-            full[r + M as usize * (4 * g + i0)] = c.a[r + M as usize * (2 * g)];
-            full[r + M as usize * (4 * g + i1)] = c.a[r + M as usize * (2 * g + 1)];
-        }
-    }
-    full
-}
-
 /// The plain triple loop, applying the scales of the atom's `k` block to the factors.
 fn reference(atom: &MmaAtom, c: &Case, b: &[f64], cm: &[f64]) -> Vec<f64> {
-    let a = dense_a(atom, c);
+    let a = c.a.clone();
     let (m, n, k) = (M as usize, N as usize, K as usize);
     let mut d = vec![0.0; m * n];
     for col in 0..n {
@@ -337,19 +321,23 @@ fn a_dense_toy_atom_agrees_with_the_triple_loop() {
     run(&atom, &case(&atom)).unwrap();
 }
 
+/// A sparse atom is not run here: only an NVIDIA emitter lowers it. The dense atom of the same shape is the control.
 #[test]
-fn a_2_4_sparse_atom_expands_a_through_the_metadata() {
-    let atom = sparse(toy(E::I8, E::I32)).unwrap();
-    assert!(atom.is_sparse());
-    let c = case(&atom);
-    let d = run(&atom, &c).unwrap();
-    // control: the compressed A read as if it were dense would give another answer
+fn a_2_4_sparse_atom_is_refused_by_name_and_its_dense_twin_runs() {
+    for atom in [
+        sparse(toy(E::I8, E::I32)).unwrap(),
+        scaled(sparse(toy(E::F32, E::F32)).unwrap()).unwrap(),
+    ] {
+        assert!(atom.is_sparse());
+        match run(&atom, &case(&atom)) {
+            Err(KernelTrap::Unsupported(what)) => {
+                assert!(what.contains("with_sparse_24"), "{what}");
+            }
+            other => panic!("want a refusal by name, got {other:?}"),
+        }
+    }
     let dense = toy(E::I8, E::I32);
-    let as_dense = Case {
-        a: (0..(M * K) as usize).map(|i| val(1, i)).collect(),
-        ..case(&dense)
-    };
-    assert_ne!(d, run(&dense, &as_dense).unwrap());
+    run(&dense, &case(&dense)).unwrap();
 }
 
 #[test]
@@ -365,29 +353,6 @@ fn a_block_scaled_atom_applies_the_scale_of_each_k_block() {
         ..case(&atom)
     };
     assert_ne!(d, run(&atom, &ones).unwrap());
-}
-
-#[test]
-fn a_sparse_and_scaled_atom_composes_both() {
-    let atom = scaled(sparse(toy(E::F32, E::F32)).unwrap()).unwrap();
-    assert_eq!(atom.extras().count(), 3);
-    run(&atom, &case(&atom)).unwrap();
-}
-
-#[test]
-fn a_metadata_entry_with_unordered_positions_traps() {
-    let atom = sparse(toy(E::I8, E::I32)).unwrap();
-    let mut c = case(&atom);
-    let original = c.meta[0];
-    c.meta[0] = f64::from(2 | 1 << 2); // i0 = 2, i1 = 1
-    assert!(matches!(
-        run(&atom, &c),
-        Err(KernelTrap::Unsupported(what)) if what.contains("ascending")
-    ));
-    c.meta[0] = f64::from(1 | 1 << 2); // i0 == i1 is no pair either
-    assert!(matches!(run(&atom, &c), Err(KernelTrap::Unsupported(_))));
-    c.meta[0] = original; // control: ordered again
-    run(&atom, &c).unwrap();
 }
 
 #[test]
@@ -459,6 +424,6 @@ fn the_checker_wants_the_atoms_extra_operands() {
         }
         other => panic!("expected an MMA refusal, got {other:?}"),
     }
-    // control: with the extra operands the kernel is well formed
-    run(&atom, &c).unwrap();
+    // control: with the extra operands the kernel is well formed, so the run gets as far as the sparse refusal
+    assert!(matches!(run(&atom, &c), Err(KernelTrap::Unsupported(_))));
 }

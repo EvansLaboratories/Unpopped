@@ -6,11 +6,10 @@
 //! (`MmaAtom::id`, so the C and the oracle read the same layout data), forms `D = A.B + C`, and scatters each lane's D
 //! fragment back. The arithmetic is the oracle's (`oracle/kernel_mma.rs`): floats are summed from `C` in ascending `k`
 //! order in `double` and rounded once when stored to the accumulator element; integers are exact in `long long` and
-//! wrap when stored. An atom with **extra operands** is spelled too: a 2:4 sparse `A` is expanded into a dense `mx`
-//! through the metadata (the other two positions of a group are zero), and block scales multiply the factors of
-//! each `k` block; the extras' id tables come from the atom like the rest, and lanes that hold one element of a
-//! broadcast scale must agree (the oracle traps on a disagreement; the C takes the last, so that is a precondition
-//! of the program, as is a metadata nibble that is not `i0 < i1`). Only element types this emitter spells (`float`, `double`, the integers) can be fragments, so
+//! wrap when stored. An atom with **block scales** is spelled too: they multiply the factors of each `k` block; the
+//! extras' id tables come from the atom like the rest, and lanes that hold one element of a broadcast scale must
+//! agree (the oracle traps on a disagreement; the C takes the last, so that is a precondition of the program). A 2:4
+//! sparse atom is refused by name: only an NVIDIA emitter lowers it. Only element types this emitter spells (`float`, `double`, the integers) can be fragments, so
 //! the f16 and bf16 atoms are refused with a typed error naming the dtype; an atom with `F32` operands (atoms are
 //! data) is spelled.
 
@@ -83,6 +82,11 @@ impl Emitter<'_> {
         if extra.len() != roles.len() {
             return Err(refuse("an MMA whose extra operands are not the atom's"));
         }
+        if atom.extra_which(ExtraRole::Metadata).is_some() {
+            return Err(refuse(
+                "a 2:4 sparse matrix multiply (MmaAtom::with_sparse_24) is lowered by an NVIDIA emitter only",
+            ));
+        }
         let info = self.launch.expect("a launched emitter");
         let nt = info.threads();
         let lanes = atom.lanes();
@@ -127,11 +131,7 @@ impl Emitter<'_> {
         let mut dtypes = vec![ta, tb, tacc];
         dtypes.extend(roles.iter().map(|(_, t)| *t));
         self.mma_gather(atom, &allocs, &dtypes, id, wide);
-        let mut a_name = "ma";
-        if let Some(w) = atom.extra_which(ExtraRole::Metadata) {
-            self.mma_expand_sparse(atom, w, wide);
-            a_name = "mx";
-        }
+        let a_name = "ma";
         let block = match (
             atom.block(),
             atom.extra_which(ExtraRole::ScaleA),
@@ -174,12 +174,7 @@ impl Emitter<'_> {
         for (w, alloc) in allocs.iter().enumerate() {
             let (rows, cols) = atom.dims(w);
             let vals = atom.values(w);
-            // the metadata is integer whatever the accumulator is
-            let ty = if w >= 3 && atom.extra_which(ExtraRole::Metadata) == Some(w) {
-                "long long"
-            } else {
-                wide
-            };
+            let ty = wide;
             let nm = ["ma", "mb", "mc"]
                 .get(w)
                 .map_or_else(|| format!("me{w}"), |s| (*s).to_string());
@@ -193,27 +188,6 @@ impl Emitter<'_> {
                 "for (int l = 0; l < {lanes}; ++l) for (int v = 0; v < {vals}; ++v) {nm}[mi{id}o{w}[l * {vals} + v]] = {read};"
             ));
         }
-    }
-
-    /// `mx` = the dense `m x k` `A`: group `g` of row `r` keeps its two compressed values where the metadata says.
-    fn mma_expand_sparse(&mut self, atom: &MmaAtom, meta: usize, wide: &str) {
-        let (m, _, k) = atom.mnk();
-        self.line(&format!("{wide} mx[{}];", m * k));
-        self.line(&format!("for (int i = 0; i < {}; ++i) mx[i] = 0;", m * k));
-        self.line(&format!(
-            "for (int q = 0; q < {}; ++q) for (int r = 0; r < {m}; ++r) {{",
-            k / 4
-        ));
-        self.depth += 1;
-        self.line(&format!("int nib = (int)(me{meta}[r + {m} * q] & 15);"));
-        self.line(&format!(
-            "mx[r + {m} * (4 * q + (nib & 3))] = ma[r + {m} * (2 * q)];"
-        ));
-        self.line(&format!(
-            "mx[r + {m} * (4 * q + (nib >> 2))] = ma[r + {m} * (2 * q + 1)];"
-        ));
-        self.depth -= 1;
-        self.line("}");
     }
 
     /// Round the `count` logical values of `name` to tf32: the `f32` bits plus `0x1000`, the low 13 mantissa bits cleared

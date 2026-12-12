@@ -60,6 +60,7 @@ fn block(m: &Module, f: &mut KernelFn, b: Block) -> Result<Block, KernelError> {
             | Stmt::Store { value, .. }
             | Stmt::MarkedStore { value, .. }
             | Stmt::AtomicStore { value, .. }
+            | Stmt::StoreAsyncCluster { value, .. }
             | Stmt::MaskedStore { value, .. }
             | Stmt::If { cond: value, .. } => *value = expr(m, f, value, &mut out)?,
             _ => {}
@@ -96,6 +97,7 @@ fn expr(
         decl,
         args,
         results: vec![local],
+        places: vec![],
     });
     Ok(ScalarExpr::Local(local))
 }

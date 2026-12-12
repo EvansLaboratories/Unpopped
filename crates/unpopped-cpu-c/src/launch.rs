@@ -138,16 +138,32 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
             Some("a two-block tcgen05.mma (Stmt::Tcgen05MmaPair, cta_group::2)")
         }
         Stmt::Tcgen05Cp { .. } => Some("tcgen05.cp (Stmt::Tcgen05Cp)"),
+        Stmt::MmaRawDescriptor { .. } => {
+            Some("a matrix multiply given descriptor words (Stmt::MmaRawDescriptor)")
+        }
+        Stmt::Tcgen05Shift { .. } => Some("tcgen05.shift (Stmt::Tcgen05Shift)"),
         Stmt::MbarCluster { .. } => {
             Some("an mbarrier operation on other blocks (Stmt::MbarCluster)")
         }
         Stmt::CopyBulkMulticast { .. } => Some("a multicast bulk copy (Stmt::CopyBulkMulticast)"),
+        Stmt::CopyBulkReduce { .. } => Some("a reducing bulk copy (Stmt::CopyBulkReduce)"),
+        Stmt::CopyBulkCluster { .. } => {
+            Some("a bulk copy into another block (Stmt::CopyBulkCluster)")
+        }
+        Stmt::AsyncCopyArrive { .. } => {
+            Some("a barrier arrival after asynchronous copies (Stmt::AsyncCopyArrive)")
+        }
+        Stmt::StoreAsyncCluster { .. } => {
+            Some("a store into another block (Stmt::StoreAsyncCluster)")
+        }
         Stmt::Tcgen05CommitMulticast { .. } => {
             Some("a multicast tcgen05.commit (Stmt::Tcgen05CommitMulticast)")
         }
         Stmt::CopyTensor { .. } => Some("a tensor-map copy (Stmt::CopyTensor)"),
         Stmt::PrefetchTensor { .. } => Some("a tensor-map prefetch (Stmt::PrefetchTensor)"),
         Stmt::CopyTensorStore { .. } => Some("a tensor-map store (Stmt::CopyTensorStore)"),
+        Stmt::GatherTensor { .. } => Some("a four-row tensor-map gather (Stmt::GatherTensor)"),
+        Stmt::ScatterTensor { .. } => Some("a four-row tensor-map scatter (Stmt::ScatterTensor)"),
         Stmt::TensorMapReplace { .. } => Some("a tensor-map change (Stmt::TensorMapReplace)"),
         Stmt::TensorMapFence { .. } => Some("a tensor-map fence (Stmt::TensorMapFence)"),
         Stmt::TensorMapCopyFence { .. } => {

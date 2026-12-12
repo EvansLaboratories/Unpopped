@@ -1708,6 +1708,18 @@ fn qualified_child_decline(n: Numerics) -> Spelling {
     })
 }
 
+/// The decline for a stated [`Numerics::max_ulp`] on an operation no spelling is known to meet.
+fn stated_ulp_decline(op: QualOp, n: Numerics) -> Spelling {
+    Spelling::Declined(Decline::UnsupportedOp {
+        op: DeclinedOp::Qualified,
+        why: format!(
+            "a Qualified {op:?} states an accuracy bound ({n:?}) that no spelling here is known \
+             to meet; only the correctly rounded operations (Add, Sub, Mul, Div, Fma, Sqrt, not \
+             approx) meet one by definition"
+        ),
+    })
+}
+
 /// An integer-typed operation the `int_op` seam spells (`Add`, `Sub`, `Mul`, `Min`, `Max`,
 /// `Select` and the comparisons, over integer operands). See [`Lowering::int_op`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -1968,6 +1980,9 @@ pub fn lower_expr(e: &ScalarExpr, lo: &Lowering<'_>) -> Result<Spelling, LowerEr
             let Some((op, kids)) = QualOp::of(x) else {
                 return Ok(qualified_child_decline(*n));
             };
+            if n.max_ulp.is_some() && !op.meets_stated_ulp(*n) {
+                return Ok(stated_ulp_decline(op, *n));
+            }
             let mut operands = Vec::with_capacity(kids.len());
             for k in kids {
                 operands.push(sp!(k));
@@ -2276,6 +2291,9 @@ fn lower_node(
             let Some((op, kids)) = QualOp::of_node(dag.node(x)) else {
                 return Ok(qualified_child_decline(n));
             };
+            if n.max_ulp.is_some() && !op.meets_stated_ulp(n) {
+                return Ok(stated_ulp_decline(op, n));
+            }
             let mut operands = Vec::with_capacity(kids.len());
             for k in kids {
                 operands.push(child!(k));

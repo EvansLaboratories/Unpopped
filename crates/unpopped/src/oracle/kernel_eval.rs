@@ -61,6 +61,10 @@ const TENSOR_PREFETCH_REFUSAL: &str =
     "PrefetchTensor (cp.async.bulk.prefetch.tensor): only an NVIDIA emitter lowers it";
 const TENSOR_STORE_REFUSAL: &str =
     "CopyTensorStore (cp.async.bulk.tensor): only an NVIDIA emitter lowers it";
+const TENSOR_GATHER_REFUSAL: &str =
+    "GatherTensor (cp.async.bulk.tensor tile::gather4): only an NVIDIA emitter lowers it";
+const TENSOR_SCATTER_REFUSAL: &str =
+    "ScatterTensor (cp.async.bulk.tensor tile::scatter4): only an NVIDIA emitter lowers it";
 const MAP_REPLACE_REFUSAL: &str =
     "TensorMapReplace (tensormap.replace): only an NVIDIA emitter lowers it";
 const MAP_FENCE_REFUSAL: &str =
@@ -68,6 +72,8 @@ const MAP_FENCE_REFUSAL: &str =
 const MAP_COPY_FENCE_REFUSAL: &str =
     "TensorMapCopyFence (tensormap.cp_fenceproxy): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a copy into tensor memory (ROADMAP U86).
+const RAW_DESCRIPTOR_REFUSAL: &str =
+    "MmaRawDescriptor (a matrix multiply given descriptor words): only an NVIDIA emitter lowers it";
 const CP_REFUSAL: &str = "Tcgen05Cp (tcgen05.cp): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a commit that signals other blocks of a cluster (ROADMAP U95).
 const COMMIT_MULTICAST_REFUSAL: &str =
@@ -77,6 +83,14 @@ const MBAR_CLUSTER_REFUSAL: &str =
     "MbarCluster (an mbarrier operation on other blocks): only an NVIDIA emitter lowers it";
 const BULK_MULTICAST_REFUSAL: &str =
     "CopyBulkMulticast (cp.async.bulk.multicast::cluster): only an NVIDIA emitter lowers it";
+/// Why the interpreter does not run a bulk copy that combines at the destination or lands in another block (ROADMAP U94).
+const BULK_REDUCE_REFUSAL: &str =
+    "CopyBulkReduce (cp.reduce.async.bulk): only an NVIDIA emitter lowers it";
+const BULK_CLUSTER_REFUSAL: &str =
+    "CopyBulkCluster (a bulk copy into another block): only an NVIDIA emitter lowers it";
+const STORE_ASYNC_CLUSTER_REFUSAL: &str = "StoreAsyncCluster (st.async or red.async into another block): only an NVIDIA emitter lowers it";
+const COPY_ARRIVE_REFUSAL: &str =
+    "AsyncCopyArrive (cp.async.mbarrier.arrive): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a statement that names its participants: refused by name, never emulated.
 pub(super) const MASKED_SYNC_REFUSAL: &str =
     "MaskedSync (a barrier with a member mask): only an NVIDIA emitter lowers it";
@@ -425,7 +439,10 @@ impl<'a> Machine<'a> {
             Stmt::MaskedCollective { .. } => {
                 return Err(KernelTrap::Unsupported(MASKED_COLLECTIVE_REFUSAL));
             }
-            Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } | Stmt::StoreAggregate { .. } => {
+            Stmt::LetGroup { .. }
+            | Stmt::AssignGroup { .. }
+            | Stmt::StoreAggregate { .. }
+            | Stmt::LoadGroup { .. } => {
                 return Err(KernelTrap::Unsupported("an unresolved aggregate statement"));
             }
             Stmt::Mma { .. } => return Err(KernelTrap::Unsupported("Mma")),
@@ -450,6 +467,12 @@ impl<'a> Machine<'a> {
             Stmt::CopyTensorStore { .. } => {
                 return Err(KernelTrap::Unsupported(TENSOR_STORE_REFUSAL));
             }
+            Stmt::GatherTensor { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_GATHER_REFUSAL));
+            }
+            Stmt::ScatterTensor { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_SCATTER_REFUSAL));
+            }
             Stmt::TensorMapReplace { .. } => {
                 return Err(KernelTrap::Unsupported(MAP_REPLACE_REFUSAL));
             }
@@ -471,9 +494,25 @@ impl<'a> Machine<'a> {
             Stmt::CopyBulkMulticast { .. } => {
                 return Err(KernelTrap::Unsupported(BULK_MULTICAST_REFUSAL));
             }
+            Stmt::CopyBulkReduce { .. } => {
+                return Err(KernelTrap::Unsupported(BULK_REDUCE_REFUSAL));
+            }
+            Stmt::CopyBulkCluster { .. } => {
+                return Err(KernelTrap::Unsupported(BULK_CLUSTER_REFUSAL));
+            }
+            Stmt::StoreAsyncCluster { .. } => {
+                return Err(KernelTrap::Unsupported(STORE_ASYNC_CLUSTER_REFUSAL));
+            }
+            Stmt::AsyncCopyArrive { .. } => {
+                return Err(KernelTrap::Unsupported(COPY_ARRIVE_REFUSAL));
+            }
+            Stmt::MmaRawDescriptor { .. } => {
+                return Err(KernelTrap::Unsupported(RAW_DESCRIPTOR_REFUSAL));
+            }
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
+            | Stmt::Tcgen05Shift { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
             | Stmt::Tcgen05RelinquishPermit => {
@@ -499,7 +538,8 @@ impl<'a> Machine<'a> {
                 decl,
                 args,
                 results,
-            } => self.exec_extern(*decl, args, results)?,
+                places,
+            } => self.exec_extern(*decl, (args, places), results)?,
             Stmt::LaunchGrid { .. } => {
                 return Err(KernelTrap::Unsupported(
                     "a LaunchGrid runs only under run_launch_module",
@@ -717,6 +757,12 @@ impl<'a> Machine<'a> {
             Stmt::CopyTensorStore { .. } => {
                 return Err(KernelTrap::Unsupported(TENSOR_STORE_REFUSAL));
             }
+            Stmt::GatherTensor { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_GATHER_REFUSAL));
+            }
+            Stmt::ScatterTensor { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_SCATTER_REFUSAL));
+            }
             Stmt::TensorMapReplace { .. } => {
                 return Err(KernelTrap::Unsupported(MAP_REPLACE_REFUSAL));
             }
@@ -736,9 +782,37 @@ impl<'a> Machine<'a> {
             Stmt::CopyBulkMulticast { .. } => {
                 return Err(KernelTrap::Unsupported(BULK_MULTICAST_REFUSAL));
             }
+            Stmt::CopyBulkReduce { .. } => {
+                return Err(KernelTrap::Unsupported(BULK_REDUCE_REFUSAL));
+            }
+            Stmt::CopyBulkCluster { .. } => {
+                return Err(KernelTrap::Unsupported(BULK_CLUSTER_REFUSAL));
+            }
+            Stmt::StoreAsyncCluster { .. } => {
+                return Err(KernelTrap::Unsupported(STORE_ASYNC_CLUSTER_REFUSAL));
+            }
+            Stmt::AsyncCopyArrive { .. } => {
+                return Err(KernelTrap::Unsupported(COPY_ARRIVE_REFUSAL));
+            }
+            Stmt::MmaRawDescriptor { .. } => {
+                return Err(KernelTrap::Unsupported(RAW_DESCRIPTOR_REFUSAL));
+            }
             Stmt::Tcgen05Alloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, true)?,
             Stmt::Tcgen05Dealloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, false)?,
             Stmt::Tcgen05RelinquishPermit => self.tcgen05_relinquish()?,
+            Stmt::Tcgen05Shift {
+                d,
+                lane,
+                col,
+                two_block,
+            } => {
+                if *two_block {
+                    return Err(KernelTrap::Unsupported(
+                        "Tcgen05Shift with two_block (tcgen05.shift.cta_group::2)",
+                    ));
+                }
+                self.tcgen05_shift(*d, lane, col)?;
+            }
             Stmt::Tcgen05Ld {
                 src,
                 col,

@@ -109,6 +109,7 @@ variants! {
     LetGroup { .. },
     AssignGroup { .. },
     StoreAggregate { .. },
+    LoadGroup { .. },
     MarkedLoad { .. },
     MarkedStore { .. },
     AtomicLoad { .. },
@@ -172,6 +173,8 @@ variants! {
     Tcgen05Mma { .. },
     Tcgen05MmaPair { .. },
     Tcgen05Cp { .. },
+    Tcgen05Shift { .. },
+    MmaRawDescriptor { .. },
     Tcgen05Commit { .. },
     Tcgen05CommitMulticast { .. },
     Tcgen05Alloc { .. },
@@ -185,12 +188,18 @@ variants! {
     CopyTensor { .. },
     PrefetchTensor { .. },
     CopyTensorStore { .. },
+    GatherTensor { .. },
+    ScatterTensor { .. },
     TensorMapReplace { .. },
     TensorMapFence { .. },
     TensorMapCopyFence { .. },
     AsyncCommit,
     AsyncWait { .. },
     CopyBulkStore { .. },
+    CopyBulkReduce { .. },
+    CopyBulkCluster { .. },
+    StoreAsyncCluster { .. },
+    AsyncCopyArrive { .. },
     BulkCommit,
     BulkWait { .. },
     Call { .. },
@@ -782,6 +791,19 @@ fn store_aggregate() -> KernelFn {
     )
 }
 
+/// `LoadGroup`: both locals of the group read from the buffer.
+fn load_group() -> KernelFn {
+    pair_kernel(
+        "load_group",
+        vec![Stmt::LoadGroup {
+            group: 0,
+            buffer: 0,
+            byte_offset: u(0),
+            members: vec![AggregateMember::new(0, U32), AggregateMember::new(4, U32)],
+        }],
+    )
+}
+
 /// `Sleep`: each thread asks to pause for its own index in nanoseconds.
 fn sleep() -> KernelFn {
     f32_kernel("sleep", &[], vec![Stmt::Sleep { nanos: tid() }]).with_launch(block32())
@@ -1342,6 +1364,24 @@ fn tcgen05_mma() -> KernelFn {
     ])
 }
 
+/// `MmaRawDescriptor`: the `Tcgen05Mma` of [`tcgen05_mma`] with a descriptor word for each operand. Only an NVIDIA emitter
+/// lowers it.
+fn mma_raw_descriptor() -> KernelFn {
+    let mut k = tcgen05_mma();
+    let Stmt::If { then, .. } = &mut k.body.0[0] else {
+        unreachable!("tcgen05_mma runs on thread 0");
+    };
+    let op = then.0.remove(0);
+    let word = |v| ScalarExpr::ConstInt(v, unpopped_vocab::ElementKind::U64);
+    then.0.push(Stmt::MmaRawDescriptor {
+        op: Box::new(op),
+        a_desc: Some(word(0)),
+        b_desc: Some(word(0)),
+    });
+    k.name = "mma_raw_descriptor".into();
+    k
+}
+
 /// `Tcgen05MmaPair`: the two-block product at its smallest shape (`m = 128`, `n = 16`), issued by thread 0 of each
 /// block of a two-block cluster. Only an NVIDIA emitter lowers it.
 fn tcgen05_mma_pair() -> KernelFn {
@@ -1455,6 +1495,22 @@ fn tcgen05_ld() -> KernelFn {
         alloc("tmem", MemorySpace::Tensor, F32, 128 * 8),
         alloc("frag", MemorySpace::Private, F32, 8),
     ])
+}
+
+/// `Tcgen05Shift`: `tcgen05.shift.down.cta_group::1` on the first 32 lanes, issued by thread 0.
+fn tcgen05_shift() -> KernelFn {
+    f32_kernel(
+        "tcgen05_shift",
+        &[],
+        vec![on_thread0(vec![Stmt::Tcgen05Shift {
+            d: 0,
+            lane: u(0),
+            col: u(0),
+            two_block: false,
+        }])],
+    )
+    .with_launch(warpgroup())
+    .with_allocs(vec![alloc("tmem", MemorySpace::Tensor, F32, 128 * 8)])
 }
 
 /// `CopyAsync`: a 16-byte `cp.async` from a buffer into `Shared`.
@@ -1576,6 +1632,44 @@ fn prefetch_tensor() -> KernelFn {
             coords: vec![u(0)],
         }])],
     )
+}
+
+/// `GatherTensor`: four rows of the tensor of buffer 0, picked by the program, into `Shared`. Only an NVIDIA emitter
+/// lowers it.
+fn gather_tensor() -> KernelFn {
+    with_tensor_map(
+        "gather_tensor",
+        vec![on_thread0(vec![Stmt::GatherTensor {
+            dst: alloc_at(0, u(0)),
+            src: 0,
+            map: tensor_map_at_0(),
+            col: u(0),
+            rows: [u(0), u(3), u(1), u(7)],
+            bar: alloc_at(1, u(0)),
+        }])],
+    )
+    .with_allocs(vec![
+        alloc("dst", MemorySpace::Shared, F32, 16),
+        alloc("bar", MemorySpace::Shared, U64, 1),
+    ])
+}
+
+/// `ScatterTensor`: one tile of four rows from `Shared` into four rows of the tensor of buffer 0. Only an NVIDIA emitter
+/// lowers it.
+fn scatter_tensor() -> KernelFn {
+    let mut k = with_tensor_map(
+        "scatter_tensor",
+        vec![on_thread0(vec![Stmt::ScatterTensor {
+            dst: 0,
+            map: tensor_map_at_0(),
+            col: u(0),
+            rows: [u(0), u(3), u(1), u(7)],
+            src: alloc_at(0, u(0)),
+        }])],
+    )
+    .with_allocs(vec![alloc("src", MemorySpace::Shared, F32, 16)]);
+    k.params[0] = Param::buffer("dst", F32, BufferRole::Write, Some(1));
+    k
 }
 
 /// `CopyTensorStore`: one 1-D tile from `Shared` into the tensor of buffer 0. Only an NVIDIA emitter lowers it.
@@ -1737,6 +1831,86 @@ fn copy_bulk_store() -> KernelFn {
     .with_allocs(vec![alloc("src", MemorySpace::Shared, F32, 4)])
 }
 
+/// `CopyBulkReduce`: [`copy_bulk_store`] adding into the buffer. Only an NVIDIA emitter lowers it.
+fn copy_bulk_reduce() -> KernelFn {
+    kernel(
+        "copy_bulk_reduce",
+        F32,
+        Some((F32, BufferRole::ReadWrite)),
+        &[],
+        vec![Stmt::CopyBulkReduce {
+            dst: buf0(),
+            src: alloc_at(0, u(0)),
+            elems: 4,
+            op: AtomicOp::Add,
+        }],
+    )
+    .with_launch(block32())
+    .with_allocs(vec![alloc("src", MemorySpace::Shared, F32, 4)])
+}
+
+/// `CopyBulkCluster`: a 16-byte bulk copy into the other block of a two-block cluster. Only an NVIDIA emitter lowers it.
+fn copy_bulk_cluster() -> KernelFn {
+    f32_kernel(
+        "copy_bulk_cluster",
+        &[],
+        vec![Stmt::CopyBulkCluster {
+            dst: Place::ClusterPeer {
+                alloc: 0,
+                block: u(1),
+                index: u(0),
+            },
+            src: alloc_at(0, u(0)),
+            elems: 4,
+            op: None,
+            bar: alloc_at(1, u(0)),
+        }],
+    )
+    .with_launch(LaunchShape::new([32, 1, 1], [2, 1, 1]).with_cluster([2, 1, 1]))
+    .with_allocs(vec![
+        alloc("tile", MemorySpace::Shared, F32, 4),
+        alloc("bar", MemorySpace::Shared, U64, 1),
+    ])
+}
+
+/// `StoreAsyncCluster`: a store into the other block of a two-block cluster, completing on its barrier. Only an NVIDIA
+/// emitter lowers it.
+fn store_async_cluster() -> KernelFn {
+    f32_kernel(
+        "store_async_cluster",
+        &[],
+        vec![Stmt::StoreAsyncCluster {
+            dst: Place::ClusterPeer {
+                alloc: 0,
+                block: u(1),
+                index: u(0),
+            },
+            value: ScalarExpr::Const(1.0),
+            op: None,
+            bar: alloc_at(1, u(0)),
+        }],
+    )
+    .with_launch(LaunchShape::new([32, 1, 1], [2, 1, 1]).with_cluster([2, 1, 1]))
+    .with_allocs(vec![
+        alloc("tile", MemorySpace::Shared, F32, 4),
+        alloc("bar", MemorySpace::Shared, U64, 1),
+    ])
+}
+
+/// `AsyncCopyArrive`: `cp.async.mbarrier.arrive`. Only an NVIDIA emitter lowers it.
+fn async_copy_arrive() -> KernelFn {
+    f32_kernel(
+        "async_copy_arrive",
+        &[],
+        vec![Stmt::AsyncCopyArrive {
+            bar: alloc_at(0, u(0)),
+            noinc: false,
+        }],
+    )
+    .with_launch(block32())
+    .with_allocs(vec![alloc("bar", MemorySpace::Shared, U64, 1)])
+}
+
 /// `BulkCommit`: `cp.async.bulk.commit_group`.
 fn bulk_commit() -> KernelFn {
     f32_kernel("bulk_commit", &[], vec![Stmt::BulkCommit]).with_launch(block32())
@@ -1867,6 +2041,7 @@ fn extern_call() -> Fixture {
             decl: 0,
             args: vec![u(1)],
             results: vec![0],
+            places: vec![],
         }],
     );
     Fixture::Module {
@@ -1889,6 +2064,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("LetGroup", k(let_group())),
         ("AssignGroup", k(assign_group())),
         ("StoreAggregate", k(store_aggregate())),
+        ("LoadGroup", k(load_group())),
         ("MarkedLoad", k(marked_load())),
         ("MarkedStore", k(marked_store())),
         ("AtomicLoad", k(atomic_load())),
@@ -1952,6 +2128,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Tcgen05Mma", k(tcgen05_mma())),
         ("Tcgen05MmaPair", k(tcgen05_mma_pair())),
         ("Tcgen05Cp", k(tcgen05_cp())),
+        ("Tcgen05Shift", k(tcgen05_shift())),
+        ("MmaRawDescriptor", k(mma_raw_descriptor())),
         ("Tcgen05Commit", k(tcgen05_commit())),
         ("Tcgen05CommitMulticast", k(tcgen05_commit_multicast())),
         ("Tcgen05Alloc", k(tcgen05_alloc())),
@@ -1965,12 +2143,18 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("CopyTensor", k(copy_tensor())),
         ("PrefetchTensor", k(prefetch_tensor())),
         ("CopyTensorStore", k(copy_tensor_store())),
+        ("GatherTensor", k(gather_tensor())),
+        ("ScatterTensor", k(scatter_tensor())),
         ("TensorMapReplace", k(tensor_map_replace())),
         ("TensorMapFence", k(tensor_map_fence())),
         ("TensorMapCopyFence", k(tensor_map_copy_fence())),
         ("AsyncCommit", k(async_commit())),
         ("AsyncWait", k(async_wait())),
         ("CopyBulkStore", k(copy_bulk_store())),
+        ("CopyBulkReduce", k(copy_bulk_reduce())),
+        ("CopyBulkCluster", k(copy_bulk_cluster())),
+        ("StoreAsyncCluster", k(store_async_cluster())),
+        ("AsyncCopyArrive", k(async_copy_arrive())),
         ("BulkCommit", k(bulk_commit())),
         ("BulkWait", k(bulk_wait())),
         ("Call", call()),
@@ -2129,6 +2313,7 @@ fn retype_block(b: &mut Block, to: ElementKind) {
             | Stmt::Store { value: e, .. }
             | Stmt::MarkedStore { value: e, .. }
             | Stmt::AtomicStore { value: e, .. }
+            | Stmt::StoreAsyncCluster { value: e, .. }
             | Stmt::MaskedStore { value: e, .. }
             | Stmt::MaskedLoad { fill: e, .. }
             | Stmt::AtomicRmw { value: e, .. }
@@ -2251,14 +2436,18 @@ pub fn needs(name: &str) -> &'static str {
             "launch, tile allocations"
         }
         "MbarInit" | "MbarArrive" | "MbarCompleteTx" | "MbarWait" | "MbarExpectTx"
-        | "MbarTestWait" | "MbarInitFence" => "launch, mbarrier",
-        "CopyAsync" | "CopyBulkStore" => "launch, shared tile",
+        | "MbarTestWait" | "MbarInitFence" | "AsyncCopyArrive" => "launch, mbarrier",
+        "CopyAsync" | "CopyBulkStore" | "CopyBulkReduce" => "launch, shared tile",
+        "CopyBulkCluster" | "StoreAsyncCluster" => {
+            "launch, two-block cluster, shared tile, mbarrier"
+        }
         "CopyBulk" | "CopyUnpack" => "launch, shared tile, mbarrier",
         "CopyBulkMulticast" => "launch, two-block cluster, shared tile, mbarrier",
         "MbarCluster" => "launch, two-block cluster, mbarrier",
         "CopyTensor" => "launch, shared tile, mbarrier, tensor map",
         "PrefetchTensor" => "launch, tensor map",
-        "CopyTensorStore" => "launch, shared tile, tensor map",
+        "CopyTensorStore" | "ScatterTensor" => "launch, shared tile, tensor map",
+        "GatherTensor" => "launch, shared tile, mbarrier, tensor map",
         "TensorMapReplace" | "TensorMapFence" => "launch, tensor map",
         "TensorMapCopyFence" => "launch, shared array, tensor map",
         "Wgmma" => "warpgroup launch, shared tiles, operand layouts",
@@ -2266,6 +2455,8 @@ pub fn needs(name: &str) -> &'static str {
         "Tcgen05Mma" => "warpgroup launch, shared tiles, tensor memory, operand layouts",
         "Tcgen05MmaPair" => "warpgroup launch, two-block cluster, shared tiles, tensor memory",
         "Tcgen05Cp" => "warpgroup launch, shared source, tensor memory, operand layouts",
+        "Tcgen05Shift" => "warpgroup launch, tensor memory",
+        "MmaRawDescriptor" => "warpgroup launch, shared operands, tensor memory",
         "Tcgen05Commit" => "warpgroup launch, mbarrier",
         "Tcgen05CommitMulticast" => "warpgroup launch, two-block cluster, mbarrier",
         "Tcgen05Ld" => "warpgroup launch, tensor memory",
@@ -2310,8 +2501,13 @@ mod tests {
         // the order is the enum's
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
-        // the positive control: the enum has 95 variants on this base
-        assert_eq!(ALL.len(), 95, "the Stmt variants this list was written for");
+        // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
+        // U103 two more, U106 one, and U52's whole-aggregate load one
+        assert_eq!(
+            ALL.len(),
+            104,
+            "the Stmt variants this list was written for"
+        );
     }
 
     #[test]

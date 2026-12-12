@@ -273,8 +273,9 @@ pub const fn is_cast_float_endpoint(t: ElementKind) -> bool {
 
 /// A dtype of union batch 1 (KISS 0.24.0, §6.1-0017 to -0020; board 501 and 515): `F128`, `I128`, `U128`, `I256`, `U256`,
 /// `F8E3M4`, `F8UE4M3`. **Storage and key identity** for all seven; the wide integers `I128`, `U128`, `I256`, `U256` are also
-/// computed by the oracle since 0.61.3 (E2). `F128` is computed since the E3 oracle wiring (the soft binary128, `oracle/kernel_f128.rs`). `check_kernel` refuses a kernel that declares
-/// `F8E3M4` with `KernelError::DtypeNotComputed`, and `F8UE4M3` as a compute type only (a stored element since U47).
+/// computed by the oracle since 0.61.3 (E2). `F128` is computed since the E3 oracle wiring (the soft binary128, `oracle/kernel_f128.rs`). `F8E3M4` and
+/// `F8UE4M3` are stored elements, read and written through a `Cast`; `check_kernel` refuses each as a compute type
+/// (`KernelError::DtypeNotComputed`).
 #[must_use]
 pub const fn is_union_batch1(t: ElementKind) -> bool {
     matches!(
@@ -1067,6 +1068,24 @@ fn check_f128_node(e: &ScalarExpr, k: &[ElementKind], mode: TyMode) -> Result<()
     }
 }
 
+/// A stored-only float is copied, selected, bitcast and cast, never computed with: `F8E8M0` (its grid holds powers of two
+/// only), `F8E3M4` and `F8UE4M3`.
+fn check_stored_only(e: &ScalarExpr, k: &[ElementKind]) -> Result<(), TypeError> {
+    if matches!(
+        e,
+        ScalarExpr::Cast(..) | ScalarExpr::Select(..) | ScalarExpr::Bitcast(..)
+    ) {
+        return Ok(());
+    }
+    let op = k.iter().find_map(|t| match t {
+        ElementKind::F8E8M0 => Some("arithmetic on an f8e8m0 scale (cast it first)"),
+        ElementKind::F8E3M4 => Some("arithmetic on an f8e3m4 value (cast it first)"),
+        ElementKind::F8UE4M3 => Some("arithmetic on an f8ue4m3 value (cast it first)"),
+        _ => None,
+    });
+    op.map_or(Ok(()), |op| Err(TypeError::OpNotComputed { op }))
+}
+
 /// The scalar typing rules for one node given the element types of its operands (`k`, in
 /// [`operands`] order). The single rule table: scalar expressions use it directly and
 /// lane-wise packed operators use it on the lane types.
@@ -1087,17 +1106,7 @@ fn node_ty(
             })
         }
     };
-    // `F8E8M0` (the MX block scale) is stored, selected and cast, never computed with: its grid holds powers of two only.
-    if k.contains(&ElementKind::F8E8M0)
-        && !matches!(
-            e,
-            ScalarExpr::Cast(..) | ScalarExpr::Select(..) | ScalarExpr::Bitcast(..)
-        )
-    {
-        return Err(TypeError::OpNotComputed {
-            op: "arithmetic on an f8e8m0 scale (cast it first)",
-        });
-    }
+    check_stored_only(e, k)?;
     // The operators with no integer form refuse an integer-typed operand. Integer-typed
     // values can only differ from the compute dtype here (the typed-expression gate
     // admits them under float compute), so an integer COMPUTE dtype is untouched.

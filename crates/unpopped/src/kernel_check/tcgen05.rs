@@ -259,12 +259,15 @@ fn check_cta_group(k: &KernelFn, two_block: bool) -> Result<(), KernelError> {
     Ok(())
 }
 
-/// Whether `body` holds, at any depth, a product or copy that takes two blocks (`two_block`) or one.
+/// Whether `body` holds, at any depth, a product, copy or shift that takes two blocks (`two_block`) or one.
 fn has_cta_group(body: &[Stmt], two_block: bool) -> bool {
     body.iter().any(|st| match st {
         Stmt::Tcgen05Mma { .. } => !two_block,
+        Stmt::MmaRawDescriptor { op, .. } => has_cta_group(std::slice::from_ref(&**op), two_block),
         Stmt::Tcgen05MmaPair { .. } => two_block,
-        Stmt::Tcgen05Cp { two_block: t, .. } => *t == two_block,
+        Stmt::Tcgen05Cp { two_block: t, .. } | Stmt::Tcgen05Shift { two_block: t, .. } => {
+            *t == two_block
+        }
         Stmt::If { then, els, .. } => {
             has_cta_group(&then.0, two_block) || has_cta_group(&els.0, two_block)
         }
@@ -315,6 +318,85 @@ fn check_cp(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     // no rows: the offsets and the start are what a descriptor carries; which bytes the copy reads is not modelled
     check_layout(k, src, layout, 0, 2 * MAX_DESCRIPTOR_OFFSET + 16, bytes).map_err(refuse)?;
     check_int(k, d_col, sc)
+}
+
+/// `tcgen05.shift` (ROADMAP U98): a tensor-memory allocation that holds a 32-byte element, integer addresses, and the
+/// `.cta_group` rules.
+fn check_shift(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::Tcgen05Shift {
+        d,
+        lane,
+        col,
+        two_block,
+    } = st
+    else {
+        unreachable!("check_shift is called for a Tcgen05Shift");
+    };
+    check_cta_group(k, *two_block)?;
+    check_tmem(k, *d)?;
+    if !matches!(k.allocs[*d as usize].extent, Extent::Static(n) if n / 128 >= 8) {
+        return Err(refuse(
+            "a shift in a tensor allocation with fewer than 8 columns",
+        ));
+    }
+    check_int(k, lane, sc)?;
+    check_int(k, col, sc)
+}
+
+/// A multiply with descriptor words the kernel gives (ROADMAP U99): `op` is a `Wgmma` or a one-block `Tcgen05Mma` that is
+/// itself admitted, an operand with a word has the default layout, and each word is `U64`.
+fn check_raw_descriptor(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::MmaRawDescriptor { op, a_desc, b_desc } = st else {
+        unreachable!("check_raw_descriptor is called for a MmaRawDescriptor");
+    };
+    if a_desc.is_none() && b_desc.is_none() {
+        return Err(refuse("a raw-descriptor multiply that gives no descriptor"));
+    }
+    let (a_layout, b_layout, a_free) = match &**op {
+        Stmt::Wgmma {
+            a_layout,
+            b_layout,
+            a_regs,
+            ..
+        } => (a_layout, b_layout, a_regs.is_some()),
+        Stmt::Tcgen05Mma {
+            a_layout,
+            b_layout,
+            block_scale,
+            ..
+        } => {
+            if block_scale.is_some() {
+                return Err(refuse("a descriptor word on a block-scaled multiply"));
+            }
+            (a_layout, b_layout, false)
+        }
+        _ => {
+            return Err(refuse(
+                "a raw descriptor on a statement that is not a Wgmma or a Tcgen05Mma",
+            ));
+        }
+    };
+    if a_free && a_desc.is_some() {
+        return Err(refuse("a descriptor word for an A that is in registers"));
+    }
+    for (word, layout) in [(a_desc, a_layout), (b_desc, b_layout)] {
+        if word.is_some() && *layout != OperandLayout::RowMajor {
+            return Err(refuse(
+                "a descriptor word for an operand that also names a layout (the word says it)",
+            ));
+        }
+    }
+    match &**op {
+        Stmt::Wgmma { .. } => super::wgmma::check_wgmma(k, op, sc)?,
+        _ => check_tcgen05(k, op, sc)?,
+    }
+    for word in [a_desc, b_desc].into_iter().flatten() {
+        match check_expr(k, word, sc)? {
+            Ty::Scalar(ElementKind::U64) => {}
+            _ => return Err(refuse("a descriptor word that is not U64")),
+        }
+    }
+    Ok(())
 }
 
 /// The block-scaled operands (PTX ISA 9.5 9.7.18.10.7, Tables 70 and 71; see [`Tcgen05BlockScale`]).
@@ -456,6 +538,8 @@ pub(super) fn check_tcgen05(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), K
         }
         Stmt::Tcgen05MmaPair { .. } => check_mma_pair(k, st, sc),
         Stmt::Tcgen05Cp { .. } => check_cp(k, st, sc),
+        Stmt::Tcgen05Shift { .. } => check_shift(k, st, sc),
+        Stmt::MmaRawDescriptor { .. } => check_raw_descriptor(k, st, sc),
         Stmt::Tcgen05CommitMulticast { .. } => check_commit_multicast(k, st, sc),
         Stmt::Tcgen05Alloc { d, ncols } | Stmt::Tcgen05Dealloc { d, ncols } => {
             if k.launch.is_none() {

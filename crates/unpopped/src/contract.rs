@@ -1530,16 +1530,17 @@ pub fn ulp_bound_measured_for(
             f64::INFINITY
         };
     }
-    // The bound of an approximate cosine or sine is reported as unknown, the same answer a non-CUDA target gets: no ulp
-    // figure is stated for either.
-    if holds_approx_trig(e) {
+    // The bound of an approximate cosine, sine or tangent is reported as unknown, the same answer a non-CUDA target gets: no
+    // ulp figure is stated for any of them. So is a body holding a stated bound (`Numerics::max_ulp`): it is stored, not summed.
+    if holds_unsummed_node(e) {
         return f64::INFINITY;
     }
     ulp_sum(e, dtype)
 }
 
-/// Whether `e` holds a [`ScalarExpr::Qualified`] cosine or sine with `approx` set, anywhere in the body.
-fn holds_approx_trig(e: &ScalarExpr) -> bool {
+/// Whether `e` holds, anywhere, a [`ScalarExpr::Qualified`] node the table is not summed over: an `approx` cosine, sine or
+/// tangent, or one carrying a stated [`crate::ir::Numerics::max_ulp`].
+fn holds_unsummed_node(e: &ScalarExpr) -> bool {
     match e {
         ScalarExpr::Input(_)
         | ScalarExpr::Const(_)
@@ -1555,21 +1556,26 @@ fn holds_approx_trig(e: &ScalarExpr) -> bool {
         | ScalarExpr::Bitcast(x, _)
         | ScalarExpr::Extract(x, _)
         | ScalarExpr::Field(x, _)
-        | ScalarExpr::BitcastPacked(x, ..) => holds_approx_trig(x),
+        | ScalarExpr::BitcastPacked(x, ..) => holds_unsummed_node(x),
         ScalarExpr::Binary(_, a, b)
         | ScalarExpr::Add(a, b)
         | ScalarExpr::Sub(a, b)
         | ScalarExpr::Mul(a, b)
-        | ScalarExpr::Div(a, b) => holds_approx_trig(a) || holds_approx_trig(b),
+        | ScalarExpr::Div(a, b) => holds_unsummed_node(a) || holds_unsummed_node(b),
         ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) => {
-            holds_approx_trig(c) || holds_approx_trig(a) || holds_approx_trig(b)
+            holds_unsummed_node(c) || holds_unsummed_node(a) || holds_unsummed_node(b)
         }
         ScalarExpr::Pack(xs)
         | ScalarExpr::Aggregate(xs)
-        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().any(holds_approx_trig),
+        | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().any(holds_unsummed_node),
         ScalarExpr::Qualified(x, n) => {
-            (n.approx && matches!(**x, ScalarExpr::Unary(UnaryOp::Cos | UnaryOp::Sin, _)))
-                || holds_approx_trig(x)
+            n.max_ulp.is_some()
+                || (n.approx
+                    && matches!(
+                        **x,
+                        ScalarExpr::Unary(UnaryOp::Cos | UnaryOp::Sin | UnaryOp::Tan, _)
+                    ))
+                || holds_unsummed_node(x)
         }
     }
 }

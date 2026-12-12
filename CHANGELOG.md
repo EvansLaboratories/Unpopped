@@ -15,6 +15,116 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.114.0` — **BREAKING**: `Stmt::LoadGroup`, a whole-aggregate load (ROADMAP U52)
+
+`Stmt::LoadGroup { group, buffer, byte_offset, members }` declares every local of a `LocalGroup` by reading a buffer: local `i` is the `members[i].elem` at byte `byte_offset + members[i].offset`, the mirror of `Stmt::StoreAggregate`. `KernelFn::resolve_aggregates` rewrites it into one `Stmt::Load` of a `Place::Raw` per member; the reads are separate, in member order, not atomic, and padding is not read. `check_kernel` refuses a group the function lacks, a member count other than the group's, and no member (`KernelError::AggregateStatement`). `Stmt` is exhaustive, so a downstream `match` needs an arm; `unpopped-cpu-c` and the interpreter decline an unresolved one by name. Effects report a read of the buffer. Verified by four new tests in `tests/kernel_aggregate_statements.rs` (a store-then-load round trip at a non-zero offset, the effects read, three malformed forms, the rewrite shape), the one-fixture-per-variant test, and two seeded mutants (member offset dropped; the effects read dropped), each caught. This closes shape A1 of U52.
+
+---
+
+## `0.113.0` — feat!: memory operands of Stmt::ExternCall (Triton 65, U105)
+
+Breaking: `Stmt::ExternCall` gains a `places` field, and `ExternDecl` a `mem` field.
+
+* `ExternDecl::mem` lists the memory operands of a declaration (`MemOperand`: an element type and a `MemAccess`), numbered
+  after the scalar parameters in an asm template. `Effects::reads` and `writes` now mean the spaces those operands may
+  be in, and the checker holds a declaration and a call to them.
+* A call passes one `Place` per operand. A view is not a value: it stays `Place` arithmetic.
+* The oracle and `unpopped-cpu-c` refuse a call with memory operands by name, and a reference beside them is refused.
+
+---
+
+## `0.112.1` — docs: ROADMAP row U104, pointers built inside a kernel (arrays of pointers, pointer and integer conversion)
+
+Adds the ROADMAP row only; no IR, checker or emitter change. It schedules kernel-built pointer arrays and pointer/integer
+conversion with a written memory space (union rows CUDA 76, Mojo 6, Slang 6, Triton 8) and lists what is out of the row.
+
+---
+
+## `0.112.0` — **BREAKING**: `Stmt::GatherTensor` and `Stmt::ScatterTensor`, four-row tensor-map copies
+
+`Stmt` is exhaustive, so two new statements are a breaking addition. `GatherTensor` copies four program-chosen rows of a
+two-dimensional tensor into a `Shared` tile and completes on an mbarrier, as `CopyTensor` does; `ScatterTensor` writes a
+tile into four rows and joins the thread's bulk group, as `CopyTensorStore` does. The checker takes the rules of those two
+(a readable or writable tensor, a `Shared` side of its element type, a 64-bit barrier, integer coordinates). There is no
+reducing scatter. Only an NVIDIA emitter lowers either; the interpreter and `unpopped-cpu-c` refuse them by name.
+
+---
+
+## `0.111.0` — feat!: the 2:4 sparse matrix multiply is lowered by NVIDIA emitters only (U100)
+
+* **Breaking:** a `Stmt::Mma` over an atom made with `MmaAtom::with_sparse_24` is no longer run by the interpreter or
+  lowered by `unpopped-cpu-c`; both refuse it by name (`KernelTrap::Unsupported` and a `LowerError`). The checker still
+  admits it, and only an NVIDIA emitter lowers it. Dense and block-scaled atoms are unchanged.
+
+* `AccessMark::Cache(CacheOperator)`: `.ca`, `.cg`, `.cs`, `.lu`, `.cv` on a `MarkedLoad`; `.wb`, `.cg`, `.cs`, `.wt` on a
+  `MarkedStore`. On a buffer element.
+* `AccessMark::Evict(L1Eviction)`: an L1 eviction priority on either.
+
+Both are hints. As with every marked access, only an NVIDIA emitter lowers them.
+
+Breaking: `Stmt` gains two variants.
+
+* `Stmt::StoreAsyncCluster`: one element stored into another block's `Shared` memory (`st.async`), or combined into it
+  (`red.async`), completing its size in bytes on an `mbarrier` of that block.
+* `Stmt::AsyncCopyArrive`: this block's `mbarrier` receives an arrival once the thread's earlier asynchronous copies
+  have landed (`cp.async.mbarrier.arrive`).
+
+Only an NVIDIA emitter lowers these. The interpreter and `unpopped-cpu-c` refuse them by name.
+
+* `Stmt::Tcgen05Shift { d, lane, col, two_block }`: move the rows of an 8-column strip of tensor memory down by one, for the
+  32 lanes from `lane`. The interpreter runs the one-block form and leaves row `lane` uninitialised, since PTX does not say
+  what it holds; the two-block form is refused by name, and `unpopped-cpu-c` declines both.
+
+* `Stmt::MmaRawDescriptor { op, a_desc, b_desc }`: a `Wgmma` or `Tcgen05Mma` whose operand descriptor words are `U64`
+  expressions the kernel computes. The wrapped statement still names the memory it reads and keeps every rule of its own.
+  Only an NVIDIA emitter lowers it; the interpreter and `unpopped-cpu-c` refuse it by name.
+
+---
+
+## `0.110.0` — **BREAKING**: `QualOp::Tan`, an approximate tangent; `__tanf` lifts
+
+`QualOp` is exhaustive, so `QualOp::Tan` is a breaking addition; `ApproxSpelling::Tanf` joins it. The C-family walker lifts
+`__tanf(x)` as an `approx` tangent. Its ulp bound is reported as unknown; `numerics::approx_within` checks it with the
+absolute tolerance `numerics::TAN_APPROX_ABS`, for an operand in `[-pi/4, pi/4]` only (this crate's tolerance, not a vendor
+figure). `unpopped-cpu-c` declines it by name.
+
+`check_kernel` now admits `F8E3M4` as a buffer element, scalar parameter, local and allocation, as it already did `F8UE4M3`:
+the byte is held and copied, and the value is read and written through a `Cast`. Both are still refused as the compute type.
+An emitter that relied on `check_kernel` to stop `F8E3M4` must decline it itself (`unpopped-cpu-c` does).
+
+**Fix, breaking:** `check_kernel` admitted arithmetic directly on a stored `F8UE4M3` value. It is now
+`TypeError::OpNotComputed`, for `F8E3M4` too; `Cast` the value to a compute float first. `Cast`, `Select` and `Bitcast` are
+unchanged.
+
+Verified on all 256 `F8E3M4` codes against a decode written from the format statement
+(`crates/unpopped/tests/kernel_e3m4_storage.rs`).
+
+---
+
+## `0.109.0` — feat!: bulk copies into another block or a peer device, and their reduce-on-store forms (U94)
+
+Breaking: `Stmt` gains two variants.
+
+* `Stmt::CopyBulkReduce`: a bulk copy from `Shared` into global memory (this device's or a peer's) that combines each
+  element with an `AtomicOp` (`cp.reduce.async.bulk`). It joins the same bulk group as `CopyBulkStore`.
+* `Stmt::CopyBulkCluster`: a bulk copy into another block's `Shared` memory, plain or reducing, completing on an
+  `mbarrier` of that block.
+* `Stmt::CopyBulkStore` now accepts a `Place::Peer` destination.
+
+Only an NVIDIA emitter lowers these. The interpreter and `unpopped-cpu-c` refuse them by name.
+
+---
+
+## `0.108.0` — **BREAKING**: `Numerics::max_ulp`, a stated accuracy bound on a qualified node (ROADMAP U91)
+
+`Numerics` gains `max_ulp: Option<NonZeroU32>`, the accuracy the source states for the node's result in whole ULPs. A struct
+literal of `Numerics` without `..Numerics::default()` no longer compiles. The bound is stored, not combined:
+`contract::ulp_bound` reports a body holding one as unknown, and the oracle is unaffected. Lowering passes it through for the
+correctly rounded operations (`QualOp::meets_stated_ulp`) and declines it on every other node. A document without the field
+loads with `None`. Verified by `tests/numerics_stated_ulp.rs`.
+
+---
+
 ## `0.107.0` — **BREAKING**: tensor-map copies, tile prefetch, and changing a tensor map
 
 `Stmt::CopyTensor { dst, src, map, coords, bar }` copies one tile of the tensor in buffer `src` into a `Shared` array,

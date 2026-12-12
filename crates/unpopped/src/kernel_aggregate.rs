@@ -5,8 +5,8 @@
 //! The rewrite covers the value of a `Let`, `Assign`, `Store` or `MaskedStore`, an `If` condition and the by-value arguments of
 //! a `Call`, `CallTuple` or `ExternCall`. An aggregate anywhere else (an index, a loop bound, a mask) stays where it is and type
 //! inference refuses it. An aggregate is held as a [`LocalGroup`] of locals: `Stmt::LetGroup`, `Stmt::AssignGroup` and
-//! `Stmt::StoreAggregate` move a whole one and are rewritten here into one scalar statement per leaf. A malformed one is left
-//! in place for the checker to refuse. There is no whole-aggregate load: that is one `Load` per member.
+//! `Stmt::StoreAggregate` move a whole one and are rewritten here into one scalar statement per leaf; `Stmt::LoadGroup` reads
+//! one from a buffer, declaring the group's locals. A malformed one is left in place for the checker to refuse.
 
 use std::borrow::Cow;
 
@@ -231,6 +231,32 @@ fn store_statements(
     Some(stores.collect())
 }
 
+/// The loads of a `LoadGroup`: one `Load` per local of the group, each declaring it.
+fn load_statements(
+    locals: &Locals<'_>,
+    group: u32,
+    buffer: u32,
+    byte_offset: &ScalarExpr,
+    members: &[AggregateMember],
+) -> Option<Vec<Stmt>> {
+    let group = &locals.groups.get(group as usize)?.locals;
+    if group.len() != members.len() || members.is_empty() {
+        return None;
+    }
+    let loads = group.iter().zip(members).map(|(&local, m)| {
+        let at = ScalarExpr::ConstInt(i128::from(m.offset), ElementKind::U32);
+        Stmt::Load {
+            local,
+            place: Place::Raw {
+                buffer,
+                byte_offset: ScalarExpr::Add(Box::new(byte_offset.clone()), Box::new(at)),
+                elem: m.elem,
+            },
+        }
+    });
+    Some(loads.collect())
+}
+
 /// What replaces a whole-aggregate statement; `None` for any other, and for a malformed one.
 fn expand(st: &Stmt, locals: &mut Locals<'_>) -> Option<Vec<Stmt>> {
     match st {
@@ -242,6 +268,12 @@ fn expand(st: &Stmt, locals: &mut Locals<'_>) -> Option<Vec<Stmt>> {
             members,
             value,
         } => store_statements(*buffer, byte_offset, members, value),
+        Stmt::LoadGroup {
+            group,
+            buffer,
+            byte_offset,
+            members,
+        } => load_statements(locals, *group, *buffer, byte_offset, members),
         _ => None,
     }
 }
@@ -273,6 +305,7 @@ fn statement(st: &mut Stmt, locals: &mut Locals<'_>) -> bool {
         | Stmt::Store { value: e, .. }
         | Stmt::MarkedStore { value: e, .. }
         | Stmt::AtomicStore { value: e, .. }
+        | Stmt::StoreAsyncCluster { value: e, .. }
         | Stmt::MaskedStore { value: e, .. } => rewrite(e),
         Stmt::If {
             cond, then, els, ..
@@ -282,6 +315,7 @@ fn statement(st: &mut Stmt, locals: &mut Locals<'_>) -> bool {
         Stmt::StoreAggregate {
             byte_offset, value, ..
         } => rewrite(byte_offset) | rewrite(value),
+        Stmt::LoadGroup { byte_offset, .. } => rewrite(byte_offset),
         Stmt::Call { args: a, .. } | Stmt::CallTuple { args: a, .. } => args(a),
         Stmt::ExternCall { args: a, .. } => {
             let mut changed = false;

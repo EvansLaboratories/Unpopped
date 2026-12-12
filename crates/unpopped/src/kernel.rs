@@ -770,7 +770,7 @@ pub struct Tcgen05BlockScale {
     pub sfb_id: u32,
 }
 
-/// Where one leaf of a [`Stmt::StoreAggregate`] goes.
+/// Where one leaf of a [`Stmt::StoreAggregate`] goes, or comes from in a [`Stmt::LoadGroup`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct AggregateMember {
@@ -802,6 +802,66 @@ pub enum AccessMark {
     /// The access goes to memory that every thread of the device sees, not to a copy private to the issuing core
     /// (Slang and HLSL `globallycoherent`). It orders nothing else. On a buffer only.
     Coherent,
+    /// A cache operator (Triton `cache_modifier`; PTX `ld.ca`, `st.wb` and the rest; ROADMAP U102): a performance hint,
+    /// never a meaning. Which operators a load and a store take is in [`CacheOperator`]. On a buffer only.
+    Cache(CacheOperator),
+    /// An L1 eviction priority (Triton `eviction_policy`; PTX `.L1::evict_first` and the rest; ROADMAP U102): a
+    /// performance hint, never a meaning. A load or a store takes any of them. On a buffer only. An access carries this
+    /// or a cache operator, not both.
+    Evict(L1Eviction),
+}
+
+/// The cache operator of an [`AccessMark::Cache`] (PTX ISA 9.5 9.7.10.8 and .11).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CacheOperator {
+    /// `.ca`, cache at all levels. A load only.
+    All,
+    /// `.cg`, cache at the global level and below. A load or a store.
+    Global,
+    /// `.cs`, streaming: likely to be accessed once. A load or a store.
+    Streaming,
+    /// `.lu`, last use. A load only.
+    LastUse,
+    /// `.cv`, do not cache, fetch again. A load only.
+    Reload,
+    /// `.wb`, write back at all levels. A store only.
+    WriteBack,
+    /// `.wt`, write through to system memory. A store only.
+    WriteThrough,
+}
+
+impl CacheOperator {
+    /// Whether a load takes this operator.
+    #[must_use]
+    pub fn on_load(self) -> bool {
+        !matches!(self, Self::WriteBack | Self::WriteThrough)
+    }
+
+    /// Whether a store takes this operator.
+    #[must_use]
+    pub fn on_store(self) -> bool {
+        matches!(
+            self,
+            Self::Global | Self::Streaming | Self::WriteBack | Self::WriteThrough
+        )
+    }
+}
+
+/// The L1 eviction priority of an [`AccessMark::Evict`] (`.L1::...`; PTX ISA 9.5 9.7.10.8 and .11).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum L1Eviction {
+    /// `.L1::evict_normal`.
+    Normal,
+    /// `.L1::evict_unchanged`.
+    Unchanged,
+    /// `.L1::evict_first`.
+    First,
+    /// `.L1::evict_last`.
+    Last,
+    /// `.L1::no_allocate`.
+    NoAllocate,
 }
 
 /// A field of a tensor map and the value [`Stmt::TensorMapReplace`] gives it. `ord` is the dimension the value is for,
@@ -970,6 +1030,21 @@ pub enum Stmt {
         members: Vec<AggregateMember>,
         /// An [`ScalarExpr::Aggregate`], or a `Select` of two.
         value: ScalarExpr,
+    },
+    /// Declare every local of group `group` by reading buffer `buffer`: local `i` of the group is the `members[i].elem` at byte
+    /// `byte_offset + members[i].offset` (ROADMAP U52, the load that mirrors [`Stmt::StoreAggregate`]). `byte_offset` is a
+    /// `U32`. The reads are separate, in member order, **not atomic**, and padding is not read.
+    /// [`KernelFn::resolve_aggregates`] rewrites this into one [`Stmt::Load`] from a [`Place::Raw`] per member; `check_kernel`
+    /// refuses a group the function has not, or a member count that differs from the group's.
+    LoadGroup {
+        /// Index into [`KernelFn::groups`].
+        group: u32,
+        /// The buffer parameter.
+        buffer: u32,
+        /// Where the aggregate starts, in bytes.
+        byte_offset: ScalarExpr,
+        /// One per local of the group.
+        members: Vec<AggregateMember>,
     },
     /// Declare `local` as the element at `place` where `mask != 0`, and as `fill` where it is zero (ROADMAP R5.7 C4;
     /// PTX predicated `ld`, Triton `tl.load(mask, other)`, Mojo `masked_load(.., passthrough)`). Where the mask is false
@@ -1543,7 +1618,7 @@ pub enum Stmt {
         /// The value.
         value: ScalarExpr,
     },
-    /// Convert the tile `a` to the layout of the tile `d` (ROADMAP U97): element `(r, c)` of `d` becomes element `(r, c)` of
+    /// Convert the tile `a` to the layout of the tile `d` (ROADMAP U106): element `(r, c)` of `d` becomes element `(r, c)` of
     /// `a`. A tile states no layout in the IR (which lane holds which element is the target's choice, per tile), so the
     /// statement changes no value; it is where a target that holds the two tiles differently moves the elements. The two
     /// tiles have one shape, element type, bit operation and TF32 marking, and one kind of holder; every element of `a`
@@ -1786,7 +1861,7 @@ pub enum Stmt {
     /// swizzle modes (no ISA text was read), `tcgen05.alloc`/`dealloc` (the allocation is static), tensor-memory `A`,
     /// `cta_group::2` pairs, transposed operands, sparse kinds, the block-scaled forms that [`Tcgen05BlockScale`] lists as not built,
     /// half-precision accumulate,
-    /// `tcgen05.st`/`cp`/`shift`, and ordering of an in-flight product against a later product.
+    /// `tcgen05.st`, and ordering of an in-flight product against a later product.
     Tcgen05Mma {
         /// Columns of `B` and `D`: a multiple of 8, 8 to 256.
         n: u32,
@@ -1947,6 +2022,52 @@ pub enum Stmt {
         d: u32,
         /// The first destination column. An integer expression.
         d_col: ScalarExpr,
+        /// `.cta_group::2` (`false`, the default, is `.cta_group::1`).
+        #[serde(default)]
+        two_block: bool,
+    },
+    /// A [`Stmt::Wgmma`] or [`Stmt::Tcgen05Mma`] whose operand **descriptor words are given by the kernel** (ROADMAP U99;
+    /// CUTLASS builds a 64-bit shared-memory matrix descriptor itself and passes it). `a_desc` and `b_desc` are `U64`
+    /// expressions: the word the instruction receives for `A` and for `B`, in place of the one an emitter builds from the
+    /// operand's place and layout. `None` leaves that operand to `op`.
+    ///
+    /// `op` still names the memory each operand reads (its `a` and `b` places) and every rule of that statement applies, so
+    /// the checker, the effects and the race rules see the same reads; **a descriptor that points anywhere else is the
+    /// kernel's error**, and the checker cannot see it. An operand given a word takes the default `RowMajor` layout (the word
+    /// says the layout). A `Wgmma` whose `A` is in registers takes no `a_desc`; a block-scaled `Tcgen05Mma` takes none.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** A word names no element, so the interpreter and every other emitter refuse it
+    /// by name; there is no emulation. The statement does not build a tensor-map descriptor.
+    MmaRawDescriptor {
+        /// The multiply: a `Wgmma` or a `Tcgen05Mma`.
+        op: Box<Stmt>,
+        /// The descriptor word for `A`. A `U64` expression.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a_desc: Option<ScalarExpr>,
+        /// The descriptor word for `B`. A `U64` expression.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        b_desc: Option<ScalarExpr>,
+    },
+    /// `tcgen05.shift.down` (ROADMAP U98): move the rows of an 8-column (32-byte) strip of **tensor memory** down by one
+    /// row, issued by one thread for the 32 lanes from `lane` (PTX ISA 9.5 9.7.18.9.3: "the shifting of 32-byte elements
+    /// downwards across all the rows, except the last, by one row", the lane of the address "aligned to 32"). Row
+    /// `lane + r` moves to row `lane + r + 1` for `r` in `0..31`; what row `lane + 31` held is gone.
+    ///
+    /// PTX does not say what row `lane` holds afterwards, so the oracle leaves it **uninitialised**: a read of it traps
+    /// until something writes it. A `lane` that is not 0, 32, 64 or 96 traps (`KernelTrap::TmemMisuse`).
+    ///
+    /// Asynchronous: other observers wait for completion through a [`Stmt::Tcgen05Commit`] and its `mbarrier`. In the
+    /// oracle it completes at issue.
+    ///
+    /// `two_block` is `.cta_group::2` (the thread's block and its peer), under the rules of [`Stmt::Tcgen05MmaPair`]; the
+    /// oracle refuses it by name. No emitter in this repository lowers either form.
+    Tcgen05Shift {
+        /// The `Tensor` allocation shifted in place (index into [`KernelFn::allocs`]), at least 8 columns.
+        d: u32,
+        /// The first of the 32 lanes. An integer expression: 0, 32, 64 or 96.
+        lane: ScalarExpr,
+        /// The first of the 8 columns. An integer expression.
+        col: ScalarExpr,
         /// `.cta_group::2` (`false`, the default, is `.cta_group::1`).
         #[serde(default)]
         two_block: bool,
@@ -2184,6 +2305,47 @@ pub enum Stmt {
         #[serde(default)]
         im2col: bool,
     },
+    /// A bulk copy of **four rows** of a two-dimensional tensor, picked by the program, into the `Shared` allocation place
+    /// `dst`, issued by one thread and completing on an `mbarrier` as [`Stmt::CopyTensor`] does
+    /// (`cp.async.bulk.tensor.2d.shared::cluster.global.tile::gather4.mbarrier::complete_tx::bytes`; PTX ISA 9.5 section
+    /// 5.5.3.4; ROADMAP U103). The four rows are not contiguous: each starts at column `col` of the row `rows[i]`, and the map's
+    /// box is one row tall, so the destination holds the four rows one after another. `src`, `map` and `bar` are as in
+    /// [`Stmt::CopyTensor`], and the map must describe a two-dimensional tensor (the checker cannot see the map). The
+    /// coordinates are 32-bit and must not be negative. **Only an NVIDIA emitter lowers it** (PTX: `sm_100` or later
+    /// for a `shared::cta` destination, `sm_100a` for `shared::cluster`): the interpreter and `unpopped-cpu-c` refuse it by name,
+    /// with no emulation.
+    GatherTensor {
+        /// The first destination element: a `Shared` allocation place of the source buffer's element type.
+        dst: Place,
+        /// The buffer parameter the tensor map describes.
+        src: u32,
+        /// The first element of the tensor map: a place of a readable 64-bit global buffer.
+        map: Place,
+        /// The column the four rows start at: one integer expression.
+        col: ScalarExpr,
+        /// The four rows, as integer expressions, in the order they land in the destination.
+        rows: [ScalarExpr; 4],
+        /// The `mbarrier` (a `Shared` 64-bit element) the copy completes on.
+        bar: Place,
+    },
+    /// The reverse of [`Stmt::GatherTensor`]: one tile of four rows in the `Shared` allocation place `src` is written
+    /// to four non-contiguous rows of the two-dimensional tensor a tensor map describes, issued by one thread
+    /// (`cp.async.bulk.tensor.2d.global.shared::cta.tile::scatter4.bulk_group`; PTX ISA 9.5 section 5.5.3.4; ROADMAP
+    /// U103). It joins this thread's open bulk group like [`Stmt::CopyTensorStore`]. There is no reducing form: PTX has
+    /// none for `scatter4`. **Only an NVIDIA emitter lowers it** (PTX: `sm_100a`): the interpreter and `unpopped-cpu-c` refuse
+    /// it by name.
+    ScatterTensor {
+        /// The buffer parameter the tensor map describes, which must be writable.
+        dst: u32,
+        /// The first element of the tensor map: a place of a readable 64-bit global buffer.
+        map: Place,
+        /// The column each row starts at, as in [`Stmt::GatherTensor`].
+        col: ScalarExpr,
+        /// The four destination rows, in the order they are taken from the source.
+        rows: [ScalarExpr; 4],
+        /// The first source element: a `Shared` allocation place of the destination buffer's element type.
+        src: Place,
+    },
     /// Change one field of a tensor map (`tensormap.replace.tile.{field}.{global,shared::cta}.b1024`; PTX ISA
     /// 9.7.10.29; ROADMAP U82). A tensor map is an opaque 128-byte object the host builds. `map` is the first of its 16
     /// 64-bit elements, in a writable global buffer or a `Shared` array. PTX makes the change a weak memory operation
@@ -2251,15 +2413,100 @@ pub enum Stmt {
     /// a thread that stored it needs [`Stmt::ProxyFence`] over `Shared` first, and an earlier generic store to the
     /// destination needs one over `Global`. A thread that finishes without having waited is `KernelTrap::AsyncUnwaited`.
     /// The oracle reads the source at issue and writes the destination at the wait. `unpopped-cpu-c` refuses it.
+    ///
+    /// A [`Place::Peer`] destination writes another device's copy of the buffer (ROADMAP U94). **Only an NVIDIA emitter
+    /// lowers that form**; the interpreter refuses it by name.
     CopyBulkStore {
-        /// The first destination element: a place of a writable global buffer.
+        /// The first destination element: a place of a writable global buffer, this device's or a peer's.
         dst: Place,
         /// The first source element: a `Shared` allocation place of the same element type.
         src: Place,
         /// How many consecutive elements; `elems` times the element size is a multiple of 16 bytes.
         elems: u32,
     },
-    /// Close this thread's open [`Stmt::CopyBulkStore`] copies into one bulk group (`cp.async.bulk.commit_group`). A
+    /// [`Stmt::CopyBulkStore`] that combines each source element into the destination element with `op` instead of
+    /// overwriting it (`cp.reduce.async.bulk.global.shared::cta.bulk_group`; ROADMAP U94). It joins the same bulk
+    /// group. Each element's combine is atomic on its own (PTX ISA 9.5 9.7.10.28.4.2; the default `.relaxed.sys` is the
+    /// only form modelled), and `Add` on `F16`/`Bf16` is `.add.noftz`.
+    ///
+    /// `op` and the element type: `Add` takes `U32`, `I32`, `U64`, `F16`, `Bf16`, `F32`, `F64`; `Min` and `Max` take
+    /// `U32`, `I32`, `U64`, `I64`, `F16`, `Bf16`; `Inc` and `Dec` take `U32`; `And`, `Or` and `Xor` take 32 or 64-bit
+    /// integers. `Exchange` is not a reduction.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation.
+    CopyBulkReduce {
+        /// The first destination element: a place of a read-write global buffer, this device's or a peer's.
+        dst: Place,
+        /// The first source element: a `Shared` allocation place of the same element type.
+        src: Place,
+        /// How many consecutive elements; `elems` times the element size is a multiple of 16 bytes.
+        elems: u32,
+        /// The combine.
+        op: AtomicOp,
+    },
+    /// A bulk copy from this block's `Shared` memory into the `Shared` memory of **another block of the cluster**,
+    /// completing on an `mbarrier` of that block (`cp.async.bulk.shared::cluster.shared::cta`, and with `op`
+    /// `cp.reduce.async.bulk.shared::cluster.shared::cta`; PTX ISA 9.5 9.7.10.28.4.1 and .2; ROADMAP U94). The
+    /// destination must be a different block from the one that runs it (PTX leaves the same block undefined; the rank
+    /// is a run-time value, so the checker cannot see it). The launch must name cluster dimensions.
+    ///
+    /// With `op`: `Add` takes `U32`, `I32`, `U64`; `Min` and `Max` take `U32`, `I32`; `Inc` and `Dec` take `U32`; `And`,
+    /// `Or` and `Xor` take 32-bit integers. These are fewer than a global destination's.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation.
+    CopyBulkCluster {
+        /// The first destination element: a [`Place::ClusterPeer`].
+        dst: Place,
+        /// The first source element: a `Shared` allocation place of the same element type.
+        src: Place,
+        /// How many consecutive elements; `elems` times the element size is a multiple of 16 bytes.
+        elems: u32,
+        /// The combine, or `None` to overwrite.
+        #[serde(default)]
+        op: Option<AtomicOp>,
+        /// The `mbarrier` the copy completes on: the one at this `Shared` 64-bit place **in the destination block**.
+        bar: Place,
+    },
+    /// Store one element into the `Shared` memory of **another block of the cluster** and complete its size in bytes on
+    /// an `mbarrier` of that block (`st.async.shared::cluster.mbarrier::complete_tx::bytes`, PTX ISA 9.5 9.7.10.12);
+    /// with `op`, combine the value into the element instead (`red.async.relaxed.cluster.shared::cluster`, 9.7.15.7).
+    /// ROADMAP U92. The launch must name cluster dimensions, and the cluster must have more than one block. With `op`
+    /// the destination must be a different block from the one that runs it (the rank is a run-time value, so the checker
+    /// cannot see it).
+    ///
+    /// Without `op` the element is 32 or 64 bits. With `op`: `Add` takes `U32`, `I32`, `U64`; `Min` and `Max` take
+    /// `U32`, `I32`; `Inc` and `Dec` take `U32`; `And`, `Or` and `Xor` take 32-bit integers.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation. Not modelled: the `.release` forms into global memory, the `.vec` and `.b128` forms.
+    StoreAsyncCluster {
+        /// The destination element: a [`Place::ClusterPeer`].
+        dst: Place,
+        /// The value, of the destination's element type.
+        value: ScalarExpr,
+        /// The combine, or `None` to overwrite.
+        #[serde(default)]
+        op: Option<AtomicOp>,
+        /// The `mbarrier` the store completes on: the one at this `Shared` 64-bit place **in the destination block**.
+        bar: Place,
+    },
+    /// Make the `mbarrier` at `bar`, in this block's own `Shared` memory, receive an arrival when every
+    /// [`Stmt::CopyAsync`] this thread issued earlier has landed (`cp.async.mbarrier.arrive`, PTX ISA 9.5
+    /// 9.7.15.16.18; ROADMAP U92). Without `noinc` it first adds one to the pending count, so the arrival nets to zero
+    /// in the current phase; with `noinc` the barrier's initial count must already include it. The thread does not block.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation.
+    AsyncCopyArrive {
+        /// The barrier: a `Place::Alloc` of a `Shared` 64-bit element.
+        bar: Place,
+        /// Whether to leave the pending count alone (`.noinc`).
+        #[serde(default)]
+        noinc: bool,
+    },
+    /// Close this thread's open [`Stmt::CopyBulkStore`] and [`Stmt::CopyBulkReduce`] copies into one bulk group (`cp.async.bulk.commit_group`). A
     /// commit with no open copy still makes a group. These groups are separate from the [`Stmt::AsyncCommit`] ones.
     BulkCommit,
     /// Wait until at most `pending` of this thread's committed bulk groups are still in flight
@@ -2330,6 +2577,12 @@ pub enum Stmt {
         args: Vec<ScalarExpr>,
         /// The locals that receive the results, one per declared result, declared by this statement.
         results: Vec<u32>,
+        /// The memory operands, in the declaration's [`ExternDecl::mem`] order: a [`Place`] each, which the call reads
+        /// or writes as the declaration says (ROADMAP U11, Triton 65). A place, never a view value: a view stays
+        /// `Place` arithmetic. The oracle and `unpopped-cpu-c` do not run a call that has any (there is no reference
+        /// to run); only a target body does.
+        #[serde(default)]
+        places: Vec<Place>,
     },
 }
 
@@ -2400,16 +2653,17 @@ impl Module {
 /// checker holds a declaration to its own words (`check_module`): `pure` excludes everything else, `sync` makes a
 /// call a barrier site, and a call that is not `pure` has results that may differ between threads.
 ///
-/// v1 has no pointer operands, so `reads` and `writes` must be empty; they exist so that memory-touching asm
-/// (which needs U8's descriptors) is not a second break of [`ExternDecl`].
+/// `reads` and `writes` are the memory spaces the call may read and write through its [`ExternDecl::mem`] operands:
+/// each operand that reads needs `reads` non-empty, each that writes needs `writes` non-empty, a space the operand's
+/// place is in must be listed, and a `pure` call has no operands and no spaces.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Effects {
     /// No effect at all: the call may be reordered, duplicated or dropped if its results are unused.
     pub pure: bool,
-    /// Memory spaces it may read through a pointer operand (empty in v1).
+    /// Memory spaces it may read through a memory operand.
     pub reads: Vec<MemorySpace>,
-    /// Memory spaces it may write through a pointer operand (empty in v1).
+    /// Memory spaces it may write through a memory operand.
     pub writes: Vec<MemorySpace>,
     /// A rendezvous at this scope: the call is a barrier site, reached in uniform control by the whole group.
     pub sync: Option<Scope>,
@@ -2487,6 +2741,51 @@ impl TargetBody {
     }
 }
 
+/// How a call uses one memory operand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemAccess {
+    /// It reads the element.
+    Read,
+    /// It writes the element.
+    Write,
+    /// It reads and writes the element.
+    ReadWrite,
+}
+
+impl MemAccess {
+    /// Whether the call reads through it.
+    #[must_use]
+    pub const fn reads(self) -> bool {
+        matches!(self, Self::Read | Self::ReadWrite)
+    }
+
+    /// Whether the call writes through it.
+    #[must_use]
+    pub const fn writes(self) -> bool {
+        matches!(self, Self::Write | Self::ReadWrite)
+    }
+}
+
+/// A memory operand of an [`ExternDecl`]: the element type of the [`Place`] a call passes, and what the call does with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct MemOperand {
+    /// The element type of the place.
+    #[serde(with = "crate::text::ek")]
+    pub elem: ElementKind,
+    /// What the call does with it.
+    pub access: MemAccess,
+}
+
+impl MemOperand {
+    /// An operand of element type `elem` used as `access`.
+    #[must_use]
+    pub const fn new(elem: ElementKind, access: MemAccess) -> Self {
+        Self { elem, access }
+    }
+}
+
 /// An opaque function the IR cannot express (ROADMAP U11): typed scalar parameters and results, declared
 /// [`Effects`], a body per target, and optionally a `reference` kernel that says what it computes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2502,6 +2801,10 @@ pub struct ExternDecl {
     pub results: Vec<ElementKind>,
     /// What it may do.
     pub effects: Effects,
+    /// The memory operands, after the scalar parameters: a `Place` each at the call, with the element type and the
+    /// access declared here. In an asm template they are `{N}` after the parameters and before the results.
+    #[serde(default)]
+    pub mem: Vec<MemOperand>,
     /// One body per target, at most one each.
     pub bodies: Vec<TargetBody>,
     /// Index into [`Module::fns`] of a plain kernel with this signature, run by the oracle and cpu-c in place of
@@ -2523,9 +2826,17 @@ impl ExternDecl {
             params,
             results,
             effects,
+            mem: Vec::new(),
             bodies: Vec::new(),
             reference: None,
         }
+    }
+
+    /// This declaration with one more memory operand.
+    #[must_use]
+    pub fn with_mem(mut self, operand: MemOperand) -> Self {
+        self.mem.push(operand);
+        self
     }
 
     /// This declaration with a body for one more target.
@@ -3272,12 +3583,12 @@ pub enum KernelError {
     },
     /// A launch with a zero extent, or a subgroup range that is empty or starts at 0.
     BadLaunch,
-    /// A kernel declares (as its compute type, a parameter, a local or an allocation) a dtype that is recognised but not
-    /// computed: `F8E3M4` anywhere, and `F8UE4M3` as the compute type only (it is a stored element since U47; union batch 1, KISS 0.24.0; plan E1a; `F128` is computed since the E3 oracle wiring, `docs/emitter-migration-b1.md`). It is declined by name, never run (the two 6-bit floats `F6E2M3` and `F6E3M2` are NOT declined: the oracle holds each in an 8-bit container since f6-oracle-storage, `docs/design-f6-storage.md`):
-    /// nothing computes in these types.
-    /// `I128`, `U128`, `I256` and `U256` are **computed since 0.61.3** (E2) and pass `check_kernel`; whether an emitter lowers
-    /// them is the emitter's to refuse by name (`docs/emitter-migration-b1.md`). The set is pinned by
-    /// `tests/union_batch1_dtypes.rs::the_declined_set_is_exactly_f8e3m4`; the 6-bit floats run (`tests/f6_storage.rs`). A `Cast` into an MX element (`F4E2M1`, `F6*`) needs `Saturation::ClampFinite`, else `IllegalCast`.
+    /// A kernel's compute type is a dtype that is stored but not computed: `F8E3M4`, `F8UE4M3` or `F8E8M0`. Each is admitted
+    /// as a parameter, local or allocation, held in one byte and read and written through a `Cast`.
+    /// `I128`, `U128`, `I256` and `U256` are **computed since 0.61.3** (E2) and `F128` since the E3 oracle wiring; whether an
+    /// emitter lowers any of these is the emitter's to refuse by name (`docs/emitter-migration-b1.md`). The 6-bit floats run
+    /// (`tests/f6_storage.rs`). A `Cast` into an MX element (`F4E2M1`, `F6*`) needs `Saturation::ClampFinite`, else
+    /// `IllegalCast`.
     DtypeNotComputed {
         /// The dtype.
         dtype: ElementKind,
@@ -3319,7 +3630,7 @@ pub enum KernelError {
         /// The rule, in words.
         why: &'static str,
     },
-    /// A [`Stmt::LetGroup`], [`Stmt::AssignGroup`] or [`Stmt::StoreAggregate`] that
+    /// A [`Stmt::LetGroup`], [`Stmt::AssignGroup`], [`Stmt::StoreAggregate`] or [`Stmt::LoadGroup`] that
     /// [`KernelFn::resolve_aggregates`] cannot rewrite: the group does not exist, or the value is not an aggregate with
     /// one leaf per local of the group (per member of the store, of which there is at least one).
     AggregateStatement {

@@ -288,6 +288,7 @@ impl<'a> Walk<'a> {
         | Stmt::Store { value, .. }
         | Stmt::MarkedStore { value, .. }
         | Stmt::AtomicStore { value, .. }
+        | Stmt::StoreAsyncCluster { value, .. }
         | Stmt::MaskedStore { value, .. }
         | Stmt::If { cond: value, .. } = st
         {
@@ -317,6 +318,14 @@ impl<'a> Walk<'a> {
                 self.out.writes.insert(Storage::Buffer(*buffer));
                 self.pure_calls(byte_offset);
                 self.pure_calls(value);
+            }
+            Stmt::LoadGroup {
+                buffer,
+                byte_offset,
+                ..
+            } => {
+                self.out.reads.insert(Storage::Buffer(*buffer));
+                self.pure_calls(byte_offset);
             }
             Stmt::Print { parts } => {
                 self.out.prints = true;
@@ -459,7 +468,8 @@ impl<'a> Walk<'a> {
             | Stmt::MbarExpectTx { bar, .. }
             | Stmt::Tcgen05Commit { bar }
             | Stmt::Tcgen05CommitMulticast { bar, .. }
-            | Stmt::MbarCluster { bar, .. } => {
+            | Stmt::MbarCluster { bar, .. }
+            | Stmt::AsyncCopyArrive { bar, .. } => {
                 self.rmw(bar);
                 self.out.ordering = true;
             }
@@ -526,6 +536,16 @@ impl<'a> Walk<'a> {
                 self.read(src);
                 self.write_alloc(*d);
             }
+            Stmt::MmaRawDescriptor { op, a_desc, b_desc } => {
+                for word in [a_desc, b_desc].into_iter().flatten() {
+                    self.pure_calls(word);
+                }
+                self.stmt(op);
+            }
+            Stmt::Tcgen05Shift { d, .. } => {
+                self.read_alloc(*d);
+                self.write_alloc(*d);
+            }
             Stmt::Tcgen05Ld { src, dst, .. } => {
                 self.read_alloc(*src);
                 self.write_alloc(*dst);
@@ -533,6 +553,31 @@ impl<'a> Walk<'a> {
             Stmt::CopyAsync { dst, src, .. } | Stmt::CopyBulkStore { dst, src, .. } => {
                 self.read(src);
                 self.write(dst);
+            }
+            Stmt::CopyBulkReduce { dst, src, .. } => {
+                self.read(src);
+                self.rmw(dst);
+            }
+            Stmt::CopyBulkCluster {
+                dst, src, op, bar, ..
+            } => {
+                self.read(src);
+                if op.is_some() {
+                    self.rmw(dst);
+                } else {
+                    self.write(dst);
+                }
+                self.rmw(bar);
+                self.out.ordering = true;
+            }
+            Stmt::StoreAsyncCluster { dst, op, bar, .. } => {
+                if op.is_some() {
+                    self.rmw(dst);
+                } else {
+                    self.write(dst);
+                }
+                self.rmw(bar);
+                self.out.ordering = true;
             }
             Stmt::CopyBulk { dst, src, bar, .. }
             | Stmt::CopyBulkMulticast { dst, src, bar, .. }
@@ -577,6 +622,33 @@ impl<'a> Walk<'a> {
                     self.write(&tensor);
                 }
             }
+            Stmt::GatherTensor {
+                dst,
+                src,
+                map,
+                col,
+                rows,
+                bar,
+            } => {
+                self.tensor_read(*src, map, &four_rows(col, rows));
+                self.write(dst);
+                self.rmw(bar);
+                self.out.ordering = true;
+            }
+            Stmt::ScatterTensor {
+                dst,
+                map,
+                col,
+                rows,
+                src,
+            } => {
+                self.read(map);
+                self.read(src);
+                self.write(&Place::Logical {
+                    buffer: *dst,
+                    coords: four_rows(col, rows),
+                });
+            }
             Stmt::TensorMapCopyFence { dst, src, .. } => {
                 self.read(src);
                 self.write(dst);
@@ -590,9 +662,19 @@ impl<'a> Walk<'a> {
                 self.out.launches.insert(*callee);
                 self.sites.push((*callee, args));
             }
-            Stmt::ExternCall { decl, .. } => {
+            Stmt::ExternCall { decl, places, .. } => {
                 self.out.externs.insert(*decl);
+                // the declaration is not in reach here, so each memory operand counts as read and written
+                for p in places {
+                    self.read(p);
+                    self.write(p);
+                }
             }
         }
     }
+}
+
+/// The coordinates of a four-row tensor copy as one list: the column, then the four rows.
+fn four_rows(col: &ScalarExpr, rows: &[ScalarExpr; 4]) -> Vec<ScalarExpr> {
+    std::iter::once(col).chain(rows).cloned().collect()
 }

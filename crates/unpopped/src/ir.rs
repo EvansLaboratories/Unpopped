@@ -119,6 +119,12 @@ pub struct Numerics {
     /// it). Only an `approx` node of the operation the intrinsic lowers to may carry one ([`ApproxSpelling::op`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spelling: Option<ApproxSpelling>,
+    /// The accuracy the source states for this node's result, in whole ULPs from the exact value (ROADMAP U91); `None` states
+    /// none. It is stored, never combined: [`crate::contract::ulp_bound`] reports a body holding one as unknown. The oracle
+    /// computes the same with or without it. Lowering meets it only for the correctly rounded operations
+    /// ([`QualOp::meets_stated_ulp`]) and declines it on every other node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_ulp: Option<core::num::NonZeroU32>,
 }
 
 impl Default for Numerics {
@@ -128,6 +134,7 @@ impl Default for Numerics {
             ftz: false,
             approx: false,
             spelling: None,
+            max_ulp: None,
         }
     }
 }
@@ -137,8 +144,8 @@ impl Default for Numerics {
 /// The walker lifts `__expf(x)` to `ex2.approx(x * log2 e)` (a `Qualified(Exp2, approx)` over `x * log2 e`), so the token
 /// `__expf` is gone from the IR; this names it. A re-emit for a CUDA target that finds the node's operand and any surrounding scale
 /// exactly as the walker built them may print the token; in every other case (a hand-built node, an edited operand, another
-/// target) it prints the exact function or the `ex2.approx` sequence, never the token. `__tanf`
-/// has no approximate form in the IR; `__powf` lifts as two approximate nodes and records no spelling.
+/// target) it prints the exact function or the `ex2.approx` sequence, never the token.
+/// `__powf` lifts as two approximate nodes and records no spelling.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum ApproxSpelling {
@@ -158,6 +165,8 @@ pub enum ApproxSpelling {
     Cosf,
     /// `__sinf`: `Sin`.
     Sinf,
+    /// `__tanf`: `Tan`.
+    Tanf,
 }
 
 impl ApproxSpelling {
@@ -173,6 +182,7 @@ impl ApproxSpelling {
             Self::Fdividef => "__fdividef",
             Self::Cosf => "__cosf",
             Self::Sinf => "__sinf",
+            Self::Tanf => "__tanf",
         }
     }
 
@@ -185,6 +195,7 @@ impl ApproxSpelling {
             Self::Fdividef => QualOp::Div,
             Self::Cosf => QualOp::Cos,
             Self::Sinf => QualOp::Sin,
+            Self::Tanf => QualOp::Tan,
         }
     }
 }
@@ -219,6 +230,9 @@ pub enum QualOp {
     /// Sine (radians). Marked `approx`, its ulp bound is unknown; the reference check applies an absolute tolerance on
     /// `[-pi, pi]` only ([`crate::numerics::SIN_APPROX_ABS`]).
     Sin,
+    /// Tangent (radians). Marked `approx`, its ulp bound is unknown; the reference check applies an absolute tolerance on
+    /// `[-pi/4, pi/4]` only ([`crate::numerics::TAN_APPROX_ABS`]).
+    Tan,
 }
 
 impl QualOp {
@@ -254,7 +268,20 @@ impl QualOp {
                 | QualOp::Log2
                 | QualOp::Cos
                 | QualOp::Sin
+                | QualOp::Tan
         )
+    }
+
+    /// Whether this operation under `n` is within any stated [`Numerics::max_ulp`] by its own definition: `a + b`, `a - b`,
+    /// `a * b`, `a / b`, `fma` and the square root are correctly rounded (under one ULP in every rounding mode) unless `approx`
+    /// licenses an approximate form.
+    #[must_use]
+    pub fn meets_stated_ulp(self, n: Numerics) -> bool {
+        !n.approx
+            && matches!(
+                self,
+                Self::Add | Self::Sub | Self::Mul | Self::Div | Self::Fma | Self::Sqrt
+            )
     }
 
     /// The operation and its operands if `e` is one a `Qualified` node may wrap.
@@ -273,6 +300,7 @@ impl QualOp {
             ScalarExpr::Unary(UnaryOp::Log2, x) => (QualOp::Log2, vec![x]),
             ScalarExpr::Unary(UnaryOp::Cos, x) => (QualOp::Cos, vec![x]),
             ScalarExpr::Unary(UnaryOp::Sin, x) => (QualOp::Sin, vec![x]),
+            ScalarExpr::Unary(UnaryOp::Tan, x) => (QualOp::Tan, vec![x]),
             _ => return None,
         })
     }
@@ -293,6 +321,7 @@ impl QualOp {
             DagNode::Unary(UnaryOp::Log2, x) => (QualOp::Log2, vec![x]),
             DagNode::Unary(UnaryOp::Cos, x) => (QualOp::Cos, vec![x]),
             DagNode::Unary(UnaryOp::Sin, x) => (QualOp::Sin, vec![x]),
+            DagNode::Unary(UnaryOp::Tan, x) => (QualOp::Tan, vec![x]),
             _ => return None,
         })
     }

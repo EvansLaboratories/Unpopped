@@ -73,6 +73,7 @@ fn ex2_lg2_rcp_lift_as_qualified_approximations() {
                 approx: true,
                 // an `asm` template names no intrinsic
                 spelling: None,
+                max_ulp: None,
             },
             "{tmpl}"
         );

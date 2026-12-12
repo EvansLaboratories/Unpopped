@@ -15,7 +15,7 @@ fn refuse(what: &'static str) -> KernelError {
     KernelError::MbarrierUnsupported { what }
 }
 
-fn refuse_bulk(what: &'static str) -> KernelError {
+pub(super) fn refuse_bulk(what: &'static str) -> KernelError {
     KernelError::BulkCopyUnsupported { what }
 }
 
@@ -85,7 +85,7 @@ pub(super) fn check_copy_bulk_store(
             "a source that is not a Shared allocation place",
         ));
     }
-    let Place::Logical { buffer, .. } = dst else {
+    let (Place::Logical { buffer, .. } | Place::Peer { buffer, .. }) = dst else {
         return Err(refuse_bulk(
             "a destination that is not a global buffer place",
         ));
@@ -162,7 +162,7 @@ fn is_u32(k: &KernelFn, e: &ScalarExpr, sc: &Scope) -> Result<bool, KernelError>
     ))
 }
 
-fn names_clusters(k: &KernelFn) -> Result<bool, KernelError> {
+pub(super) fn names_clusters(k: &KernelFn) -> Result<bool, KernelError> {
     match k.launch.as_ref() {
         Some(launch) => Ok(launch.cluster.is_some()),
         None => Err(KernelError::ExecWithoutLaunch),
@@ -251,7 +251,7 @@ pub(super) fn check_mbar(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Kern
     let (bar, operands): (&Place, Vec<&ScalarExpr>) = match st {
         Stmt::MbarInit { bar, count } => (bar, vec![count]),
         Stmt::MbarArrive { bar, tx } => (bar, tx.iter().collect()),
-        Stmt::Tcgen05Commit { bar } => (bar, vec![]),
+        Stmt::Tcgen05Commit { bar } | Stmt::AsyncCopyArrive { bar, .. } => (bar, vec![]),
         Stmt::MbarCompleteTx { bar, bytes } => (bar, vec![bytes]),
         Stmt::MbarWait { bar, parity } | Stmt::MbarTestWait { bar, parity, .. } => {
             (bar, vec![parity])

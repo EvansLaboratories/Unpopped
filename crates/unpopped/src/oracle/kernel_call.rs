@@ -178,9 +178,14 @@ impl<'a> Machine<'a> {
     pub(super) fn exec_extern(
         &mut self,
         decl: u32,
-        args: &[ScalarExpr],
+        (args, places): (&[ScalarExpr], &[crate::kernel::Place]),
         results: &[u32],
     ) -> Result<(), KernelTrap> {
+        if !places.is_empty() {
+            return Err(KernelTrap::Unsupported(
+                "an ExternCall with memory operands (only a target body runs it)",
+            ));
+        }
         let (reference, call_args) = extern_reference(self.module, decl, args)?;
         self.exec_call(reference, &call_args, results)
     }

@@ -170,6 +170,7 @@ fn an_extern_s_declared_sync_and_volatile_come_through_the_module() {
             decl: 0,
             args: vec![],
             results: vec![],
+            places: vec![],
         }],
     );
     assert!(effects(&k).barriers.is_empty());

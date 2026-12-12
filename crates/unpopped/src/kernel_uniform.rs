@@ -570,6 +570,7 @@ impl Walk<'_> {
             | Stmt::LetGroup { .. }
             | Stmt::AssignGroup { .. }
             | Stmt::StoreAggregate { .. }
+            | Stmt::LoadGroup { .. }
             | Stmt::Print { .. }
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }
@@ -586,6 +587,8 @@ impl Walk<'_> {
             | Stmt::CopyTensor { .. }
             | Stmt::PrefetchTensor { .. }
             | Stmt::CopyTensorStore { .. }
+            | Stmt::GatherTensor { .. }
+            | Stmt::ScatterTensor { .. }
             | Stmt::TensorMapReplace { .. }
             | Stmt::TensorMapFence { .. }
             | Stmt::WgmmaFence
@@ -596,6 +599,7 @@ impl Walk<'_> {
             | Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05MmaPair { .. }
             | Stmt::Tcgen05Cp { .. }
+            | Stmt::Tcgen05Shift { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05CommitMulticast { .. }
             | Stmt::Tcgen05Ld { .. }
@@ -605,6 +609,10 @@ impl Walk<'_> {
             | Stmt::AsyncCommit
             | Stmt::AsyncWait { .. }
             | Stmt::CopyBulkStore { .. }
+            | Stmt::CopyBulkReduce { .. }
+            | Stmt::CopyBulkCluster { .. }
+            | Stmt::StoreAsyncCluster { .. }
+            | Stmt::AsyncCopyArrive { .. }
             | Stmt::BulkCommit
             | Stmt::BulkWait { .. }
             | Stmt::MbarInit { .. }
@@ -629,6 +637,12 @@ impl Walk<'_> {
             | Stmt::MatrixLoad { .. }
             | Stmt::MatrixStore { .. } => {
                 if self.check && (div || *poisoned) {
+                    return Err(KernelError::BarrierDivergent);
+                }
+            }
+            // a `Wgmma` is a rendezvous of the warpgroup, a `Tcgen05Mma` one thread's instruction
+            Stmt::MmaRawDescriptor { op, .. } => {
+                if self.check && matches!(**op, Stmt::Wgmma { .. }) && (div || *poisoned) {
                     return Err(KernelError::BarrierDivergent);
                 }
             }
@@ -740,6 +754,7 @@ impl Walk<'_> {
                 decl,
                 args,
                 results,
+                ..
             } => self.extern_call(*decl, args, results, skipped)?,
             // A collective is a rendezvous like a barrier: every lane of its scope must reach it, and a lane's
             // result differs from another's.

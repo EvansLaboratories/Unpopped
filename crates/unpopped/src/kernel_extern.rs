@@ -9,8 +9,11 @@
 
 use std::collections::BTreeSet;
 
+use crate::exec::MemorySpace;
 use crate::exec::Scope;
-use crate::kernel::{Block, BodyText, ExternDecl, KernelError, KernelFn, Module, ParamKind, Stmt};
+use crate::kernel::{
+    Block, BodyText, ExternDecl, KernelError, KernelFn, MemOperand, Module, ParamKind, Stmt,
+};
 use crate::types::Ty;
 use unpopped_vocab::ElementKind;
 
@@ -24,6 +27,11 @@ pub(crate) struct ExternSig {
     pub(crate) pure: bool,
     /// The scope of a rendezvous, making a call a barrier site.
     pub(crate) sync: Option<Scope>,
+    /// The memory operands, in order.
+    pub(crate) mem: Vec<MemOperand>,
+    /// The spaces the call may read and write through them.
+    pub(crate) reads: Vec<MemorySpace>,
+    pub(crate) writes: Vec<MemorySpace>,
 }
 
 fn refuse(what: &'static str) -> KernelError {
@@ -49,11 +57,7 @@ fn check_decl(m: &Module, d: &ExternDecl) -> Result<(), KernelError> {
             "a pure declaration with no result (it could only be dead)",
         ));
     }
-    if !e.reads.is_empty() || !e.writes.is_empty() {
-        return Err(refuse(
-            "a declared memory effect (reads and writes need pointer operands, which v1 has not)",
-        ));
-    }
+    check_memory(d)?;
     if e.sync == Some(Scope::Thread) {
         return Err(refuse(
             "a sync at Thread scope (it rendezvouses with no one)",
@@ -63,8 +67,36 @@ fn check_decl(m: &Module, d: &ExternDecl) -> Result<(), KernelError> {
     d.reference.map_or(Ok(()), |r| check_reference(m, d, r))
 }
 
+/// The memory operands and the spaces declared for them agree, in both directions, and a pure call has neither.
+fn check_memory(d: &ExternDecl) -> Result<(), KernelError> {
+    let e = &d.effects;
+    let reads = d.mem.iter().any(|m| m.access.reads());
+    let writes = d.mem.iter().any(|m| m.access.writes());
+    if e.pure && (!d.mem.is_empty() || !e.reads.is_empty() || !e.writes.is_empty()) {
+        return Err(refuse("a pure declaration with a memory operand or effect"));
+    }
+    if reads != !e.reads.is_empty() || writes != !e.writes.is_empty() {
+        return Err(refuse(
+            "a declared memory effect that its memory operands do not match (an operand that reads needs a read space, and a read space needs an operand that reads; the same for writes)",
+        ));
+    }
+    let reachable = |s: &MemorySpace| !s.is_tile() && *s != MemorySpace::Tensor;
+    if !e.reads.iter().chain(&e.writes).all(reachable) || e.writes.contains(&MemorySpace::Constant)
+    {
+        return Err(refuse(
+            "a memory space a place operand cannot name (a tile, tensor memory, or a write to Constant)",
+        ));
+    }
+    if !d.mem.is_empty() && d.reference.is_some() {
+        return Err(refuse(
+            "a reference on a declaration with memory operands (no oracle runs it; only a target body does)",
+        ));
+    }
+    Ok(())
+}
+
 fn check_bodies(d: &ExternDecl) -> Result<(), KernelError> {
-    let operands = d.params.len() + d.results.len();
+    let operands = d.params.len() + d.mem.len() + d.results.len();
     let mut seen = BTreeSet::new();
     for b in &d.bodies {
         if b.target.is_empty() {

@@ -246,21 +246,22 @@ fn args(atom: &MmaAtom) -> Vec<KernelArg> {
 }
 
 #[test]
-fn a_2_4_sparse_atom_agrees_with_the_oracle() {
-    let atom = sparse(toy(E::I8, E::I32));
-    agree_launch("mma_sp_s8", &kernel(&atom), args(&atom));
-}
-
-#[test]
 fn a_block_scaled_atom_agrees_with_the_oracle() {
     let atom = scaled(toy(E::F32, E::F32), &leaf(8));
     agree_launch("mma_bs_f32", &kernel(&atom), args(&atom));
 }
 
+/// Only an NVIDIA emitter lowers a 2:4 sparse atom: the C emitter refuses it by name, with and without scales.
 #[test]
-fn a_sparse_and_scaled_atom_agrees_with_the_oracle() {
-    let atom = scaled(sparse(toy(E::F32, E::F32)), &leaf(8));
-    agree_launch("mma_sp_bs_f32", &kernel(&atom), args(&atom));
+fn a_2_4_sparse_atom_is_refused_by_name() {
+    use unpopped::backend::Backend;
+    for atom in [
+        sparse(toy(E::I8, E::I32)),
+        scaled(sparse(toy(E::F32, E::F32)), &leaf(8)),
+    ] {
+        let got = unpopped_cpu_c::CpuC.lower_kernel(&kernel(&atom));
+        assert!(format!("{got:?}").contains("with_sparse_24"), "{got:?}");
+    }
 }
 
 #[test]
