@@ -216,6 +216,24 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// A `Place::Raw` whose buffer parameter is bound to an allocation is the same bytes of that allocation.
+    fn bound_raw(&self, place: &Place) -> Option<Place> {
+        let Place::Raw {
+            buffer,
+            byte_offset,
+            elem,
+        } = place
+        else {
+            return None;
+        };
+        let alloc = u32::try_from(self.root(*buffer).checked_sub(ALLOC_BIND)?).ok()?;
+        Some(Place::AllocRaw {
+            alloc,
+            byte_offset: byte_offset.clone(),
+            elem: *elem,
+        })
+    }
+
     /// The root argument a buffer parameter of the running function names (an allocation binding is
     /// `ALLOC_BIND + index`).
     pub(super) fn root(&self, buffer: u32) -> usize {
@@ -1083,6 +1101,12 @@ impl<'a> Machine<'a> {
             cs.push(self.eval_int(c, t)?);
         }
         let mut root = self.root(*buffer);
+        if root >= ALLOC_BIND {
+            // the element forms of an allocation-bound parameter are handled before this; nothing else spells it
+            return Err(KernelTrap::Unsupported(
+                "this access through a buffer parameter bound to an allocation",
+            ));
+        }
         if let Some(d) = device {
             root = self.peer_root(root, d)?;
         }
@@ -1106,6 +1130,9 @@ impl<'a> Machine<'a> {
         if let Place::Ptr { local, offset } = place {
             let at = self.ptr_place(*local, offset)?;
             return self.load(&at);
+        }
+        if let Some(at) = self.bound_raw(place) {
+            return self.alloc_raw_load(&at);
         }
         if matches!(place, Place::Raw { .. }) {
             return self.raw_load(place);
@@ -1315,6 +1342,11 @@ impl<'a> Machine<'a> {
             return self.alloc_atomic(*alloc, index, step);
         }
         if matches!(place, Place::Raw { .. }) {
+            if self.bound_raw(place).is_some() {
+                return Err(KernelTrap::Unsupported(
+                    "a Raw atomic through a buffer parameter bound to an allocation",
+                ));
+            }
             return self.raw_atomic(place, step);
         }
         if let Place::ClusterPeer {
@@ -1389,6 +1421,9 @@ impl<'a> Machine<'a> {
         if let Place::Ptr { local, offset } = place {
             let at = self.ptr_place(*local, offset)?;
             return self.store(&at, v);
+        }
+        if let Some(at) = self.bound_raw(place) {
+            return self.alloc_raw_store(&at, v);
         }
         if matches!(place, Place::Raw { .. }) {
             return self.raw_store(place, v);
@@ -1977,26 +2012,38 @@ impl<'a> Machine<'a> {
     }
 
     /// A vector `Load` (ROADMAP U15): `lanes` consecutive elements from `place`, one access whose first element is a multiple of `lanes`,
-    /// as the lanes of one word (lane 0 least significant). Buffers and `Shared` or `Private` allocations only (the checker refuses any
-    /// other place).
+    /// as the lanes of one word (lane 0 least significant). Buffers and `Shared` or `Private` allocations, named by element, byte
+    /// offset or pointer (the checker refuses any other place).
     fn load_packed(
         &mut self,
         place: &Place,
         (elem, lanes): (ElementKind, u8),
     ) -> Result<Val, KernelTrap> {
+        if let Place::Ptr { local, offset } = place {
+            let at = self.ptr_place(*local, offset)?;
+            return self.load_packed(&at, (elem, lanes));
+        }
+        if let Some(at) = self.bound_raw(place) {
+            return self.alloc_raw_load_packed(&at, lanes);
+        }
+        match place {
+            Place::Raw { .. } => return self.raw_load_packed(place, lanes),
+            Place::AllocRaw { .. } => return self.alloc_raw_load_packed(place, lanes),
+            _ => {}
+        }
         let width =
             lane_width(elem).ok_or(KernelTrap::Unsupported("a packed local of an untyped lane"))?;
         let n = usize::from(lanes);
         let mut bits = 0u128;
-        if let Place::Alloc { alloc, index } = place {
-            self.require_flat(*alloc)?;
-            let at = self.alloc_index(*alloc, index)?;
+        if let Some((alloc, index)) = self.element_of_alloc(place) {
+            self.require_flat(alloc)?;
+            let at = self.alloc_index(alloc, index)?;
             if at % n != 0 {
                 return Err(KernelTrap::UnalignedVectorAccess { lanes });
             }
             for j in 0..n {
                 let i = ScalarExpr::ConstInt((at + j) as i128, ElementKind::I64);
-                let raw = Self::element_bits(self.alloc_load(*alloc, &i)?, elem)?;
+                let raw = Self::element_bits(self.alloc_load(alloc, &i)?, elem)?;
                 bits |= (raw & ((1u128 << width) - 1)) << (j as u32 * width);
             }
             return Ok(Val::Raw(bits, elem));
@@ -2028,6 +2075,14 @@ impl<'a> Machine<'a> {
         Ok(Val::Raw(bits, elem))
     }
 
+    /// The allocation element `place` names: an `Alloc`, or an element of a buffer parameter bound to one.
+    fn element_of_alloc<'p>(&self, place: &'p Place) -> Option<(u32, &'p ScalarExpr)> {
+        match place {
+            Place::Alloc { alloc, index } => Some((*alloc, index)),
+            _ => self.alloc_bound(place),
+        }
+    }
+
     /// A vector `Store` (ROADMAP U15): the lanes of `value` into `lanes` consecutive elements of `place`, one access aligned to its width.
     fn store_packed(
         &mut self,
@@ -2035,13 +2090,25 @@ impl<'a> Machine<'a> {
         value: &ScalarExpr,
         (elem, lanes): (ElementKind, u8),
     ) -> Result<(), KernelTrap> {
+        if let Place::Ptr { local, offset } = place {
+            let at = self.ptr_place(*local, offset)?;
+            return self.store_packed(&at, value, (elem, lanes));
+        }
         let width =
             lane_width(elem).ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
         let bits = self.packed_word(value, (elem, lanes))?;
         let n = usize::from(lanes);
         let lane = |j: usize| (bits >> (j as u32 * width)) & ((1u128 << width) - 1);
-        if let Place::Alloc { alloc, index } = place {
-            return self.store_packed_alloc((*alloc, index), (elem, lanes), bits);
+        if let Some(at) = self.bound_raw(place) {
+            return self.alloc_raw_store_packed(&at, lanes, bits);
+        }
+        match place {
+            Place::Raw { .. } => return self.raw_store_packed(place, lanes, bits),
+            Place::AllocRaw { .. } => return self.alloc_raw_store_packed(place, lanes, bits),
+            _ => {}
+        }
+        if let Some(bound) = self.element_of_alloc(place) {
+            return self.store_packed_alloc(bound, (elem, lanes), bits);
         }
         let (b, off) = self.offset(place)?;
         if off % n != 0 {

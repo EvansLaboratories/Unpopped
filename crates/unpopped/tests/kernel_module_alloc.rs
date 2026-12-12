@@ -333,3 +333,63 @@ fn the_checker_matches_an_allocation_to_its_parameter() {
         Err(KernelError::CallArgMismatch { arg: 0, .. })
     ));
 }
+
+/// A callee that moves a 4-lane vector from `from` of its first parameter to `out[0..4]`.
+fn vector_copy(from: Place) -> KernelFn {
+    let body = vec![
+        Stmt::Load {
+            local: 0,
+            place: from,
+        },
+        // one thread writes: every thread of the block runs the callee
+        Stmt::If {
+            cond: tid(),
+            then: Block(vec![]),
+            els: Block(vec![Stmt::Store {
+                place: at(1, u(0)),
+                value: ScalarExpr::Local(0),
+            }]),
+        },
+    ];
+    KernelFn::new(
+        "vector_copy",
+        F32,
+        vec![rw("t"), rw("out")],
+        vec![LocalDecl::packed(F32, 4)],
+        Block(body),
+    )
+}
+
+fn filled_then(callee: KernelFn) -> Result<Vec<f32>, KernelTrap> {
+    let body = vec![
+        call(1, vec![CallArg::Alloc(0)]),
+        barrier(),
+        call(2, vec![CallArg::Alloc(0), CallArg::Buffer(0)]),
+    ];
+    run(&Module::new(vec![entry(shared(N), body), fill(), callee]))
+}
+
+/// A vector access or a byte-offset access of an allocation-bound parameter is the allocation's (these panicked).
+#[test]
+fn a_callee_reads_its_bound_array_as_a_vector_and_by_byte_offset() {
+    // t = 1..8: elements 4..8 are 5, 6, 7, 8
+    let by_element = filled_then(vector_copy(at(0, u(4)))).expect("runs");
+    assert_eq!(by_element[..4], [5.0, 6.0, 7.0, 8.0]);
+    let raw = |byte_offset| Place::Raw {
+        buffer: 0,
+        byte_offset: u(byte_offset),
+        elem: F32,
+    };
+    let by_byte = filled_then(vector_copy(raw(16))).expect("runs");
+    assert_eq!(by_byte[..4], [5.0, 6.0, 7.0, 8.0]);
+    assert_eq!(
+        filled_then(vector_copy(raw(4))),
+        Err(KernelTrap::UnalignedVectorAccess { lanes: 4 })
+    );
+    let mut scalar = mirror();
+    scalar.body.0[0] = Stmt::Load {
+        local: 0,
+        place: raw(12),
+    };
+    assert_eq!(filled_then(scalar).expect("runs")[0], 4.0);
+}

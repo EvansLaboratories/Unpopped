@@ -285,7 +285,8 @@ pub enum Place {
     /// elements: every element the bytes touch is logged, so two threads writing different bytes of one wider element are
     /// reported as a race the hardware would not have (conservative). Taken by `Load`, `Store`, `MaskedLoad` and `MaskedStore`,
     /// by `AtomicRmw` and `AtomicCas` (one indivisible step at the byte offset, logged as an atomic, so concurrent atomics on
-    /// the same bytes do not race), and as the source of a `CopyAsync`.
+    /// the same bytes do not race), and as the source of a `CopyAsync`. A `Load` into or a `Store` of a packed value here is
+    /// one vector access (ROADMAP U15): the byte position is a multiple of the whole vector's size.
     Raw {
         /// Index into [`KernelFn::params`]; a buffer.
         buffer: u32,
@@ -301,7 +302,7 @@ pub enum Place {
     /// detector sees every allocation element the bytes touch. An element is initialized once a store has covered all of its
     /// bytes; a load of an element not yet fully covered is the usual uninitialized-read trap (so a byte-wise fill of a wider
     /// element never initializes it: conservative). `Constant` and `Tensor` allocations are refused. Taken by `Load`, `Store`,
-    /// `MaskedLoad` and `MaskedStore`.
+    /// `MaskedLoad` and `MaskedStore`; a packed value is a vector access, as for [`Place::Raw`].
     AllocRaw {
         /// Index into [`KernelFn::allocs`].
         alloc: u32,
