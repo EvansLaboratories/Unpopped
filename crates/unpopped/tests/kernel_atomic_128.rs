@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **128-bit atomics** (ROADMAP U64): `Exchange` and `AtomicCas` on `I128`/`U128` elements; the whole pattern is
-//! compared and moved, and the arithmetic ops stay refused.
+//! **128-bit atomics** (ROADMAP U64): `Add`, `Max`, `Min`, `And`, `Or`, `Xor`, `Exchange` and `AtomicCas` on `I128`/`U128`
+//! elements. Every value used here differs above bit 64, so a 64-bit shortcut shows.
 
 use unpopped::exec::{LaunchShape, Scope};
 use unpopped::ir::ScalarExpr;
@@ -102,9 +102,40 @@ fn an_exchange_moves_the_whole_value() {
     }
 }
 
+/// `acc[0] (op) inp[1]` for both element types: the new value and the returned old one.
 #[test]
-fn arithmetic_on_128_bits_and_a_256_bit_atomic_are_refused() {
-    for op in [AtomicOp::Add, AtomicOp::Max, AtomicOp::Xor] {
+fn arithmetic_and_bit_ops_act_on_all_128_bits() {
+    const LOW_ONES: u128 = (1 << 64) - 1;
+    let neg = u128::MAX; // -1 as I128, the largest U128
+    for (t, op, before, value, want) in [
+        // the carry crosses bit 64
+        (ElementKind::U128, AtomicOp::Add, LOW_ONES, 1, 1 << 64),
+        (ElementKind::I128, AtomicOp::Add, LOW_ONES, 1, 1 << 64),
+        // wraps
+        (ElementKind::U128, AtomicOp::Add, neg, 2, 1),
+        // signed and unsigned order differ
+        (ElementKind::U128, AtomicOp::Max, neg, 5, neg),
+        (ElementKind::I128, AtomicOp::Max, neg, 5, 5),
+        (ElementKind::U128, AtomicOp::Min, neg, 5, 5),
+        (ElementKind::I128, AtomicOp::Min, neg, 5, neg),
+        (
+            ElementKind::U128,
+            AtomicOp::And,
+            HIGH,
+            (1 << 127) | 4,
+            (1 << 127) | 4,
+        ),
+        (ElementKind::U128, AtomicOp::Or, HIGH, 2, HIGH | 2),
+        (ElementKind::U128, AtomicOp::Xor, HIGH, HIGH, 0),
+    ] {
+        let got = run(t, rmw(op), [0, value], before);
+        assert_eq!(got, [want, before], "{t:?} {op:?} {before:#x} {value:#x}");
+    }
+}
+
+#[test]
+fn an_inc_on_128_bits_and_a_256_bit_atomic_are_refused() {
+    for op in [AtomicOp::Inc, AtomicOp::Dec] {
         assert!(
             check_kernel(&kernel(ElementKind::U128, rmw(op))).is_err(),
             "{op:?}"
