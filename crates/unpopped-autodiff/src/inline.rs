@@ -63,7 +63,9 @@ pub fn reverse_module_with(
     let frame = Frame {
         base: 0,
         first_alloc: 0,
-        buffers: (0..source.params.len() as u32).collect(),
+        buffers: (0..source.params.len() as u32)
+            .map(Memory::Buffer)
+            .collect(),
     };
     let body = inliner.block(&source, &frame, &source.body)?;
     let mut flat = source;
@@ -92,8 +94,17 @@ struct Frame {
     base: u32,
     /// Its allocation `i` becomes allocation `first_alloc + i`.
     first_alloc: u32,
-    /// The entry's buffer parameter that each of its buffer parameters names.
-    buffers: Vec<u32>,
+    /// What each of its buffer parameters names.
+    buffers: Vec<Memory>,
+}
+
+/// What a buffer parameter of an inlined function names in the result.
+#[derive(Clone, Copy)]
+enum Memory {
+    /// A buffer parameter of the entry.
+    Buffer(u32),
+    /// An allocation the caller passed to it.
+    Alloc(u32),
 }
 
 impl Frame {
@@ -111,10 +122,7 @@ impl Frame {
 
     fn place(&self, place: &Place) -> Result<Place, AutodiffError> {
         Ok(match place {
-            Place::Logical { buffer, coords } => Place::Logical {
-                buffer: self.buffers[*buffer as usize],
-                coords: coords.iter().map(|c| self.expr(c)).collect(),
-            },
+            Place::Logical { buffer, coords } => self.element(*buffer, coords)?,
             Place::Alloc { alloc, index } => Place::Alloc {
                 alloc: self.first_alloc + alloc,
                 index: self.expr(index),
@@ -123,6 +131,19 @@ impl Frame {
                 let what = format!("reverse mode of this {} place", variant_name(other));
                 return Err(unsupported(what));
             }
+        })
+    }
+
+    /// The element of its buffer parameter `buffer` at `coords`. An allocation has one dimension.
+    fn element(&self, buffer: u32, coords: &[E]) -> Result<Place, AutodiffError> {
+        let coords: Vec<E> = coords.iter().map(|c| self.expr(c)).collect();
+        Ok(match (self.buffers[buffer as usize], &coords[..]) {
+            (Memory::Buffer(buffer), _) => Place::Logical { buffer, coords },
+            (Memory::Alloc(alloc), [index]) => Place::Alloc {
+                alloc,
+                index: index.clone(),
+            },
+            _ => return Err(unsupported("reverse mode of this element of an allocation")),
         })
     }
 }
@@ -233,7 +254,7 @@ impl Inliner<'_> {
         let mut inner = Frame {
             base: self.locals.len() as u32,
             first_alloc: self.adopt(&f),
-            buffers: vec![0; f.params.len()],
+            buffers: vec![Memory::Buffer(0); f.params.len()],
         };
         self.locals.extend_from_slice(&f.locals);
         bind_arguments(&f, (caller, at), args, &mut inner, out)?;
@@ -420,6 +441,9 @@ fn bind_arguments(
         match (&param.kind, arg) {
             (ParamKind::Buffer { .. }, CallArg::Buffer(b)) => {
                 inner.buffers[p] = at.buffers[*b as usize];
+            }
+            (ParamKind::Buffer { .. }, CallArg::Alloc(a)) => {
+                inner.buffers[p] = Memory::Alloc(at.first_alloc + a);
             }
             (ParamKind::Scalar { local, .. }, CallArg::Scalar(e)) => out.push(Stmt::Let {
                 local: inner.local(*local),
