@@ -46,6 +46,11 @@ impl Machine<'_> {
                 }
             }
             Stmt::TileMma { d, a, b, c } => self.tile_mma([*d, *a, *b, *c])?,
+            Stmt::TileConvert { d, a } => {
+                for (i, v) in self.private_all(*a)?.into_iter().enumerate() {
+                    self.tile_write(*d, i, v)?;
+                }
+            }
             _ => unreachable!("exec_tile is called for a tile statement"),
         }
         Ok(())

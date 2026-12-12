@@ -155,8 +155,28 @@ pub(super) fn check_tile(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Kern
         .and_then(|()| check_stored_tile(k, *a)),
         Stmt::TileFill { d, value } => check_tile_fill(k, sc, *d, value),
         Stmt::TileMma { d, a, b, c } => check_tile_mma(k, [*d, *a, *b, *c]),
+        Stmt::TileConvert { d, a } => check_tile_convert(k, *d, *a),
         _ => unreachable!("check_tile is called for a tile statement"),
     }
+}
+
+/// A `TileConvert`: two tiles that differ in nothing the IR states but their index.
+fn check_tile_convert(k: &KernelFn, d: u32, a: u32) -> Result<(), KernelError> {
+    let (to, from) = (tile_of(k, d)?, tile_of(k, a)?);
+    let (dst, src) = (&k.allocs[d as usize], &k.allocs[a as usize]);
+    if to != from || dst.tile != src.tile {
+        return Err(refuse(
+            d,
+            "a TileConvert between tiles of different shapes or element types",
+        ));
+    }
+    if dst.space != src.space {
+        return Err(refuse(
+            d,
+            "a TileConvert whose tiles have different holders",
+        ));
+    }
+    Ok(())
 }
 
 /// A `TileFill`: the value has the tile's element type.

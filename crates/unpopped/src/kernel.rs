@@ -1651,6 +1651,17 @@ pub enum Stmt {
         /// The value.
         value: ScalarExpr,
     },
+    /// Convert the tile `a` to the layout of the tile `d` (ROADMAP U108): element `(r, c)` of `d` becomes element `(r, c)` of
+    /// `a`. A tile states no layout in the IR (which lane holds which element is the target's choice, per tile), so the
+    /// statement changes no value; it is where a target that holds the two tiles differently moves the elements. The two
+    /// tiles have one shape, element type, bit operation and TF32 marking, and one kind of holder; every element of `a`
+    /// must have been written. Uniform control, like [`Stmt::TileLoad`].
+    TileConvert {
+        /// The tile written.
+        d: u32,
+        /// The tile read.
+        a: u32,
+    },
     /// Store the tile `a` to `dst`, the inverse of [`Stmt::TileLoad`]: element `(r, c)` goes to `dst + (origin[0] + r) *
     /// elements_per_row + origin[1] + c`. The subgroup's first lane performs the writes (one logged writer, as on hardware
     /// where one operation stores the tile); uniform control. Every element of the tile must have been written (by a load,

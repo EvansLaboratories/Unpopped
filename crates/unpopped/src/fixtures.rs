@@ -158,6 +158,7 @@ variants! {
     TileLoad { .. },
     TileMma { .. },
     TileFill { .. },
+    TileConvert { .. },
     TileStore { .. },
     BindlessLoad { .. },
     BindlessStore { .. },
@@ -1242,6 +1243,20 @@ fn tile_fill() -> KernelFn {
     )
 }
 
+/// `TileConvert`: fill one tile and convert it into another.
+fn tile_convert() -> KernelFn {
+    tile_kernel(
+        "tile_convert",
+        vec![
+            Stmt::TileFill {
+                d: 2,
+                value: c(1.0),
+            },
+            Stmt::TileConvert { d: 0, a: 2 },
+        ],
+    )
+}
+
 /// `TileStore`: write a 2 x 2 tile to a `Shared` array with a row stride of 4.
 fn tile_store() -> KernelFn {
     tile_kernel(
@@ -2098,6 +2113,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("TileLoad", k(tile_load())),
         ("TileMma", k(tile_mma())),
         ("TileFill", k(tile_fill())),
+        ("TileConvert", k(tile_convert())),
         ("TileStore", k(tile_store())),
         ("BindlessLoad", k(bindless_load())),
         ("BindlessStore", k(bindless_store())),
@@ -2416,7 +2432,9 @@ pub fn needs(name: &str) -> &'static str {
         "MaskedSync" | "MaskedCollective" => "warp launch",
         "Mma" => "warp launch, register fragments",
         "MatrixLoad" | "MatrixStore" => "warp launch, shared tile",
-        "TileLoad" | "TileMma" | "TileFill" | "TileStore" => "launch, tile allocations",
+        "TileLoad" | "TileMma" | "TileFill" | "TileConvert" | "TileStore" => {
+            "launch, tile allocations"
+        }
         "MbarInit" | "MbarArrive" | "MbarCompleteTx" | "MbarWait" | "MbarExpectTx"
         | "MbarTestWait" | "MbarInitFence" | "AsyncCopyArrive" => "launch, mbarrier",
         "CopyAsync" | "CopyBulkStore" | "CopyBulkReduce" => "launch, shared tile",
@@ -2484,10 +2502,10 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
-        // and U103 two more, and U52's whole-aggregate load one
+        // U103 two more, U108 one, and U52's whole-aggregate load one
         assert_eq!(
             ALL.len(),
-            103,
+            104,
             "the Stmt variants this list was written for"
         );
     }
