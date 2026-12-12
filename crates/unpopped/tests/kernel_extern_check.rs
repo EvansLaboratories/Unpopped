@@ -61,6 +61,7 @@ fn ecall(decl: u32, args: Vec<ScalarExpr>, results: Vec<u32>) -> Stmt {
         decl,
         args,
         results,
+        places: vec![],
     }
 }
 
@@ -177,10 +178,10 @@ fn a_declaration_must_agree_with_its_own_effects() {
     refused(&call(dead), "no result");
     let mut reads = ExternDecl::new("d", vec![], vec![U32], Effects::opaque());
     reads.effects.reads = vec![unpopped::exec::MemorySpace::Global];
-    refused(&call(reads), "pointer operands");
+    refused(&call(reads), "memory operands do not match");
     let mut writes = ExternDecl::new("e", vec![], vec![U32], Effects::opaque());
     writes.effects.writes = vec![unpopped::exec::MemorySpace::Shared];
-    refused(&call(writes), "pointer operands");
+    refused(&call(writes), "memory operands do not match");
     let thread = ExternDecl::new(
         "f",
         vec![],

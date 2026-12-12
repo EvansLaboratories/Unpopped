@@ -753,6 +753,7 @@ impl Walk<'_> {
                 decl,
                 args,
                 results,
+                ..
             } => self.extern_call(*decl, args, results, skipped)?,
             // A collective is a rendezvous like a barrier: every lane of its scope must reach it, and a lane's
             // result differs from another's.

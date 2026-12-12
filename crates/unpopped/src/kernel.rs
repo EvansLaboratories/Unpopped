@@ -2566,6 +2566,12 @@ pub enum Stmt {
         args: Vec<ScalarExpr>,
         /// The locals that receive the results, one per declared result, declared by this statement.
         results: Vec<u32>,
+        /// The memory operands, in the declaration's [`ExternDecl::mem`] order: a [`Place`] each, which the call reads
+        /// or writes as the declaration says (ROADMAP U11, Triton 65). A place, never a view value: a view stays
+        /// `Place` arithmetic. The oracle and `unpopped-cpu-c` do not run a call that has any (there is no reference
+        /// to run); only a target body does.
+        #[serde(default)]
+        places: Vec<Place>,
     },
 }
 
@@ -2636,16 +2642,17 @@ impl Module {
 /// checker holds a declaration to its own words (`check_module`): `pure` excludes everything else, `sync` makes a
 /// call a barrier site, and a call that is not `pure` has results that may differ between threads.
 ///
-/// v1 has no pointer operands, so `reads` and `writes` must be empty; they exist so that memory-touching asm
-/// (which needs U8's descriptors) is not a second break of [`ExternDecl`].
+/// `reads` and `writes` are the memory spaces the call may read and write through its [`ExternDecl::mem`] operands:
+/// each operand that reads needs `reads` non-empty, each that writes needs `writes` non-empty, a space the operand's
+/// place is in must be listed, and a `pure` call has no operands and no spaces.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Effects {
     /// No effect at all: the call may be reordered, duplicated or dropped if its results are unused.
     pub pure: bool,
-    /// Memory spaces it may read through a pointer operand (empty in v1).
+    /// Memory spaces it may read through a memory operand.
     pub reads: Vec<MemorySpace>,
-    /// Memory spaces it may write through a pointer operand (empty in v1).
+    /// Memory spaces it may write through a memory operand.
     pub writes: Vec<MemorySpace>,
     /// A rendezvous at this scope: the call is a barrier site, reached in uniform control by the whole group.
     pub sync: Option<Scope>,
@@ -2723,6 +2730,51 @@ impl TargetBody {
     }
 }
 
+/// How a call uses one memory operand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemAccess {
+    /// It reads the element.
+    Read,
+    /// It writes the element.
+    Write,
+    /// It reads and writes the element.
+    ReadWrite,
+}
+
+impl MemAccess {
+    /// Whether the call reads through it.
+    #[must_use]
+    pub const fn reads(self) -> bool {
+        matches!(self, Self::Read | Self::ReadWrite)
+    }
+
+    /// Whether the call writes through it.
+    #[must_use]
+    pub const fn writes(self) -> bool {
+        matches!(self, Self::Write | Self::ReadWrite)
+    }
+}
+
+/// A memory operand of an [`ExternDecl`]: the element type of the [`Place`] a call passes, and what the call does with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct MemOperand {
+    /// The element type of the place.
+    #[serde(with = "crate::text::ek")]
+    pub elem: ElementKind,
+    /// What the call does with it.
+    pub access: MemAccess,
+}
+
+impl MemOperand {
+    /// An operand of element type `elem` used as `access`.
+    #[must_use]
+    pub const fn new(elem: ElementKind, access: MemAccess) -> Self {
+        Self { elem, access }
+    }
+}
+
 /// An opaque function the IR cannot express (ROADMAP U11): typed scalar parameters and results, declared
 /// [`Effects`], a body per target, and optionally a `reference` kernel that says what it computes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2738,6 +2790,10 @@ pub struct ExternDecl {
     pub results: Vec<ElementKind>,
     /// What it may do.
     pub effects: Effects,
+    /// The memory operands, after the scalar parameters: a `Place` each at the call, with the element type and the
+    /// access declared here. In an asm template they are `{N}` after the parameters and before the results.
+    #[serde(default)]
+    pub mem: Vec<MemOperand>,
     /// One body per target, at most one each.
     pub bodies: Vec<TargetBody>,
     /// Index into [`Module::fns`] of a plain kernel with this signature, run by the oracle and cpu-c in place of
@@ -2759,9 +2815,17 @@ impl ExternDecl {
             params,
             results,
             effects,
+            mem: Vec::new(),
             bodies: Vec::new(),
             reference: None,
         }
+    }
+
+    /// This declaration with one more memory operand.
+    #[must_use]
+    pub fn with_mem(mut self, operand: MemOperand) -> Self {
+        self.mem.push(operand);
+        self
     }
 
     /// This declaration with a body for one more target.

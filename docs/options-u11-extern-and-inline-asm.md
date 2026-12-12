@@ -109,7 +109,7 @@ Built: the declaration, the checker, the oracle and cpu-c running the `reference
 
 | Item | Waits on |
 |---|---|
-| Pointer/descriptor operands, so that `reads`/`writes` mean something (section 2) | an operand design over U8's copy atoms; unblocked |
+| Pointer/descriptor operands (section 2) | **built as `Place` operands** (ROADMAP U105): `ExternDecl::mem`, a `Place` per operand at the call, no view value, no reference run. Descriptors (tensor maps) as operands are not built |
 | The PTX device leg (build order 3) | an emitter that spells `Asm`; this repository has none, so **every `Asm` body is unexercised** |
 | Link-time constants (section 5) | unblocked, ranked lower |
 | `ScalarExpr::ExternPure` outside a `Let`, `Assign`, `Store` or `MaskedStore` value or an `If` condition (built there, hoisted to an `ExternCall`) | loop conditions need the call repeated per iteration; unblocked, ranked lower |

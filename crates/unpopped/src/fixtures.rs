@@ -2026,6 +2026,7 @@ fn extern_call() -> Fixture {
             decl: 0,
             args: vec![u(1)],
             results: vec![0],
+            places: vec![],
         }],
     );
     Fixture::Module {

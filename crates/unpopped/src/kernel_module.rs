@@ -275,6 +275,9 @@ fn extern_sigs(m: &Module) -> Vec<ExternSig> {
             results: d.results.clone(),
             pure: d.effects.pure,
             sync: d.effects.sync,
+            mem: d.mem.clone(),
+            reads: d.effects.reads.clone(),
+            writes: d.effects.writes.clone(),
         })
         .collect()
 }

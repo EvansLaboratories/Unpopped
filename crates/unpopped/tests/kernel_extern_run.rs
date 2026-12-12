@@ -42,6 +42,7 @@ fn ecall(decl: u32, args: Vec<ScalarExpr>, results: Vec<u32>) -> Stmt {
         decl,
         args,
         results,
+        places: vec![],
     }
 }
 
