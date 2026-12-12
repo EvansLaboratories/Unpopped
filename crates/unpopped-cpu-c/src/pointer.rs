@@ -92,10 +92,8 @@ impl Emitter<'_> {
     }
 
     pub(crate) fn ptr_to_int(&mut self, local: u32, from: u32) -> Result<(), LowerError> {
-        let t = decl_ctype(&self.k.locals[local as usize], local as usize)?;
-        let (r, p) = (self.local_ref(local), self.local_ref(from));
-        self.line(&format!("{r} = ({t})(unsigned long long){p};"));
-        Ok(())
+        let p = self.local_ref(from);
+        self.bind_local(local, &format!("(unsigned long long){p}"))
     }
 
     /// The address of element 0 of `base`: a buffer's view origin, or an array (a `Private` one: this thread's slice).
