@@ -102,3 +102,9 @@ fn an_unlisted_scale_pairing_is_refused() {
     // PTX Table 46: ue4m3 is only valid with scale_vec::4X (block 16)
     let _ = MmaAtom::nvidia_m16n8k64_mxf4nvf4_f32(F8UE4M3, 32);
 }
+
+#[test]
+#[should_panic(expected = "mxf4nvf4")]
+fn a_ue5m3_scale_atom_is_not_built() {
+    let _ = MmaAtom::nvidia_m16n8k64_mxf4nvf4_f32(unpopped_vocab::ElementKind::F8UE5M3, 16);
+}

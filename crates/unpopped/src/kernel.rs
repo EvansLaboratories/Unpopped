@@ -3678,7 +3678,7 @@ pub enum KernelError {
     },
     /// A launch with a zero extent, or a subgroup range that is empty or starts at 0.
     BadLaunch,
-    /// A kernel's compute type is a dtype that is stored but not computed: `F8E3M4`, `F8UE4M3` or `F8E8M0`. Each is admitted
+    /// A kernel's compute type is a dtype that is stored but not computed: `F8E3M4`, `F8UE4M3`, `F8UE5M3` or `F8E8M0`. Each is admitted
     /// as a parameter, local or allocation, held in one byte and read and written through a `Cast`.
     /// `I128`, `U128`, `I256` and `U256` are **computed since 0.61.3** (E2) and `F128` since the E3 oracle wiring; whether an
     /// emitter lowers any of these is the emitter's to refuse by name (`docs/emitter-migration-b1.md`). The 6-bit floats run

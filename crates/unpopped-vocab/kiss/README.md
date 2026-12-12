@@ -14,6 +14,15 @@ vendoring better than retyping.
 `bafbe07` is KISS `main` as read on 2026-10-28 (KISS#713). It is a single commit
 for all three files, so the table cannot name two different spec states.
 
+### Re-vendored 2026-12-12 from KISS `6eb6cc6` (0.35.0 proposed, `sk8`): dtype `f8ue5m3` (KISS-CLASSIFY-6.1-0022)
+
+`dtype_manifest.json` gains the row `f8ue5m3` (float, 8 bits, usable) and `structure_key_vectors.json` gains it in the recognition and usable sets (`recognition_count` 35 to 36, `usable_count` 31 to 32). Verified after writing: each `git hash-object` equals the KISS blob at `6eb6cc6`, 0 CR bytes. `structure_key_derivation_vectors.json` is unchanged (blob `c11f2bbbabd3f5928460b8bcec7a6be371d1a4ab` at both). The format's sources, as KISS records them: NVIDIA/cutlass `float8.h` `float_ue5m3_t` at `4c307811`; the bias has that one source.
+
+| File | KISS blob | sha256 | bytes |
+|---|---|---|---|
+| `dtype_manifest.json` | `2d31ca73e2bfcc0e668274d647f4872a3ca69824` | `1baab1e35a3d5a656553c8d1f89c929041ed6f969c809f614b42b24e17015c6d` | 4759 |
+| `structure_key_vectors.json` | `95ff0d5d77d8bb6fead3b0f5af2103f68cf6b07a` | `a770c0d566804ccbe4ab5fba41e8c3941c420b5035849f16d01d357e9750ca9e` | 43297 |
+
 ### Re-vendored 2026-12-09 from KISS `cc436a2` (0.25.0, `sk8`): reserved dtype `f8e4m3b15` (KISS-CLASSIFY-6.1-0021)
 
 `dtype_manifest.json` gains the row `f8e4m3b15` (float, 8 bits, reserved) and `structure_key_vectors.json` gains it in the recognition set and the reserved list (`recognition_count` 34 to 35). Verified after writing: each `git hash-object` equals the KISS blob at `cc436a2`, 0 CR bytes. `structure_key_derivation_vectors.json` is unchanged (blob `c11f2bbbabd3f5928460b8bcec7a6be371d1a4ab` at both).

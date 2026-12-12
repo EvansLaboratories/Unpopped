@@ -719,6 +719,10 @@ fn the_checker_applies_the_table_70_and_71_rules() {
     assert!(refused(two, &|b| b.scale_ty = UE4), "mxf4 scales are ue8m0");
     let nv = Sc::mxf4(Tcgen05ScaleKind::Mxf4Nvf4, 4, UE4, 8);
     assert_eq!(check_kernel(&kernel(nv)), Ok(()));
+    assert!(
+        refused(nv, &|b| b.scale_ty = ElementKind::F8UE5M3),
+        "the statement has no ue5m3 scale form"
+    );
     assert!(refused(nv, &|b| b.sfa_id = 2), "SFA_ID is 0 for 4X");
     assert!(refused(nv, &|b| b.vec = 3), "no 3X");
     assert!(

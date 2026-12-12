@@ -148,6 +148,22 @@ pub(crate) fn encode_ue4m3(x: f64, mode: RoundMode) -> u128 {
     encode_mx(x, 4, 3, mode).min(0x7E)
 }
 
+/// The `F8UE5M3` code of `x` (KISS 0.35.0 §6.1-0022: no sign bit, exponent 5, mantissa 3, bias 15, no infinity, the single NaN
+/// code `0xFF`, largest finite `0xFE` = 114688). **The IR's rule, not a vendor fact**, the same as [`encode_ue4m3`]: NaN is
+/// `0xFF`; a value at or below zero (and `-0`) is `0x00`; an infinity or anything that rounds above 114688 saturates at `0xFE`.
+pub(crate) fn encode_ue5m3(x: f64, mode: RoundMode) -> u128 {
+    if x.is_nan() {
+        return 0xFF;
+    }
+    if x <= 0.0 {
+        return 0;
+    }
+    if x.is_infinite() {
+        return 0xFE;
+    }
+    encode_mx(x, 5, 3, mode).min(0xFE)
+}
+
 /// The `Fp8E4M3FN` code of `x` (OCP FP8 E4M3 "finite": sign 1, exponent 4, mantissa 3, bias 7, NO infinity, ONE NaN pattern per
 /// sign `S.1111.111`, largest finite `0x7E` = 448, smallest subnormal `0x01` = 2^-9; ROADMAP U68). Rounds under `mode`. A NaN keeps its
 /// sign (`0x7F` / `0xFF`). An overflow (a finite value that rounds past 448, or an infinity) is **`clamp_finite`**: the largest finite
@@ -202,6 +218,15 @@ pub(crate) fn decode_ue4m3(bits: u128) -> f64 {
         return f64::NAN;
     }
     decode_mx(b, 4, 3)
+}
+
+/// The value of the `F8UE5M3` code `bits` (low 8 bits; `0xFF` is NaN, every other code finite and not negative).
+pub(crate) fn decode_ue5m3(bits: u128) -> f64 {
+    let b = bits & 0xFF;
+    if b == 0xFF {
+        return f64::NAN;
+    }
+    decode_mx(b, 5, 3)
 }
 
 /// Whether a FINITE value too large for the format rounds to infinity (rather than stopping at
@@ -317,6 +342,7 @@ pub(crate) fn bits_of(x: Num, t: ElementKind) -> u128 {
             encode_mx(f, e, m, RoundMode::NearestEven)
         }
         (Num::F(f), ElementKind::F8UE4M3) => encode_ue4m3(f, RoundMode::NearestEven),
+        (Num::F(f), ElementKind::F8UE5M3) => encode_ue5m3(f, RoundMode::NearestEven),
         (Num::F(f), ElementKind::Fp8E4M3FN) => encode_e4m3fn(f, RoundMode::NearestEven, false),
         // A value HELD as a 16-bit float is already on its grid, so any mode agrees.
         (Num::F(f), t) if is_half(t) => {
@@ -346,6 +372,7 @@ pub(crate) fn num_of(bits: u128, t: ElementKind) -> Num {
             Num::F(decode_mx(bits, e, m))
         }
         ElementKind::F8UE4M3 => Num::F(decode_ue4m3(bits)),
+        ElementKind::F8UE5M3 => Num::F(decode_ue5m3(bits)),
         ElementKind::Fp8E4M3FN => Num::F(decode_e4m3fn(bits)),
         ElementKind::I8 => Num::I(i128::from(bits as u8 as i8)),
         ElementKind::I16 => Num::I(i128::from(bits as u16 as i16)),
@@ -565,6 +592,7 @@ pub(crate) fn cast_bits(x: Num, from: ElementKind, spec: CastSpec) -> u128 {
                     encode_mx(f, e, m, spec.round)
                 }
                 ElementKind::F8UE4M3 => encode_ue4m3(f, spec.round),
+                ElementKind::F8UE5M3 => encode_ue5m3(f, spec.round),
                 ElementKind::Fp8E4M3FN => {
                     encode_e4m3fn(f, spec.round, spec.sat == Saturation::ClampFinite)
                 }
@@ -611,6 +639,7 @@ pub(crate) fn cast_bits(x: Num, from: ElementKind, spec: CastSpec) -> u128 {
                     encode_mx(int_to_f64_sticky(i), e, m, spec.round)
                 }
                 ElementKind::F8UE4M3 => encode_ue4m3(int_to_f64_sticky(i), spec.round),
+                ElementKind::F8UE5M3 => encode_ue5m3(int_to_f64_sticky(i), spec.round),
                 ElementKind::Fp8E4M3FN => encode_e4m3fn(int_to_f64_sticky(i), spec.round, false),
                 _ => u128::from(int_to_f32(i, spec.round).to_bits()),
             }

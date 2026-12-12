@@ -50,9 +50,9 @@ fixtures = []
 # independent `structure_key` derivations byte-matching is conformance evidence about
 # the SPEC. A shared crate would make that agreement a tautology. Inert token tables
 # may be shared; derivations are not.
-kiss-ref-core = "0.4.0"
-kiss-ops-vocab = "0.4.0"
-kiss-classify-vocab = "0.4.0"
+kiss-ref-core = "0.7.1"
+kiss-ops-vocab = "0.7.1"
+kiss-classify-vocab = "0.7.1"
 # `half`: a THIRD, independent f16/bf16 codec. The oracle's own codec
 # (`oracle::f32_to_f16_bits` and friends) is the reference the emitted C codec
 # (`cfamily::half_helpers`) is checked against bit for bit, so the oracle is

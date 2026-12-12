@@ -170,7 +170,8 @@ impl Backend for CpuC {
             | ElementKind::I256
             | ElementKind::U256
             | ElementKind::F8E3M4
-            | ElementKind::F8UE4M3 => DtypeSupport::Unsupported,
+            | ElementKind::F8UE4M3
+            | ElementKind::F8UE5M3 => DtypeSupport::Unsupported,
         }
     }
 
