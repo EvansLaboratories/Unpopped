@@ -141,3 +141,59 @@ fn an_ascending_loop_to_a_single_operand_bound_lifts() {
         plain
     );
 }
+
+/// Lift the reduction of the kernel whose body is `body`.
+fn reduce(body: &str) -> Result<OpDef, LiftError> {
+    let b = |n: &str, i: u32, role| DeclaredBuffer::new(n, 0, i, role, K::F32, Packing::Unpacked);
+    let map = ResourceMap::new(
+        vec![
+            b("out", 0, BindingRole::Write),
+            b("in", 1, BindingRole::Read),
+        ],
+        None,
+    );
+    let src = format!(
+        "__kernel void f(__global const float* in, __global float* out, long k) {{ {body} }}"
+    );
+    lift_reduction_with(&OPENCL, &src, "f", F32, Some(&map)).map(|l| l.op)
+}
+
+/// `acc = in[0]; for (i = 1; ..)` over `in[i]` reduces every element, as the loop from 0 does.
+#[test]
+fn a_loop_seeded_with_element_zero_lifts_as_the_whole_reduction() {
+    for update in [
+        "acc = fmaxf(acc, in[i])",
+        "acc = fminf(acc, in[i])",
+        "acc += in[i]",
+    ] {
+        let whole = reduce(&format!(
+            "float acc = 0.0f; for (long i = 0; i < k; ++i) {{ {update}; }} out[0] = acc;"
+        ))
+        .expect("from 0");
+        for seed in ["float acc = in[0];", "float acc; acc = in[0];"] {
+            let body = format!("{seed} for (long i = 1; i < k; ++i) {{ {update}; }} out[0] = acc;");
+            assert_eq!(reduce(&body).expect(&body), whole, "{body}");
+        }
+    }
+}
+
+#[test]
+fn a_loop_from_one_that_is_not_seeded_that_way_declines() {
+    let max = "for (long i = 1; i < k; ++i) { acc = fmaxf(acc, in[i]); }";
+    for body in [
+        // not seeded with element 0
+        format!("float acc = 0.0f; {max} out[0] = acc;"),
+        format!("float acc = in[1]; {max} out[0] = acc;"),
+        // the seed is replaced before the loop
+        format!("float acc = in[0]; acc = 0.0f; {max} out[0] = acc;"),
+        // the seed is not the statement block's own
+        format!("float acc; if (k > 0) {{ acc = in[0]; }} {max} out[0] = acc;"),
+        // element 0 of the body is not the seed
+        "float acc = in[0]; for (long i = 1; i < k; ++i) { acc += in[i] * in[i]; } out[0] = acc;"
+            .into(),
+        // a later start still skips elements
+        "float acc = in[0]; for (long i = 2; i < k; ++i) { acc += in[i]; } out[0] = acc;".into(),
+    ] {
+        assert!(reduce(&body).is_err(), "{body}");
+    }
+}
