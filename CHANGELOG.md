@@ -15,6 +15,13 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.116.5` — internal: a long checker function split in two, no behaviour change
+
+The operand-layout rules for `Stmt::MmaRawDescriptor` moved out of `check_raw_descriptor` into their own function.
+The refusals and their messages are unchanged; the `kernel_mma_raw_descriptor` tests pass as before.
+
+---
+
 ## `0.116.4` — `MmaAtom` constructors for the 2:4 sparse `m16n8k16` atoms
 
 `MmaAtom::nvidia_m16n8k16_sparse_f16_f32` and `nvidia_m16n8k16_sparse_bf16_f32` build the PTX
