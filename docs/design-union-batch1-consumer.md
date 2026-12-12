@@ -15,7 +15,7 @@ Status: **E1a built** (this note's first PR); E1b, E2, E3, E4 planned. KISS sour
 | `F8E3M4` | `f8e3m4` | float | 8 | §6.1-0019 | FP8 E3M4 IEEE-style: sign 1, exp 3, mantissa 4, bias 3, with infinity and NaN. Taken from LLVM `APFloat` `semFloat8E3M4` and `ml_dtypes`, which agree; Mojo's docstring reads it finite-only and KISS did not adopt that (byte-incompatible) |
 | `F8UE4M3` | `f8ue4m3` | float | 8 | §6.1-0020 | unsigned FP8 E4M3 **scale** (NVFP4): no sign bit, exp 4, mantissa 3, bias 7, no infinity, NaN `0x7F`, range `[0, 448]`; sourced by KISS to NVIDIA/cutlass `5c179ede` `float8.h` and `exmy_base.h`. A scale type like `F8E8M0` (`f8e8m0`) |
 
-The names are Unpopped's (the `F8E8M0` pattern; pm-kernels accepted them 2026-11-26). The tokens are appended after `f6e3m2`, so the §6.1 ordinals 28 to 34 are new and 1 to 27 are unchanged; no existing key byte moves and `sk8` stays. `UE5M3` (PTX Table 53, not in CUTLASS) is NOT in the batch.
+The names are Unpopped's (the `F8E8M0` pattern; pm-kernels accepted them 2026-11-26). The tokens are appended after `f6e3m2`, so the §6.1 ordinals 28 to 34 are new and 1 to 27 are unchanged; no existing key byte moves and `sk8` stays. `UE5M3` (PTX Table 53) is NOT in the batch. (Correction: this line used to add "not in CUTLASS"; CUTLASS `4c307811` has `float_ue5m3_t`, bias 15, in `include/cutlass/float8.h`.)
 
 ## 2. E1a: what was built, and what "storage and key identity only" means
 
@@ -38,7 +38,7 @@ The names are Unpopped's (the `F8E8M0` pattern; pm-kernels accepted them 2026-11
 
 ## 5. UE5M3 and the mxf4 / nvf4 kind field
 
-`UE5M3` is a later batch (single-source, PTX Table 53). `F8UE4M3` unblocks the NVFP4 scale **type** only. The `Tcgen05Mma` kind field (design note 5k) is a struct-literal break and rides the tile/schedule release B1; the scale writes need `tcgen05.cp` / `st` (ROADMAP U61, blocked on the descriptor walk).
+`UE5M3` is a later batch (PTX Table 53; correction: it is not single-source, CUTLASS has it too, see above). `F8UE4M3` unblocks the NVFP4 scale **type** only. The `Tcgen05Mma` kind field (design note 5k) is a struct-literal break and rides the tile/schedule release B1; the scale writes need `tcgen05.cp` / `st` (ROADMAP U61, blocked on the descriptor walk).
 
 ## 6. The K role set (E4: key level BUILT, op layer pinned)
 

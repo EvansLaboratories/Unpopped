@@ -77,6 +77,18 @@ pub enum ParamKind {
         /// The local id it is bound to.
         local: u32,
     },
+    /// An array of `len` pointers the host fills before launch (ROADMAP U107, `docs/design-u9c-place-ptr.md` section 12). Each
+    /// element names a bound buffer parameter of element type `elem` and an element offset into it. The kernel only reads
+    /// the array, through [`PtrExpr::FromArray`]; `role` says what the **pointees** allow.
+    PtrArray {
+        /// Element type of every pointee.
+        #[serde(with = "crate::text::ek")]
+        elem: ElementKind,
+        /// Which accesses through the pointers are legal.
+        role: BufferRole,
+        /// The number of pointers.
+        len: u32,
+    },
     /// A group of scalar arguments passed together (ROADMAP U23): each field is readable as its own local, exactly as a
     /// [`ParamKind::Scalar`] is. The group describes a layout (offsets, size, alignment) and carries no thread-set, memory-kind
     /// or copy-count annotation and chooses no storage: that no-annotation rule is the U23 patent guard (`docs/PATENT-SWEEP.md`,
@@ -124,6 +136,20 @@ pub struct Param {
 }
 
 impl Param {
+    /// A pointer-array parameter of `len` pointers to buffers of `elem`, whose accesses `role` allows (ROADMAP U107).
+    #[must_use]
+    pub fn ptr_array(
+        name: impl Into<String>,
+        elem: ElementKind,
+        role: BufferRole,
+        len: u32,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            kind: ParamKind::PtrArray { elem, role, len },
+        }
+    }
+
     /// A buffer parameter.
     #[must_use]
     pub fn buffer(
@@ -242,6 +268,13 @@ pub enum PtrExpr {
         from: u32,
         /// An integer expression.
         by: ScalarExpr,
+    },
+    /// The pointer the host stored at `index` of the [`ParamKind::PtrArray`] parameter `array`.
+    FromArray {
+        /// Parameter index of a pointer array.
+        array: u32,
+        /// An integer expression.
+        index: ScalarExpr,
     },
     /// `then` where `cond != 0`, else `els`.
     Select {
@@ -1618,6 +1651,17 @@ pub enum Stmt {
         d: u32,
         /// The value.
         value: ScalarExpr,
+    },
+    /// Convert the tile `a` to the layout of the tile `d` (ROADMAP U108): element `(r, c)` of `d` becomes element `(r, c)` of
+    /// `a`. A tile states no layout in the IR (which lane holds which element is the target's choice, per tile), so the
+    /// statement changes no value; it is where a target that holds the two tiles differently moves the elements. The two
+    /// tiles have one shape, element type, bit operation and TF32 marking, and one kind of holder; every element of `a`
+    /// must have been written. Uniform control, like [`Stmt::TileLoad`].
+    TileConvert {
+        /// The tile written.
+        d: u32,
+        /// The tile read.
+        a: u32,
     },
     /// Store the tile `a` to `dst`, the inverse of [`Stmt::TileLoad`]: element `(r, c)` goes to `dst + (origin[0] + r) *
     /// elements_per_row + origin[1] + c`. The subgroup's first lane performs the writes (one logged writer, as on hardware

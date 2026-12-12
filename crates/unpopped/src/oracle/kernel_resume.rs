@@ -262,6 +262,7 @@ impl<'a> Machine<'a> {
             Stmt::TileLoad { .. }
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }
+            | Stmt::TileConvert { .. }
             | Stmt::TileStore { .. } => self.exec_tile(st)?,
             Stmt::MarkedLoad { .. }
             | Stmt::MarkedStore { .. }

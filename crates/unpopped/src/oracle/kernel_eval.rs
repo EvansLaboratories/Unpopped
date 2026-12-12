@@ -117,6 +117,9 @@ pub enum KernelArg {
     Float(f64),
     /// A struct parameter's field values, in field order (`Int` or `Float` each).
     Struct(Vec<KernelArg>),
+    /// A pointer-array parameter (ROADMAP U107): per pointer, the buffer parameter it names (by parameter index) and an element
+    /// offset into it. Each named parameter must be a buffer of the array's element type whose role allows the array's.
+    PtrArray(Vec<(u32, i64)>),
 }
 
 pub(super) enum Flow {
@@ -375,6 +378,18 @@ impl<'a> Machine<'a> {
                     }
                 }
                 (ParamKind::Buffer { elem, .. }, KernelArg::Buffer(b)) if b.dtype == *elem => {}
+                (ParamKind::PtrArray { len, .. }, KernelArg::PtrArray(v))
+                    if v.len() == *len as usize =>
+                {
+                    let targets = crate::kernel_check::pointer::array_targets(self.k, i as u32);
+                    if v.iter()
+                        .any(|(p, _)| !targets.contains(&crate::kernel::PtrBase::Buffer(*p)))
+                    {
+                        return Err(KernelTrap::ArgMismatch(
+                            "a pointer-array element names no buffer parameter the array may point at",
+                        ));
+                    }
+                }
                 (ParamKind::Scalar { ty, local }, KernelArg::Int(v))
                     if types::int_range(*ty).is_some() =>
                 {
@@ -471,6 +486,7 @@ impl<'a> Machine<'a> {
             Stmt::TileLoad { .. }
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }
+            | Stmt::TileConvert { .. }
             | Stmt::TileStore { .. } => self.exec_tile(st)?,
             Stmt::Tcgen05MmaPair { .. } => {
                 return Err(KernelTrap::Unsupported(PAIR_REFUSAL));

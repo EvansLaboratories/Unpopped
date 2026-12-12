@@ -15,6 +15,27 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.116.2` — docs: CUTLASS does have `UE5M3`
+
+Correction to two design notes, which said CUTLASS lacks the `UE5M3` scale type. At CUTLASS `4c307811`, `include/cutlass/float8.h` defines `float_ue5m3_t` (bias 15) and `mma_sm107_desc.hpp` gives it scale format 2; the sm100 descriptor's `ScaleFormat` enum lists only `UE4M3` and `UE8M0`. Docs only.
+
+---
+
+## `0.116.1` — `ParamKind::PtrArray` and `PtrExpr::FromArray`, a pointer array the host builds (ROADMAP U107)
+
+A kernel parameter can now be an array of pointers the host fills before launch: each element names a bound buffer parameter of the array's element type and an element offset into it, and the kernel reads element `i` into a pointer local with `PtrExpr::FromArray`. The array is read-only to the kernel; its role says what the pointees allow, so a store through a pointer from a read array is refused statically, and effects and races follow every buffer the array may name. The interpreter checks each element at launch (a parameter that is not a matching, role-compatible buffer is refused), traps an index past the array, and bounds-checks each dereference against the named buffer. `ParamKind` and `PtrExpr` are `non_exhaustive`, so the change is additive and no `Stmt` changes. `unpopped-cpu-c` and the other emitters decline it by name. Adds ROADMAP row U107. Verified by `tests/kernel_ptr_array.rs` (nine tests), an effects test, and two seeded mutants (the role filter and the effects arm), each caught.
+
+---
+
+## `0.116.0` — **BREAKING**: `Stmt::TileConvert`, a tile converted between layouts (ROADMAP U108)
+
+New statement `Stmt::TileConvert { d, a }`: element `(r, c)` of the tile `d` becomes element `(r, c)` of the tile `a`. A tile
+states no layout in the IR, so no value changes; it marks where a target that holds the two tiles differently moves the
+elements. The tiles agree in shape, element type, bit operation, TF32 marking and holder (subgroup or workgroup). The oracle
+runs it; the C emitter declines it with the other tile statements. Verified by `tests/kernel_tile_convert.rs`.
+
+---
+
 ## `0.115.1` — feat
 
 `if constexpr` whose condition calls a `constexpr` function of the source's own constants now lifts only the taken arm (U90, CuTe 64). A call with a run-time argument, or a context that supplies values, keeps both arms.
