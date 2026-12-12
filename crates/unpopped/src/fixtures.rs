@@ -2502,7 +2502,7 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
-        // U103 two more, U106 one, and U52's whole-aggregate load one
+        // U103 two more, U108 one, and U52's whole-aggregate load one
         assert_eq!(
             ALL.len(),
             104,

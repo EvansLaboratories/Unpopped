@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! `Stmt::TileConvert` (ROADMAP U106): a tile moves into another tile's layout with every element at the same index; the
+//! `Stmt::TileConvert` (ROADMAP U108): a tile moves into another tile's layout with every element at the same index; the
 //! checker's refusals, each beside the accepted kernel; and the unwritten source.
 
 use unpopped::exec::{AllocDecl, Extent, LaunchShape, MemorySpace, Scope};

@@ -1618,7 +1618,7 @@ pub enum Stmt {
         /// The value.
         value: ScalarExpr,
     },
-    /// Convert the tile `a` to the layout of the tile `d` (ROADMAP U106): element `(r, c)` of `d` becomes element `(r, c)` of
+    /// Convert the tile `a` to the layout of the tile `d` (ROADMAP U108): element `(r, c)` of `d` becomes element `(r, c)` of
     /// `a`. A tile states no layout in the IR (which lane holds which element is the target's choice, per tile), so the
     /// statement changes no value; it is where a target that holds the two tiles differently moves the elements. The two
     /// tiles have one shape, element type, bit operation and TF32 marking, and one kind of holder; every element of `a`
