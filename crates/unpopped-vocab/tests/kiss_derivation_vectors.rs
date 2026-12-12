@@ -32,7 +32,7 @@ const VECTORS: &str = include_str!("../kiss/structure_key_derivation_vectors.jso
 
 /// Every §6.1 dtype, so a vector's spelling resolves through `dtype_token`
 /// rather than through a second hand-written table that could drift from it.
-const ALL_DTYPES: [ElementKind; 34] = [
+const ALL_DTYPES: [ElementKind; 35] = [
     ElementKind::F16,
     ElementKind::Bf16,
     ElementKind::F32,
@@ -67,6 +67,7 @@ const ALL_DTYPES: [ElementKind; 34] = [
     ElementKind::U256,
     ElementKind::F8E3M4,
     ElementKind::F8UE4M3,
+    ElementKind::F8UE5M3,
 ];
 
 fn dtype(name: &str) -> ElementKind {

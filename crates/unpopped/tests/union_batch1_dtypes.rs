@@ -58,7 +58,11 @@ fn refused(dtype: ElementKind) -> Result<(), KernelError> {
 #[test]
 fn a_stored_only_float_is_refused_as_the_compute_type_and_the_control_passes() {
     // `F8E3M4` (U68) and `F8UE4M3` (U47) are stored elements: `tests/kernel_e3m4_storage.rs`, `tests/kernel_ue4m3_storage.rs`
-    for dt in [ElementKind::F8E3M4, ElementKind::F8UE4M3] {
+    for dt in [
+        ElementKind::F8E3M4,
+        ElementKind::F8UE4M3,
+        ElementKind::F8UE5M3,
+    ] {
         assert_eq!(
             check_kernel(&kernel(dt, vec![], vec![], vec![])),
             refused(dt),

@@ -57,6 +57,7 @@ fn cpu_c_declines_a_cast_through_the_two_new_8_bit_formats_and_lowers_the_f16_co
     for (via, sat) in [
         (ElementKind::F8E3M4, Saturation::Wrap),
         (ElementKind::F8UE4M3, Saturation::ClampFinite),
+        (ElementKind::F8UE5M3, Saturation::ClampFinite),
     ] {
         let r = CpuC.lower_kernel(&round_trip(via, sat));
         println!("{via:?}: {:?}", r.as_ref().map(|g| g.source.len()));
@@ -99,7 +100,11 @@ fn copy(elem: ElementKind) -> KernelFn {
 
 #[test]
 fn cpu_c_declines_a_buffer_of_the_two_stored_8_bit_floats_and_lowers_the_f16_control() {
-    for elem in [ElementKind::F8E3M4, ElementKind::F8UE4M3] {
+    for elem in [
+        ElementKind::F8E3M4,
+        ElementKind::F8UE4M3,
+        ElementKind::F8UE5M3,
+    ] {
         let k = copy(elem);
         assert_eq!(unpopped::kernel::check_kernel(&k), Ok(()), "{elem:?}");
         assert!(

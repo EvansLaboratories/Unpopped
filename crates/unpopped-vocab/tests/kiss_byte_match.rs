@@ -119,14 +119,14 @@ fn the_vendored_artifacts_are_the_revisions_this_leg_was_written_against() {
         (
             "structure_key_vectors.json",
             VECTORS,
-            43_267_usize,
-            0x8fc8_ed8b_4aee_3ad9_u64,
+            43_297_usize,
+            0xf02b_54b0_a400_d263_u64,
         ),
         (
             "dtype_manifest.json",
             MANIFEST,
-            4_633_usize,
-            0xc524_daf6_8f55_28e2_u64,
+            4_759_usize,
+            0x8649_49a8_8e9f_ce34_u64,
         ),
     ] {
         assert_eq!(
