@@ -5,7 +5,7 @@
 //! ignored, as for `Place::Raw`.
 
 use super::Val;
-use super::kernel_eval::{KernelTrap, Machine};
+use super::kernel_eval::{KernelArg, KernelTrap, Machine};
 use crate::ir::ScalarExpr;
 use crate::kernel::{Place, PtrBase, PtrExpr};
 use crate::types::{self, Ty};
@@ -42,6 +42,28 @@ impl Machine<'_> {
     pub(super) fn set_ptr(&mut self, local: u32, value: &PtrExpr) -> Result<(), KernelTrap> {
         let (base, at) = match value {
             PtrExpr::Base { base, index } => (*base, self.ptr_int(index)?),
+            PtrExpr::FromArray { array, index } => {
+                let i = self.ptr_int(index)?;
+                if !self.bufmap.is_empty() {
+                    return Err(KernelTrap::Unsupported(
+                        "a pointer array read inside a callee",
+                    ));
+                }
+                let Some(KernelArg::PtrArray(v)) = self.args.get(self.dev_base() + *array as usize)
+                else {
+                    return Err(KernelTrap::ArgMismatch(
+                        "a pointer array without its pointers",
+                    ));
+                };
+                let (buffer, at) = usize::try_from(i)
+                    .ok()
+                    .and_then(|i| v.get(i))
+                    .copied()
+                    .ok_or(KernelTrap::Unsupported(
+                        "a pointer array index out of its length",
+                    ))?;
+                (PtrBase::Buffer(buffer), at)
+            }
             PtrExpr::Offset { from, by } => {
                 let (base, at) = self.pointer(*from)?;
                 let by = self.ptr_int(by)?;
