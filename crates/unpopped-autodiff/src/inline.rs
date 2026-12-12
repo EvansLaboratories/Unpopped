@@ -8,12 +8,12 @@ use std::convert::Infallible;
 use unpopped::exec::{AllocDecl, Extent};
 use unpopped::ir::ScalarExpr as E;
 use unpopped::kernel::{
-    Block, CallArg, KernelFn, LocalDecl, Module, ParamKind, Place, Stmt, check_module,
+    Block, BufferRole, CallArg, KernelFn, LocalDecl, Module, ParamKind, Place, Stmt, check_module,
 };
 use unpopped::types::map_children;
 use unpopped_vocab::ElementKind;
 
-use crate::custom::{self, CustomDerivative};
+use crate::custom::{self, CustomDerivative, Passed};
 use crate::floats::has_tangent;
 use crate::reverse::{transform, unsupported};
 use crate::{AutodiffError, is_integer, scalar_locals, variant_name};
@@ -60,6 +60,8 @@ pub fn reverse_module_with(
         calls: 0,
         rules: custom,
         custom: Vec::new(),
+        entry: &source,
+        wrt,
     };
     let frame = Frame {
         base: 0,
@@ -69,11 +71,12 @@ pub fn reverse_module_with(
             .collect(),
     };
     let body = inliner.block(&source, &frame, &source.body)?;
+    let (locals, allocs, customs) = (inliner.locals, inliner.allocs, inliner.custom);
     let mut flat = source;
     flat.body = body;
-    flat.locals = inliner.locals;
-    flat.allocs = inliner.allocs;
-    transform(flat, wrt, &inliner.custom)
+    flat.locals = locals;
+    flat.allocs = allocs;
+    transform(flat, wrt, &customs)
 }
 
 /// A call whose reverse derivative the author supplied.
@@ -135,6 +138,21 @@ impl Frame {
         })
     }
 
+    /// An atomic update, renamed. Reverse mode refuses one that the differentiated code makes; a custom derivative
+    /// adds to an adjoint with it.
+    fn atomic(&self, s: &Stmt) -> Result<Stmt, AutodiffError> {
+        let mut s = s.clone();
+        if let Stmt::AtomicRmw {
+            place, value, old, ..
+        } = &mut s
+        {
+            *place = self.place(place)?;
+            *value = self.expr(value);
+            *old = old.map(|l| self.local(l));
+        }
+        Ok(s)
+    }
+
     /// The element of its buffer parameter `buffer` at `coords`. An allocation has one dimension.
     fn element(&self, buffer: u32, coords: &[E]) -> Result<Place, AutodiffError> {
         let coords: Vec<E> = coords.iter().map(|c| self.expr(c)).collect();
@@ -161,6 +179,17 @@ struct Inliner<'a> {
     allocs: Vec<AllocDecl>,
     /// How many calls have been inlined.
     calls: u32,
+    /// The entry and the parameters it is differentiated by, which say where the adjoint of a buffer is.
+    entry: &'a KernelFn,
+    wrt: &'a [usize],
+}
+
+/// What a function being inlined has its parameters bound to: locals for its scalars and struct fields, and memory for
+/// its buffers, each in parameter order.
+#[derive(Default)]
+struct Bindings {
+    scalars: Vec<u32>,
+    buffers: Vec<Memory>,
 }
 
 impl Inliner<'_> {
@@ -224,6 +253,7 @@ impl Inliner<'_> {
                 unroll: *unroll,
                 body: self.block(f, at, body)?,
             },
+            Stmt::AtomicRmw { .. } => at.atomic(s)?,
             other => {
                 let what = format!("reverse mode of this {} statement", variant_name(other));
                 return Err(unsupported(what));
@@ -286,17 +316,22 @@ impl Inliner<'_> {
         } = site;
         let f = self.callee(caller, callee)?;
         let d = self.callee(caller, derivative)?;
-        let held = self.hold((caller, at), &f, args, out)?;
+        let (primal_to, adjoints) = self.hold((caller, at), &f, args, out)?;
+        let held = primal_to.scalars.clone();
         let rules = std::mem::take(&mut self.rules);
-        let arguments: Vec<u32> = held.iter().map(|&(local, _)| local).collect();
-        let (primal, values) = self.body(&f, &arguments)?;
+        let (primal, values) = self.body(&f, &primal_to)?;
         let seeds = self.seeds(&f, &values);
-        let mut inputs = arguments;
-        inputs.extend(seeds.iter().map(|&(_, seed)| seed));
-        let (backward, gradients) = self.body(&d, &inputs)?;
+        let mut derivative_to = primal_to;
+        derivative_to
+            .scalars
+            .extend(seeds.iter().map(|&(_, seed)| seed));
+        derivative_to.buffers.extend(adjoints);
+        let (backward, gradients) = self.body(&d, &derivative_to)?;
         self.rules = rules;
-        let floats = held.iter().filter(|&&(_, elem)| has_tangent(elem));
-        let gradients = floats.map(|&(local, _)| local).zip(gradients).collect();
+        let floats = held
+            .into_iter()
+            .filter(|&l| has_tangent(self.locals[l as usize].elem));
+        let gradients = floats.zip(gradients).collect();
         out.push(Stmt::Call {
             callee: self.custom.len() as u32,
             args: Vec::new(),
@@ -329,43 +364,89 @@ impl Inliner<'_> {
         seeds
     }
 
-    /// Copy the arguments of a call of `f` into new locals, a struct's fields one by one: the derivative reads them as
-    /// they were passed, so they are held where nothing assigns them again. Returns each local with its type.
+    /// What a call of `f` passes, ready to bind to `f` and to its derivative, and the adjoint of each float buffer.
+    /// Scalars and struct fields are copied into new locals: the derivative reads them as they were passed, so they are
+    /// held where nothing assigns them again.
     fn hold(
         &mut self,
         (caller, at): (&KernelFn, &Frame),
         f: &KernelFn,
         args: &[CallArg],
         out: &mut Vec<Stmt>,
-    ) -> Result<Vec<(u32, ElementKind)>, AutodiffError> {
-        let mut held = Vec::new();
-        for (local, e) in custom::scalar_arguments(f, args, caller)? {
-            let decl = f.locals[local as usize];
-            let copy = self.fresh(decl);
-            out.push(Stmt::Let {
-                local: copy,
-                init: at.expr(&e),
-            });
-            held.push((copy, decl.elem));
+    ) -> Result<(Bindings, Vec<Memory>), AutodiffError> {
+        let mut held = Bindings::default();
+        let mut adjoints = Vec::new();
+        for passed in custom::arguments(f, args, caller)? {
+            match passed {
+                Passed::Scalar(local, e) => {
+                    let copy = self.fresh(f.locals[local as usize]);
+                    out.push(Stmt::Let {
+                        local: copy,
+                        init: at.expr(&e),
+                    });
+                    held.scalars.push(copy);
+                }
+                Passed::Buffer(elem, arg) => {
+                    let buffer = self.unchanging(at, arg)?;
+                    held.buffers.push(Memory::Buffer(buffer));
+                    if has_tangent(elem) {
+                        adjoints.push(Memory::Buffer(self.adjoint_of(buffer)?));
+                    }
+                }
+            }
         }
-        Ok(held)
+        Ok((held, adjoints))
     }
 
-    /// The body of `f`, a function of scalar and struct parameters, inlined with its scalars and fields set to the
-    /// locals `arguments`; and the locals that then hold what it returns.
-    fn body(
-        &mut self,
-        f: &KernelFn,
-        arguments: &[u32],
-    ) -> Result<(Block, Vec<u32>), AutodiffError> {
+    /// The entry's buffer that `arg` names, if the kernel cannot change it between the call and the reverse sweep:
+    /// an allocation or a read-write buffer may be stored to in between, and the derivative would read the new value.
+    fn unchanging(&self, at: &Frame, arg: &CallArg) -> Result<u32, AutodiffError> {
+        let memory = match arg {
+            CallArg::Buffer(b) => Some(at.buffers[*b as usize]),
+            _ => None,
+        };
+        if let Some(Memory::Buffer(buffer)) = memory {
+            let kind = &self.entry.params[buffer as usize].kind;
+            if !matches!(kind, ParamKind::Buffer { role, .. } if *role == BufferRole::ReadWrite) {
+                return Ok(buffer);
+            }
+        }
+        Err(unsupported(
+            "passing anything but the entry's Read and Write buffers to a custom reverse derivative",
+        ))
+    }
+
+    /// The parameter of the result that holds the adjoint of the entry's buffer `buffer`.
+    fn adjoint_of(&self, buffer: u32) -> Result<u32, AutodiffError> {
+        let listed = self.wrt.iter().position(|&p| p == buffer as usize);
+        let i = listed.ok_or_else(|| {
+            unsupported(
+                "a float buffer passed to a custom reverse derivative that is not differentiated",
+            )
+        })?;
+        Ok((self.entry.params.len() + i) as u32)
+    }
+
+    /// The body of `f` inlined with its parameters set as `to` says; and the locals that then hold what it returns.
+    fn body(&mut self, f: &KernelFn, to: &Bindings) -> Result<(Block, Vec<u32>), AutodiffError> {
         let mut out = Vec::new();
+        let mut memory = to.buffers.iter();
+        let buffers = f
+            .params
+            .iter()
+            .map(|p| match p.kind {
+                ParamKind::Buffer { .. } => memory.next().copied(),
+                _ => None,
+            })
+            .map(|m| m.unwrap_or(Memory::Buffer(0)))
+            .collect();
         let frame = Frame {
             base: self.locals.len() as u32,
             first_alloc: self.adopt(f, &mut out),
-            buffers: Vec::new(),
+            buffers,
         };
         self.locals.extend_from_slice(&f.locals);
-        for (local, &argument) in f.params.iter().flat_map(scalar_locals).zip(arguments) {
+        for (local, &argument) in f.params.iter().flat_map(scalar_locals).zip(&to.scalars) {
             out.push(Stmt::Let {
                 local: frame.local(local),
                 init: E::Local(argument),
