@@ -2324,6 +2324,44 @@ fn atomic_old(v: Val) -> Val {
 
 /// `x / y` at integer type `t`, total (`docs/int-div-shift-semantics.md`, rules 1 and 2): `y == 0` gives
 /// `x`; so does `MIN / -1` (the wrapping result); otherwise the quotient truncated toward zero.
+/// The 128-bit `Add` (wrapping), `Max`, `Min` (signed for `I128`, unsigned for `U128`), `And`, `Or` and `Xor` on the raw bits.
+fn wide_atomic_bits(
+    op: AtomicOp,
+    t: ElementKind,
+    old: u128,
+    new: u128,
+) -> Result<u128, KernelTrap> {
+    let less = |a: u128, b: u128| match t {
+        ElementKind::I128 => (a as i128) < (b as i128),
+        _ => a < b,
+    };
+    Ok(match op {
+        AtomicOp::Add => old.wrapping_add(new),
+        AtomicOp::Max => {
+            if less(old, new) {
+                new
+            } else {
+                old
+            }
+        }
+        AtomicOp::Min => {
+            if less(new, old) {
+                new
+            } else {
+                old
+            }
+        }
+        AtomicOp::And => old & new,
+        AtomicOp::Or => old | new,
+        AtomicOp::Xor => old ^ new,
+        AtomicOp::Exchange | AtomicOp::Inc | AtomicOp::Dec => {
+            return Err(KernelTrap::Unsupported(
+                "a 128-bit atomic other than the listed ones",
+            ));
+        }
+    })
+}
+
 /// `old (op) new` at the element type `t`, from the raw bits of both. Integers: `Add` wraps,
 /// `Max`/`Min` select, `And`/`Or`/`Xor` are the bitwise operations, `Exchange` takes the new value.
 /// `F16`/`Bf16` `Add`: the exact sum, rounded once to the element (ROADMAP U12b); `Exchange` moves the bits.
@@ -2343,6 +2381,9 @@ pub(super) fn atomic_apply(
             AtomicOp::Exchange,
         )
         | (ElementKind::I128 | ElementKind::U128, AtomicOp::Exchange) => Ok(Val::Raw(new, t)),
+        (ElementKind::I128 | ElementKind::U128, op) => {
+            Ok(Val::Raw(wide_atomic_bits(op, t, old, new)?, t))
+        }
         (ElementKind::F16 | ElementKind::Bf16, AtomicOp::Add) => {
             // the sum of two 16-bit floats is exact in an `f64` for `F16` (and rounds like the exact sum for `Bf16`,
             // whose far-apart operands differ by far more than a `Bf16` half-ulp), so one rounding to `t` is the result

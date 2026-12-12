@@ -1638,7 +1638,7 @@ fn check_atomic(
             elem,
             ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
         );
-    let wide_ok = op == AtomicOp::Exchange && wide_atomic(place, elem);
+    let wide_ok = !matches!(op, AtomicOp::Inc | AtomicOp::Dec) && wide_atomic(place, elem);
     if crate::types::int_range(elem).is_none() && !float_ok && !wide_ok {
         return Err(KernelError::AtomicUnsupported {
             what: "an atomic on a non-integer element (only an F16/Bf16/F32/F64 Add or Exchange is admitted)",
@@ -1672,8 +1672,9 @@ fn check_packed_add(place: &Place, op: AtomicOp, elem: ElementKind) -> Result<()
     vector_access_place(place)
 }
 
-/// A 128-bit integer element an atomic `Exchange` or `AtomicCas` takes (ROADMAP U64; CUDA 128-bit `atomicExch` and
-/// `atomicCAS`), at any atomic place but the multicast one.
+/// A 128-bit integer element an atomic takes (ROADMAP U64): `Add`, `Max`, `Min`, `And`, `Or`, `Xor`, `Exchange` and
+/// `AtomicCas`, at any atomic place but the multicast one. CUDA documents 128-bit `atomicExch` and `atomicCAS` only, so an
+/// emitter lowers the others as a compare-and-swap loop or declines them by name.
 fn wide_atomic(place: &Place, elem: ElementKind) -> bool {
     matches!(elem, ElementKind::I128 | ElementKind::U128)
         && !matches!(place, Place::Multicast { .. })
