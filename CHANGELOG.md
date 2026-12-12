@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.116.6` — a reduction loop seeded with element 0 lifts again (`unpopped-convert`)
+
+`acc = inK[0]; for (i = 1; i < n; ++i) acc = fmaxf(acc, inK[i]);` (and the `fminf`, `+=` forms) lifts as the reduction over every element again. It declined since the recognisers began to require an ascending loop to start at 0 (0.83.0). It is read that way only when the per-element body is exactly `inK[i]`, the seed is a statement just before the loop in the same block, and nothing else writes the accumulator or takes its address; every other loop from 1 still declines. Verified by two tests in `tests/reduce_scan_loop_steps.rs`.
+
+---
+
 ## `0.116.5` — internal: a long checker function split in two, no behaviour change
 
 The operand-layout rules for `Stmt::MmaRawDescriptor` moved out of `check_raw_descriptor` into their own function.

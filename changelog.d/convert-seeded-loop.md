@@ -1,3 +1,0 @@
-kind: a reduction loop seeded with element 0 lifts again (`unpopped-convert`)
----
-`acc = inK[0]; for (i = 1; i < n; ++i) acc = fmaxf(acc, inK[i]);` (and the `fminf`, `+=` forms) lifts as the reduction over every element again. It declined since the recognisers began to require an ascending loop to start at 0 (0.83.0). It is read that way only when the per-element body is exactly `inK[i]`, the seed is a statement just before the loop in the same block, and nothing else writes the accumulator or takes its address; every other loop from 1 still declines. Verified by two tests in `tests/reduce_scan_loop_steps.rs`.
