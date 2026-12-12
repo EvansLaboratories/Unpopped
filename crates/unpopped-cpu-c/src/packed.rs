@@ -15,7 +15,9 @@
 //!
 //! # Declined by name
 //!
-//! A `BitcastPacked` to a lane type other than the integers, `F32`, `F16`, `Bf16` and `I4`/`U4`, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, and a vector access of a laid-out allocation.
+//! A `BitcastPacked` to a lane type other than the integers, `F32`, `F16`, `Bf16` and `I4`/`U4`, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, a vector access of a laid-out
+//! allocation, and a vector access at a byte offset (`Place::Raw`, `AllocRaw`) or through a pointer (`Place::Ptr`), which
+//! the interpreter runs.
 
 use unpopped::backend::LowerError;
 use unpopped::exec::MemorySpace;

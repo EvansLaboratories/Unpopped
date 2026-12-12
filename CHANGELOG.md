@@ -15,6 +15,21 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.116.3` — vector `Load`/`Store` at a byte offset or through a pointer; byte-offset access of an allocation-bound parameter (ROADMAP U15)
+
+A `Load` into a packed local and a `Store` of a packed value now also take `Place::Raw`, `Place::AllocRaw` and
+`Place::Ptr` (`*(float4*)(p + off)` in CUDA). It is one access: the byte position is a multiple of the whole vector's size
+(`UnalignedVectorAccess`), and the whole vector is in range before any lane is written. `check_kernel` accepts more;
+no type changed. A two-lane atomic still names an element (`Logical` or `Alloc`). `unpopped-cpu-c` declines the new forms
+by name; another emitter that meets them must spell them or decline.
+
+In the interpreter, a `Place::Raw` access and a vector access of a callee's buffer parameter bound to an allocation
+(`CallArg::Alloc`) read and write that allocation. Any other access that has no allocation form (an atomic at a `Raw`
+place, a `CopyAsync` from one) is a typed `Unsupported` trap. Verified:
+`tests/kernel_vector_access.rs`, `tests/kernel_module_alloc.rs` and `unpopped-cpu-c`'s `kernel_packed_emit_agrees.rs`.
+
+---
+
 ## `0.116.2` — docs: CUTLASS does have `UE5M3`
 
 Correction to two design notes, which said CUTLASS lacks the `UE5M3` scale type. At CUTLASS `4c307811`, `include/cutlass/float8.h` defines `float_ue5m3_t` (bias 15) and `mma_sm107_desc.hpp` gives it scale format 2; the sm100 descriptor's `ScaleFormat` enum lists only `UE4M3` and `UE8M0`. Docs only.
