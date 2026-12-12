@@ -95,21 +95,21 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "kiss-classify-vocab"
-version = "0.4.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf7d493b39afbfd589dee2c98423a51a63fa3363ca946ffc630cf28b9041ad57"
+checksum = "ab1495059ac3d0a79a1202c3a18e614a239e2061487e2dc4a78f8a64350bb5d8"
 
 [[package]]
 name = "kiss-ops-vocab"
-version = "0.4.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37bfeaae0d9bee64e57e94baf56f4375257cdc8c36520f354160752ae31ff320"
+checksum = "67fe38ad16ed2c4a84f6eea40455cc0e759b78150f9a9ca550bf1bf01073100a"
 
 [[package]]
 name = "kiss-ref-core"
-version = "0.4.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df326a4b9209369ded752cd2b1be7084a560d37da312f210318a5eabd1d9b259"
+checksum = "c6b7bc51d424290f728d327557f4605a1c580aed192cb616cefcd403fee09976"
 dependencies = [
  "half",
  "kiss-classify-vocab",
@@ -302,7 +302,7 @@ checksum = "d245f478577f809a851594d02313b640fb437e0bb33866753cff937863096954"
 
 [[package]]
 name = "unpopped"
-version = "0.117.1"
+version = "0.118.0"
 dependencies = [
  "half",
  "kiss-classify-vocab",
@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "unpopped-autodiff"
-version = "0.117.1"
+version = "0.118.0"
 dependencies = [
  "unpopped",
  "unpopped-vocab",
@@ -324,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "unpopped-conformance"
-version = "0.117.1"
+version = "0.118.0"
 dependencies = [
  "unpopped",
  "unpopped-cpu-c",
@@ -333,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "unpopped-convert"
-version = "0.117.1"
+version = "0.118.0"
 dependencies = [
  "tree-sitter",
  "tree-sitter-cpp",
@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "unpopped-cpu-c"
-version = "0.117.1"
+version = "0.118.0"
 dependencies = [
  "kiss-ref-core",
  "unpopped",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "unpopped-vocab"
-version = "0.117.1"
+version = "0.118.0"
 dependencies = [
  "float8",
  "half",

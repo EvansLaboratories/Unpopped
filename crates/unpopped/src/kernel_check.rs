@@ -126,13 +126,13 @@ pub(crate) fn check_kernel_with(
     crate::kernel_uniform::check_barriers(k, &barrier_callees, &cross_callees, &sc.externs, entry)
 }
 
-/// The stored-only floats are no compute type: `F8E3M4` (ROADMAP U68), `F8UE4M3` (U47, the NVFP4 scale) and `F8E8M0` (the MX
+/// The stored-only floats are no compute type: `F8E3M4` (ROADMAP U68), `F8UE4M3` (U47, the NVFP4 scale), `F8UE5M3` (U47) and `F8E8M0` (the MX
 /// block scale). A parameter, local or allocation of one is held in one byte, copied, and read and written through a `Cast`
 /// (`types::node_ty` refuses arithmetic on it).
 fn check_declared_dtypes(k: &KernelFn) -> Result<(), KernelError> {
     if matches!(
         k.compute,
-        ElementKind::F8E3M4 | ElementKind::F8UE4M3 | ElementKind::F8E8M0
+        ElementKind::F8E3M4 | ElementKind::F8UE4M3 | ElementKind::F8UE5M3 | ElementKind::F8E8M0
     ) {
         return Err(KernelError::DtypeNotComputed { dtype: k.compute });
     }
