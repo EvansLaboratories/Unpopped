@@ -6,12 +6,35 @@
 
 use super::Val;
 use super::kernel_eval::{KernelArg, KernelTrap, Machine};
+use crate::exec::MemorySpace;
 use crate::ir::ScalarExpr;
-use crate::kernel::{Place, PtrBase, PtrExpr};
+use crate::kernel::{BufferRole, KernelFn, ParamKind, Place, PtrBase, PtrExpr};
 use crate::types::{self, Ty};
 use unpopped_vocab::ElementKind;
 
 const I64: ElementKind = ElementKind::I64;
+
+/// An address is `region << REGION_SHIFT | (BIAS + byte offset)`: every base of every owner has a region of its own,
+/// aligned for any element, so arithmetic on an address stays in it.
+const REGION_SHIFT: u32 = 44;
+const BIAS: i64 = 1 << 43;
+const MAX_REGIONS: u64 = 1 << 19;
+
+/// The pointer arrays of one frame, by local id (empty for every local that is not one). They hold pointers only, apart
+/// from the frame's other locals.
+pub(super) type PtrArrays = Vec<Vec<Option<(PtrBase, i64)>>>;
+
+/// Fresh pointer arrays for a frame of `k`: no element is stored.
+pub(super) fn frame_arrays(k: &KernelFn) -> PtrArrays {
+    k.locals
+        .iter()
+        .map(|d| vec![None; d.array.unwrap_or(0) as usize])
+        .collect()
+}
+
+fn no_memory() -> KernelTrap {
+    KernelTrap::Unsupported("an integer that names no memory this thread can reach")
+}
 
 fn overflow() -> KernelTrap {
     KernelTrap::Unsupported("a pointer offset outside 64 bits")
@@ -73,9 +96,160 @@ impl Machine<'_> {
                 let from = if self.truthy(cond)? { then } else { els };
                 self.pointer(*from)?
             }
+            PtrExpr::Element { array, index } => {
+                let i = self.element_index(*array, index)?;
+                self.ptr_arrays[*array as usize][i].ok_or(KernelTrap::Unsupported(
+                    "a pointer array element read before it is stored",
+                ))?
+            }
+            PtrExpr::FromInt { value } => {
+                let address = self.ptr_int(value)?;
+                self.decode(local, address)?
+            }
         };
         self.locals[local as usize] = Some(Val::Ptr(base, at));
         Ok(())
+    }
+
+    /// The checked element number of `index` in the pointer array `array`.
+    fn element_index(&mut self, array: u32, index: &ScalarExpr) -> Result<usize, KernelTrap> {
+        let i = self.ptr_int(index)?;
+        let len = self.ptr_arrays[array as usize].len();
+        usize::try_from(i)
+            .ok()
+            .filter(|i| *i < len)
+            .ok_or(KernelTrap::Unsupported(
+                "a pointer array index out of its length",
+            ))
+    }
+
+    pub(super) fn store_ptr(
+        &mut self,
+        array: u32,
+        index: &ScalarExpr,
+        from: u32,
+    ) -> Result<(), KernelTrap> {
+        let pointer = self.pointer(from)?;
+        let i = self.element_index(array, index)?;
+        self.ptr_arrays[array as usize][i] = Some(pointer);
+        Ok(())
+    }
+
+    /// Which instance of `base`'s memory this thread sees: 0 for a buffer or a `Constant` table, the block's for
+    /// `Shared`, the thread's for `Private`.
+    fn owner(&self, base: PtrBase) -> u64 {
+        let (PtrBase::Alloc(a), Some(c)) = (base, self.ctx.as_ref()) else {
+            return 0;
+        };
+        match self.alloc_k.allocs[a as usize].space {
+            MemorySpace::Shared => 1 + u64::from(c.block_lin),
+            MemorySpace::Private => {
+                let threads: u64 = c.launch.block.iter().map(|&n| u64::from(n)).product();
+                1 + u64::from(c.block_lin) * threads + u64::from(c.thread_lin)
+            }
+            _ => 0,
+        }
+    }
+
+    fn pointee_size(&self, local: u32) -> Result<i64, KernelTrap> {
+        let Ty::Scalar(elem) = self.local_tys[local as usize] else {
+            return Err(KernelTrap::Unsupported("a packed pointer"));
+        };
+        Ok(i64::from(
+            types::raw_access_bytes(elem).ok_or_else(overflow)?,
+        ))
+    }
+
+    /// The slots an address can name: the buffer parameters, then the allocations.
+    fn address_slots(&self) -> u64 {
+        (self.alloc_k.params.len() + self.alloc_k.allocs.len()) as u64
+    }
+
+    pub(super) fn ptr_to_int(&mut self, local: u32, from: u32) -> Result<(), KernelTrap> {
+        let (base, at) = self.pointer(from)?;
+        if !self.bufmap.is_empty() {
+            return Err(KernelTrap::Unsupported("an address taken inside a callee"));
+        }
+        let slot = match base {
+            PtrBase::Buffer(b) => u64::from(b),
+            PtrBase::Alloc(a) => self.alloc_k.params.len() as u64 + u64::from(a),
+        };
+        let region = 1 + slot + self.address_slots() * self.owner(base);
+        let bytes = at
+            .checked_mul(self.pointee_size(from)?)
+            .filter(|b| (-BIAS..BIAS).contains(b))
+            .ok_or_else(overflow)?;
+        if region >= MAX_REGIONS {
+            return Err(KernelTrap::Unsupported(
+                "more memory regions than the interpreter's addresses name",
+            ));
+        }
+        let address = (region << REGION_SHIFT) + (BIAS + bytes) as u64;
+        self.locals[local as usize] = Some(Val::Raw(u128::from(address), ElementKind::U64));
+        Ok(())
+    }
+
+    /// The pointer `address` names, for the pointer local `local`: its element type and space must be the memory's.
+    fn decode(&self, local: u32, address: i64) -> Result<(PtrBase, i64), KernelTrap> {
+        let address = u64::try_from(address).map_err(|_| no_memory())?;
+        let region = (address >> REGION_SHIFT)
+            .checked_sub(1)
+            .ok_or_else(no_memory)?;
+        let bytes = (address & ((1 << REGION_SHIFT) - 1)) as i64 - BIAS;
+        let slots = self.address_slots();
+        if slots == 0 || !self.bufmap.is_empty() {
+            return Err(no_memory());
+        }
+        let (slot, owner) = ((region % slots) as usize, region / slots);
+        let decl = self.k.locals[local as usize];
+        let params = self.alloc_k.params.len();
+        let (base, elem, space) = if slot < params {
+            let ParamKind::Buffer { elem, .. } = self.alloc_k.params[slot].kind else {
+                return Err(no_memory());
+            };
+            (PtrBase::Buffer(slot as u32), elem, MemorySpace::Global)
+        } else {
+            let a = &self.alloc_k.allocs[slot - params];
+            (PtrBase::Alloc((slot - params) as u32), a.elem, a.space)
+        };
+        let takes = decl
+            .pointer
+            .is_some_and(|want| want == space || want == MemorySpace::Generic);
+        let size = self.pointee_size(local)?;
+        if owner != self.owner(base) || elem != decl.elem || !takes {
+            return Err(no_memory());
+        }
+        if bytes % size != 0 {
+            return Err(KernelTrap::Unsupported(
+                "an address that is not a multiple of the pointee's size",
+            ));
+        }
+        Ok((base, bytes / size))
+    }
+
+    /// What a pointer may do is what its base allows: the checker proves it for every pointer but one made from an
+    /// integer, whose base is only known here.
+    fn require_role(&self, base: PtrBase, write: bool) -> Result<(), KernelTrap> {
+        let allowed = match base {
+            PtrBase::Buffer(b) => match self.k.params.get(b as usize).map(|p| &p.kind) {
+                Some(ParamKind::Buffer { role, .. }) => match role {
+                    BufferRole::Read => !write,
+                    BufferRole::Write => write,
+                    BufferRole::ReadWrite => true,
+                },
+                _ => true,
+            },
+            PtrBase::Alloc(a) => {
+                !write || self.alloc_k.allocs[a as usize].space != MemorySpace::Constant
+            }
+        };
+        if allowed {
+            Ok(())
+        } else {
+            Err(KernelTrap::Unsupported(
+                "an access the memory behind an integer's pointer does not allow",
+            ))
+        }
     }
 
     /// The place `offset` elements past the pointer in `local`.
@@ -83,8 +257,10 @@ impl Machine<'_> {
         &mut self,
         local: u32,
         offset: &ScalarExpr,
+        write: bool,
     ) -> Result<Place, KernelTrap> {
         let (base, at) = self.pointer(local)?;
+        self.require_role(base, write)?;
         let by = self.ptr_int(offset)?;
         let at = at.checked_add(by).ok_or_else(overflow)?;
         Ok(match base {

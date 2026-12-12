@@ -111,6 +111,7 @@ struct Saved<'a> {
     k: &'a KernelFn,
     local_tys: Vec<Ty>,
     locals: Vec<Option<super::Val>>,
+    ptr_arrays: super::kernel_ptr::PtrArrays,
     bufmap: Vec<usize>,
     fn_idx: u32,
 }
@@ -272,9 +273,12 @@ impl<'a> Machine<'a> {
         check_depth(callee, f, running)?;
         let bound = self.bind_call(f, args)?;
         let locals = std::mem::replace(&mut self.locals, vec![None; f.locals.len()]);
+        let ptr_arrays =
+            std::mem::replace(&mut self.ptr_arrays, super::kernel_ptr::frame_arrays(f));
         stack.push(Frame::Call {
             caller: self.fn_idx,
             locals,
+            ptr_arrays,
             bufmap: std::mem::replace(&mut self.bufmap, bound.bufmap),
             results: results.to_vec(),
         });
@@ -301,6 +305,7 @@ impl<'a> Machine<'a> {
             Some(Frame::Call {
                 caller,
                 locals,
+                ptr_arrays,
                 bufmap,
                 results,
             }),
@@ -318,6 +323,7 @@ impl<'a> Machine<'a> {
         self.k = k;
         self.local_tys = k.locals.iter().map(|d| d.ty()).collect();
         self.locals = locals;
+        self.ptr_arrays = ptr_arrays;
         self.bufmap = bufmap;
         self.fn_idx = caller;
         if values.iter().any(Option::is_none) {
@@ -340,6 +346,7 @@ impl<'a> Machine<'a> {
                 f.locals.iter().map(|d| d.ty()).collect(),
             ),
             locals: std::mem::replace(&mut self.locals, vec![None; f.locals.len()]),
+            ptr_arrays: std::mem::replace(&mut self.ptr_arrays, super::kernel_ptr::frame_arrays(f)),
             bufmap: std::mem::replace(&mut self.bufmap, bufmap),
             fn_idx: std::mem::replace(&mut self.fn_idx, callee),
         }
@@ -349,6 +356,7 @@ impl<'a> Machine<'a> {
         self.k = s.k;
         self.local_tys = s.local_tys;
         self.locals = s.locals;
+        self.ptr_arrays = s.ptr_arrays;
         self.bufmap = s.bufmap;
         self.fn_idx = s.fn_idx;
     }

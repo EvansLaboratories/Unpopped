@@ -615,7 +615,7 @@ fn snapshot(
         push_arrays(&mut out, &mem.shared);
     }
     for t in states.iter().flat_map(|s| &s.threads) {
-        out += &format!("{:?}{:?}", t.status, t.locals);
+        out += &format!("{:?}{:?}{:?}", t.status, t.locals, t.ptr_arrays);
         push_arrays(&mut out, &t.private);
     }
     out
@@ -932,6 +932,7 @@ struct ThreadRun<'a> {
     lin: u32,
     stack: Vec<Frame<'a>>,
     locals: Vec<Option<Val>>,
+    ptr_arrays: super::kernel_ptr::PtrArrays,
     private: Vec<Option<AllocMem>>,
     /// Its `CopyAsync` copies that have not landed.
     asyncq: AsyncQueue,
@@ -1029,6 +1030,7 @@ fn start_block<'a>(b: &BlockRun<'a>) -> BlockState<'a> {
             lin,
             stack: Vec::new(),
             locals: vec![None; b.k.locals.len()],
+            ptr_arrays: super::kernel_ptr::frame_arrays(b.k),
             private: instances(b.k, b.lens, MemorySpace::Private),
             asyncq: AsyncQueue::default(),
             unfenced_global: Vec::new(),
@@ -1248,6 +1250,7 @@ fn run_phase<'a>(
         m.bufmap = std::mem::take(&mut t.bufmap);
     }
     m.locals = std::mem::take(&mut t.locals);
+    m.ptr_arrays = std::mem::take(&mut t.ptr_arrays);
     m.steps = t.steps;
     m.limit = b.limit;
     m.yields = b.yields;
@@ -1264,6 +1267,7 @@ fn run_phase<'a>(
         m.bind_args().and_then(|()| m.resume(&mut t.stack, module))
     };
     t.locals = std::mem::take(&mut m.locals);
+    t.ptr_arrays = std::mem::take(&mut m.ptr_arrays);
     t.steps = m.steps;
     t.fn_idx = m.fn_idx;
     t.bufmap = std::mem::take(&mut m.bufmap);
@@ -1616,6 +1620,7 @@ mod tests {
                 lin: i as u32,
                 stack: Vec::new(),
                 locals: Vec::new(),
+                ptr_arrays: Vec::new(),
                 private: Vec::new(),
                 asyncq: AsyncQueue::default(),
                 unfenced_global: Vec::new(),

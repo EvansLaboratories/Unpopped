@@ -11,6 +11,11 @@ use unpopped::kernel::{LocalDecl, PtrBase, PtrExpr};
 
 use crate::base::{Emitter, ctype, refuse};
 
+/// The second dimension of local `d`'s C declaration: its packed lanes, or a pointer array's length.
+pub(crate) fn inner_len(d: &LocalDecl) -> Option<u32> {
+    d.array.or((d.lanes > 1).then_some(u32::from(d.lanes)))
+}
+
 /// The C type of local `i`: its element type, or a pointer to it.
 pub(crate) fn decl_ctype(d: &LocalDecl, i: usize) -> Result<String, LowerError> {
     let t = ctype(d.elem, &format!("local {i}"))?;
@@ -27,7 +32,10 @@ impl Emitter<'_> {
         for (i, d) in self.k.locals.iter().enumerate() {
             if d.pointer.is_some() {
                 let t = decl_ctype(d, i)?;
-                self.line(&format!("{t} l{i} = 0;"));
+                match d.array {
+                    Some(n) => self.line(&format!("{t} l{i}[{n}] = {{0}};")),
+                    None => self.line(&format!("{t} l{i} = 0;")),
+                }
             }
         }
         Ok(())
@@ -50,6 +58,10 @@ impl Emitter<'_> {
                 let (a, b) = (self.local_ref(*then), self.local_ref(*els));
                 format!("({c}) != 0 ? {a} : {b}")
             }
+            PtrExpr::Element { array, index } => format!("({t}){}", self.element(*array, index)?),
+            PtrExpr::FromInt { value } => {
+                format!("({t})(unsigned long long)({})", self.expr(value)?)
+            }
             _ => {
                 return Err(refuse(
                     "a pointer expression this emitter has not been taught",
@@ -59,6 +71,29 @@ impl Emitter<'_> {
         let r = self.local_ref(local);
         self.line(&format!("{r} = {v};"));
         Ok(())
+    }
+
+    /// Element `index` of the pointer array `array`, as an lvalue.
+    fn element(&mut self, array: u32, index: &ScalarExpr) -> Result<String, LowerError> {
+        let at = self.expr(index)?;
+        Ok(format!("{}[(long long)({at})]", self.local_ref(array)))
+    }
+
+    pub(crate) fn store_ptr(
+        &mut self,
+        array: u32,
+        index: &ScalarExpr,
+        from: u32,
+    ) -> Result<(), LowerError> {
+        let lhs = self.element(array, index)?;
+        let v = self.local_ref(from);
+        self.line(&format!("{lhs} = {v};"));
+        Ok(())
+    }
+
+    pub(crate) fn ptr_to_int(&mut self, local: u32, from: u32) -> Result<(), LowerError> {
+        let p = self.local_ref(from);
+        self.bind_local(local, &format!("(unsigned long long){p}"))
     }
 
     /// The address of element 0 of `base`: a buffer's view origin, or an array (a `Private` one: this thread's slice).
