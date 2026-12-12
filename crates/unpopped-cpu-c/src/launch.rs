@@ -388,10 +388,9 @@ impl Emitter<'_> {
         let nt = info.threads();
         for (i, d) in self.k.locals.iter().enumerate() {
             let t = crate::pointer::decl_ctype(d, i)?;
-            if d.lanes == 1 {
-                self.line(&format!("{t} l{i}[{nt}];"));
-            } else {
-                self.line(&format!("{t} l{i}[{nt}][{}] = {{{{0}}}};", d.lanes));
+            match crate::pointer::inner_len(d) {
+                None => self.line(&format!("{t} l{i}[{nt}];")),
+                Some(n) => self.line(&format!("{t} l{i}[{nt}][{n}] = {{{{0}}}};")),
             }
         }
         for (i, p) in self.k.params.iter().enumerate() {
@@ -545,14 +544,9 @@ impl Emitter<'_> {
         let nb: u32 = info.grid.iter().product::<u32>() * info.devices;
         for (i, d) in self.k.locals.iter().enumerate() {
             let t = crate::pointer::decl_ctype(d, i)?;
-            if d.lanes == 1 {
-                self.line(&format!("{t} l{i}_all[{}];", nb * nt));
-            } else {
-                self.line(&format!(
-                    "{t} l{i}_all[{}][{}] = {{{{0}}}};",
-                    nb * nt,
-                    d.lanes
-                ));
+            match crate::pointer::inner_len(d) {
+                None => self.line(&format!("{t} l{i}_all[{}];", nb * nt)),
+                Some(n) => self.line(&format!("{t} l{i}_all[{}][{n}] = {{{{0}}}};", nb * nt)),
             }
         }
         for (i, a) in self.k.allocs.iter().enumerate() {
@@ -598,11 +592,9 @@ impl Emitter<'_> {
         ));
         for (i, d) in self.k.locals.iter().enumerate() {
             let t = crate::pointer::decl_ctype(d, i)?;
-            if d.lanes == 1 {
-                self.line(&format!("{t} *l{i} = &l{i}_all[bl * {nt}];"));
-            } else {
-                let lanes = d.lanes;
-                self.line(&format!("{t} (*l{i})[{lanes}] = &l{i}_all[bl * {nt}];"));
+            match crate::pointer::inner_len(d) {
+                None => self.line(&format!("{t} *l{i} = &l{i}_all[bl * {nt}];")),
+                Some(n) => self.line(&format!("{t} (*l{i})[{n}] = &l{i}_all[bl * {nt}];")),
             }
         }
         self.view_shared_of_block()?;

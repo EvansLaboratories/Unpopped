@@ -1,5 +1,90 @@
 # The IR union, re-scored: where the seven surveys stand now
 
+## Fifth measurement (2026-12-12, `origin/main` `28b1292d`)
+
+**A dated measurement; docs only, no code changed.** Same 519 survey rows. Nothing was built or run.
+
+### What counts as Done
+
+A row is Done when the IR expresses it, the checker accepts it, nothing is left to build in this repository, and the only gap is that the reference interpreter (or the CPU reference) deliberately refuses to run it. For such rows, proof on real NVIDIA hardware is owed by the NVIDIA emitter and is tracked there. A row with any part unbuilt stays Partial. This is the project owner's decision of 2026-12-12.
+
+The 30 rows ruled outside the IR (`docs/ir-union-evidence/rescore-2026-12-07/outside-the-ir.md`) are counted as n/a.
+
+### Counts
+
+| Survey | Rows | Yes | Partial | No | n/a | Newly Done by the rule | Index |
+|---|---|---|---|---|---|---|---|
+| CUDA | 95 | 64 | 25 | 1 | 5 | 8 | 85.0% |
+| CuTe | 66 | 31 | 30 | 3 | 2 | 6 | 71.9% |
+| CUTLASS | 96 | 75 | 11 | 5 | 5 | 8 | 88.5% |
+| Mojo | 73 | 45 | 18 | 0 | 10 | 6 | 85.7% |
+| Slang | 61 | 45 | 8 | 1 | 7 | 4 | 90.7% |
+| ThunderKittens | 58 | 33 | 19 | 3 | 3 | 2 | 77.3% |
+| Triton | 70 | 47 | 13 | 0 | 10 | 5 | 89.2% |
+| All | 519 | 340 | 124 | 13 | 42 | 39 | 84.3% |
+
+**Union coverage index (Yes + half Partial, over 477 applicable rows): 84.3%.** Yes alone: 71.3%.
+
+This is not directly comparable with the fourth measurement's 67.5%. Three things changed: rows were re-counted for work landed since then (Yes 236 to 301), the 30 rows outside the IR left the denominator, and the rule above moved 39 rows from Partial to Yes.
+
+### Rows newly Done under this rule (39)
+
+CUDA 13, 20, 38, 46, 48, 70, 90, 91; CuTe 21, 28, 49, 51, 52, 57; CUTLASS 9, 49, 50, 57, 59, 62, 64, 88; Mojo 2, 5, 14, 24, 30, 35; Slang 11, 22, 29, 56; ThunderKittens 9, 25; Triton 9, 11, 29, 30, 51.
+
+Row numbers are those of the per-survey evidence files.
+
+### NVIDIA emitter proof owed (39 rows)
+
+The interpreter does not run all of each row below, so this repository does not show that it behaves correctly. Being listed as Done says nothing about hardware behaviour until the NVIDIA emitter has shown it.
+
+| Row | Capability |
+|---|---|
+| CUDA 13 | persistent kernels, stream-K, work stealing |
+| CUDA 20 | syncwarp with a member mask |
+| CUDA 38 | 2:4 structured sparse mma |
+| CUDA 46 | bulk and tensor copies, prefetch, reduce-copy |
+| CUDA 48 | tensor maps, device-side replace |
+| CUDA 70 | atomic load/store with orders and scopes |
+| CUDA 90 | special registers |
+| CUDA 91 | nanosleep, clock |
+| CuTe 21 | cache/evict hints, memory ordering on load/store |
+| CuTe 28 | thread/block/cluster/warp identity, smid |
+| CuTe 49 | CTA barrier, named barriers, masked warp sync |
+| CuTe 51 | cluster arrive/wait/relaxed, ids, DSMEM |
+| CuTe 52 | mbarrier operations incl. peer arrive |
+| CuTe 57 | cluster launch control, persistent and stream-K schedulers |
+| CUTLASS 9 | stream-K |
+| CUTLASS 49 | tensor-map im2col descriptors |
+| CUTLASS 50 | conv stream-K / split-K |
+| CUTLASS 57 | cluster launch control try_cancel |
+| CUTLASS 59 | two-SM UMMA |
+| CUTLASS 62 | tensor-map load/store, box, swizzle |
+| CUTLASS 64 | tensor-map reduce-add store, L2 prefetch |
+| CUTLASS 88 | pipelines (tensor-map async, mbarrier, producer/consumer) |
+| Mojo 2 | lane, warp, SM ids |
+| Mojo 5 | cluster launch control, persistent kernels, PDL |
+| Mojo 14 | syncwarp(mask) |
+| Mojo 24 | cluster reduce/gather, cluster shared memory, cluster sync |
+| Mojo 30 | two-CTA MMA with multicast |
+| Mojo 35 | tensor-map tile types, swizzle, pipeline state |
+| Slang 11 | coherent / volatile qualifiers |
+| Slang 22 | clustered and multi-prefix wave ops |
+| Slang 29 | Atomic<T> with memory orders |
+| Slang 56 | shader clock |
+| ThunderKittens 9 | global layout with tensor-map bundle |
+| ThunderKittens 25 | out-of-bounds zero fill on tensor-map loads |
+| Triton 9 | cache modifier, eviction policy, volatile |
+| Triton 11 | tensor descriptors load/store |
+| Triton 29 | atomic load, store, poll |
+| Triton 30 | descriptor reducing store |
+| Triton 51 | persistent kernels, stream-K, CLC |
+
+### Limits of this measurement
+
+- Evidence is code symbols and test names read at the commit above; a test being present is not a passing run.
+- The 236 rows that were already Yes were not re-checked for downward moves.
+- Some calls are judgement. 8 of the newly Done rows have an unmodelled variant or no exercising composition test; counting them Partial gives 83.4%.
+
 ## Fourth measurement (2026-12-07, `origin/main` `68131f94`)
 
 **A dated measurement; docs only, no code changed.** Same 519 rows (507 applicable) and method as the third measurement, which is kept below unedited with the earlier two.

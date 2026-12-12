@@ -104,7 +104,8 @@ const KNOWN_PANICKING: usize = 0;
 /// first: before that arm the gate ADMITTED them (1308 lowered) and `oracle::evaluate` would have met a dtype it cannot hold.
 /// 2948 -> 3060 (+112, all declined, 0 panicked, lowered stayed 972): the reserved `Fp8E4M3B15` (KISS-CLASSIFY-6.1-0021) reaches the
 /// plan gate and is refused by `check_dtype_is_a_compute_dtype`.
-const KNOWN_DECLINED: usize = 3060;
+/// 3060 -> 3172 (+112, all declined, 0 panicked): `F8UE5M3` (KISS-CLASSIFY-6.1-0022) reaches the plan gate and is refused there too.
+const KNOWN_DECLINED: usize = 3172;
 
 /// Spells every dtype and every plan, so a panic is never a backend decline in
 /// disguise. A backend that declined would mask the very thing being counted.

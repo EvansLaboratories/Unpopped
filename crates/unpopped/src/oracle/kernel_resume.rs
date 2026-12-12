@@ -67,6 +67,7 @@ pub(super) enum Frame<'a> {
     Call {
         caller: u32,
         locals: Vec<Option<super::Val>>,
+        ptr_arrays: super::kernel_ptr::PtrArrays,
         bufmap: Vec<usize>,
         results: Vec<u32>,
     },
@@ -204,6 +205,8 @@ impl<'a> Machine<'a> {
             | Stmt::Store { .. }
             | Stmt::MaskedStore { .. }
             | Stmt::SetPtr { .. }
+            | Stmt::StorePtr { .. }
+            | Stmt::PtrToInt { .. }
             | Stmt::MulticastLoadReduce { .. }
             | Stmt::CopyAsync { .. }
             | Stmt::CopyBulk { .. }

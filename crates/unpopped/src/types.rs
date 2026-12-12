@@ -265,6 +265,7 @@ pub const fn is_cast_float_endpoint(t: ElementKind) -> bool {
                 | ElementKind::Bf16
                 | ElementKind::F8E3M4
                 | ElementKind::F8UE4M3
+                | ElementKind::F8UE5M3
                 | ElementKind::Fp8E4M3FN
                 | ElementKind::Fp8E5M2
         )
@@ -608,7 +609,7 @@ pub fn check_cast(from: ElementKind, spec: CastSpec) -> Result<(), TypeError> {
     }
     if !known(from) || !known(to) {
         return bad(
-            "a Cast endpoint outside {f4e2m1, f6e2m3, f6e3m2, f8e3m4, f8ue4m3, fp8e4m3fn, fp8e5m2, f16, bf16, f32, f32s, f64, i8, i16, i32, i64, u8, u16, u32, u64} is not defined yet",
+            "a Cast endpoint outside {f4e2m1, f6e2m3, f6e3m2, f8e3m4, f8ue4m3, f8ue5m3, fp8e4m3fn, fp8e5m2, f16, bf16, f32, f32s, f64, i8, i16, i32, i64, u8, u16, u32, u64} is not defined yet",
         );
     }
     // An MX element has no infinity or NaN to overflow into: a conversion into one
@@ -623,6 +624,13 @@ pub fn check_cast(from: ElementKind, spec: CastSpec) -> Result<(), TypeError> {
     // `F8UE4M3` (KISS 0.24.0 §6.1-0020, the unsigned NVFP4 scale) has no infinity either: it saturates at 448, NaN is its one NaN
     // code, and a value below zero lands on 0 (the IR's rule, UNVERIFIED against a vendor conversion), so the only legal
     // saturation is the explicit ClampFinite.
+    // `F8UE5M3` (KISS 0.35.0 §6.1-0022) is the same case with a wider exponent: it saturates at 114688.
+    if to == ElementKind::F8UE5M3 {
+        return match spec.sat {
+            Saturation::ClampFinite => Ok(()),
+            _ => bad("a Cast into f8ue5m3 saturates: use Saturation::ClampFinite"),
+        };
+    }
     if to == ElementKind::F8UE4M3 {
         return match spec.sat {
             Saturation::ClampFinite => Ok(()),
@@ -1081,6 +1089,7 @@ fn check_stored_only(e: &ScalarExpr, k: &[ElementKind]) -> Result<(), TypeError>
         ElementKind::F8E8M0 => Some("arithmetic on an f8e8m0 scale (cast it first)"),
         ElementKind::F8E3M4 => Some("arithmetic on an f8e3m4 value (cast it first)"),
         ElementKind::F8UE4M3 => Some("arithmetic on an f8ue4m3 value (cast it first)"),
+        ElementKind::F8UE5M3 => Some("arithmetic on an f8ue5m3 value (cast it first)"),
         _ => None,
     });
     op.map_or(Ok(()), |op| Err(TypeError::OpNotComputed { op }))
@@ -1554,7 +1563,9 @@ pub(crate) fn elem_size(dt: ElementKind) -> usize {
         // Union batch 1 (KISS 0.24.0): storage widths only (§6.1-0017 to -0020); no operation computes them yet.
         ElementKind::F128 | ElementKind::I128 | ElementKind::U128 => 16,
         ElementKind::I256 | ElementKind::U256 => 32,
-        ElementKind::F8E3M4 | ElementKind::F8UE4M3 | ElementKind::F8E8M0 => 1,
+        ElementKind::F8E3M4 | ElementKind::F8UE4M3 | ElementKind::F8UE5M3 | ElementKind::F8E8M0 => {
+            1
+        }
         // An OCP MX 6-bit float lives in an 8-bit container, one element per byte, the six value bits low and the two high
         // bits zero (PTX ISA 9.5 s5.2.3, p. 43; `docs/design-f6-storage.md`): a read decodes the low six bits, every write
         // stores zero above them. `elem_bits` is therefore 8 and the type is not sub-byte (KISS `storage_bits` 6 is its

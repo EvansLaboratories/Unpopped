@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! KISS-CLASSIFY §6.6-0021 (KISS#517): a scale-type dtype (`f8e8m0`, `f8e6m2`)
+//! KISS-CLASSIFY §6.6-0021 (KISS#517): a scale-type dtype (`f8e8m0`, `f8e6m2`, `f8ue4m3`, `f8ue5m3`)
 //! at operand 0 has no defined `structure_key.dtype`, so derivation MUST decline,
 //! with a typed decline (§7.1-0002), *"rather than emit a token"*, and MUST NOT
 //! substitute another operand's dtype or the scale's own spelling.
@@ -23,7 +23,12 @@ fn od(n: i64, dtype: ElementKind) -> OperandDesc {
 
 #[test]
 fn a_scale_first_list_declines() {
-    for scale in [ElementKind::F8E8M0, ElementKind::F8E6M2] {
+    for scale in [
+        ElementKind::F8E8M0,
+        ElementKind::F8E6M2,
+        ElementKind::F8UE4M3,
+        ElementKind::F8UE5M3,
+    ] {
         let ops = [od(16, scale), od(512, ElementKind::F32)];
         assert_eq!(
             try_structure_key(OpCategory::Gemm, &ops, ArchSku::Sm89),

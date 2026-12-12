@@ -53,7 +53,8 @@ pub(super) fn check_dtype_is_a_compute_dtype(dtype: ElementKind) -> Result<(), P
         | ElementKind::I256
         | ElementKind::U256
         | ElementKind::F8E3M4
-        | ElementKind::F8UE4M3 => {
+        | ElementKind::F8UE4M3
+        | ElementKind::F8UE5M3 => {
             "a union batch 1 dtype (KISS 0.24.0, 6.1-0017 to 6.1-0020) - storage and key identity only until the casts, the wide oracle integer and the software binary128 land; the oracle cannot size or hold it"
         }
         _ => return Ok(()),

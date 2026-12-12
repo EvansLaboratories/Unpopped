@@ -15,9 +15,8 @@
 //! knows them, and `oracle::kernel_launch::run_launch` runs them (`run_kernel` runs unlaunched
 //! kernels only).
 //!
-//! Deliberately **not** here yet (each is named in the spec): running pointer values (`Place::Ptr` is
-//! checked, ROADMAP U9c slice 1; the interpreter and every emitter decline it) and the effect
-//! set (computed by [`crate::effects`]). `Stmt::Call` and the module type landed later (`check_module`, `run_module`).
+//! Pointer values ([`Stmt::SetPtr`], [`Place::Ptr`], pointer arrays and pointer and integer conversion) are in
+//! `docs/design-u9c-place-ptr.md`; the effect set of a kernel is computed by [`crate::effects`]. `Stmt::Call` and the module type landed later (`check_module`, `run_module`).
 
 use serde::{Deserialize, Serialize};
 use unpopped_vocab::ElementKind;
@@ -196,6 +195,10 @@ pub struct LocalDecl {
     /// [`Place::Ptr`] reads through it; it is never a value in an expression.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer: Option<MemorySpace>,
+    /// `Some(len)`: a per-thread array of `len` such pointers (ROADMAP U104; `pointer` is then `Some`). Its elements are
+    /// written by [`Stmt::StorePtr`] and read by [`PtrExpr::Element`]; it is in scope in the whole function.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub array: Option<u32>,
 }
 
 impl LocalDecl {
@@ -206,6 +209,7 @@ impl LocalDecl {
             elem,
             lanes: 1,
             pointer: None,
+            array: None,
         }
     }
 
@@ -216,6 +220,7 @@ impl LocalDecl {
             elem,
             lanes,
             pointer: None,
+            array: None,
         }
     }
 
@@ -226,6 +231,18 @@ impl LocalDecl {
             elem,
             lanes: 1,
             pointer: Some(space),
+            array: None,
+        }
+    }
+
+    /// A per-thread array of `len` pointers to `elem` values in `space`.
+    #[must_use]
+    pub const fn pointer_array(elem: ElementKind, space: MemorySpace, len: u32) -> Self {
+        Self {
+            elem,
+            lanes: 1,
+            pointer: Some(space),
+            array: Some(len),
         }
     }
 
@@ -250,8 +267,8 @@ pub enum PtrBase {
     Alloc(u32),
 }
 
-/// The right-hand side of a [`Stmt::SetPtr`]. Offsets count elements. There is no null, and no operation that lets a
-/// program observe how a pointer is represented.
+/// The right-hand side of a [`Stmt::SetPtr`]. Offsets count elements. There is no null. The one way a program observes
+/// how a pointer is represented is [`Stmt::PtrToInt`], whose integer is meaningful only in the launch that made it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum PtrExpr {
@@ -284,6 +301,19 @@ pub enum PtrExpr {
         then: u32,
         /// A set pointer local.
         els: u32,
+    },
+    /// The pointer stored at `index` of the pointer array `array` (ROADMAP U104).
+    Element {
+        /// A local declared with [`LocalDecl::pointer_array`].
+        array: u32,
+        /// An integer expression.
+        index: ScalarExpr,
+    },
+    /// The pointer a [`Stmt::PtrToInt`] integer (plus or minus a whole number of elements, in bytes) names, in the space
+    /// the destination local declares (ROADMAP U104). An integer from anywhere else names nothing.
+    FromInt {
+        /// An integer expression.
+        value: ScalarExpr,
     },
 }
 
@@ -986,6 +1016,23 @@ pub enum Stmt {
         local: u32,
         /// The new pointer.
         value: PtrExpr,
+    },
+    /// Store the pointer in local `from` into element `index` of the pointer array `array` (ROADMAP U104).
+    StorePtr {
+        /// A local declared with [`LocalDecl::pointer_array`].
+        array: u32,
+        /// An integer expression.
+        index: ScalarExpr,
+        /// A set pointer local of the array's pointee, in a space the array takes.
+        from: u32,
+    },
+    /// Declare `local` (a `U64` scalar) as the address of the pointer in local `from`, in bytes (ROADMAP U104). Adding a
+    /// multiple of the element size and converting back ([`PtrExpr::FromInt`]) moves by that many elements.
+    PtrToInt {
+        /// The local id.
+        local: u32,
+        /// A set pointer local.
+        from: u32,
     },
     /// Declare `local` as the element at `place`.
     Load {
@@ -3678,7 +3725,7 @@ pub enum KernelError {
     },
     /// A launch with a zero extent, or a subgroup range that is empty or starts at 0.
     BadLaunch,
-    /// A kernel's compute type is a dtype that is stored but not computed: `F8E3M4`, `F8UE4M3` or `F8E8M0`. Each is admitted
+    /// A kernel's compute type is a dtype that is stored but not computed: `F8E3M4`, `F8UE4M3`, `F8UE5M3` or `F8E8M0`. Each is admitted
     /// as a parameter, local or allocation, held in one byte and read and written through a `Cast`.
     /// `I128`, `U128`, `I256` and `U256` are **computed since 0.61.3** (E2) and `F128` since the E3 oracle wiring; whether an
     /// emitter lowers any of these is the emitter's to refuse by name (`docs/emitter-migration-b1.md`). The 6-bit floats run

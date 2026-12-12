@@ -117,6 +117,8 @@ variants! {
     MaskedLoad { .. },
     MaskedStore { .. },
     SetPtr { .. },
+    StorePtr { .. },
+    PtrToInt { .. },
     If { .. },
     For { .. },
     While { .. },
@@ -482,6 +484,29 @@ fn set_ptr() -> KernelFn {
         ],
     );
     k.locals = vec![LocalDecl::pointer(F32, MemorySpace::Global)];
+    k
+}
+
+/// `StorePtr`: a pointer stored into element 0 of a pointer array.
+fn store_ptr() -> KernelFn {
+    let mut k = set_ptr();
+    k.name = "store_ptr".into();
+    k.locals
+        .push(LocalDecl::pointer_array(F32, MemorySpace::Global, 2));
+    k.body.0.push(Stmt::StorePtr {
+        array: 1,
+        index: u(0),
+        from: 0,
+    });
+    k
+}
+
+/// `PtrToInt`: the address of a pointer to element 0 of the buffer.
+fn ptr_to_int() -> KernelFn {
+    let mut k = set_ptr();
+    k.name = "ptr_to_int".into();
+    k.locals.push(LocalDecl::scalar(ElementKind::U64));
+    k.body.0.push(Stmt::PtrToInt { local: 1, from: 0 });
     k
 }
 
@@ -2075,6 +2100,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("MaskedLoad", k(masked_load())),
         ("MaskedStore", k(masked_store())),
         ("SetPtr", k(set_ptr())),
+        ("StorePtr", k(store_ptr())),
+        ("PtrToInt", k(ptr_to_int())),
         ("If", k(if_())),
         ("For", k(for_())),
         ("While", k(while_())),
@@ -2505,10 +2532,10 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
-        // U103 two more, U108 one, and U52's whole-aggregate load one
+        // U103 two more, U108 one, U52's whole-aggregate load one, and U104 two
         assert_eq!(
             ALL.len(),
-            104,
+            106,
             "the Stmt variants this list was written for"
         );
     }

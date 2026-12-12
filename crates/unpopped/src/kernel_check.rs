@@ -45,6 +45,8 @@ struct Scope {
     /// For each local, every base a `SetPtr` can give it.
     ptr_bases: Vec<Vec<crate::kernel::PtrBase>>,
     loop_depth: u32,
+    /// Whether nothing in the module calls the function being checked.
+    entry: bool,
     /// The signatures of the module's functions; empty outside a module (a `Call` is then refused).
     callees: Vec<CalleeSig>,
     /// The signatures of the module's extern declarations.
@@ -95,13 +97,15 @@ pub(crate) fn check_kernel_with(
     pointer::check_decls(k)?;
     let n = k.locals.len();
     let mut sc = Scope {
-        in_scope: vec![false; n],
-        ever_declared: vec![false; n],
+        // a pointer array is in scope everywhere, as an allocation is
+        in_scope: k.locals.iter().map(|d| d.array.is_some()).collect(),
+        ever_declared: k.locals.iter().map(|d| d.array.is_some()).collect(),
         param_local: vec![false; n],
         counter_local: vec![false; n],
         tys: k.locals.iter().map(|d| d.ty()).collect(),
         ptr_bases: pointer::bases(k),
         loop_depth: 0,
+        entry,
         callees,
         externs,
     };
@@ -126,13 +130,13 @@ pub(crate) fn check_kernel_with(
     crate::kernel_uniform::check_barriers(k, &barrier_callees, &cross_callees, &sc.externs, entry)
 }
 
-/// The stored-only floats are no compute type: `F8E3M4` (ROADMAP U68), `F8UE4M3` (U47, the NVFP4 scale) and `F8E8M0` (the MX
+/// The stored-only floats are no compute type: `F8E3M4` (ROADMAP U68), `F8UE4M3` (U47, the NVFP4 scale), `F8UE5M3` (U47) and `F8E8M0` (the MX
 /// block scale). A parameter, local or allocation of one is held in one byte, copied, and read and written through a `Cast`
 /// (`types::node_ty` refuses arithmetic on it).
 fn check_declared_dtypes(k: &KernelFn) -> Result<(), KernelError> {
     if matches!(
         k.compute,
-        ElementKind::F8E3M4 | ElementKind::F8UE4M3 | ElementKind::F8E8M0
+        ElementKind::F8E3M4 | ElementKind::F8UE4M3 | ElementKind::F8UE5M3 | ElementKind::F8E8M0
     ) {
         return Err(KernelError::DtypeNotComputed { dtype: k.compute });
     }
@@ -1158,6 +1162,13 @@ fn check_stmt(
         | Stmt::Barrier { .. } => check_sync_stmt(k, st, sc, declared_here)?,
         Stmt::SetPtr { local, value } => {
             pointer::check_set_ptr(k, *local, value, sc, declared_here)?;
+        }
+        Stmt::StorePtr { array, index, from } => {
+            pointer::check_store_ptr(k, *array, index, *from, sc)?;
+        }
+        Stmt::PtrToInt { local, from } => {
+            pointer::check_ptr_to_int(k, *from, sc)?;
+            declare(k, *local, Ty::Scalar(ElementKind::U64), sc, declared_here)?;
         }
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
         Stmt::Trap => {}
