@@ -1801,9 +1801,12 @@ pub enum Stmt {
     },
     /// A matrix-vector product by one thread: `out[i] = bias[i] + sum_j matrix[i * cols + j] * input[j]` for `i < rows`
     /// and `j < cols` (no `bias` adds nothing). Each place names the **first** element of a run of consecutive elements:
-    /// an allocation element or a rank-1 buffer element; the matrix is row-major. All `F32`. Everything is read before
-    /// `out` is written. The oracle adds the terms in `j` order, rounding each product and each sum; a hardware unit may
-    /// order or round them differently.
+    /// an allocation element or a rank-1 buffer element; the matrix is row-major. `matrix` and `input` are each `F32`,
+    /// `F16`, `Bf16` or an FP8 (`Fp8E4M3FN`, `Fp8E5M2`) element, with `out` and `bias` `F32`; or each `I8` or `U8`, with
+    /// `out` and `bias` `I32`. The two need not be the same element. An emitter reads the elements from the places and
+    /// declines a pair it cannot spell. Everything is read before `out` is written. For the floating-point elements the
+    /// oracle widens each factor exactly to `F32` and adds the terms in `j` order, rounding each product and each sum; a
+    /// hardware unit may order or round them differently. The integer sum is exact, then wraps to `I32`.
     MatVec {
         /// The first of `rows` results.
         out: Place,
@@ -1819,7 +1822,8 @@ pub enum Stmt {
         cols: u32,
     },
     /// Accumulate an outer product into a matrix by one thread: `matrix[i * cols + j] += row[i] * col[j]`. Places and
-    /// shape are as on [`Stmt::MatVec`]; `matrix` is a `ReadWrite` buffer or `Shared` run. Each element's addition is a
+    /// shape are as on [`Stmt::MatVec`]; `row` and `col` take the elements `matrix` and `input` take there, and `matrix`
+    /// is `F32` or `I32` as `out` is there. `matrix` is a `ReadWrite` buffer or `Shared` run. Each element's addition is a
     /// `Relaxed` `Device`-scope atomic add, so threads may accumulate into one matrix; the elements are not updated
     /// together, and the order of the additions is unspecified. Both vectors are read before the first addition.
     OuterAccumulate {
