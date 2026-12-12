@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **Block-scaled `tcgen05.mma`** (`Stmt::Tcgen05Mma::block_scale`; PTX ISA 9.5 9.7.18.10.7, Figures 237, 239, 241, 257-259):
+//! **Block-scaled `tcgen05.mma`** (`Stmt::Tcgen05Mma::block_scale`; PTX ISA 9.5 9.7.18.10.7, Figures 237-278):
 //! `D = (A * scale_A) . (B * scale_B) + D` with the scale matrices in tensor memory. The reference here is written from the
 //! figures, independent of the oracle: tensor-memory word `(lane l, column c)` of the scale of `A` holds the scale of row
 //! `32 c + l`, that of `B` the scale of column `32 c + l` (duplicated to all four 32-lane partitions); a row's `vec` scales
-//! are consecutive bytes of the word from byte `SFA_ID`.
+//! are consecutive bytes of the word from byte `SFA_ID`. A row whose bytes pass the end of the word continues in the word
+//! a whole column group further on: 4 columns for `A`, and for `B` 4 columns up to `N = 128`, 8 above. In the 128-lane
+//! layout of `A` row `r` is lane `r` of one column, and the next group is the next column.
 //!
 //! Tensor memory is written only by an MMA, so the scale words are made by two bf16 products whose `D` is the word: a word
 //! is an `f32` bit pattern, and every pattern used here is a normal float that three bf16 chunks add up to exactly.
@@ -85,6 +87,10 @@ struct Sc {
     dup: bool,
     sfa_col: i64,
     sfb_col: i64,
+    /// `K` of the product.
+    k: u32,
+    /// The 128-lane layout of the scale of `A`.
+    lanes128: bool,
 }
 
 impl Sc {
@@ -101,6 +107,8 @@ impl Sc {
             dup: true,
             sfa_col: 2,
             sfb_col: 1,
+            k: 32,
+            lanes128: false,
         }
     }
     fn mxf4(kind: Tcgen05ScaleKind, vec: u32, sty: ElementKind, n: u32) -> Self {
@@ -111,15 +119,38 @@ impl Sc {
             a_ty: FP4,
             b_ty: FP4,
             n,
+            k: 64,
             ..Sc::mxf8(FP4, FP4, n)
         }
     }
     fn k(self) -> usize {
-        if self.kind == Tcgen05ScaleKind::Mxf8f6f4 {
-            32
-        } else {
-            64
+        self.k as usize
+    }
+    /// Column groups a row's (column's) scale bytes run over.
+    fn groups(self, is_a: bool) -> u32 {
+        let id = if is_a { self.sfa_id } else { self.sfb_id };
+        (id + self.vec).div_ceil(4)
+    }
+    /// Columns from one group to the next.
+    fn stride(self, is_a: bool) -> u32 {
+        match (is_a, self.lanes128, self.n) {
+            (true, true, _) => 1,
+            (true, false, _) => 4,
+            (false, _, n) if n > 128 => 8,
+            (false, _, _) => 4,
         }
+    }
+    /// Columns a group's words take.
+    fn words(self, is_a: bool) -> u32 {
+        match (is_a, self.lanes128) {
+            (true, true) => 1,
+            (true, false) => 4,
+            (false, _) => self.n.div_ceil(32),
+        }
+    }
+    /// Writer products of four columns each.
+    fn writes(self, is_a: bool) -> u32 {
+        ((self.groups(is_a) - 1) * self.stride(is_a) + self.words(is_a)).div_ceil(4)
     }
     /// 4-bit operands that are not packed two to a byte with no padding (`.kind::mxf8f6f4` pads 16-element slots).
     fn padded_fp4(self, ty: ElementKind) -> bool {
@@ -150,6 +181,8 @@ impl Sc {
             sfb: 7,
             sfb_col: u(self.sfb_col),
             sfb_id: self.sfb_id,
+            k: self.k,
+            sfa_128_lane: self.lanes128,
         }
     }
 }
@@ -182,11 +215,11 @@ fn copy(src: u32, dst: u32, total: i64, tmp: u32) -> Stmt {
 
 fn body(sc: Sc) -> Vec<Stmt> {
     let n = i64::from(sc.n);
-    let mma_bf16 = |a: u32, b: u32, d: u32, col: i64| Stmt::Tcgen05Mma {
+    let mma_bf16 = |a: u32, at: i64, b: u32, d: u32, col: i64| Stmt::Tcgen05Mma {
         n: 8,
         ab: BF16,
         acc: F32,
-        a: alloc(a, u(0)),
+        a: alloc(a, u(at)),
         b: alloc(b, u(0)),
         d,
         d_col: u(col),
@@ -255,14 +288,14 @@ fn body(sc: Sc) -> Vec<Stmt> {
             });
             bytes += rows * 32;
         } else if ty == FP4 {
-            out.push(copy(buffer, tile, rows * 32, tmp));
+            out.push(copy(buffer, tile, rows * k / 2, tmp));
         } else {
             out.push(copy(buffer, tile, rows * k, tmp));
         }
     }
-    out.push(copy(3, 8, 128 * 16, 5));
+    out.push(copy(3, 8, 128 * 16 * i64::from(sc.writes(true)), 5));
     out.push(copy(4, 9, 8 * 16, 5));
-    out.push(copy(5, 10, 128 * 16, 5));
+    out.push(copy(5, 10, 128 * 16 * i64::from(sc.writes(false)), 5));
     out.push(copy(6, 11, 8 * 16, 5));
     out.push(Stmt::barrier(Scope::Block));
     if padded {
@@ -275,9 +308,15 @@ fn body(sc: Sc) -> Vec<Stmt> {
             parity: u(0),
         });
     }
-    // the words go where the scale is read from (the writer's eight columns must fit the 32 of the allocation)
-    fill.push(mma_bf16(8, 9, 6, sc.sfa_col.min(24)));
-    fill.push(mma_bf16(10, 11, 7, sc.sfb_col.min(24)));
+    // the words go where the scale is read from, four columns a product in ascending order (each product writes eight
+    // columns, the upper four zero, which the next one overwrites; all must fit the 32 of the allocation)
+    for (is_a, a, b, d, col) in [(true, 8, 9, 6, sc.sfa_col), (false, 10, 11, 7, sc.sfb_col)] {
+        let t = i64::from(sc.writes(is_a));
+        let base = col.min(32 - 4 * t - 4);
+        for i in 0..t {
+            fill.push(mma_bf16(a, i * 128 * 16, b, d, base + 4 * i));
+        }
+    }
     fill.push(main);
     fill.push(Stmt::Tcgen05Commit {
         bar: alloc(3, u(0)),
@@ -287,26 +326,30 @@ fn body(sc: Sc) -> Vec<Stmt> {
         bar: alloc(3, u(0)),
         parity: u(0),
     });
-    out.push(Stmt::Tcgen05Ld {
-        src: 2,
-        col: u(0),
-        count: sc.n,
-        dst: 4,
-    });
-    out.push(counted(
-        0,
-        n,
-        vec![
-            Stmt::Load {
-                local: 3,
-                place: alloc(4, local(0)),
-            },
-            Stmt::Store {
-                place: buf(2, add(mul(tid(), u(n)), local(0))),
-                value: local(3),
-            },
-        ],
-    ));
+    // a load takes at most 128 columns
+    let part = n.min(128);
+    for first in (0..n).step_by(128) {
+        out.push(Stmt::Tcgen05Ld {
+            src: 2,
+            col: u(first),
+            count: part as u32,
+            dst: 4,
+        });
+        out.push(counted(
+            0,
+            part,
+            vec![
+                Stmt::Load {
+                    local: 3,
+                    place: alloc(4, local(0)),
+                },
+                Stmt::Store {
+                    place: buf(2, add(add(mul(tid(), u(n)), u(first)), local(0))),
+                    value: local(3),
+                },
+            ],
+        ));
+    }
     out.push(Stmt::barrier(Scope::Block));
     out.push(on_thread0(vec![
         Stmt::Tcgen05Dealloc {
@@ -347,7 +390,13 @@ fn kernel(sc: Sc) -> KernelFn {
     )
     .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
     let rows = |ty: ElementKind, r: i64| {
-        if ty == FP4 { r * 32 } else { r * sc.k() as i64 }
+        if sc.padded_fp4(ty) {
+            r * 32
+        } else if ty == FP4 {
+            r * sc.k() as i64 / 2
+        } else {
+            r * sc.k() as i64
+        }
     };
     let shared = |name: &str, ty, len: i64| {
         AllocDecl::new(name, MemorySpace::Shared, ty, Extent::Static(len as u32))
@@ -362,13 +411,18 @@ fn kernel(sc: Sc) -> KernelFn {
             Extent::Static(128 * sc.d_cols()),
         ),
         shared("bar", ElementKind::U64, 1),
-        AllocDecl::new("frag", MemorySpace::Private, F32, Extent::Static(sc.n)),
+        AllocDecl::new(
+            "frag",
+            MemorySpace::Private,
+            F32,
+            Extent::Static(sc.n.min(128)),
+        ),
         shared("copy_bar", ElementKind::U64, 1),
         AllocDecl::new("sfa", MemorySpace::Tensor, F32, Extent::Static(128 * 32)),
         AllocDecl::new("sfb", MemorySpace::Tensor, F32, Extent::Static(128 * 32)),
-        shared("wa_a", BF16, 128 * 16),
+        shared("wa_a", BF16, 128 * 16 * i64::from(sc.writes(true))),
         shared("wa_b", BF16, 8 * 16),
-        shared("wb_a", BF16, 128 * 16),
+        shared("wb_a", BF16, 128 * 16 * i64::from(sc.writes(false))),
         shared("wb_b", BF16, 8 * 16),
     ];
     k
@@ -410,11 +464,7 @@ fn b_val(sc: Sc, j: usize, k: usize) -> f64 {
 }
 
 fn input(sc: Sc, ty: ElementKind, rows: usize, f: impl Fn(usize, usize) -> (u8, f32)) -> KernelArg {
-    let k = if sc.k() == 64 || ty != FP4 {
-        sc.k()
-    } else {
-        32
-    };
+    let k = if sc.padded_fp4(ty) { 32 } else { sc.k() };
     let elems: Vec<(u8, f32)> = (0..rows * k).map(|i| f(i / k, i % k)).collect();
     let (elem, bytes): (ElementKind, Vec<u8>) = match ty {
         FP4 => {
@@ -451,7 +501,8 @@ fn scale_byte(sty: ElementKind, is_a: bool, x: usize, c: usize) -> u8 {
             0xBD + (x % 3) as u8
         }
     } else {
-        0x7C + ((x * if is_a { 5 } else { 3 } + c * 3 + usize::from(!is_a)) % 5) as u8
+        // 2^-3 to 2^-1, so that a word with one of these at the top is still a normal float
+        0x7C + ((x * if is_a { 5 } else { 7 } + c + c / 4 + usize::from(!is_a)) % 3) as u8
     }
 }
 fn scale_value(sty: ElementKind, byte: u8) -> f64 {
@@ -463,10 +514,6 @@ fn scale_value(sty: ElementKind, byte: u8) -> f64 {
         2f64.powi(i32::from(byte) - 127)
     }
 }
-fn word(sty: ElementKind, is_a: bool, x: usize) -> u32 {
-    u32::from_le_bytes([0, 1, 2, 3].map(|c| scale_byte(sty, is_a, x, c)))
-}
-
 /// `x` as three bf16 values (as `f32`s, bit-exact in bf16) whose exact sum is `x`.
 fn chunks(w: u32) -> [f32; 3] {
     let x = f64::from(f32::from_bits(w));
@@ -493,20 +540,51 @@ fn bf16_buf(v: &[f32]) -> KernelArg {
     ))
 }
 
-/// The inputs of the product that writes the scale of `A` (`is_a`) or `B` into tensor memory: `D[lane][c]` = the word at
-/// `(lane, c)`, `c` in 0..4: word `c` of lane `l` is the scale of row/column `32 c + l`. For `B` with `dup` off, partition 2
-/// holds a word that differs in the byte `B` reads.
-fn writer(sc: Sc, is_a: bool) -> (KernelArg, KernelArg) {
-    let mut a_in = vec![0f32; 128 * 16];
-    for lane in 0..128 {
-        for c in 0..4 {
-            let x = 32 * c + lane % 32;
-            let mut w = word(sc.sty, is_a, x);
-            if !is_a && !sc.dup && lane / 32 == 2 {
-                w ^= 1 << (8 * sc.sfb_id);
+/// The tensor-memory words `(lane, column)`, columns counted from the scale's first, that the figures give the scale of `A`
+/// (`is_a`) or `B`; a byte no scale sits in is `0x7D`. For `B` with `dup` off, partition 2 differs in a byte `B` reads.
+fn image(sc: Sc, is_a: bool) -> Vec<[u8; 4]> {
+    let cols = 4 * sc.writes(is_a) as usize;
+    let mut out = vec![[0x7Du8; 4]; 128 * cols];
+    let (id, stride) = (
+        if is_a { sc.sfa_id } else { sc.sfb_id } as usize,
+        sc.stride(is_a) as usize,
+    );
+    let count = if is_a { 128 } else { sc.n as usize };
+    for x in 0..count {
+        for c in 0..sc.vec as usize {
+            let p = id + c;
+            let lanes: Vec<(usize, usize)> = if is_a && sc.lanes128 {
+                vec![(x, 0)]
+            } else {
+                // every partition holds the same bytes (of `A` only the first is read)
+                (0..4).map(|q| (32 * q + x % 32, x / 32)).collect()
+            };
+            for (lane, col) in lanes {
+                out[lane * cols + col + p / 4 * stride][p % 4] = scale_byte(sc.sty, is_a, x, p);
             }
-            for (t, ch) in chunks(w).into_iter().enumerate() {
-                a_in[lane * 16 + 3 * c + t] = ch;
+        }
+    }
+    if !is_a && !sc.dup {
+        for lane in 64..96 {
+            out[lane * cols][id] ^= 1;
+        }
+    }
+    out
+}
+
+/// The inputs of the products that write the image into tensor memory, four columns a product: `D[lane][c]` of product `t`
+/// is the word at `(lane, 4 t + c)`.
+fn writer(sc: Sc, is_a: bool) -> (KernelArg, KernelArg) {
+    let image = image(sc, is_a);
+    let writes = sc.writes(is_a) as usize;
+    let mut a_in = vec![0f32; 128 * 16 * writes];
+    for t in 0..writes {
+        for lane in 0..128 {
+            for c in 0..4 {
+                let w = u32::from_le_bytes(image[lane * 4 * writes + 4 * t + c]);
+                for (i, ch) in chunks(w).into_iter().enumerate() {
+                    a_in[t * 128 * 16 + lane * 16 + 3 * c + i] = ch;
+                }
             }
         }
     }
@@ -681,23 +759,28 @@ fn a_scale_column_past_the_allocation_traps() {
     );
 }
 
+/// Apply `edit` to the block scaling of the kernel's scaled product.
+fn edit_scale(k: &mut KernelFn, edit: &dyn Fn(&mut Tcgen05BlockScale)) {
+    fn each(stmts: &mut [Stmt], edit: &dyn Fn(&mut Tcgen05BlockScale)) {
+        for s in stmts {
+            match s {
+                Stmt::Tcgen05Mma {
+                    block_scale: Some(bs),
+                    ..
+                } => edit(bs),
+                Stmt::If { then, .. } => each(&mut then.0, edit),
+                _ => {}
+            }
+        }
+    }
+    each(&mut k.body.0, edit);
+}
+
 #[test]
 fn the_checker_applies_the_table_70_and_71_rules() {
     let refused = |sc: Sc, edit: &dyn Fn(&mut Tcgen05BlockScale)| {
         let mut k = kernel(sc);
-        fn each(stmts: &mut [Stmt], edit: &dyn Fn(&mut Tcgen05BlockScale)) {
-            for s in stmts {
-                match s {
-                    Stmt::Tcgen05Mma {
-                        block_scale: Some(bs),
-                        ..
-                    } => edit(bs),
-                    Stmt::If { then, .. } => each(&mut then.0, edit),
-                    _ => {}
-                }
-            }
-        }
-        each(&mut k.body.0, edit);
+        edit_scale(&mut k, edit);
         matches!(
             check_kernel(&k),
             Err(KernelError::Tcgen05Unsupported { .. })
@@ -733,4 +816,163 @@ fn the_checker_applies_the_table_70_and_71_rules() {
         refused(nv, &|b| b.kind = Tcgen05ScaleKind::Mxf8f6f4),
         "FP4 packed needs mxf4"
     );
+}
+
+// ---- K = 96, K = 128 and the 128-lane layout of the scale of A -----------------------------------------------------
+
+fn wide(kind: Tcgen05ScaleKind, k: u32, vec: u32, sty: ElementKind, n: u32, ids: (u32, u32)) -> Sc {
+    Sc {
+        k,
+        sfa_id: ids.0,
+        sfb_id: ids.1,
+        ..Sc::mxf4(kind, vec, sty, n)
+    }
+}
+
+fn matches_reference(sc: Sc) {
+    assert_eq!(
+        run(&kernel(sc), sc),
+        Ok(expected(sc)),
+        "{:?}, K = {}, scale_vec {}, {:?}, ids ({}, {}), n = {}, 128 lanes {}",
+        sc.kind,
+        sc.k,
+        sc.vec,
+        sc.sty,
+        sc.sfa_id,
+        sc.sfb_id,
+        sc.n,
+        sc.lanes128
+    );
+}
+
+const MXF4: Tcgen05ScaleKind = Tcgen05ScaleKind::Mxf4;
+const NVF4: Tcgen05ScaleKind = Tcgen05ScaleKind::Mxf4Nvf4;
+
+#[test]
+fn k_96_takes_three_or_six_scales_per_row() {
+    // the ids past 1 (vec 3) and past 0 (vec 6) spill into the next column group
+    for ids in [(0, 0), (1, 1), (2, 3), (3, 2)] {
+        matches_reference(wide(MXF4, 96, 3, UE8, 8, ids));
+    }
+    matches_reference(wide(MXF4, 96, 3, UE8, 256, (2, 3)));
+    for ids in [(0, 0), (2, 2)] {
+        matches_reference(wide(NVF4, 96, 6, UE8, 8, ids));
+        matches_reference(wide(NVF4, 96, 6, UE4, 64, ids));
+    }
+    matches_reference(wide(NVF4, 96, 3, UE4, 64, (1, 2)));
+}
+
+#[test]
+fn k_128_takes_four_or_eight_scales_per_row() {
+    matches_reference(wide(MXF4, 128, 4, UE8, 8, (0, 0)));
+    matches_reference(wide(NVF4, 128, 8, UE8, 64, (0, 0)));
+    matches_reference(wide(NVF4, 128, 8, UE4, 256, (0, 0)));
+    matches_reference(wide(NVF4, 128, 4, UE4, 256, (0, 0)));
+}
+
+#[test]
+fn the_128_lane_layout_puts_row_r_of_a_in_lane_r() {
+    for id in 0..4 {
+        matches_reference(Sc {
+            sfa_id: id,
+            lanes128: true,
+            ..Sc::mxf8(E4, E4, 8)
+        });
+    }
+    for sc in [
+        wide(MXF4, 64, 2, UE8, 8, (2, 0)),
+        wide(NVF4, 64, 4, UE4, 64, (0, 0)),
+        wide(MXF4, 96, 3, UE8, 8, (2, 0)),
+        wide(NVF4, 96, 6, UE8, 8, (2, 0)),
+        wide(NVF4, 128, 8, UE4, 64, (0, 0)),
+    ] {
+        matches_reference(Sc {
+            lanes128: true,
+            ..sc
+        });
+    }
+}
+
+#[test]
+fn the_two_layouts_of_the_scale_of_a_are_not_interchangeable() {
+    // the control: the words are written in the 32-lane layout and read in the 128-lane one
+    let sc = Sc::mxf8(E4, E4, 8);
+    let mut k = kernel(sc);
+    edit_scale(&mut k, &|b| b.sfa_128_lane = true);
+    assert_ne!(run(&k, sc), Ok(expected(sc)));
+}
+
+#[test]
+fn an_overflow_column_past_the_allocation_traps() {
+    // four columns of the first group fit from 26, the second group (at 30) does not
+    let sc = Sc {
+        sfa_col: 26,
+        ..wide(MXF4, 96, 3, UE8, 8, (2, 0))
+    };
+    assert!(matches!(
+        run(&kernel(sc), sc),
+        Err(KernelTrap::AllocOutOfBounds { alloc: 6 })
+    ));
+}
+
+#[test]
+fn the_checker_applies_the_k_rules() {
+    let refused = |sc: Sc, edit: &dyn Fn(&mut Tcgen05BlockScale)| {
+        let mut k = kernel(sc);
+        edit_scale(&mut k, edit);
+        matches!(
+            check_kernel(&k),
+            Err(KernelError::Tcgen05Unsupported { .. })
+        )
+    };
+    let fp8 = Sc::mxf8(E4, E4, 8);
+    // PTX gives mxf8f6f4 a K = 64 form too, whose block the text states two ways: not built
+    assert!(refused(fp8, &|b| b.k = 64), "mxf8f6f4 K is 32");
+    assert!(
+        !refused(fp8, &|b| b.sfa_128_lane = true),
+        "128 lanes admitted"
+    );
+    let six = wide(NVF4, 96, 6, UE8, 8, (0, 0));
+    assert_eq!(check_kernel(&kernel(six)), Ok(()), "the control passes");
+    for k in [32, 80, 160, 256] {
+        assert!(
+            refused(six, &|b| b.k = k),
+            "K = {k} is not a K of the FP4 kinds"
+        );
+    }
+    assert!(
+        refused(six, &|b| b.sfa_id = 1),
+        "SFA_ID is 0 or 2 for six scales"
+    );
+    assert!(
+        refused(six, &|b| b.sfb_id = 3),
+        "SFB_ID is 0 or 2 for six scales"
+    );
+    assert!(
+        refused(six, &|b| b.vec = 4),
+        "K = 96 takes three or six scales"
+    );
+    let eight = wide(NVF4, 128, 8, UE8, 8, (0, 0));
+    assert_eq!(check_kernel(&kernel(eight)), Ok(()));
+    assert!(
+        refused(eight, &|b| b.sfa_id = 2),
+        "SFA_ID is 0 for eight scales"
+    );
+    assert!(
+        refused(eight, &|b| b.vec = 6),
+        "K = 128 takes four or eight scales"
+    );
+    let four = wide(MXF4, 128, 4, UE8, 8, (0, 0));
+    assert_eq!(check_kernel(&kernel(four)), Ok(()));
+    assert!(
+        refused(four, &|b| b.vec = 8),
+        "mxf4 has the .block32 form only"
+    );
+    let three = wide(MXF4, 96, 3, UE8, 8, (3, 0));
+    assert_eq!(
+        check_kernel(&kernel(three)),
+        Ok(()),
+        "SFA_ID 3 for three scales"
+    );
+    assert!(refused(three, &|b| b.sfa_id = 4));
 }

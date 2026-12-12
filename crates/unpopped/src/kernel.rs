@@ -790,13 +790,15 @@ pub enum Tcgen05CpUnpack {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tcgen05ScaleKind {
     /// `.kind::mxf8f6f4`: `K` is 32, `scale_vec::1X` (`.block32`), the scale type `F8E8M0`; the operands are 8-bit floats or
-    /// FP4 in the padded 16-byte slots a `CopyUnpack` writes, as for the unscaled `.kind::f8f6f4`.
+    /// FP4 in the padded 16-byte slots a `CopyUnpack` writes, as for the unscaled `.kind::f8f6f4`. PTX also gives this kind
+    /// a `K = 64` form whose block size its text states two ways (32 and `K`); it is not built.
     Mxf8f6f4,
-    /// `.kind::mxf4`: `K` is 64, FP4 `A` and `B` packed two to a byte with no padding (PTX ISA 9.5 9.7.18.10.4.6),
-    /// `scale_vec::2X` (`.block32`), the scale type `F8E8M0`.
+    /// `.kind::mxf4`: `K` is 64, 96 or 128, FP4 `A` and `B` packed two to a byte with no padding (PTX ISA 9.5
+    /// 9.7.18.10.4.6), one scale per 32 `k` (`.block32`: `scale_vec::2X` at `K = 64`, three or four scales above), the
+    /// scale type `F8E8M0`.
     Mxf4,
-    /// `.kind::mxf4nvf4`: `K` is 64, packed FP4 as [`Tcgen05ScaleKind::Mxf4`], `scale_vec::2X` (`.block32`, scale `F8E8M0` or
-    /// `F8UE4M3`) or `scale_vec::4X` (`.block16`, the same two scale types).
+    /// `.kind::mxf4nvf4`: `K` is 64, 96 or 128, packed FP4 as [`Tcgen05ScaleKind::Mxf4`], one scale per 32 `k` (`.block32`)
+    /// or per 16 (`.block16`), the scale type `F8E8M0` or `F8UE4M3`.
     Mxf4Nvf4,
 }
 
@@ -804,18 +806,23 @@ pub enum Tcgen05ScaleKind {
 /// the scale matrices living in tensor memory. Each row of `A` and each column of `B` is cut into `vec` chunks of
 /// `K / vec` elements and chunk `c` of a row (column) is multiplied by the row's (column's) scale `c`.
 ///
-/// **Layout read from Figures 237, 239, 241, 257, 258 and 259 (the 32-lane form; the `sm_107f` 128-lane form and the
-/// `K = 96`, `K = 128/256` block forms are not modelled):** tensor-memory word `(lane l, column sfa_col + c)` holds the
-/// scale of row `32 c + l` of `A` (`c` in 0..4, so lanes 32 and up hold nothing the instruction reads) and word
-/// `(lane l, column sfb_col + c)` the scale of column `32 c + l` of `B` (`c` in 0..8, `n / 32` rounded up columns). Within
-/// a word the scales of a row are `vec` consecutive bytes from byte `sfa_id` (`sfb_id`): `sfa_id` is 0 to 3 for `vec = 1`,
-/// 0 or 2 for `vec = 2` and 0 for `vec = 4`. The scale of `B` "needs to be duplicated to all 32 lane partitions" (PTX): the
-/// oracle traps `KernelTrap::TmemMisuse` when the four partitions of a word it reads differ.
+/// **Layout read from the figures of 9.7.18.10.7 (Figures 237 to 278):** in the 32-lane form tensor-memory word
+/// `(lane l, column sfa_col + c)` holds the scale of row `32 c + l` of `A` (`c` in 0..4, so lanes 32 and up hold nothing
+/// the instruction reads) and word `(lane l, column sfb_col + c)` the scale of column `32 c + l` of `B` (`c` in 0..8,
+/// `n / 32` rounded up columns). With [`Tcgen05BlockScale::sfa_128_lane`] (`sm_107f`; `A` only) word
+/// `(lane r, column sfa_col)` holds the scale of row `r`. Within a word the scales of a row are consecutive bytes from
+/// byte `sfa_id` (`sfb_id`); the `vec` bytes from there that pass the end of the word continue at byte 0 of the word one
+/// column group further on: 4 columns on for `A` (1 in the 128-lane form), and for `B` 4 columns on for `n` up to 128 and
+/// 8 above. The id is 0 to 3 for `vec` 1 or 3, 0 or 2 for `vec` 2 or 6 and 0 for `vec` 4 or 8. (PTX's instruction
+/// descriptor table lists 0 or 2 for the FP4 kinds; its `K = 96` `.block32` figures show all four, which is what is
+/// admitted.) The scale of `B` "needs to be duplicated to all 32 lane partitions" (PTX): the oracle traps
+/// `KernelTrap::TmemMisuse` when the four partitions of a word it reads differ.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tcgen05BlockScale {
     /// The `.kind`.
     pub kind: Tcgen05ScaleKind,
-    /// Scale factors per row of `A` and per column of `B`: 1, 2 or 4 (`.scale_vec::1X`, `2X`, `4X`).
+    /// Scale factors per row of `A` and per column of `B`: `K / 32` (`.block32`; 1 for `.kind::mxf8f6f4`) or `K / 16`
+    /// (`.block16`, `.kind::mxf4nvf4` only).
     pub vec: u32,
     /// The scale type: `F8E8M0` (`.ue8m0`) or `F8UE4M3` (`.ue4m3`, `.kind::mxf4nvf4` only).
     #[serde(with = "crate::text::ek")]
@@ -832,6 +839,10 @@ pub struct Tcgen05BlockScale {
     pub sfb_col: ScalarExpr,
     /// The byte offset of the scale of `B` in its word (`SFB_ID`).
     pub sfb_id: u32,
+    /// `K` of the product: 32 for `.kind::mxf8f6f4`; 64, 96 (`sm_103a`, `sm_107a`) or 128 (`sm_107f`) for the FP4 kinds.
+    pub k: u32,
+    /// The 128-lane layout of the scale of `A` (`sm_107f`, instruction descriptor bit 26).
+    pub sfa_128_lane: bool,
 }
 
 /// Where one leaf of a [`Stmt::StoreAggregate`] goes, or comes from in a [`Stmt::LoadGroup`].
