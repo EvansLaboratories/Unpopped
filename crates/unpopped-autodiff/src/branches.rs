@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use unpopped::ir::{BinaryOp, ScalarExpr as E};
+use unpopped::ir::ScalarExpr as E;
 use unpopped::kernel::{Block, KernelFn, Stmt};
 use unpopped_vocab::ElementKind;
 
@@ -19,9 +19,6 @@ use crate::{AutodiffError, Tangents, add_local};
 fn zero(compute: ElementKind, elem: ElementKind) -> E {
     if has_tangent(elem) {
         constant_in(compute, 0.0, elem)
-    } else if elem == ElementKind::Bool {
-        let n = || Box::new(E::ConstInt(0, ElementKind::U32));
-        E::Binary(BinaryOp::CmpNe, n(), n())
     } else {
         E::ConstInt(0, elem)
     }
@@ -52,6 +49,10 @@ pub(crate) fn hoist(mut k: KernelFn) -> Result<KernelFn, AutodiffError> {
             return Err(unsupported(
                 "a vector or pointer local declared in a branch or a loop",
             ));
+        }
+        // No expression of the IR is a constant `Bool`, so there is nothing to declare it with.
+        if decl.elem == ElementKind::Bool {
+            return Err(unsupported("a Bool local declared in a branch or a loop"));
         }
         let init = zero(k.compute, decl.elem);
         body.push(Stmt::Let { local, init });
@@ -156,6 +157,8 @@ pub(crate) struct Forward<'a> {
     rules: &'a Tangents,
     /// What each `Call` in the function stands for.
     custom: &'a [Custom],
+    /// Locals the reverse sweep never reads, whose old values are not kept.
+    flags: &'a BTreeSet<u32>,
     /// The most passes one entry of a `While` may make, if the caller gave a bound.
     pub(crate) most_passes: Option<u32>,
     pub(crate) out: &'a mut KernelFn,
@@ -168,12 +171,18 @@ impl<'a> Forward<'a> {
     /// each loop counter.
     pub(crate) fn run(
         k: &KernelFn,
-        (rules, custom, most_passes): (&'a Tangents, &'a [Custom], Option<u32>),
+        (rules, custom, flags, most_passes): (
+            &'a Tangents,
+            &'a [Custom],
+            &'a BTreeSet<u32>,
+            Option<u32>,
+        ),
         out: &'a mut KernelFn,
     ) -> Result<(Vec<Stmt>, Vec<Step>), AutodiffError> {
         let mut sweep = Self {
             rules,
             custom,
+            flags,
             most_passes,
             out,
             kept: Vec::new(),
@@ -211,7 +220,7 @@ impl<'a> Forward<'a> {
                 continue;
             }
             let saved = match s {
-                Stmt::Assign { local, .. } => {
+                Stmt::Assign { local, .. } if !self.flags.contains(local) => {
                     let elem = self.out.locals[*local as usize].elem;
                     Some(self.keep(elem, E::Local(*local), nest, &mut body))
                 }

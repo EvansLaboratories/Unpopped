@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Reverse mode: the original statements run first, then their adjoints, last one first. An `If` is reversed by an `If`
 //! on the value its condition had, and a `For` or a `While` by a loop that goes through its passes from the last to the
-//! first.
+//! first. Early exits are rewritten as flags before either sweep.
 //!
 //! A local that is assigned again keeps its earlier value in a copy, and the reverse sweep puts it back when it passes
 //! that assignment, so every adjoint reads the values its statement read. The partial derivatives come from the forward
 //! rules, with the tangent of one local set to one, so the two modes share every formula.
+
+use std::collections::BTreeSet;
 
 use unpopped::ir::ScalarExpr as E;
 use unpopped::kernel::{
@@ -14,6 +16,7 @@ use unpopped::kernel::{
 use unpopped_vocab::ElementKind;
 
 use crate::branches::{Forward, Step, hoist};
+use crate::exits;
 use crate::floats::{has_tangent, rounded};
 use crate::inline::Custom;
 use crate::loops::{Kept, backwards};
@@ -47,7 +50,7 @@ use crate::{AutodiffError, Tangents, add_local, check_types, local_ty, variant_n
 /// An [`AutodiffError`] naming what cannot be differentiated.
 pub fn reverse(kernel: &KernelFn, wrt: &[usize]) -> Result<KernelFn, AutodiffError> {
     check_kernel(kernel).map_err(AutodiffError::Invalid)?;
-    transform(kernel.resolve_aggregates().into_owned(), wrt, (&[], None))
+    lowered(kernel, wrt, None)
 }
 
 /// [`reverse`] of a kernel that may also hold `While`, whose condition and body may read anything the other statements
@@ -63,22 +66,32 @@ pub fn reverse_bounded(
     most_passes: u32,
 ) -> Result<KernelFn, AutodiffError> {
     check_kernel(kernel).map_err(AutodiffError::Invalid)?;
-    let source = kernel.resolve_aggregates().into_owned();
-    transform(source, wrt, (&[], Some(most_passes)))
+    lowered(kernel, wrt, Some(most_passes))
 }
 
-/// [`reverse`] of a function in which `Call { callee: i }` stands for `custom[i]`: the only calls it can hold, since
-/// a checked kernel has none.
+fn lowered(
+    kernel: &KernelFn,
+    wrt: &[usize],
+    most_passes: Option<u32>,
+) -> Result<KernelFn, AutodiffError> {
+    let mut source = kernel.resolve_aggregates().into_owned();
+    let mut flags = BTreeSet::new();
+    exits::lower(&mut source, &mut flags);
+    transform(source, wrt, (&[], &flags, most_passes))
+}
+
+/// [`reverse`] of a function whose early exits are already rewritten, and in which `Call { callee: i }` stands for
+/// `custom[i]`: the only calls it can hold, since a checked kernel has none. `flags` are the locals of the rewrite.
 pub(crate) fn transform(
     source: KernelFn,
     wrt: &[usize],
-    (custom, most_passes): (&[Custom], Option<u32>),
+    (custom, flags, most_passes): (&[Custom], &BTreeSet<u32>, Option<u32>),
 ) -> Result<KernelFn, AutodiffError> {
     check_supported(&source, wrt)?;
     let source = hoist(source)?;
     let mut out = source.clone();
     let mut sweep = Reverse::declare(&source, wrt, &mut out)?;
-    let rules = (&sweep.rules, custom, most_passes);
+    let rules = (&sweep.rules, custom, flags, most_passes);
     let (mut body, steps) = Forward::run(&source, rules, &mut out)?;
     sweep.start(&mut out, &mut body);
     sweep.steps(&steps, &mut out, &mut body)?;
@@ -107,7 +120,7 @@ fn check_supported(k: &KernelFn, wrt: &[usize]) -> Result<(), AutodiffError> {
 fn check_block(block: &Block) -> Result<(), AutodiffError> {
     for s in &block.0 {
         match s {
-            Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Call { .. } => {}
+            Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Call { .. } | Stmt::Trap => {}
             Stmt::Load {
                 place: Place::Logical { .. } | Place::Alloc { .. },
                 ..

@@ -520,7 +520,6 @@ fn loops_reverse_mode_cannot_keep_are_refused() {
     assert!(refusal(&looping((0, 3, 0), vec![])).contains("zero step"));
     assert!(refusal(&looping((0, 100_000, 1), vec![])).contains("more than"));
     assert!(reverse(&looping((0, 65_536, 1), vec![]), &[0, 1]).is_ok());
-    assert!(refusal(&looping((0, 3, 1), vec![Stmt::Break])).contains("Break"));
     // The bound is the loop's own start, but not written as a constant.
     let mut computed = looping((0, 3, 1), vec![]);
     if let Stmt::For { end, .. } = &mut computed.body.0[0] {
