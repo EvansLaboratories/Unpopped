@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.116.7` — `KernelFn::program_model` and `ProgramModel::ThreadSpmd`, a kernel states its program model (ROADMAP U65 option A)
+
+A kernel can now state the program model it is written in. `ProgramModel` is `non_exhaustive` with one value, `ThreadSpmd`, the thread layer every kernel is already written in; it is the default and is not serialized, so no kernel changes its text or its revision hash. `KernelFn::with_program_model` sets it. Nothing lowers from another model: the `BlockSpmd` value and its lowering are option B of `docs/options-u65-block-spmd.md` and wait for a read. Verified by `tests/kernel_program_model.rs` (default, omitted from text, round trip, a text that states it).
+
+---
+
 ## `0.116.6` — a reduction loop seeded with element 0 lifts again (`unpopped-convert`)
 
 `acc = inK[0]; for (i = 1; i < n; ++i) acc = fmaxf(acc, inK[i]);` (and the `fminf`, `+=` forms) lifts as the reduction over every element again. It declined since the recognisers began to require an ascending loop to start at 0 (0.83.0). It is read that way only when the per-element body is exactly `inK[i]`, the seed is a statement just before the loop in the same block, and nothing else writes the accumulator or takes its address; every other loop from 1 still declines. Verified by two tests in `tests/reduce_scan_loop_steps.rs`.

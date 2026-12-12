@@ -1,3 +1,0 @@
-kind: `KernelFn::program_model` and `ProgramModel::ThreadSpmd`, a kernel states its program model (ROADMAP U65 option A)
----
-A kernel can now state the program model it is written in. `ProgramModel` is `non_exhaustive` with one value, `ThreadSpmd`, the thread layer every kernel is already written in; it is the default and is not serialized, so no kernel changes its text or its revision hash. `KernelFn::with_program_model` sets it. Nothing lowers from another model: the `BlockSpmd` value and its lowering are option B of `docs/options-u65-block-spmd.md` and wait for a read. Verified by `tests/kernel_program_model.rs` (default, omitted from text, round trip, a text that states it).
