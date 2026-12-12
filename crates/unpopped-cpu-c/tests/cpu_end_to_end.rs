@@ -250,7 +250,7 @@ fn cpu_c_kernels_launch_and_match_the_oracle() {
         return;
     };
 
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
     let a: Vec<f32> = vec![3.0, -1.5, 0.0, 2.25, -7.0, 10.0, 0.5];
@@ -339,7 +339,7 @@ fn max_propagates_nan_through_a_real_compiler() {
         return;
     };
 
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
     // Seven lanes, not four: the planner vectorizes a 4-element contiguous cell
@@ -435,7 +435,7 @@ fn fma_is_fused_through_a_real_compiler() {
         );
         return;
     };
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
     let inputs = fma_inputs();
@@ -537,7 +537,7 @@ fn s16_arithmetic_wraps_identically_in_the_emitter_and_the_oracle() {
         );
         return;
     };
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
     //                       overflow  underflow   plain   identity
@@ -667,7 +667,7 @@ fn u32_arithmetic_is_unsigned_in_the_emitter_and_the_oracle() {
         );
         return;
     };
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
     //                 above i32::MAX   wraps 2^32   plain   max      identity
@@ -826,7 +826,7 @@ fn a_moved_nan_keeps_its_exact_encoding_through_a_real_compiler() {
         );
         return;
     };
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
     let dt = ElementKind::Fp8E5M2;
@@ -900,7 +900,7 @@ fn fp8_kernels_round_trip_against_the_oracles_independent_codec() {
         );
         return;
     };
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
     for (tag, dt) in [
@@ -1101,7 +1101,7 @@ fn half_kernels_round_trip_against_the_oracles_independent_codec() {
         );
         return;
     };
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
     for (tag, dt, mults) in [
@@ -1216,7 +1216,7 @@ fn a_narrow_float_predicate_stores_the_right_mask() {
         eprintln!("SKIP a_narrow_float_predicate_stores_the_right_mask: no host C compiler.");
         return;
     };
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
     // (tag, dtype, C carrier, pattern count, the pattern of 1.0)
@@ -1333,7 +1333,7 @@ fn sub_byte_kernels_preserve_packing_through_a_real_compiler() {
         eprintln!("SKIP sub_byte_kernels_preserve_packing_through_a_real_compiler: no C compiler.");
         return;
     };
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
     // (tag, dtype, a, b) — `a + b` stays in range for every lane, so any
@@ -1490,7 +1490,7 @@ fn complex_kernels_compute_the_mixing_product_a_real_compiler_accepts() {
         eprintln!("SKIP complex_kernels_...: no C compiler.");
         return;
     };
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
     // Both operands carry a non-zero imaginary part everywhere, so `(ac, bd)`
@@ -1821,7 +1821,7 @@ fn a_sign_edit_agrees_with_the_oracle_on_every_fp8_byte() {
         );
         return;
     };
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
     let pats: Vec<u8> = (0u8..=255).collect();
@@ -2199,7 +2199,7 @@ fn run_typed_cases(cases: Vec<(String, Expr, ElementKind, ElementKind, Vec<f64>)
         eprintln!("SKIP typed e2e: no host C compiler");
         return;
     };
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
     let n_cases = cases.len();
     let results: Vec<Result<Vec<String>, String>> = std::thread::scope(|sc| {
@@ -2617,7 +2617,7 @@ fn run_qualified(
     inputs: &[Vec<f32>],
 ) -> Option<(Vec<f64>, Vec<f64>)> {
     let cc = find_compiler()?;
-    let dir: PathBuf = std::env::temp_dir().join("unpopped-e2e");
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
     let n_in = inputs.len() as u8;
     let op = OpDef::elementwise(tag, n_in, &[ElementKind::F32], body);
