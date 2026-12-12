@@ -97,8 +97,9 @@ pub(crate) fn check_kernel_with(
     pointer::check_decls(k)?;
     let n = k.locals.len();
     let mut sc = Scope {
-        in_scope: vec![false; n],
-        ever_declared: vec![false; n],
+        // a pointer array is in scope everywhere, as an allocation is
+        in_scope: k.locals.iter().map(|d| d.array.is_some()).collect(),
+        ever_declared: k.locals.iter().map(|d| d.array.is_some()).collect(),
         param_local: vec![false; n],
         counter_local: vec![false; n],
         tys: k.locals.iter().map(|d| d.ty()).collect(),
@@ -108,11 +109,6 @@ pub(crate) fn check_kernel_with(
         callees,
         externs,
     };
-    for (i, d) in k.locals.iter().enumerate() {
-        // a pointer array is in scope everywhere, as an allocation is
-        sc.in_scope[i] = d.array.is_some();
-        sc.ever_declared[i] = d.array.is_some();
-    }
     for p in &k.params {
         match &p.kind {
             ParamKind::Scalar { ty, local } => declare_param_local(k, &mut sc, *ty, *local)?,

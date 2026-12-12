@@ -198,6 +198,23 @@ pub(super) fn check_set_ptr(
     sc: &mut Scope,
     declared_here: &mut Vec<usize>,
 ) -> Result<(), KernelError> {
+    check_ptr_value(k, local, value, sc)?;
+    let i = local as usize;
+    if !sc.in_scope[i] {
+        sc.in_scope[i] = true;
+        sc.ever_declared[i] = true;
+        declared_here.push(i);
+    }
+    Ok(())
+}
+
+/// The right-hand side of a `SetPtr` of `local`.
+fn check_ptr_value(
+    k: &KernelFn,
+    local: u32,
+    value: &PtrExpr,
+    sc: &Scope,
+) -> Result<(), KernelError> {
     let want = pointee(k, local)?;
     match value {
         PtrExpr::Base { base, index } => {
@@ -205,25 +222,7 @@ pub(super) fn check_set_ptr(
             integer(k, local, index, sc)?;
         }
         PtrExpr::FromArray { array, index } => {
-            match k.params.get(*array as usize).map(|p| &p.kind) {
-                Some(ParamKind::PtrArray { elem, .. }) if *elem == want.0 => {}
-                Some(ParamKind::PtrArray { .. }) => {
-                    return refuse(
-                        local,
-                        "an array pointer whose element type is not the pointee",
-                    );
-                }
-                _ => return Err(KernelError::BadPlace { buffer: *array }),
-            }
-            if !takes(want.1, MemorySpace::Global) {
-                return refuse(
-                    local,
-                    "an array pointer set into a pointer of another memory space",
-                );
-            }
-            if array_targets(k, *array).is_empty() {
-                return refuse(local, "a pointer array no buffer parameter can satisfy");
-            }
+            check_from_array(k, local, *array, want)?;
             integer(k, local, index, sc)?;
         }
         PtrExpr::Offset { from, by } => {
@@ -251,11 +250,34 @@ pub(super) fn check_set_ptr(
             integer(k, local, value, sc)?;
         }
     }
-    let i = local as usize;
-    if !sc.in_scope[i] {
-        sc.in_scope[i] = true;
-        sc.ever_declared[i] = true;
-        declared_here.push(i);
+    Ok(())
+}
+
+/// A pointer array parameter a `SetPtr` of `local` reads: of the pointee, `Global`, and satisfiable.
+fn check_from_array(
+    k: &KernelFn,
+    local: u32,
+    array: u32,
+    want: (ElementKind, MemorySpace),
+) -> Result<(), KernelError> {
+    match k.params.get(array as usize).map(|p| &p.kind) {
+        Some(ParamKind::PtrArray { elem, .. }) if *elem == want.0 => {}
+        Some(ParamKind::PtrArray { .. }) => {
+            return refuse(
+                local,
+                "an array pointer whose element type is not the pointee",
+            );
+        }
+        _ => return Err(KernelError::BadPlace { buffer: array }),
+    }
+    if !takes(want.1, MemorySpace::Global) {
+        return refuse(
+            local,
+            "an array pointer set into a pointer of another memory space",
+        );
+    }
+    if array_targets(k, array).is_empty() {
+        return refuse(local, "a pointer array no buffer parameter can satisfy");
     }
     Ok(())
 }

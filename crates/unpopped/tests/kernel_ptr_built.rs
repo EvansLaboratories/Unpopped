@@ -251,80 +251,101 @@ fn a_pointer_from_an_integer_keeps_its_buffers_role() {
     assert!(t.contains("does not allow"), "{t}");
 }
 
-#[test]
-fn another_threads_private_memory_is_not_named_by_its_address() {
-    let id = ScalarExpr::Exec(unpopped::exec::ExecId::ThreadIdx(0));
-    let shared = Place::Alloc {
+fn shared_slot() -> Place {
+    Place::Alloc {
         alloc: 1,
         index: n(0),
-    };
-    let read = || {
-        vec![
-            Stmt::Load {
-                local: OTHER,
-                place: shared.clone(),
+    }
+}
+
+/// Convert the published address and copy the element behind it to `out(0)`.
+fn read_published() -> Vec<Stmt> {
+    vec![
+        Stmt::Load {
+            local: OTHER,
+            place: shared_slot(),
+        },
+        from_int(1, local(OTHER)),
+        Stmt::Load {
+            local: VALUE,
+            place: via(1),
+        },
+        Stmt::Store {
+            place: out(0),
+            value: local(VALUE),
+        },
+    ]
+}
+
+/// Store a value in this thread's `Private` element and take its address into `ADDR`.
+fn own_private_address() -> Vec<Stmt> {
+    vec![
+        Stmt::Store {
+            place: Place::Alloc {
+                alloc: 0,
+                index: n(0),
             },
-            from_int(1, local(OTHER)),
-            Stmt::Load {
-                local: VALUE,
-                place: via(1),
+            value: ScalarExpr::ConstInt(5, U32),
+        },
+        set(
+            0,
+            PtrExpr::Base {
+                base: PtrBase::Alloc(0),
+                index: n(0),
             },
-            Stmt::Store {
-                place: out(0),
-                value: local(VALUE),
-            },
-        ]
-    };
-    // thread 0 publishes the address of its own `Private` element; `reader` converts it after the barrier
-    let kernel_for = |reader: i64| {
-        let body = vec![
-            Stmt::Store {
-                place: Place::Alloc {
-                    alloc: 0,
-                    index: n(0),
-                },
-                value: ScalarExpr::ConstInt(5, U32),
-            },
-            set(
-                0,
-                PtrExpr::Base {
-                    base: PtrBase::Alloc(0),
-                    index: n(0),
-                },
-            ),
-            to_int(ADDR, 0),
-            // thread 0 takes the `els` arm of an `If` on the thread id
-            Stmt::If {
-                cond: id.clone(),
-                then: Block(vec![]),
-                els: Block(vec![Stmt::Store {
-                    place: shared.clone(),
-                    value: local(ADDR),
-                }]),
-            },
-            Stmt::Barrier {
-                scope: Scope::Block,
-                kind: BarrierKind::Full,
-            },
-            Stmt::If {
-                cond: id.clone(),
-                then: Block(if reader == 1 { read() } else { vec![] }),
-                els: Block(if reader == 0 { read() } else { vec![] }),
-            },
-        ];
-        let p = LocalDecl::pointer(U32, MemorySpace::Private);
-        let mut k = kernel(body)
-            .with_launch(LaunchShape::new([2, 1, 1], [1, 1, 1]))
-            .with_allocs(vec![
-                AllocDecl::new("t", MemorySpace::Private, U32, Extent::Static(1)),
-                AllocDecl::new("s", MemorySpace::Shared, U64, Extent::Static(1)),
-            ]);
-        k.locals[0] = p;
-        k.locals[1] = p;
-        k
-    };
-    assert_eq!(run(&kernel_for(0)), Ok(vec![5, 0, 0, 0]));
-    let other = format!("{:?}", run(&kernel_for(1)).expect_err("must trap"));
+        ),
+        to_int(ADDR, 0),
+    ]
+}
+
+/// Thread 0 publishes the address of its own `Private` element; thread `reader` converts it after the barrier.
+fn publishing_kernel(reader: i64) -> KernelFn {
+    let id = ScalarExpr::Exec(unpopped::exec::ExecId::ThreadIdx(0));
+    let mut body = own_private_address();
+    body.extend([
+        // thread 0 takes the `els` arm of an `If` on the thread id
+        Stmt::If {
+            cond: id.clone(),
+            then: Block(vec![]),
+            els: Block(vec![Stmt::Store {
+                place: shared_slot(),
+                value: local(ADDR),
+            }]),
+        },
+        Stmt::Barrier {
+            scope: Scope::Block,
+            kind: BarrierKind::Full,
+        },
+        Stmt::If {
+            cond: id.clone(),
+            then: Block(if reader == 1 {
+                read_published()
+            } else {
+                vec![]
+            }),
+            els: Block(if reader == 0 {
+                read_published()
+            } else {
+                vec![]
+            }),
+        },
+    ]);
+    let p = LocalDecl::pointer(U32, MemorySpace::Private);
+    let mut k = kernel(body)
+        .with_launch(LaunchShape::new([2, 1, 1], [1, 1, 1]))
+        .with_allocs(vec![
+            AllocDecl::new("t", MemorySpace::Private, U32, Extent::Static(1)),
+            AllocDecl::new("s", MemorySpace::Shared, U64, Extent::Static(1)),
+        ]);
+    k.locals[0] = p;
+    k.locals[1] = p;
+    k
+}
+
+#[test]
+fn another_threads_private_memory_is_not_named_by_its_address() {
+    assert_eq!(run(&publishing_kernel(0)), Ok(vec![5, 0, 0, 0]));
+    let other = format!("{:?}", run(&publishing_kernel(1)).expect_err("must trap"));
     assert!(other.contains("names no memory"), "{other}");
 }
 
