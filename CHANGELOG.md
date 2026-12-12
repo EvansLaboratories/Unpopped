@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.116.4` — `MmaAtom` constructors for the 2:4 sparse `m16n8k16` atoms
+
+`MmaAtom::nvidia_m16n8k16_sparse_f16_f32` and `nvidia_m16n8k16_sparse_bf16_f32` build the PTX
+`mma.sp::ordered_metadata` atoms (ROADMAP U109), so a consumer no longer spells their fragment layouts itself. The
+layouts are the ones Baracuda's device test compares with the dense product on a GPU; a test here checks each lane's
+elements against the written rule. Only an NVIDIA emitter lowers them: the interpreter and `unpopped-cpu-c` refuse them
+by name.
+
+---
+
 ## `0.116.3` — vector `Load`/`Store` at a byte offset or through a pointer; byte-offset access of an allocation-bound parameter (ROADMAP U15)
 
 A `Load` into a packed local and a `Store` of a packed value now also take `Place::Raw`, `Place::AllocRaw` and
