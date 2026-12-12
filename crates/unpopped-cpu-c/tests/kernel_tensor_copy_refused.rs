@@ -33,6 +33,7 @@ fn a_prefetch_is_refused_with_its_name_and_the_control_lowers() {
             coords: vec![zero.clone()],
         },
         coords: vec![zero],
+        l2: None,
     }]);
     let err = CpuC.lower_kernel(&with).expect_err("refused");
     assert!(format!("{err:?}").contains("PrefetchTensor"), "{err:?}");

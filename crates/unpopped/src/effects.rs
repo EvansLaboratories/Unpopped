@@ -609,7 +609,9 @@ impl<'a> Walk<'a> {
                 self.rmw(bar);
                 self.out.ordering = true;
             }
-            Stmt::PrefetchTensor { src, map, coords } => self.tensor_read(*src, map, coords),
+            Stmt::PrefetchTensor {
+                src, map, coords, ..
+            } => self.tensor_read(*src, map, coords),
             Stmt::TensorMapReplace { map, .. } => self.write(map),
             Stmt::CopyTensorStore {
                 dst,
