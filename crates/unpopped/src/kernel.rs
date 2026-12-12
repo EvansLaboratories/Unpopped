@@ -15,9 +15,8 @@
 //! knows them, and `oracle::kernel_launch::run_launch` runs them (`run_kernel` runs unlaunched
 //! kernels only).
 //!
-//! Deliberately **not** here yet (each is named in the spec): running pointer values (`Place::Ptr` is
-//! checked, ROADMAP U9c slice 1; the interpreter and every emitter decline it) and the effect
-//! set (computed by [`crate::effects`]). `Stmt::Call` and the module type landed later (`check_module`, `run_module`).
+//! Pointer values ([`Stmt::SetPtr`], [`Place::Ptr`], pointer arrays and pointer and integer conversion) are in
+//! `docs/design-u9c-place-ptr.md`; the effect set of a kernel is computed by [`crate::effects`]. `Stmt::Call` and the module type landed later (`check_module`, `run_module`).
 
 use serde::{Deserialize, Serialize};
 use unpopped_vocab::ElementKind;
