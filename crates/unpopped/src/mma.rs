@@ -31,9 +31,9 @@
 //!   every `A` and `B` element of their `k` block before the product. Float accumulators only.
 //!
 //! An extra operand's layout need only **cover** its matrix (a scale is broadcast to several lanes on hardware): lanes
-//! that hold the same element must hand over the same value. The PTX `mma.sp` and block-scaled constructors are not
-//! shipped: their metadata and scale-factor lane tables have not been checked against a source other than the atom's
-//! own author, so the flags are exercised by atoms built in the tests.
+//! that hold the same element must hand over the same value. The PTX block-scaled constructors are not
+//! shipped: their scale-factor lane tables have not been checked against a source other than the atom's own author, so
+//! block scaling is exercised by atoms built in the tests.
 //!
 //! - [`MmaAtom::with_tf32_inputs`]: the `F32` operands are rounded to tf32 before the products (the compute rule of the
 //!   tf32 atoms; there is no tf32 `ElementKind`, PM ruling Q5).
@@ -46,7 +46,9 @@
 //!   which group; every layout stays an `lanes`-lane layout. `groups == 1` (every other atom) is the identity.
 //!
 //! Shipped: the PTX `mma.sync.aligned` atoms `m16n8k16` (f16 and bf16 into f32), `m16n8k32` (s8 into s32) and `m16n8k8`
-//! (tf32 into f32, [`MmaAtom::nvidia_m16n8k8_tf32_f32`]).
+//! (tf32 into f32, [`MmaAtom::nvidia_m16n8k8_tf32_f32`]), and the 2:4 sparse `mma.sp::ordered_metadata` atoms `m16n8k16`
+//! (f16 and bf16 into f32, [`MmaAtom::nvidia_m16n8k16_sparse_f16_f32`] and
+//! [`MmaAtom::nvidia_m16n8k16_sparse_bf16_f32`]).
 
 use serde::{Deserialize, Serialize};
 use unpopped_vocab::ElementKind;
@@ -607,6 +609,37 @@ impl MmaAtom {
     #[must_use]
     pub fn nvidia_m16n8k16_bf16_f32() -> Self {
         Self::m16n8k16(ElementKind::Bf16, "nvidia.mma.sync.m16n8k16.bf16.f32")
+    }
+
+    /// PTX `mma.sp::ordered_metadata.sync.aligned.m16n8k16` with f16 inputs and an f32 accumulator: the dense
+    /// [`nvidia_m16n8k16_f16_f32`](Self::nvidia_m16n8k16_f16_f32) made 2:4 sparse (see
+    /// [`nvidia_m16n8k16_sparse_bf16_f32`](Self::nvidia_m16n8k16_sparse_bf16_f32) for the fragments).
+    ///
+    /// # Errors
+    /// [`MmaAtomError::BadFlag`] if `meta` is not an integer type.
+    pub fn nvidia_m16n8k16_sparse_f16_f32(meta: ElementKind) -> Result<Self, MmaAtomError> {
+        Self::m16n8k16(ElementKind::F16, "nvidia.mma.sp.m16n8k16.f16.f32").sparse_m16n8k16(meta)
+    }
+
+    /// PTX `mma.sp::ordered_metadata.sync.aligned.m16n8k16` with bf16 inputs and an f32 accumulator. `meta` is the
+    /// metadata element type (`U32` or `I32`, the low four bits of each entry count). With `tig = lane % 4` and
+    /// `gid = lane / 4` (PTX ISA 9.5 9.7.16.6.2.1, Figures 121 and 122):
+    ///
+    /// - compressed `A`: value `v` of a lane is row `gid + 8 * (v / 2)`, compressed column `2 * tig + v % 2`;
+    /// - metadata: value `j` of a lane is row `gid + 8 * (j / 4)`, `k` group `j % 4`; the four lanes of a `gid` hold the
+    ///   same eight values;
+    /// - `B` and `C`/`D` as the dense atom.
+    ///
+    /// # Errors
+    /// [`MmaAtomError::BadFlag`] if `meta` is not an integer type.
+    pub fn nvidia_m16n8k16_sparse_bf16_f32(meta: ElementKind) -> Result<Self, MmaAtomError> {
+        Self::m16n8k16(ElementKind::Bf16, "nvidia.mma.sp.m16n8k16.bf16.f32").sparse_m16n8k16(meta)
+    }
+
+    fn sparse_m16n8k16(self, meta: ElementKind) -> Result<Self, MmaAtomError> {
+        let a = flat(&[(4, 32), (8, 1), (2, 16), (2, 8)]);
+        let m = flat(&[(4, 0), (8, 1), (4, 16), (2, 8)]);
+        self.with_sparse_24(&a, (meta, &m))
     }
 
     fn m16n8k16(input: ElementKind, name: &str) -> Self {

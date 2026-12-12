@@ -341,6 +341,41 @@ fn a_2_4_sparse_atom_is_refused_by_name_and_its_dense_twin_runs() {
 }
 
 #[test]
+fn the_sparse_m16n8k16_constructors_hold_the_elements_the_rule_names() {
+    for (atom, dense) in [
+        (
+            MmaAtom::nvidia_m16n8k16_sparse_f16_f32(E::U32).unwrap(),
+            MmaAtom::nvidia_m16n8k16_f16_f32(),
+        ),
+        (
+            MmaAtom::nvidia_m16n8k16_sparse_bf16_f32(E::I32).unwrap(),
+            MmaAtom::nvidia_m16n8k16_bf16_f32(),
+        ),
+    ] {
+        assert!(atom.is_sparse());
+        assert_eq!(atom.dtypes(), dense.dtypes());
+        assert_eq!((atom.values(0), atom.values(3)), (4, 8));
+        for lane in 0..32 {
+            let (tig, gid) = (lane % 4, lane / 4);
+            for v in 0..4 {
+                let (row, col) = (gid + 8 * (v / 2), 2 * tig + v % 2);
+                assert_eq!(atom.id(0, lane, v), Some(row + 16 * col));
+            }
+            for j in 0..8 {
+                let (row, group) = (gid + 8 * (j / 4), j % 4);
+                assert_eq!(atom.id(3, lane, j), Some(row + 16 * group));
+            }
+            for which in [1, 2] {
+                for v in 0..dense.values(which) {
+                    assert_eq!(atom.id(which, lane, v), dense.id(which, lane, v));
+                }
+            }
+        }
+    }
+    assert!(MmaAtom::nvidia_m16n8k16_sparse_f16_f32(E::F32).is_err());
+}
+
+#[test]
 fn a_block_scaled_atom_applies_the_scale_of_each_k_block() {
     let atom = scaled(toy(E::F32, E::F32)).unwrap();
     assert_eq!(atom.block(), Some(4));
