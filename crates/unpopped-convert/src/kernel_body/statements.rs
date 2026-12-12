@@ -506,7 +506,7 @@ impl<'s, 't> Walker<'s, 't> {
                         _ => None,
                     });
                     let Some(c) = c else { return false };
-                    if !self.run_constant(&if c != 0 { &then.0 } else { &els.0 }, env) {
+                    if !self.run_constant(if c != 0 { &then.0 } else { &els.0 }, env) {
                         return false;
                     }
                 }
