@@ -3,7 +3,7 @@
 //! call is made in a loop, so every pass goes through the one copy the inliner gives the call.
 
 use unpopped::exec::{AllocDecl, Extent, LaunchShape, MemorySpace};
-use unpopped::ir::{ScalarExpr as E, UnaryOp};
+use unpopped::ir::{CastSpec, RoundMode, Saturation, ScalarExpr as E, UnaryOp};
 use unpopped::kernel::{
     Block, BufferRole, CallArg, KernelFn, LocalDecl, Module, Param, Place, Stmt, Unroll,
 };
@@ -126,14 +126,21 @@ fn module(p: AllocDecl) -> Module {
     Module::new(vec![entry, callee(p)])
 }
 
+/// One call of [`callee`]: `f(v, b)`.
+type Pass = fn(f64, f64) -> f64;
+
+fn squared(v: f64, b: f64) -> f64 {
+    (v * v).sin() * b * FACTOR
+}
+
 /// What the seed pulls back to: `SEED . y`, as plain arithmetic.
-fn seeded(x: [f64; 2]) -> f64 {
-    let pass = |v: f64| (v * v).sin() * x[1] * FACTOR;
+fn seeded(x: [f64; 2], f: Pass) -> f64 {
+    let pass = |v: f64| f(v, x[1]);
     SEED[0] * pass(pass(pass(x[0]))) + SEED[1] * x[1]
 }
 
 /// The values `d` computes must be the kernel's, and its gradient that of [`seeded`].
-fn assert_gradient(d: &KernelFn) {
+fn assert_gradient(d: &KernelFn, f: Pass) {
     let mut args: Vec<KernelArg> = [X, [0.0; 2], [0.0; 2], SEED]
         .iter()
         .map(|v| KernelArg::Buffer(TypedBuffer::from_f64(&[2], v)))
@@ -146,7 +153,7 @@ fn assert_gradient(d: &KernelFn) {
     let KernelArg::Buffer(y) = &args[1] else {
         panic!("not a buffer");
     };
-    let pass = |v: f64| (v * v).sin() * X[1] * FACTOR;
+    let pass = |v: f64| f(v, X[1]);
     let y = y.to_f64_vec();
     assert_eq!(y[1], X[1], "the entry's own allocation was overwritten");
     assert!((y[0] - pass(pass(pass(X[0])))).abs() <= 1e-12, "{y:?}");
@@ -155,7 +162,7 @@ fn assert_gradient(d: &KernelFn) {
         let (mut up, mut down) = (X, X);
         up[i] += h;
         down[i] -= h;
-        let want = (seeded(up) - seeded(down)) / (2.0 * h);
+        let want = (seeded(up, f) - seeded(down, f)) / (2.0 * h);
         assert!(want != 0.0, "does not discriminate");
         assert!(
             (got - want).abs() <= 1e-6 * want.abs().max(1.0),
@@ -167,7 +174,7 @@ fn assert_gradient(d: &KernelFn) {
 #[test]
 fn a_callee_with_allocations_gets_the_gradient_of_its_formula() {
     let m = module(scratch(MemorySpace::Private));
-    assert_gradient(&reverse_module(&m, 0, &[0, 1]).expect("reverse"));
+    assert_gradient(&reverse_module(&m, 0, &[0, 1]).expect("reverse"), squared);
 }
 
 /// `(a, b, seed) -> (a_bar, b_bar)` of [`callee`], keeping the seed in an allocation.
@@ -212,19 +219,88 @@ fn a_custom_derivative_and_its_function_may_have_allocations() {
     let mut m = module(scratch(MemorySpace::Private));
     m.fns.push(derivative());
     let custom = [CustomDerivative::new(1).with_reverse(2)];
-    assert_gradient(&reverse_module_with(&m, 0, &[0, 1], &custom).expect("reverse"));
+    assert_gradient(
+        &reverse_module_with(&m, 0, &[0, 1], &custom).expect("reverse"),
+        squared,
+    );
 }
 
-fn refusal(p: AllocDecl) -> String {
-    match reverse_module(&module(p), 0, &[0, 1]) {
-        Err(AutodiffError::Unsupported(what)) => what,
-        other => panic!("not refused: {other:?}"),
-    }
+/// An allocation that starts with `values`.
+fn table(name: &str, elem: K, values: &[i128]) -> AllocDecl {
+    let mut a = AllocDecl::new(name, MemorySpace::Private, elem, Extent::Static(1));
+    a.init = Some(values.to_vec());
+    a
+}
+
+/// `sin(a * w * n) * b * FACTOR`, with the weight `w` and the count `n` read from tables. The call overwrites the
+/// weight, so a later call that did not start from the table again would compute something else.
+fn weighted() -> KernelFn {
+    let spec = CastSpec {
+        to: K::F64,
+        round: RoundMode::NearestEven,
+        sat: Saturation::Wrap,
+    };
+    let count = E::Cast(Box::new(local(5)), spec);
+    let value = mul(mul(local(3), local(1)), E::Const(FACTOR));
+    let other = Place::Alloc {
+        alloc: 1,
+        index: index(0),
+    };
+    let mut locals = vec![LocalDecl::scalar(K::F64); 5];
+    locals.push(LocalDecl::scalar(K::I32));
+    let mut f = callee(scratch(MemorySpace::Private));
+    f.locals = locals;
+    f.body = Block(vec![
+        load(2, cell()),
+        load(5, other),
+        store(cell(), mul(mul(local(0), local(2)), count)),
+        load(3, cell()),
+        Stmt::Assign {
+            local: 3,
+            value: E::Unary(UnaryOp::Sin, Box::new(local(3))),
+        },
+        Stmt::Let {
+            local: 4,
+            init: value,
+        },
+    ]);
+    let weight = table("w", K::F64, &[i128::from(0.75f64.to_bits())]);
+    f.with_allocs(vec![weight, table("n", K::I32, &[2])])
+}
+
+fn scaled_sine(v: f64, b: f64) -> f64 {
+    (v * 0.75 * 2.0).sin() * b * FACTOR
 }
 
 #[test]
-fn a_callee_allocation_the_copy_would_not_stand_for_is_refused() {
-    let mut initialised = scratch(MemorySpace::Private);
-    initialised.init = Some(vec![0]);
-    assert!(refusal(initialised).contains("with initial values"));
+fn a_callee_allocation_starts_every_call_with_its_initial_values() {
+    let mut m = module(scratch(MemorySpace::Private));
+    m.fns[1] = weighted();
+    let d = reverse_module(&m, 0, &[0, 1]).expect("reverse");
+    assert_gradient(&d, scaled_sine);
+}
+
+#[test]
+fn a_callee_allocation_sized_by_a_parameter_is_refused() {
+    let mut m = module(AllocDecl::new(
+        "p",
+        MemorySpace::Private,
+        K::F64,
+        Extent::Param(5),
+    ));
+    m.fns[1].params.push(Param::scalar("n", K::U32, 5));
+    m.fns[1].locals.push(LocalDecl::scalar(K::U32));
+    let Stmt::For { body, .. } = &mut m.fns[0].body.0[3] else {
+        panic!("not the loop");
+    };
+    let Stmt::Call { args, .. } = &mut body.0[0] else {
+        panic!("not the call");
+    };
+    args.push(CallArg::Scalar(index(1)));
+    match reverse_module(&m, 0, &[0, 1]) {
+        Err(AutodiffError::Unsupported(what)) => {
+            assert!(what.contains("sized by a parameter"), "{what}");
+        }
+        other => panic!("not refused: {other:?}"),
+    }
 }

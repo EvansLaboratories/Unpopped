@@ -5,7 +5,7 @@
 
 use std::convert::Infallible;
 
-use unpopped::exec::{AllocDecl, Extent, MemorySpace};
+use unpopped::exec::{AllocDecl, Extent};
 use unpopped::ir::ScalarExpr as E;
 use unpopped::kernel::{
     Block, CallArg, KernelFn, LocalDecl, Module, ParamKind, Place, Stmt, check_module,
@@ -16,7 +16,7 @@ use unpopped_vocab::ElementKind;
 use crate::custom::{self, CustomDerivative};
 use crate::floats::has_tangent;
 use crate::reverse::{transform, unsupported};
-use crate::{AutodiffError, scalar_locals, variant_name};
+use crate::{AutodiffError, is_integer, scalar_locals, variant_name};
 
 /// The most calls that may be inlined. Functions that each call the next one twice double the count at every level.
 const MOST_CALLS: u32 = 1 << 10;
@@ -25,7 +25,8 @@ const MOST_CALLS: u32 = 1 << 10;
 /// function, with the parameters laid out as [`crate::reverse`] lays them out.
 ///
 /// The result is one function: each call is replaced by the body of its callee, and each inlined call gets its own copy
-/// of the callee's allocations, which may only be `Private` ones of a fixed size without initial values.
+/// of the callee's allocations, which may only be `Private` ones of a fixed size. A copy of one with initial values has
+/// them stored into it at the start of every call.
 ///
 /// # Errors
 ///
@@ -253,7 +254,7 @@ impl Inliner<'_> {
         let f = self.callee(caller, callee)?;
         let mut inner = Frame {
             base: self.locals.len() as u32,
-            first_alloc: self.adopt(&f),
+            first_alloc: self.adopt(&f, out),
             buffers: vec![Memory::Buffer(0); f.params.len()],
         };
         self.locals.extend_from_slice(&f.locals);
@@ -357,13 +358,13 @@ impl Inliner<'_> {
         f: &KernelFn,
         arguments: &[u32],
     ) -> Result<(Block, Vec<u32>), AutodiffError> {
+        let mut out = Vec::new();
         let frame = Frame {
             base: self.locals.len() as u32,
-            first_alloc: self.adopt(f),
+            first_alloc: self.adopt(f, &mut out),
             buffers: Vec::new(),
         };
         self.locals.extend_from_slice(&f.locals);
-        let mut out = Vec::new();
         for (local, &argument) in f.params.iter().flat_map(scalar_locals).zip(arguments) {
             out.push(Stmt::Let {
                 local: frame.local(local),
@@ -380,13 +381,18 @@ impl Inliner<'_> {
         (self.locals.len() - 1) as u32
     }
 
-    /// Append a copy of the allocations of `f` for one inlined call, and return the index of the first.
-    fn adopt(&mut self, f: &KernelFn) -> u32 {
+    /// Append a copy of the allocations of `f` for one inlined call, and return the index of the first. The call starts
+    /// with their initial values again, so those are stored at the call, not declared on the copy.
+    fn adopt(&mut self, f: &KernelFn, out: &mut Vec<Stmt>) -> u32 {
         let first = self.allocs.len() as u32;
-        self.allocs.extend(f.allocs.iter().cloned().map(|mut a| {
-            a.name = format!("{}_{}{}", a.name, f.name, self.calls);
-            a
-        }));
+        for a in &f.allocs {
+            let mut copy = a.clone();
+            copy.name = format!("{}_{}{}", a.name, f.name, self.calls);
+            if let Some(values) = copy.init.take() {
+                initialise(self.allocs.len() as u32, a.elem, &values, out);
+            }
+            self.allocs.push(copy);
+        }
         first
     }
 
@@ -414,19 +420,36 @@ impl Inliner<'_> {
     }
 }
 
-/// Refuse a callee's allocation that its copy in the caller would not stand for. A call starts with the initial values
-/// again, which a copy that a loop runs through more than once does not; a size that names a parameter would name the
-/// caller's.
+/// Refuse a callee's allocation that its copy in the caller would not stand for: a size that names a parameter would
+/// name the caller's. A checked module has no callee allocation that is not `Private`.
 fn check_adoptable(a: &AllocDecl) -> Result<(), AutodiffError> {
-    let fixed = matches!(a.extent, Extent::Static(_)) && a.dyn_layout.is_none();
-    let what = match a.space {
-        MemorySpace::Private if a.init.is_some() => "with initial values",
-        MemorySpace::Private if fixed => return Ok(()),
-        MemorySpace::Private => "sized by a parameter",
-        _ => "that is not Private",
-    };
-    let what = format!("reverse mode of a callee allocation {what}");
+    if matches!(a.extent, Extent::Static(_)) && a.dyn_layout.is_none() {
+        return Ok(());
+    }
+    let what = "reverse mode of a callee allocation sized by a parameter";
     Err(unsupported(what))
+}
+
+/// Store `values` into the elements of allocation `alloc`: one entry per element of type `elem`, an integer as its
+/// value and a float as its bit pattern.
+fn initialise(alloc: u32, elem: ElementKind, values: &[i128], out: &mut Vec<Stmt>) {
+    for (i, &v) in values.iter().enumerate() {
+        let value = if is_integer(elem) {
+            E::ConstInt(v, elem)
+        } else {
+            let bits = match elem {
+                ElementKind::F16 | ElementKind::Bf16 => ElementKind::U16,
+                ElementKind::F64 => ElementKind::U64,
+                _ => ElementKind::U32,
+            };
+            E::Bitcast(Box::new(E::ConstInt(v, bits)), elem)
+        };
+        let index = E::ConstInt(i as i128, ElementKind::U32);
+        out.push(Stmt::Store {
+            place: Place::Alloc { alloc, index },
+            value,
+        });
+    }
 }
 
 /// Bind the parameters of `f`, whose body takes the frame `inner`, to the arguments of a call made at `at` in `caller`.
