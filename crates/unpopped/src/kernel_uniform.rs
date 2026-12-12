@@ -570,6 +570,7 @@ impl Walk<'_> {
             | Stmt::LetGroup { .. }
             | Stmt::AssignGroup { .. }
             | Stmt::StoreAggregate { .. }
+            | Stmt::LoadGroup { .. }
             | Stmt::Print { .. }
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }

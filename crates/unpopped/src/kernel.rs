@@ -770,7 +770,7 @@ pub struct Tcgen05BlockScale {
     pub sfb_id: u32,
 }
 
-/// Where one leaf of a [`Stmt::StoreAggregate`] goes.
+/// Where one leaf of a [`Stmt::StoreAggregate`] goes, or comes from in a [`Stmt::LoadGroup`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct AggregateMember {
@@ -1030,6 +1030,21 @@ pub enum Stmt {
         members: Vec<AggregateMember>,
         /// An [`ScalarExpr::Aggregate`], or a `Select` of two.
         value: ScalarExpr,
+    },
+    /// Declare every local of group `group` by reading buffer `buffer`: local `i` of the group is the `members[i].elem` at byte
+    /// `byte_offset + members[i].offset` (ROADMAP U52, the load that mirrors [`Stmt::StoreAggregate`]). `byte_offset` is a
+    /// `U32`. The reads are separate, in member order, **not atomic**, and padding is not read.
+    /// [`KernelFn::resolve_aggregates`] rewrites this into one [`Stmt::Load`] from a [`Place::Raw`] per member; `check_kernel`
+    /// refuses a group the function has not, or a member count that differs from the group's.
+    LoadGroup {
+        /// Index into [`KernelFn::groups`].
+        group: u32,
+        /// The buffer parameter.
+        buffer: u32,
+        /// Where the aggregate starts, in bytes.
+        byte_offset: ScalarExpr,
+        /// One per local of the group.
+        members: Vec<AggregateMember>,
     },
     /// Declare `local` as the element at `place` where `mask != 0`, and as `fill` where it is zero (ROADMAP R5.7 C4;
     /// PTX predicated `ld`, Triton `tl.load(mask, other)`, Mojo `masked_load(.., passthrough)`). Where the mask is false
@@ -3540,7 +3555,7 @@ pub enum KernelError {
         /// The rule, in words.
         why: &'static str,
     },
-    /// A [`Stmt::LetGroup`], [`Stmt::AssignGroup`] or [`Stmt::StoreAggregate`] that
+    /// A [`Stmt::LetGroup`], [`Stmt::AssignGroup`], [`Stmt::StoreAggregate`] or [`Stmt::LoadGroup`] that
     /// [`KernelFn::resolve_aggregates`] cannot rewrite: the group does not exist, or the value is not an aggregate with
     /// one leaf per local of the group (per member of the store, of which there is at least one).
     AggregateStatement {

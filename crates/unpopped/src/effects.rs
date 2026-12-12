@@ -319,6 +319,14 @@ impl<'a> Walk<'a> {
                 self.pure_calls(byte_offset);
                 self.pure_calls(value);
             }
+            Stmt::LoadGroup {
+                buffer,
+                byte_offset,
+                ..
+            } => {
+                self.out.reads.insert(Storage::Buffer(*buffer));
+                self.pure_calls(byte_offset);
+            }
             Stmt::Print { parts } => {
                 self.out.prints = true;
                 for part in parts {
