@@ -141,7 +141,7 @@ fn tile_operands(st: &Stmt) -> (u32, Vec<&ScalarExpr>) {
             ..
         } => (*a, moved(dst, elements_per_row, origin)),
         Stmt::TileFill { d, value } => (*d, vec![value]),
-        Stmt::TileMma { d, .. } => (*d, Vec::new()),
+        Stmt::TileMma { d, .. } | Stmt::TileConvert { d, .. } => (*d, Vec::new()),
         _ => unreachable!("tile_operands is called for a tile statement"),
     }
 }
@@ -649,6 +649,7 @@ impl Walk<'_> {
             Stmt::TileLoad { .. }
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }
+            | Stmt::TileConvert { .. }
             | Stmt::TileStore { .. } => {
                 if self.check && (div || *poisoned) {
                     return Err(KernelError::BarrierDivergent);

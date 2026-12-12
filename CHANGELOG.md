@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.116.0` — **BREAKING**: `Stmt::TileConvert`, a tile converted between layouts (ROADMAP U108)
+
+New statement `Stmt::TileConvert { d, a }`: element `(r, c)` of the tile `d` becomes element `(r, c)` of the tile `a`. A tile
+states no layout in the IR, so no value changes; it marks where a target that holds the two tiles differently moves the
+elements. The tiles agree in shape, element type, bit operation, TF32 marking and holder (subgroup or workgroup). The oracle
+runs it; the C emitter declines it with the other tile statements. Verified by `tests/kernel_tile_convert.rs`.
+
+---
+
 ## `0.115.1` — feat
 
 `if constexpr` whose condition calls a `constexpr` function of the source's own constants now lifts only the taken arm (U90, CuTe 64). A call with a run-time argument, or a context that supplies values, keeps both arms.
