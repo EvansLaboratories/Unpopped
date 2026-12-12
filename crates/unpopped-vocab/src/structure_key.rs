@@ -2312,8 +2312,12 @@ impl std::error::Error for DeriveDecline {}
 /// order. `operands` is canonically ordered.
 fn check_declines(operands: &[OperandDesc], facts: &CellFacts) -> Result<(), DeriveDecline> {
     // No let-chain: the declared MSRV is 1.85, and let-chains need 1.88.
-    if let Some(dtype @ (ElementKind::F8E8M0 | ElementKind::F8E6M2 | ElementKind::F8UE4M3 | ElementKind::F8UE5M3)) =
-        operands.first().map(|o| o.dtype)
+    if let Some(
+        dtype @ (ElementKind::F8E8M0
+        | ElementKind::F8E6M2
+        | ElementKind::F8UE4M3
+        | ElementKind::F8UE5M3),
+    ) = operands.first().map(|o| o.dtype)
     {
         return Err(DeriveDecline::ScaleDtypeAtOperand0 { dtype });
     }
@@ -2703,8 +2707,8 @@ impl Frame {
 pub const fn dtype_storage_bits(dt: ElementKind) -> u32 {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
-        F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2,
-        Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ,
+        Fp8E5M2, Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
     };
     match dt {
         B1 => 1,
@@ -2744,14 +2748,13 @@ fn dtype_size_bytes(dt: ElementKind) -> Option<u32> {
 pub const fn dtype_numeric_kind(dt: ElementKind) -> &'static str {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
-        F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2,
-        Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ,
+        Fp8E5M2, Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
     };
     match dt {
         F16 | Bf16 | F32 | F32Strict | F64 | Fp8E4M3FN | Fp8E4M3FNUZ | Fp8E5M2 | Fp8E5M2FNUZ
-        | F8E8M0 | F8E6M2 | F4E2M1 | F6E2M3 | F6E3M2 | F128 | F8E3M4 | F8UE4M3 | F8UE5M3 | Fp8E4M3B15 => {
-            "float"
-        }
+        | F8E8M0 | F8E6M2 | F4E2M1 | F6E2M3 | F6E3M2 | F128 | F8E3M4 | F8UE4M3 | F8UE5M3
+        | Fp8E4M3B15 => "float",
         I8 | I16 | I32 | I64 | I4 | I128 | I256 => "int",
         U8 | U16 | U32 | U64 | U4 | B1 | U128 | U256 => "uint",
         Bool => "bool",
@@ -4439,8 +4442,8 @@ pub const fn dtype_token(v: ElementKind) -> &'static str {
 const fn dtype_code(v: ElementKind) -> &'static str {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
-        F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2,
-        Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ,
+        Fp8E5M2, Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
     };
     match v {
         F16 => "f16",
@@ -4816,8 +4819,8 @@ fn parse_acc_mp(field: &str, compute: ElementKind) -> Result<AccMp, TokenDecline
 fn dtype_from_code(s: &str) -> Option<ElementKind> {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
-        F8UE4M3, F8UE5M3, F16, F32, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2, Fp8E5M2FNUZ, I4,
-        I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        F8UE4M3, F8UE5M3, F16, F32, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2,
+        Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
     };
     Some(match s {
         "f16" => F16,
