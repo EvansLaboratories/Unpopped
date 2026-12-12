@@ -103,15 +103,20 @@ impl Frame {
     }
 
     fn place(&self, place: &Place) -> Result<Place, AutodiffError> {
-        let Place::Logical { buffer, coords } = place else {
-            return Err(unsupported(format!(
-                "reverse mode of this {} place",
-                variant_name(place)
-            )));
-        };
-        Ok(Place::Logical {
-            buffer: self.buffers[*buffer as usize],
-            coords: coords.iter().map(|c| self.expr(c)).collect(),
+        Ok(match place {
+            Place::Logical { buffer, coords } => Place::Logical {
+                buffer: self.buffers[*buffer as usize],
+                coords: coords.iter().map(|c| self.expr(c)).collect(),
+            },
+            // Only the entry has allocations (`Inliner::callee`), so the number stays.
+            Place::Alloc { alloc, index } => Place::Alloc {
+                alloc: *alloc,
+                index: self.expr(index),
+            },
+            other => {
+                let what = format!("reverse mode of this {} place", variant_name(other));
+                return Err(unsupported(what));
+            }
         })
     }
 }

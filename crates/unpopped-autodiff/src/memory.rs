@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Tangents of what a kernel reads and writes: its buffers and its allocations.
 
-use unpopped::exec::MemorySpace;
+use unpopped::exec::{AllocDecl, Extent, MemorySpace};
 use unpopped::kernel::{KernelFn, Place};
 use unpopped_vocab::ElementKind;
 
@@ -35,6 +35,51 @@ pub(crate) fn declare_allocs(
         allocs.push((a.elem, tangent));
     }
     Ok(allocs)
+}
+
+/// Add to `out` an adjoint allocation for each floating-point `Private` allocation of `k`, every element zero at the
+/// start. A `Constant` one needs none, and neither does an integer one.
+pub(crate) fn declare_adjoints(
+    k: &KernelFn,
+    out: &mut KernelFn,
+) -> Result<Vec<Option<u32>>, AutodiffError> {
+    let mut adjoints = Vec::new();
+    for (i, a) in k.allocs.iter().enumerate() {
+        adjoints.push(match a.space {
+            _ if is_integer(a.elem) => None,
+            _ if !has_tangent(a.elem) => {
+                return Err(AutodiffError::MixedFloat(format!("allocation {i}")));
+            }
+            MemorySpace::Constant => None,
+            MemorySpace::Private => {
+                out.allocs.push(zeroed(a)?);
+                Some((out.allocs.len() - 1) as u32)
+            }
+            space => {
+                let what = format!("reverse mode of a float {space:?} allocation");
+                return Err(AutodiffError::Unsupported(what));
+            }
+        });
+    }
+    Ok(adjoints)
+}
+
+/// A copy of `a` that starts as zeros (the bit pattern of +0.0). Only an allocation of a fixed size and no layout can
+/// say so.
+fn zeroed(a: &AllocDecl) -> Result<AllocDecl, AutodiffError> {
+    let plain = a.layout.is_none() && a.dyn_layout.is_none();
+    let Extent::Static(n) = a.extent else {
+        let what = "reverse mode of a float allocation sized by a parameter";
+        return Err(AutodiffError::Unsupported(what.into()));
+    };
+    if !plain {
+        let what = "reverse mode of a float allocation with a layout";
+        return Err(AutodiffError::Unsupported(what.into()));
+    }
+    let mut d = a.clone();
+    d.name = format!("d_{}", a.name);
+    d.init = Some(vec![0; n as usize]);
+    Ok(d)
 }
 
 impl Tangents {
