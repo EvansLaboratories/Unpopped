@@ -462,12 +462,58 @@ impl<'s, 't> Walker<'s, 't> {
     fn folded_truth(&mut self, n: Node<'_>) -> R<Option<bool>> {
         let mark = self.hoisted.len();
         let lifted = self.condition(n);
-        self.hoisted.truncate(mark);
-        let known = fold_with(&lifted?, &|x| match x {
-            ScalarExpr::Local(l) => self.known_local(*l),
+        // what an inlined `constexpr` call put before the condition: run on constants, never emitted
+        let pre = self.hoisted.split_off(mark);
+        let lifted = lifted?;
+        let mut env = HashMap::new();
+        if !self.run_constant(&pre, &mut env) {
+            return Ok(None);
+        }
+        let known = fold_with(&lifted, &|x| match x {
+            ScalarExpr::Local(l) => env.get(l).copied().or_else(|| self.known_local(*l)),
             _ => None,
         });
         Ok(known.map(|v| v != 0))
+    }
+
+    /// Runs straight-line statements whose values are all constants, recording each local they set. `false` when a statement
+    /// is not one (a store, a loop, a branch on an unknown value): the condition is then not a constant.
+    fn run_constant(&self, stmts: &[Stmt], env: &mut HashMap<u32, (i128, Option<E>)>) -> bool {
+        for s in stmts {
+            match s {
+                Stmt::Let { local, init: value } | Stmt::Assign { local, value } => {
+                    let v = fold_with(value, &|x| match x {
+                        ScalarExpr::Local(l) => {
+                            env.get(l).copied().or_else(|| self.known_local(*l))
+                        }
+                        _ => None,
+                    });
+                    match v {
+                        Some(v) => {
+                            let ty = self.locals.get(*local as usize).map(|d| d.elem);
+                            env.insert(*local, (v, ty));
+                        }
+                        None => {
+                            env.remove(local);
+                        }
+                    }
+                }
+                Stmt::If { cond, then, els } => {
+                    let c = fold_with(cond, &|x| match x {
+                        ScalarExpr::Local(l) => {
+                            env.get(l).copied().or_else(|| self.known_local(*l))
+                        }
+                        _ => None,
+                    });
+                    let Some(c) = c else { return false };
+                    if !self.run_constant(&if c != 0 { &then.0 } else { &els.0 }, env) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
     }
     // ---- expressions ----
 }
