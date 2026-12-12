@@ -729,7 +729,8 @@ fn check_sync_stmt(
             decl,
             args,
             results,
-        } => extern_call::check_extern_call(k, (*decl, args, results), sc, declared_here)?,
+            places,
+        } => extern_call::check_extern_call(k, (*decl, args, results, places), sc, declared_here)?,
         Stmt::Call {
             callee,
             args,

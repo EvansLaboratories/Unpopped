@@ -534,7 +534,8 @@ impl<'a> Machine<'a> {
                 decl,
                 args,
                 results,
-            } => self.exec_extern(*decl, args, results)?,
+                places,
+            } => self.exec_extern(*decl, (args, places), results)?,
             Stmt::LaunchGrid { .. } => {
                 return Err(KernelTrap::Unsupported(
                     "a LaunchGrid runs only under run_launch_module",

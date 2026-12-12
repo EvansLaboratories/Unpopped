@@ -293,7 +293,8 @@ impl<'a> Machine<'a> {
                 decl,
                 args,
                 results,
-            } => self.extern_stmt(stack, module, (*decl, args, results))?,
+                places,
+            } => self.extern_stmt(stack, module, (*decl, args, results), places)?,
             Stmt::Mma { .. } => {
                 return Ok(Some(Stop::Mma {
                     at: std::ptr::from_ref(st) as usize,
@@ -447,7 +448,13 @@ impl<'a> Machine<'a> {
         stack: &mut Vec<Frame<'k>>,
         module: Option<&'k Module>,
         (decl, args, results): (u32, &[ScalarExpr], &[u32]),
+        places: &[crate::kernel::Place],
     ) -> Result<(), KernelTrap> {
+        if !places.is_empty() {
+            return Err(KernelTrap::Unsupported(
+                "an ExternCall with memory operands (only a target body runs it)",
+            ));
+        }
         let (reference, call_args) = extern_reference(module, decl, args)?;
         let Some(m) = module else {
             return Err(KernelTrap::Unsupported(
