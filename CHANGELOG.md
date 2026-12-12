@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.116.15` — reverse mode of `While`
+
+`unpopped_autodiff::reverse_bounded` and `reverse_module_bounded` differentiate kernels with `While` in reverse mode.
+The caller states the most passes one entry of a `While` may make; the produced kernel traps before the next one.
+`reverse` and `reverse_module` still refuse `While`. Checked against forward mode.
+
+---
+
 ## `0.116.14` — docs: affected versions of two fixes released in 0.88.0
 
 Affected versions of two things fixed in 0.88.0. The first published release with the fixes is 0.90.2.
