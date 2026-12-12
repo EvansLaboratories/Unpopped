@@ -369,7 +369,7 @@ fn filled_then(callee: KernelFn) -> Result<Vec<f32>, KernelTrap> {
     run(&Module::new(vec![entry(shared(N), body), fill(), callee]))
 }
 
-/// A vector access or a byte-offset access of an allocation-bound parameter is the allocation's (these panicked).
+/// A vector access or a byte-offset access of an allocation-bound parameter is the allocation's.
 #[test]
 fn a_callee_reads_its_bound_array_as_a_vector_and_by_byte_offset() {
     // t = 1..8: elements 4..8 are 5, 6, 7, 8
