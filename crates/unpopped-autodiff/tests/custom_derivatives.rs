@@ -5,7 +5,7 @@
 use unpopped::exec::LaunchShape;
 use unpopped::ir::{ScalarExpr as E, UnaryOp};
 use unpopped::kernel::{
-    Block, BufferRole, CallArg, KernelFn, LocalDecl, Module, Param, Place, Stmt,
+    Block, BufferRole, CallArg, KernelFn, LocalDecl, Module, Param, Place, Stmt, StructField,
 };
 use unpopped::oracle::kernel_eval::{KernelArg, run_kernel};
 use unpopped::oracle::kernel_launch::run_launch;
@@ -359,6 +359,37 @@ fn a_derivative_that_calls_another_function() {
     let mut reverse = product_reverse(1.0);
     reverse.body.0[1] = call(1, [local(0), local(2)], &[4]);
     let m = Module::new(vec![one_call(), product(), forward, reverse]);
+    agrees(
+        &m,
+        &[CustomDerivative::new(1).with_forward(2).with_reverse(3)],
+    );
+}
+
+/// [`product`] with its parameters as the two fields of a struct. The second field passed is an expression, so the
+/// derivatives are given its value and, in forward mode, its tangent.
+#[test]
+fn a_function_of_a_struct() {
+    let mut of_struct = product();
+    let fields = vec![
+        StructField::new("a", K::F64, 0),
+        StructField::new("b", K::F64, 1),
+    ];
+    of_struct.params = vec![Param::structure("s", fields)];
+    let passed = Stmt::Call {
+        callee: 1,
+        args: vec![CallArg::Struct(vec![local(0), mul(local(1), local(1))])],
+        result: Some(2),
+    };
+    let caller = entry(
+        1,
+        vec![passed, store(1, 0, local(2)), store(1, 1, local(0))],
+    );
+    let m = Module::new(vec![
+        caller,
+        of_struct,
+        product_forward(1.0),
+        product_reverse(1.0),
+    ]);
     agrees(
         &m,
         &[CustomDerivative::new(1).with_forward(2).with_reverse(3)],

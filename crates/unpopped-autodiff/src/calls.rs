@@ -29,13 +29,10 @@ pub(crate) struct Variants<'a> {
 }
 
 impl Variants<'_> {
-    /// The function a call of `f` that differentiates `active` calls instead: the custom derivative of `f` if there is
-    /// one, otherwise the derivative of its body.
-    fn callee(&mut self, f: u32, active: Vec<usize>) -> u32 {
-        match custom::forward_of(self.custom, f) {
-            Some(derivative) => self.index(Wanted::Copy(derivative)),
-            None => self.index(Wanted::Derivative(f, active)),
-        }
+    /// The function a call of `f` calls instead, if `f` has a custom forward derivative.
+    fn custom_forward(&mut self, f: u32) -> Option<u32> {
+        let derivative = custom::forward_of(self.custom, f)?;
+        Some(self.index(Wanted::Copy(derivative)))
     }
 
     /// The index of `key`, added if no call has asked for it yet.
@@ -243,11 +240,19 @@ impl Tangents {
         if f.compute != self.compute {
             return Err(AutodiffError::MixedFloat(format!("function {callee}")));
         }
-        let (active, mut tangent_args) = self.tangent_args(&f, args)?;
-        self.struct_args(&f, args, body.source, &mut tangent_args)?;
-        let mut args = args.to_vec();
-        args.append(&mut tangent_args);
-        let callee = body.variants.callee(callee, active);
+        let (args, callee) = match body.variants.custom_forward(callee) {
+            Some(derivative) => (self.custom_args(&f, args, body.source)?, derivative),
+            None => {
+                let (active, mut tangent_args) = self.tangent_args(&f, args)?;
+                self.struct_args(&f, args, body.source, &mut tangent_args)?;
+                let mut args = args.to_vec();
+                args.append(&mut tangent_args);
+                (
+                    args,
+                    body.variants.index(Wanted::Derivative(callee, active)),
+                )
+            }
+        };
         let mut results = results.to_vec();
         if !results.is_empty() {
             self.result_locals(&f, &mut results, &mut body.locals);
@@ -269,6 +274,27 @@ impl Tangents {
                 results,
             },
         })
+    }
+
+    /// The arguments of a custom forward derivative: each scalar and struct field passed to `f`, then the tangent of
+    /// each float one.
+    fn custom_args(
+        &self,
+        f: &KernelFn,
+        args: &[CallArg],
+        caller: &KernelFn,
+    ) -> Result<Vec<CallArg>, AutodiffError> {
+        let scalars = custom::scalar_arguments(f, args, caller)?;
+        let mut out: Vec<CallArg> = scalars
+            .iter()
+            .map(|(_, e)| CallArg::Scalar(e.clone()))
+            .collect();
+        for (local, e) in &scalars {
+            if has_tangent(f.locals[*local as usize].elem) {
+                out.push(CallArg::Scalar(self.or_zero(e)?));
+            }
+        }
+        Ok(out)
     }
 
     /// Which buffer and scalar parameters of `f` are differentiated by this call, and their tangent arguments.

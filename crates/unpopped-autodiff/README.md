@@ -54,8 +54,8 @@ or `Bf16` is refused.
 
 `reverse_module(&module, entry, &wrt)` does the same for a kernel that calls other functions of its module. The result
 is one function: each call is replaced by the body of its callee, so a call costs what its body costs. A callee must
-have the caller's compute type. Recursive functions, callees with allocations, allocations passed to a call and more
-than 1024 calls after inlining are refused.
+have the caller's compute type. Each call gets its own copy of the callee's allocations: they may only be `Private`
+ones of a fixed size without initial values. Recursive functions, other callee allocations, allocations passed to a call and more than 1024 calls after inlining are refused.
 
 A kernel with a loop gets `Private` allocations that hold what each pass keeps, one element for each pass. The oracle
 runs a kernel with allocations only under `run_launch`, so it needs a one-thread launch there.
@@ -72,7 +72,8 @@ forward  (a, b, da, db)     -> (u, v, du, dv)
 reverse  (a, b, u_bar, v_bar) -> (a_bar, b_bar)
 ```
 
-All three take scalar parameters only and have the same compute type. Integer parameters and values are passed on but
+The function may take scalar and struct parameters, a struct counting as its fields in order; the derivatives take scalar
+parameters only. All three have the same compute type. Integer parameters and values are passed on but
 have no tangent or adjoint. In reverse mode the function and its derivative are both inlined,
 so each may use only `Let`, `Assign`, `If`, `For` and calls.
 
