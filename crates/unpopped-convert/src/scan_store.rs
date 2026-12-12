@@ -119,6 +119,18 @@ pub(crate) fn consecutive_loop(for_node: Node, src: &str) -> Option<bool> {
     (to_zero && start.strip_suffix("-1").is_some_and(is_name)).then_some(true)
 }
 
+/// Whether `for_node` counts up by one from `from` while `var < bound` (or `bound > var`), as [`consecutive_loop`] reads an
+/// ascending loop from `0`.
+pub(crate) fn ascends_from(for_node: Node, src: &str, from: &str) -> Option<bool> {
+    let (var, down) = unit_step(for_node, src)?;
+    let cond = squeezed(for_node.child_by_field_name("condition"), src);
+    let below = cond
+        .strip_prefix(&format!("{var}<"))
+        .or_else(|| cond.strip_suffix(&format!(">{var}")));
+    let starts = loop_start(for_node, &var, src)? == from;
+    Some(!down && starts && below.is_some_and(is_operand))
+}
+
 /// The value the initializer of `for_node` gives `var`, declared or assigned.
 fn loop_start(for_node: Node, var: &str, src: &str) -> Option<String> {
     let init = for_node.child_by_field_name("initializer")?;
@@ -160,7 +172,7 @@ fn is_name(text: &str) -> bool {
 }
 
 /// `node`'s source text without whitespace; empty when there is no node.
-fn squeezed(node: Option<Node>, src: &str) -> String {
+pub(crate) fn squeezed(node: Option<Node>, src: &str) -> String {
     node.and_then(|n| n.utf8_text(src.as_bytes()).ok())
         .unwrap_or("")
         .split_whitespace()
