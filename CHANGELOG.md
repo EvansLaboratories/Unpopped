@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.116.8` — additive: reverse mode of a kernel with `Private` allocations (U54)
+
+`unpopped_autodiff::reverse` and `reverse_module` now take a kernel that reads and writes `Private` allocations and reads
+`Constant` ones. Each float `Private` allocation of a fixed size and no layout gets an adjoint allocation that starts as
+zeros; a load adds into it, and a store takes the element's value and clears it. Float `Shared` and `Global` allocations,
+and callees with allocations, are still refused by name. Checked against forward mode as its transpose, through the
+oracle.
+
+---
+
 ## `0.116.7` — `KernelFn::program_model` and `ProgramModel::ThreadSpmd`, a kernel states its program model (ROADMAP U65 option A)
 
 A kernel can now state the program model it is written in. `ProgramModel` is `non_exhaustive` with one value, `ThreadSpmd`, the thread layer every kernel is already written in; it is the default and is not serialized, so no kernel changes its text or its revision hash. `KernelFn::with_program_model` sets it. Nothing lowers from another model: the `BlockSpmd` value and its lowering are option B of `docs/options-u65-block-spmd.md` and wait for a read. Verified by `tests/kernel_program_model.rs` (default, omitted from text, round trip, a text that states it).

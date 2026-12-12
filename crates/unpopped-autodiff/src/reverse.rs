@@ -16,11 +16,15 @@ use crate::branches::{Forward, Step, hoist};
 use crate::floats::{has_tangent, rounded};
 use crate::inline::Custom;
 use crate::loops::{Kept, backwards};
+use crate::memory::declare_adjoints;
 use crate::{AutodiffError, Tangents, add_local, check_types, local_ty, variant_name};
 
 /// The kernel that computes `kernel` and then the gradient with respect to the parameters `wrt` (indices into
 /// `kernel.params`), for a kernel whose threads run `Let`, `Assign`, `Load`, `Store`, `If` and `For` with integer
 /// constants as its bounds.
+///
+/// The kernel may read and write `Private` allocations, and read `Constant` ones. Each float `Private` allocation must
+/// have a fixed size and no layout, and gets an adjoint allocation of its own.
 ///
 /// A kernel with a loop gets `Private` allocations that hold what each pass keeps. The oracle runs a kernel with
 /// allocations only under `run_launch`, so it needs a one-thread launch there.
@@ -74,9 +78,6 @@ fn check_supported(k: &KernelFn, wrt: &[usize]) -> Result<(), AutodiffError> {
     if !matches!(k.compute, ElementKind::F32 | ElementKind::F64) {
         return Err(AutodiffError::ComputeType(k.compute));
     }
-    if !k.allocs.is_empty() {
-        return Err(unsupported("reverse mode of a kernel with allocations"));
-    }
     if k.all_results().next().is_some() {
         return Err(unsupported("a function with a result"));
     }
@@ -89,11 +90,11 @@ fn check_block(block: &Block) -> Result<(), AutodiffError> {
         match s {
             Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Call { .. } => {}
             Stmt::Load {
-                place: Place::Logical { .. },
+                place: Place::Logical { .. } | Place::Alloc { .. },
                 ..
             }
             | Stmt::Store {
-                place: Place::Logical { .. },
+                place: Place::Logical { .. } | Place::Alloc { .. },
                 ..
             } => {}
             Stmt::If { then, els, .. } => {
@@ -135,6 +136,8 @@ struct Reverse {
     adjoints: Vec<Option<u32>>,
     /// Adjoint buffer parameter of each original buffer parameter in `wrt`.
     buffers: Vec<Option<u32>>,
+    /// Adjoint allocation of each original allocation.
+    allocs: Vec<Option<u32>>,
     /// For each scalar parameter in `wrt`: its gradient buffer and its local.
     scalars: Vec<(u32, u32)>,
     /// A local holding one, for each float type in use.
@@ -157,6 +160,7 @@ impl Reverse {
             decls: k.locals.clone(),
             adjoints: vec![None; k.locals.len()],
             buffers: vec![None; k.params.len()],
+            allocs: declare_adjoints(k, out)?,
             scalars: Vec::new(),
             ones: Vec::new(),
             shared: k.launch.is_some(),
@@ -340,16 +344,19 @@ impl Reverse {
         }
     }
 
-    /// The adjoint buffer element that belongs to `place`.
+    /// The element of an adjoint buffer or allocation that belongs to `place`.
     fn adjoint_place(&self, place: &Place) -> Option<Place> {
-        let Place::Logical { buffer, coords } = place else {
-            return None;
-        };
-        let buffer = self.buffers.get(*buffer as usize).copied().flatten()?;
-        Some(Place::Logical {
-            buffer,
-            coords: coords.clone(),
-        })
+        match place {
+            Place::Logical { buffer, coords } => Some(Place::Logical {
+                buffer: self.buffers.get(*buffer as usize).copied().flatten()?,
+                coords: coords.clone(),
+            }),
+            Place::Alloc { alloc, index } => Some(Place::Alloc {
+                alloc: self.allocs.get(*alloc as usize).copied().flatten()?,
+                index: index.clone(),
+            }),
+            _ => None,
+        }
     }
 
     /// Add the adjoint of a loaded value to the element it was loaded from.
@@ -363,7 +370,8 @@ impl Reverse {
         let Some(place) = self.adjoint_place(place) else {
             return;
         };
-        if self.shared {
+        // An allocation is private to its thread.
+        if self.shared && matches!(place, Place::Logical { .. }) {
             body.push(Stmt::atomic_rmw(AtomicOp::Add, place, E::Local(taken)));
             return;
         }
