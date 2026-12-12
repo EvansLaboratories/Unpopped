@@ -7,7 +7,8 @@ use unpopped::effects::{Storage, effects};
 use unpopped::exec::{AllocDecl, Extent, LaunchShape, MemorySpace};
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{
-    AtomicOp, Block, BufferRole, KernelError, KernelFn, Param, Place, Stmt, check_kernel,
+    AtomicOp, Block, BufferRole, KernelError, KernelFn, L2Eviction, Param, Place, Stmt,
+    check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
@@ -37,6 +38,7 @@ fn copy(dst: Place, src: u32, map: Place, dims: usize, bar: Place) -> Stmt {
         coords: vec![u(0); dims],
         bar,
         im2col_offsets: vec![],
+        l2: None,
     }
 }
 
@@ -113,6 +115,7 @@ fn a_float_coordinate_is_refused() {
         src: 0,
         map: global(1),
         coords: vec![ScalarExpr::Const(0.0)],
+        l2: None,
     };
     assert!(matches!(
         checked(s),
@@ -134,6 +137,7 @@ fn the_interpreter_refuses_both_by_name() {
         src: 0,
         map: global(1),
         coords: vec![u(0)],
+        l2: None,
     };
     for (s, name) in [(good(), "CopyTensor"), (prefetch, "PrefetchTensor")] {
         let k = kernel(vec![s]);
@@ -160,6 +164,7 @@ fn store(dst: u32, src: Place, reduce: Option<AtomicOp>) -> Stmt {
         src,
         reduce,
         im2col: false,
+        l2: None,
     }
 }
 
@@ -226,6 +231,7 @@ fn im2col(dims: usize, offsets: Vec<ScalarExpr>) -> Stmt {
         coords: vec![u(0); dims],
         bar: at(1),
         im2col_offsets: offsets,
+        l2: None,
     }
 }
 
@@ -261,7 +267,54 @@ fn an_im2col_store_needs_three_dimensions() {
         src: at(1),
         reduce: None,
         im2col: true,
+        l2: None,
     };
     assert_eq!(checked(with(3)), Ok(()), "the control");
     assert!(checked(with(2)).is_err());
+}
+
+/// `s` with `priority` as its L2 eviction priority.
+fn with_l2(mut s: Stmt, priority: L2Eviction) -> Stmt {
+    match &mut s {
+        Stmt::CopyTensor { l2, .. }
+        | Stmt::PrefetchTensor { l2, .. }
+        | Stmt::CopyTensorStore { l2, .. } => *l2 = Some(priority),
+        other => panic!("no L2 priority on {other:?}"),
+    }
+    s
+}
+
+#[test]
+fn every_l2_priority_is_admitted_on_the_load_the_prefetch_and_the_store() {
+    let prefetch = Stmt::PrefetchTensor {
+        src: 0,
+        map: global(1),
+        coords: vec![u(0)],
+        l2: None,
+    };
+    for priority in [
+        L2Eviction::Normal,
+        L2Eviction::Unchanged,
+        L2Eviction::First,
+        L2Eviction::Last,
+    ] {
+        for s in [good(), prefetch.clone(), store(3, at(1), None)] {
+            assert_eq!(checked(with_l2(s, priority)), Ok(()), "{priority:?}");
+        }
+    }
+}
+
+#[test]
+fn a_priority_survives_serialization_and_a_statement_without_one_still_loads() {
+    let s = with_l2(good(), L2Eviction::First);
+    let mut json = serde_json::to_value(&s).unwrap();
+    assert_eq!(serde_json::from_value::<Stmt>(json.clone()).unwrap(), s);
+    assert!(
+        json["CopyTensor"]
+            .as_object_mut()
+            .unwrap()
+            .remove("l2")
+            .is_some()
+    );
+    assert_eq!(serde_json::from_value::<Stmt>(json).unwrap(), good());
 }
