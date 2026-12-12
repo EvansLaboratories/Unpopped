@@ -4,7 +4,7 @@
 //! not consulted. A misaligned or out-of-range access is a typed trap; the race detector sees every buffer element the bytes
 //! touch (conservative: two threads writing different bytes of one wider element are reported).
 
-use super::kernel_eval::Machine;
+use super::kernel_eval::{ALLOC_BIND, Machine};
 use super::kernel_mem::AccessKind;
 use super::kernel_trap::KernelTrap;
 use super::{Val, store_val};
@@ -83,6 +83,11 @@ impl Machine<'_> {
         };
         let (off, size) = self.raw_offset((*buffer, byte_offset, *elem))?;
         let root = self.root(*buffer);
+        if root >= ALLOC_BIND {
+            return Err(KernelTrap::Unsupported(
+                "this Raw access through a buffer parameter bound to an allocation",
+            ));
+        }
         let KernelArg::Buffer(tb) = &self.args[root] else {
             return Err(KernelTrap::ArgMismatch(
                 "a Place names a non-buffer argument",
@@ -115,12 +120,14 @@ impl Machine<'_> {
         })
     }
 
-    /// Evaluate, align- and bounds-check a `Place::AllocRaw`; log every allocation element the bytes touch. Returns the
-    /// allocation, its space, the byte position inside it, the access type and its size.
+    /// Evaluate, align- and bounds-check a `Place::AllocRaw` of `count` consecutive values (1 except for a vector access); log
+    /// every allocation element the bytes touch. Returns the allocation, its space, the byte position inside it, the access
+    /// type and the size of one value.
     fn alloc_raw_at(
         &mut self,
         place: &Place,
         kind: AccessKind,
+        count: usize,
         new: Option<[u8; 16]>,
     ) -> Result<(u32, MemorySpace, usize, ElementKind, usize), KernelTrap> {
         let Place::AllocRaw {
@@ -144,16 +151,17 @@ impl Machine<'_> {
             types::elem_size(m.dtype),
             m.init.len() * types::elem_size(m.dtype),
         );
+        let span = size * count;
         let at = usize::try_from(off)
             .ok()
-            .filter(|o| o.checked_add(size).is_some_and(|end| end <= total))
+            .filter(|o| o.checked_add(span).is_some_and(|end| end <= total))
             .ok_or(KernelTrap::AllocOutOfBounds { alloc: *alloc })?;
         // a store of the very bytes the span already holds (every element already stored): a benign race when allowed
         let same = new.is_some_and(|nb| {
-            (at / esz..=(at + size - 1) / esz).all(|e| m.init[e])
-                && m.bytes[at..at + size] == nb[..size]
+            (at / esz..=(at + span - 1) / esz).all(|e| m.init[e])
+                && m.bytes[at..at + span] == nb[..span]
         });
-        for e in at / esz..=(at + size - 1) / esz {
+        for e in at / esz..=(at + span - 1) / esz {
             if c.peer.is_none() && c.asyncq.covers(*alloc, e) {
                 return Err(KernelTrap::AsyncRace { alloc: *alloc });
             }
@@ -164,25 +172,36 @@ impl Machine<'_> {
 
     /// A raw load from an allocation: every element the bytes touch must already be fully stored.
     pub(super) fn alloc_raw_load(&mut self, place: &Place) -> Result<Val, KernelTrap> {
-        let (alloc, space, at, elem, size) = self.alloc_raw_at(place, AccessKind::Read, None)?;
+        self.alloc_raw_read(place, 1)
+    }
+
+    /// A vector `Load` at a byte offset of an allocation (ROADMAP U15): `lanes` values as one access aligned to its width.
+    pub(super) fn alloc_raw_load_packed(
+        &mut self,
+        place: &Place,
+        lanes: u8,
+    ) -> Result<Val, KernelTrap> {
+        self.alloc_raw_read(place, lanes)
+    }
+
+    fn alloc_raw_read(&mut self, place: &Place, lanes: u8) -> Result<Val, KernelTrap> {
+        let (alloc, space, at, elem, size) =
+            self.alloc_raw_at(place, AccessKind::Read, usize::from(lanes), None)?;
+        let span = vector_span(at, size, lanes)?;
         let c = self
             .ctx
             .as_mut()
             .expect("alloc_raw_at found a launch context");
         let m = c.mem(alloc, space).expect("the space holds an instance");
         let esz = types::elem_size(m.dtype);
-        if (at / esz..=(at + size - 1) / esz).any(|e| !m.init[e]) {
+        if (at / esz..=(at + span - 1) / esz).any(|e| !m.init[e]) {
             return Err(if space == MemorySpace::Private {
                 KernelTrap::UninitializedPrivate { alloc }
             } else {
                 KernelTrap::UninitializedShared { alloc }
             });
         }
-        let mut bits = 0u128;
-        for (i, b) in m.bytes[at..at + size].iter().enumerate() {
-            bits |= u128::from(*b) << (8 * i);
-        }
-        Ok(Val::Raw(bits, elem))
+        Ok(Val::Raw(le_word(&m.bytes[at..at + span]), elem))
     }
 
     /// A raw store into an allocation: the bytes land little-endian; an element counts as stored only when the store covers all of it.
@@ -192,8 +211,28 @@ impl Machine<'_> {
         };
         let mut tmp = [0u8; 16];
         store_val(v, *stored, &mut tmp, 0);
+        self.alloc_raw_write(place, 1, tmp)
+    }
+
+    /// A vector `Store` at a byte offset of an allocation (ROADMAP U15): `word` holds the lanes, lane 0 least significant.
+    pub(super) fn alloc_raw_store_packed(
+        &mut self,
+        place: &Place,
+        lanes: u8,
+        word: u128,
+    ) -> Result<(), KernelTrap> {
+        self.alloc_raw_write(place, lanes, word.to_le_bytes())
+    }
+
+    fn alloc_raw_write(
+        &mut self,
+        place: &Place,
+        lanes: u8,
+        bytes: [u8; 16],
+    ) -> Result<(), KernelTrap> {
         let (alloc, space, at, _elem, size) =
-            self.alloc_raw_at(place, AccessKind::Write, Some(tmp))?;
+            self.alloc_raw_at(place, AccessKind::Write, usize::from(lanes), Some(bytes))?;
+        let span = vector_span(at, size, lanes)?;
         let c = self
             .ctx
             .as_mut()
@@ -201,13 +240,40 @@ impl Machine<'_> {
         let m = c
             .mem_mut(alloc, space)
             .expect("the space holds an instance");
-        m.bytes[at..at + size].copy_from_slice(&tmp[..size]);
+        m.bytes[at..at + span].copy_from_slice(&bytes[..span]);
         let esz = types::elem_size(m.dtype);
-        for e in at / esz..=(at + size - 1) / esz {
-            if at <= e * esz && (e + 1) * esz <= at + size {
+        for e in at / esz..=(at + span - 1) / esz {
+            if at <= e * esz && (e + 1) * esz <= at + span {
                 m.init[e] = true;
             }
         }
+        Ok(())
+    }
+
+    /// A vector `Load` at a byte offset of a buffer (ROADMAP U15): `lanes` values as one access aligned to its width.
+    pub(super) fn raw_load_packed(&mut self, place: &Place, lanes: u8) -> Result<Val, KernelTrap> {
+        let a = self.raw_span(place, AccessKind::Read, usize::from(lanes), None)?;
+        let span = vector_span(a.at, a.size, lanes)?;
+        let KernelArg::Buffer(tb) = &self.args[a.root] else {
+            unreachable!("raw_span returned a buffer");
+        };
+        Ok(Val::Raw(le_word(&tb.bytes[a.at..a.at + span]), a.elem))
+    }
+
+    /// A vector `Store` at a byte offset of a buffer: `word` holds the lanes, lane 0 least significant.
+    pub(super) fn raw_store_packed(
+        &mut self,
+        place: &Place,
+        lanes: u8,
+        word: u128,
+    ) -> Result<(), KernelTrap> {
+        let bytes = word.to_le_bytes();
+        let a = self.raw_span(place, AccessKind::Write, usize::from(lanes), Some(bytes))?;
+        let span = vector_span(a.at, a.size, lanes)?;
+        let KernelArg::Buffer(tb) = &mut self.args[a.root] else {
+            unreachable!("raw_span returned a buffer");
+        };
+        tb.bytes[a.at..a.at + span].copy_from_slice(&bytes[..span]);
         Ok(())
     }
 
@@ -279,4 +345,21 @@ impl Machine<'_> {
         tb.bytes[a.at..a.at + a.size].copy_from_slice(&tmp[..a.size]);
         Ok(Val::Raw(before, a.elem))
     }
+}
+
+/// The bytes a vector of `lanes` values of `size` bytes at byte `at` covers, `at` a multiple of that width.
+fn vector_span(at: usize, size: usize, lanes: u8) -> Result<usize, KernelTrap> {
+    let span = size * usize::from(lanes);
+    if at % span != 0 {
+        return Err(KernelTrap::UnalignedVectorAccess { lanes });
+    }
+    Ok(span)
+}
+
+/// Up to sixteen bytes as one little-endian word.
+fn le_word(bytes: &[u8]) -> u128 {
+    bytes
+        .iter()
+        .enumerate()
+        .fold(0, |acc, (i, b)| acc | u128::from(*b) << (8 * i))
 }

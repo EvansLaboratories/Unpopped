@@ -1251,7 +1251,7 @@ fn check_load(
     // allocation element, of the packed local's own element type
     let ty = match k.locals.get(local as usize).map(|d| d.ty()) {
         Some(Ty::Packed(e, lanes)) if e == elem => {
-            vector_access_place(place)?;
+            vector_memory_place(place)?;
             Ty::Packed(e, lanes)
         }
         _ => Ty::Scalar(elem),
@@ -1259,8 +1259,20 @@ fn check_load(
     declare(k, local, ty, sc, declared_here)
 }
 
-/// A vector access reads or writes `lanes` consecutive elements of a buffer or of an allocation, one access; any other kind of
-/// place (a peer, a raw address, a multicast element, a tile) has no such form here and is refused by name.
+/// A vector `Load` or `Store` reads or writes `lanes` consecutive elements of a buffer or of an allocation, one access: named by
+/// element (`Logical`, `Alloc`), by byte offset (`Raw`, `AllocRaw`) or through a pointer (`Ptr`). A peer, a multicast element
+/// and a tile have no such form here and are refused by name.
+fn vector_memory_place(place: &Place) -> Result<(), KernelError> {
+    if matches!(
+        place,
+        Place::Raw { .. } | Place::AllocRaw { .. } | Place::Ptr { .. }
+    ) {
+        return Ok(());
+    }
+    vector_access_place(place)
+}
+
+/// The places a two-lane atomic names (and the element-named half of [`vector_memory_place`]).
 fn vector_access_place(place: &Place) -> Result<(), KernelError> {
     if matches!(place, Place::Logical { .. } | Place::Alloc { .. }) {
         return Ok(());
@@ -1433,7 +1445,7 @@ fn check_store(
     match check_expr(k, value, sc)? {
         Ty::Scalar(t) if t == elem => Ok(()),
         // a packed value stored whole is a vector store of its lanes into consecutive elements (ROADMAP U15, slice 1)
-        Ty::Packed(e, _) if e == elem => vector_access_place(place),
+        Ty::Packed(e, _) if e == elem => vector_memory_place(place),
         _ => Err(KernelError::TypeMismatch { what: "Store" }),
     }
 }
