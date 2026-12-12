@@ -1,3 +1,0 @@
-kind: 128-bit atomic `Add`, `Max`, `Min`, `And`, `Or` and `Xor` in the checker and interpreter (ROADMAP U64)
----
-An `AtomicRmw` on an `I128` or `U128` element now takes `Add` (wrapping), `Max`, `Min` (signed for `I128`, unsigned for `U128`), `And`, `Or` and `Xor` as well as `Exchange` and `AtomicCas`; `Inc` and `Dec` stay `U32` only and the 256-bit types take no atomic. CUDA documents 128-bit `atomicExch` and `atomicCAS` only, so an emitter lowers the others as a compare-and-swap loop or declines them by name. Verified by `tests/kernel_atomic_128.rs` (every operation on values that differ above bit 64, signed against unsigned order, the carry across bit 64) and two seeded mutants (an unsigned comparison for `I128`, a 64-bit add), each caught.
