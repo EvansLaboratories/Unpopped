@@ -128,3 +128,29 @@ trigger if the interpreter grows such arrays (slice 3 and anything like it).
 
 
 — lane: unpopped-conformance
+
+## 12. A pointer array the host builds (ROADMAP U104 slice, design 2026-12-12; union rows CUTLASS 12, Slang 6)
+
+*Design only; no code until patents-1 has read this and pm-kernels has re-checked at the release (board 616 A).*
+
+* **What it is.** A kernel parameter holding N pointers the host filled before launch, each naming one bound buffer of
+  one element type (grouped GEMM: the `A`/`B`/`C` address of each problem). The kernel reads element `i` into a pointer
+  local and uses it through `Place::Ptr`, as in sections 3 and 4.
+* **IR (all additive; `ParamKind` and `PtrExpr` are `non_exhaustive`, no `Stmt` change).**
+  * `ParamKind::PtrArray { elem, role, len }`: `role` is `Read` or `ReadWrite` and says what the **pointee** allows; the
+    array itself is always read-only to the kernel. `len` is the element count when known.
+  * `PtrExpr::FromArray { array: param, index: ScalarExpr }`: the pointer at `index`; its local is `Global`, pointee
+    `elem` (a `Generic` local also takes it, section 11).
+* **Rules.** `index` out of `len` traps. A `Store` through a local any `FromArray` of a `Read` array can reach is refused
+  statically (section 4's role rule). Effects and races follow every buffer the launch can bind to that array, so an
+  optimizer treats such a pointer as may-alias all of them. No null, no comparison, no cast to an integer, no store of
+  a pointer into memory: the array is the only way a pointer crosses the launch boundary, and only inward.
+* **Launch contract.** Each array element names one of the launch's bound buffers plus an element offset. The host
+  cannot hand the kernel an address that is not one of its bound buffers, so a pointer never refers outside the launch's
+  own storage. The interpreter checks that at bind time and bounds-checks each dereference against that buffer.
+* **Emitters.** Interpreter and `unpopped-cpu-c` first (cpu-c: an array of `T*`, filled by the host harness). The CUDA
+  emitter takes it as a `T* const*` parameter. Every other target declines by name until taught; no emulation.
+* **Still held, not here:** pointers stored by the kernel, pointer arrays in kernel memory, pointer/integer conversion,
+  a pointer passed as a call argument or result, pointers to host memory or another device.
+* **Open question for patents-1:** does binding an array element to (buffer, offset) in the interpreter count as the
+  section 1 tag shape? The ruling in section 1 already treats the oracle as "yes", so this adds no new exposure.
