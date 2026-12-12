@@ -120,6 +120,33 @@ fn a_pointer_access_reaches_every_base_the_pointer_can_have() {
     assert!(e.reads.is_empty());
 }
 
+/// A pointer read from a host-built array may name any buffer parameter of its element type whose role the array's allows
+/// (ROADMAP U104): a write array reaches the writable ones only, a read array every readable one.
+#[test]
+fn a_pointer_from_a_host_array_reaches_every_buffer_its_array_may_name() {
+    let mut k = func(
+        3,
+        vec![
+            Stmt::SetPtr {
+                local: 0,
+                value: PtrExpr::FromArray {
+                    array: 3,
+                    index: cu(0),
+                },
+            },
+            store(Place::Ptr {
+                local: 0,
+                offset: cu(0),
+            }),
+        ],
+    );
+    k.params
+        .push(Param::ptr_array("p", U32, BufferRole::Write, 2));
+    // buffer 1 is read-only, so a write array cannot name it
+    k.params[1] = Param::buffer("b1", U32, BufferRole::Read, Some(1));
+    assert_eq!(effects(&k).writes, buffers(&[0, 2]));
+}
+
 #[test]
 fn a_callee_s_accesses_are_mapped_through_the_arguments() {
     // main(x, y, z) calls copy(src = z, dst = x); y is not touched.
