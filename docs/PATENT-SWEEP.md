@@ -2184,9 +2184,11 @@ Compiler method (not hardware behaviour). Charted at `origin/main` 96869ca3 as a
 | Lowering | Verdict | Note |
 |---|---|---|
 | interpreter | **outside as read** | it generates no replacement instructions and gathers no variables into emulation arrays. Its (base, offset) is close to the claims' pair of variables: a person should construe that limb, and the verdict does not rest on it |
-| `cpu-c` | **outside as read** | native pointers; no emulation arrays or variable pair |
+| `cpu-c` | **outside as read** | native pointers: no tag and offset variable pair and no pointer emulation instructions. Its CPU launch path does hold per-thread locals in arrays, so the verdict does not rest on the array limb |
 
-Claim 21 and the HLSL/Slang/WGSL (buffer id, offset) lowering are not covered here; board 554 B accepts claim 21 only. **U104 has merged since (70c8d126, #738); the code as built was not re-read against this.** Re-read also for: a pre-execution pass that rewrites kernel instructions, a base-id-and-offset lowering, or pointer arrays in shared memory.
+Claim 21 and the HLSL/Slang/WGSL (buffer id, offset) lowering are not covered here; board 554 B accepts claim 21 only. Re-read also for: a pre-execution pass that rewrites kernel instructions, a base-id-and-offset lowering, or pointer arrays in shared memory.
+
+**As built (70c8d126, #738), read the same day:** per-thread pointer arrays holding only pointers; the interpreter holds (base, offset) and encodes the base in the synthetic address; `cpu-c` uses native `T*`; no rewrite pass. Both verdicts stand. The checker and effects summary now follow array elements and integer-made pointers when listing what a pointer may name: **outside as read** against US9058192B2 claims 1/9 (the list only refuses or summarizes and is not carried into compiled code; a person should construe) and US12578941B2 (no access is rewritten). The other documents of the design read were not re-charted against the code.
 
 ### U101 L2 eviction priority on tensor-map copy and prefetch (NVIDIA-only; refused by name elsewhere)
 
