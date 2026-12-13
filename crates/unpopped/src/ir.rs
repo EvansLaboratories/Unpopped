@@ -2711,7 +2711,8 @@ pub enum AxisRole {
 /// are the growth path without reshaping this type's consumers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContractionAxes {
-    /// Roles of input 0's axes, in axis order.
+    /// Roles of input 0's axes, in axis order. The order is the operand's **major-ness** (union row CUDA 55): `[FreeM,
+    /// ContractedK]` is a `[M,K]` operand, `[ContractedK, FreeM]` a `[K,M]` one, BLAS's transposed (`T`) form.
     pub lhs: Vec<AxisRole>,
     /// Roles of input 1's axes, in axis order.
     pub rhs: Vec<AxisRole>,

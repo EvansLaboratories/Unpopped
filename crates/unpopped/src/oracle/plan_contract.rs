@@ -4,10 +4,11 @@
 //! A section of the oracle (ROADMAP U30): `oracle.rs` glob-imports it, so every path it had is unchanged.
 
 use super::*;
+use crate::ir::AxisRole;
 
 // ===========================================================================
 
-/// Evaluate a rank-2 dense contraction `[m,k]·[k,n] → [m,n]` (the matmul axes the
+/// Evaluate a rank-2 dense contraction `[m,k]·[k,n] → [m,n]` (each operand's axis order the one its roles state; the
 /// plan gate has already asserted). Independent of the CUDA skinny-SIMT emitter:
 /// a plain triple loop with the SAME accumulation ORDER (K ascending) and the
 /// SAME `Reduced(0)` epilogue over the per-`(m,n)` K-sum.
@@ -31,10 +32,12 @@ pub(super) fn eval_contraction(
     inputs: &[TypedBuffer],
     params: &[f64],
 ) -> TypedBuffer {
-    let (epilogue, accum) = match plan.access {
+    let (axes, epilogue, accum) = match plan.access {
         Access::Contraction {
-            epilogue, accum, ..
-        } => (epilogue, accum),
+            axes,
+            epilogue,
+            accum,
+        } => (axes, epilogue, accum),
         _ => unreachable!("eval_contraction requires Access::Contraction"),
     };
     let n_in = plan.n_inputs as usize;
@@ -42,15 +45,23 @@ pub(super) fn eval_contraction(
     let rhs = &operands[1];
     // rank-3 lhs ⇒ batched `[B,M,K]·[B,K,N]`; rank-2 ⇒ plain (bdim = 1).
     let batched = lhs.rank == 3;
-    let (bdim, m, k, n) = if batched {
-        (lhs.shape[0], lhs.shape[1], lhs.shape[2], rhs.shape[2])
-    } else {
-        (1, lhs.shape[0], lhs.shape[1], rhs.shape[1])
+    // each operand's axes are found by their roles, so `[K,M]` is a column-major `[M,K]`
+    let extent = |operand: &OperandDesc, roles: &[AxisRole], role| {
+        let axis = roles.iter().position(|&r| r == role);
+        operand.shape[axis.expect("the plan gate checks the roles")]
     };
-    let rhs_k = if batched { rhs.shape[1] } else { rhs.shape[0] };
+    let bdim = if batched {
+        extent(lhs, &axes.lhs, AxisRole::Batch)
+    } else {
+        1
+    };
+    let m = extent(lhs, &axes.lhs, AxisRole::FreeM);
+    let k = extent(lhs, &axes.lhs, AxisRole::ContractedK);
+    let n = extent(rhs, &axes.rhs, AxisRole::FreeN);
+    let rhs_k = extent(rhs, &axes.rhs, AxisRole::ContractedK);
     assert_eq!(
         rhs_k, k,
-        "oracle: contraction K mismatch (lhs cols {k} vs rhs rows {rhs_k})"
+        "oracle: contraction K mismatch (lhs K {k} vs rhs K {rhs_k})"
     );
 
     let mut out = alloc_output(plan, operands, n_in, 0);
@@ -61,11 +72,16 @@ pub(super) fn eval_contraction(
             for ni in 0..n {
                 // K-sum, `kk` ascending — the emitter's inner loop order.
                 let pair = |kk: i64| {
-                    let (lc, rc): (Vec<i64>, Vec<i64>) = if batched {
-                        (vec![bi, mi, kk], vec![bi, kk, ni])
-                    } else {
-                        (vec![mi, kk], vec![kk, ni])
+                    let at = |roles: &[AxisRole]| -> Vec<i64> {
+                        let index = |role: &AxisRole| match role {
+                            AxisRole::Batch => bi,
+                            AxisRole::FreeM => mi,
+                            AxisRole::FreeN => ni,
+                            AxisRole::ContractedK => kk,
+                        };
+                        roles.iter().map(index).collect()
                     };
+                    let (lc, rc) = (at(&axes.lhs), at(&axes.rhs));
                     let a = read_strided(inputs, operands, 0, &lc, ViewRead::Direct).f64();
                     let b = read_strided(inputs, operands, 1, &rc, ViewRead::Direct).f64();
                     (a, b)

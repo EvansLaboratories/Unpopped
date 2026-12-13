@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.128.3` — A contraction with transposed operand roles evaluates and lifts (CUDA 55)
+
+- The plan evaluator and `lift_contraction_opdef` read each operand of a contraction by its `ContractionAxes` roles, so `[K,M]`, `[N,K]` and other role orders give the right product. Before, the plan evaluator assumed `[M,K]` by `[K,N]` positions and the lift declined any other order. No key changes.
+
+- `tests/kernel_lcsf_ring.rs` runs a persistent task loop whose results pass through a two-stage shared ring with a finalize step, on several block counts, with a control that removes a barrier. Test only.
+
+- `AllocDecl::struct_of_arrays(name, members)` names each member `name.member`; each keeps its own element type, length and alignment. The members are ordinary allocations.
+
+---
+
 ## `0.128.2` — hex literals and bit operators in macros
 
 `unpopped-convert`: a macro body may be a hex literal, and macro bodies and `#if` take `<<`, `>>`, `&`, `^`, `|` and `~`. A literal or left shift that C does not type as `int` (or `long`) still declines at its use, now including a large octal literal.
