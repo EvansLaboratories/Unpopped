@@ -103,8 +103,9 @@ fn an_unlisted_scale_pairing_is_refused() {
     let _ = MmaAtom::nvidia_m16n8k64_mxf4nvf4_f32(F8UE4M3, 32);
 }
 
+// PTX ISA 9.5 gives `.ue5m3` to `tcgen05.mma` only: the `.stype` of `mma.sync` is `.ue8m0` or `.ue4m3`
 #[test]
 #[should_panic(expected = "mxf4nvf4")]
-fn a_ue5m3_scale_atom_is_not_built() {
+fn mma_sync_has_no_ue5m3_scale_atom() {
     let _ = MmaAtom::nvidia_m16n8k64_mxf4nvf4_f32(unpopped_vocab::ElementKind::F8UE5M3, 16);
 }
