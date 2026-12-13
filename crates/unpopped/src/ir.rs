@@ -2825,6 +2825,33 @@ pub enum View {
         /// Element strides, one per iteration axis; each `>= 0`.
         stride: Vec<i64>,
     },
+    /// A [`View::Layout`] whose axes are hierarchical (a nested layout): each iteration axis is a list of `(extent,
+    /// stride)` modes, fastest first, and its extent is their product. The coordinate of an axis is split into one digit
+    /// per mode (mixed radix, the first mode the fastest), and the element read is the sum of every digit times its mode's
+    /// stride. Like `Layout` it carries extents, takes no broadcast mask and counts as address-affecting.
+    Nested {
+        /// Per iteration axis, in iteration order, its non-empty list of modes; each extent `>= 1`, each stride `>= 0`.
+        axes: Vec<Vec<(i64, i64)>>,
+    },
+}
+
+impl View {
+    /// The extent of each iteration axis a view that carries extents declares ([`View::Layout`], [`View::Nested`]);
+    /// `None` for the others, and for a `Nested` whose product overflows.
+    #[must_use]
+    pub fn declared_extents(&self) -> Option<Vec<i64>> {
+        match self {
+            View::Layout { shape, .. } => Some(shape.clone()),
+            View::Nested { axes } => axes
+                .iter()
+                .map(|modes| modes.iter().try_fold(1i64, |n, &(e, _)| n.checked_mul(e)))
+                .collect(),
+            View::Identity
+            | View::Permute { .. }
+            | View::Broadcast { .. }
+            | View::Reshape { .. } => None,
+        }
+    }
 }
 
 impl View {
@@ -2845,6 +2872,13 @@ impl View {
                     && stride.len() == rank as usize
                     && shape.iter().all(|&s| s >= 1)
                     && stride.iter().all(|&d| d >= 0)
+            }
+            View::Nested { axes } => {
+                axes.len() == rank as usize
+                    && axes.iter().all(|modes| {
+                        !modes.is_empty() && modes.iter().all(|&(e, s)| e >= 1 && s >= 0)
+                    })
+                    && self.declared_extents().is_some()
             }
         }
     }

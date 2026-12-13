@@ -104,6 +104,15 @@ pub fn view_to_layout(
         }
         return Ok(reversed_layout(shape, stride)?);
     }
+    if let View::Nested { axes } = view {
+        if axes.len() != rank || axes.iter().any(Vec::is_empty) {
+            return Err(ViewLayoutError::RankMismatch);
+        }
+        if view.declared_extents().as_deref() != Some(iter_shape) {
+            return Err(ViewLayoutError::ExtentMismatch);
+        }
+        return Ok(nested_layout(axes)?);
+    }
     if producer_strides.len() != rank {
         return Err(ViewLayoutError::RankMismatch);
     }
@@ -121,7 +130,7 @@ pub fn view_to_layout(
                 .map(|&p| producer_strides[usize::from(p)])
                 .collect()
         }
-        View::Layout { .. } => unreachable!("handled above"),
+        View::Layout { .. } | View::Nested { .. } => unreachable!("handled above"),
         View::Broadcast { bcast } => {
             for (d, &s) in producer_strides.iter().enumerate() {
                 if bcast.is_set(d as u8) && s != 0 {
@@ -164,6 +173,64 @@ pub fn reshape_to_layout(
         IntTuple::ints(iter_shape.iter().rev().copied())
     };
     Ok(producer.retile(&target)?)
+}
+
+/// One top-level mode per axis, last axis first; an axis of several modes is a tuple, and a rank-1 layout is its one axis.
+fn nested_layout(axes: &[Vec<(i64, i64)>]) -> Result<Layout, LayoutError> {
+    let tree = |pick: fn(&(i64, i64)) -> i64| {
+        let mut tops: Vec<IntTuple> = axes
+            .iter()
+            .rev()
+            .map(|modes| match modes.as_slice() {
+                [one] => IntTuple::Int(pick(one)),
+                many => IntTuple::ints(many.iter().map(pick)),
+            })
+            .collect();
+        if tops.len() == 1 {
+            tops.remove(0)
+        } else {
+            IntTuple::tuple(tops)
+        }
+    };
+    Layout::new(tree(|m| m.0), tree(|m| m.1))
+}
+
+/// The [`View`] that reads as `layout` does over `iter_shape`, whose axes may be hierarchical: the layout's modes,
+/// fastest first, are dealt to the iteration axes from the last one, each axis taking modes until their extents make its
+/// own. [`View::Layout`] when every axis took one mode, else [`View::Nested`]. `None` when the modes do not split at the
+/// axis boundaries, or `iter_shape` is empty, longer than 8 or holds an extent below 1.
+#[must_use]
+pub fn layout_to_nested_view(layout: &Layout, iter_shape: &[i64]) -> Option<View> {
+    if iter_shape.is_empty() || iter_shape.len() > 8 || iter_shape.iter().any(|&n| n < 1) {
+        return None;
+    }
+    let mut modes = layout.flat_modes().into_iter().peekable();
+    let mut axes = Vec::with_capacity(iter_shape.len());
+    for &extent in iter_shape.iter().rev() {
+        let (mut taken, mut have) = (Vec::new(), 1i64);
+        while have < extent {
+            let mode = modes.next()?;
+            have = have.checked_mul(mode.0)?;
+            taken.push(mode);
+        }
+        if have != extent {
+            return None;
+        }
+        if taken.is_empty() {
+            taken.push(modes.next_if(|m| m.0 == 1).unwrap_or((1, 0)));
+        }
+        axes.push(taken);
+    }
+    if modes.any(|m| m.0 != 1) {
+        return None;
+    }
+    axes.reverse();
+    Some(if axes.iter().all(|m| m.len() == 1) {
+        let (shape, stride) = axes.iter().map(|m| m[0]).unzip();
+        View::Layout { shape, stride }
+    } else {
+        View::Nested { axes }
+    })
 }
 
 /// Modes in reverse axis order; a rank-1 layout is a bare mode.

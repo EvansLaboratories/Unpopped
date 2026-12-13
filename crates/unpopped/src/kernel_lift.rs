@@ -389,7 +389,7 @@ fn check_plain_with(
         }
         // A lifted place is addressed by logical coordinates, which say neither a view's own strides nor a change of rank.
         if op.views.iter().any(|v| match v {
-            View::Layout { .. } => true,
+            View::Layout { .. } | View::Nested { .. } => true,
             View::Reshape { producer_rank } => *producer_rank != rank,
             View::Identity | View::Permute { .. } | View::Broadcast { .. } => false,
         }) {
