@@ -1,0 +1,1 @@
+- Fixed: a counted `for` whose bound or step the body changes through a lambda, a struct method or a namespaced function lifted as a `For` that read the bound once (`unpopped_convert`). It now declines.

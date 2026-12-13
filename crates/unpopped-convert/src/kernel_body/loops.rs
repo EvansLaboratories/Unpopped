@@ -125,6 +125,7 @@ impl<'s, 't> Walker<'s, 't> {
         let (name, ty, start, end, step, body) = shape;
         // the start is evaluated once, before the loop: its loads go before the `For`
         self.flush(out);
+        let inputs = self.loop_inputs(n, &name);
         let local = self.new_local(ty);
         self.scopes.push(HashMap::new());
         self.scopes
@@ -133,13 +134,20 @@ impl<'s, 't> Walker<'s, 't> {
             .insert(name, Sym::Scalar(local, ty, Fixed::Counter));
         let body = self.block_of(body);
         self.scopes.pop();
+        let body = body?;
+        if super::loop_writes::writes_any(&body, &inputs) {
+            return self.not_yet(
+                n,
+                "a loop bound or step that names a variable the function assigns",
+            );
+        }
         out.push(Stmt::For {
             local,
             start,
             end,
             step,
             unroll,
-            body: body?,
+            body,
         });
         Ok(())
     }

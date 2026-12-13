@@ -105,6 +105,7 @@ mod increments;
 mod inline;
 mod lambdas;
 mod layouts;
+mod loop_writes;
 mod loops;
 mod loops_support;
 mod memcpy;
