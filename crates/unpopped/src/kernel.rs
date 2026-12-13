@@ -3350,6 +3350,15 @@ pub struct KernelFn {
     /// revision hash.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spec_consts: Vec<SpecConst>,
+    /// The **fast-math** reading of this function's `f32` arithmetic (ROADMAP U55; CUDA `-use_fast_math`). When set, every
+    /// `Add`, `Sub`, `Mul`, `Div`, `Fma`, `Sqrt`, `Rsqrt`, `Recip`, `Exp2`, `Log2`, `Cos`, `Sin` and `Tan` node with `f32`
+    /// operands and no `Qualified` of its own is read as `Qualified` with `ftz`, and with `approx` where the operation
+    /// takes it. It is also a licence to fuse `a * b + c`, which the interpreter does not use. Nothing else changes:
+    /// `f32s`, other types, comparisons, `min`/`max`, conversions, atomics and matrix statements read as before. An
+    /// emitter that cannot honour it **declines the kernel by name**. `false` is not serialized, so a kernel without it
+    /// keeps its text and its revision hash.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fast_math: bool,
     /// Sets of scalar locals that together form a struct, an optional or a tagged enum value (ROADMAP U52, PM Q7 ruled A,
     /// `docs/options-u52-aggregate-locals.md`, shape A2). Vocabulary only: each member is still an ordinary scalar local, so
     /// the oracle and every expression see scalars; the group says what an emitter may reassemble and what [`CallArg::Group`]
@@ -3553,6 +3562,7 @@ impl KernelFn {
             results: Vec::new(),
             schedule: None,
             spec_consts: Vec::new(),
+            fast_math: false,
             groups: Vec::new(),
             max_depth: None,
             program_model: ProgramModel::ThreadSpmd,
@@ -3584,6 +3594,13 @@ impl KernelFn {
     #[must_use]
     pub fn with_spec_const(mut self, param: u32, default: SpecValue) -> Self {
         self.spec_consts.push(SpecConst::new(param, default));
+        self
+    }
+
+    /// The same function under the fast-math reading (see [`KernelFn::fast_math`]).
+    #[must_use]
+    pub fn with_fast_math(mut self) -> Self {
+        self.fast_math = true;
         self
     }
 

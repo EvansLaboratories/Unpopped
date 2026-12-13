@@ -1929,6 +1929,9 @@ impl<'a> Machine<'a> {
             reduced: &panic_reduced,
             coord: &coord,
         };
+        if self.k.fast_math {
+            return eval(&fast_math_reading(e, dtype), &ev);
+        }
         eval(e, &ev)
     }
 
@@ -2635,4 +2638,29 @@ fn lane_width(elem: ElementKind) -> Option<u32> {
     } else {
         types::lane_bits(elem)
     }
+}
+
+/// `e` as a [`KernelFn::fast_math`](crate::kernel::KernelFn::fast_math) function reads it: each qualifiable operation on `f32`
+/// operands, without a `Qualified` of its own, gets `ftz`, and `approx` where the operation takes it. `dtype` types the leaves.
+fn fast_math_reading(e: &ScalarExpr, dtype: ElementKind) -> ScalarExpr {
+    // a node that already states its qualifiers keeps them: only what is under it is read again
+    if let ScalarExpr::Qualified(x, n) = e {
+        let inner = map_children(x, &mut |c| Ok::<_, ()>(fast_math_reading(c, dtype)))
+            .unwrap_or_else(|()| unreachable!("the reading never fails"));
+        return ScalarExpr::Qualified(Box::new(inner), *n);
+    }
+    let node = map_children(e, &mut |c| Ok::<_, ()>(fast_math_reading(c, dtype)))
+        .unwrap_or_else(|()| unreachable!("the reading never fails"));
+    let Some((op, _)) = crate::ir::QualOp::of(&node) else {
+        return node;
+    };
+    if types::infer_ty_in(&node, dtype, &[]) != Ok(Ty::Scalar(ElementKind::F32)) {
+        return node;
+    }
+    let n = crate::ir::Numerics {
+        ftz: true,
+        approx: op.takes_approx(),
+        ..Default::default()
+    };
+    ScalarExpr::Qualified(Box::new(node), n)
 }

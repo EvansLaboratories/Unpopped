@@ -55,6 +55,11 @@ fn admit(k: &KernelFn, in_module: bool) -> Result<(), LowerError> {
             "a specialization constant (`KernelFn::spec_consts`): this emitter does not bake one into the C signature yet",
         ));
     }
+    if k.fast_math {
+        return Err(refuse(
+            "a fast-math function (`KernelFn::fast_math`): this emitter does not spell the flushed and approximate forms for a whole kernel",
+        ));
+    }
     if k.launch.is_some() {
         crate::launch::admit_launch(k)?;
         crate::launch::admit_dyn_layout(k, in_module)?;
