@@ -395,6 +395,12 @@ fn canonicalize(e: &ScalarExpr) -> ScalarExpr {
             Box::new(canonicalize(b)),
             Box::new(canonicalize(c)),
         ),
+        ScalarExpr::IntOp3(op, a, b, c) => ScalarExpr::IntOp3(
+            *op,
+            Box::new(canonicalize(a)),
+            Box::new(canonicalize(b)),
+            Box::new(canonicalize(c)),
+        ),
         // Conversions are positional and never reordered.
         ScalarExpr::Cast(x, spec) => ScalarExpr::Cast(Box::new(canonicalize(x)), *spec),
         ScalarExpr::Bitcast(x, to) => ScalarExpr::Bitcast(Box::new(canonicalize(x)), *to),
@@ -443,6 +449,9 @@ fn sig(e: &ScalarExpr) -> String {
         ),
         ScalarExpr::Select(c, a, b) => format!("0Sel({},{},{})", sig(c), sig(a), sig(b)),
         ScalarExpr::Fma(a, b, c) => format!("0Fma({},{},{})", sig(a), sig(b), sig(c)),
+        ScalarExpr::IntOp3(op, a, b, c) => {
+            format!("0IntOp3{op:?}({},{},{})", sig(a), sig(b), sig(c))
+        }
         ScalarExpr::Cast(x, spec) => format!("0Cast{spec:?}({})", sig(x)),
         ScalarExpr::Bitcast(x, to) => format!("0Bitcast{to:?}({})", sig(x)),
         ScalarExpr::Qualified(x, n) => format!("0Qual{n:?}({})", sig(x)),
@@ -517,6 +526,7 @@ fn walk(
         | ScalarExpr::BitcastPacked(..)
         | ScalarExpr::Local(_)
         | ScalarExpr::ExternPure { .. }
+        | ScalarExpr::IntOp3(..)
         | ScalarExpr::Exec(_) => Err(PatternError::TypedExprUnsupported),
         ScalarExpr::Qualified(..) => Err(PatternError::QualifiedUnsupported),
         ScalarExpr::Add(a, b) => scalar_binop("Add", "AddScalar", a, b, path, consumers, extracts),

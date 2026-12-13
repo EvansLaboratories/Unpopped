@@ -32,7 +32,7 @@ pub(crate) fn expr_contains_coord(e: &ScalarExpr) -> bool {
         | ScalarExpr::Mul(a, b)
         | ScalarExpr::Div(a, b)
         | ScalarExpr::Binary(_, a, b) => expr_contains_coord(a) || expr_contains_coord(b),
-        ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) => {
+        ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
             expr_contains_coord(c) || expr_contains_coord(a) || expr_contains_coord(b)
         }
     }
@@ -153,7 +153,7 @@ pub(crate) fn check_coord_admissibility(op: &OpDef, key: &StructureKey) -> Resul
                 walk(a, op_name, dtype, rank, elementwise)?;
                 walk(b, op_name, dtype, rank, elementwise)
             }
-            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) => {
+            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
                 walk(c, op_name, dtype, rank, elementwise)?;
                 walk(a, op_name, dtype, rank, elementwise)?;
                 walk(b, op_name, dtype, rank, elementwise)
@@ -343,7 +343,7 @@ pub(crate) fn check_typed_admissibility_for(
                 walk(a, compute, false)?;
                 walk(b, compute, false)
             }
-            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) => {
+            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
                 walk(c, compute, false)?;
                 walk(a, compute, false)?;
                 walk(b, compute, false)
@@ -480,6 +480,7 @@ pub(crate) fn check_fma_admissibility(op: &OpDef, dtype: ElementKind) -> Result<
     fn has_fma(e: &ScalarExpr) -> bool {
         match e {
             ScalarExpr::Fma(..) => true,
+            ScalarExpr::IntOp3(_, a, b, c) => has_fma(a) || has_fma(b) || has_fma(c),
             ScalarExpr::Input(_)
             | ScalarExpr::Const(_)
             | ScalarExpr::Param(_)

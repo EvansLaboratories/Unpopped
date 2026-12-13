@@ -540,6 +540,8 @@ pub enum DeclinedOp {
     Select,
     /// The fused multiply-add ([`ScalarExpr::Fma`]).
     Fma,
+    /// A three-operand integer operation ([`ScalarExpr::IntOp3`]).
+    IntOp3,
     /// A value conversion ([`ScalarExpr::Cast`]).
     Cast,
     /// A bit reinterpretation ([`ScalarExpr::Bitcast`]).
@@ -1848,6 +1850,15 @@ fn int_node_of_dag(
     Some(int_route(compute, &types)?.map(|t| (op, t, kids)))
 }
 
+/// The decline for [`ScalarExpr::IntOp3`], which only an NVIDIA emitter spells.
+fn int_op3_decline() -> Spelling {
+    Spelling::Declined(Decline::UnsupportedOp {
+        op: DeclinedOp::IntOp3,
+        why: "a three-operand integer operation (IntOp3) is lowered by an NVIDIA emitter only"
+            .to_string(),
+    })
+}
+
 /// The decline an ill-typed integer node becomes.
 fn mixed_int_decline(why: String) -> Spelling {
     Spelling::Declined(Decline::UnsupportedOp {
@@ -1947,6 +1958,7 @@ pub fn lower_expr(e: &ScalarExpr, lo: &Lowering<'_>) -> Result<Spelling, LowerEr
             let (a, b, c) = (sp!(a), sp!(b), sp!(c));
             return (lo.fma)(a, b, c);
         }
+        ScalarExpr::IntOp3(..) => return Ok(int_op3_decline()),
         ScalarExpr::Cast(x, spec) => {
             let from = match typed_source(x, lo, DeclinedOp::Cast) {
                 Ok(t) => t,
@@ -2259,6 +2271,7 @@ fn lower_node(
             let (a, b, c) = (child!(a), child!(b), child!(c));
             spelled_or_return_decline!((lo.fma)(a, b, c))
         }
+        DagNode::IntOp3(..) => return Ok(int_op3_decline()),
         DagNode::Cast(x, spec) => {
             let from = match typed_source(&dag.node_expr(x), lo, DeclinedOp::Cast) {
                 Ok(t) => t,

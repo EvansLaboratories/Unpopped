@@ -417,7 +417,7 @@ fn expr_to_recipe(e: &ScalarExpr, reduced: &[String]) -> Option<String> {
         ),
         // No confirmed KISS-Ops `fma` token: an honest miss, never a fabricated name
         // and never `add(mul(..))` (that rounds twice and is a different function).
-        E::Fma(..) => return None,
+        E::Fma(..) | E::IntOp3(..) => return None,
         // No confirmed KISS-Ops token for a conversion with explicit rounding and
         // saturation (never fabricate one).
         // Nor for a packed value or a lane of one.

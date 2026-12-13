@@ -97,7 +97,7 @@ pub(crate) fn check_no_half_nextafter(op: &OpDef, dtype: ElementKind) -> Result<
             ScalarExpr::Binary(bop, a, b) => {
                 matches!(bop, BinaryOp::Nextafter) || walk(a) || walk(b)
             }
-            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) => walk(c) || walk(a) || walk(b),
+            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => walk(c) || walk(a) || walk(b),
         }
     }
     let mut exprs: Vec<&ScalarExpr> = vec![&op.body];

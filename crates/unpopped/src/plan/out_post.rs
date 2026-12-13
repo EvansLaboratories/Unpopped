@@ -216,7 +216,7 @@ pub(super) fn assert_valid_reduction_post(op: &OpDef) {
                 walk(a, name);
                 walk(b, name);
             }
-            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) => {
+            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
                 walk(c, name);
                 walk(a, name);
                 walk(b, name);
