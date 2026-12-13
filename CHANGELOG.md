@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.124.0` — **BREAKING**: `Stmt::MbarInval`, invalidating an `mbarrier`
+
+`Stmt::MbarInval` (union row Triton 57, `mbarrier.inval`) invalidates the barrier at a place, so its element can be used
+again or re-initialised. The launch interpreter traps a later use, and an invalidation of a barrier that is not
+initialised, as `KernelTrap::MbarrierMisuse`. NVIDIA only: `unpopped-cpu-c` refuses it by name. A new `Stmt` variant,
+so every exhaustive match must handle it; `fixtures` has one.
+
+---
+
 ## `0.123.1` — fix: unary `+` promotes a narrow integer in the source walker
 
 `unpopped-convert`: `+a` of a `char`-sized or `short`-sized integer is an `int`, as in C, so `auto b = +a;` no longer keeps the
