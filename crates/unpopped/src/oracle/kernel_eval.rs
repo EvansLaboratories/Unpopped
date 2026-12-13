@@ -69,6 +69,7 @@ const MAP_REPLACE_REFUSAL: &str =
     "TensorMapReplace (tensormap.replace): only an NVIDIA emitter lowers it";
 const MAP_FENCE_REFUSAL: &str =
     "TensorMapFence (fence.proxy.tensormap::generic): only an NVIDIA emitter lowers it";
+const CLUSTER_PROXY_FENCE_REFUSAL: &str = "ClusterProxyFence (fence.proxy.async::generic at cluster scope): only an NVIDIA emitter lowers it";
 const MAP_COPY_FENCE_REFUSAL: &str =
     "TensorMapCopyFence (tensormap.cp_fenceproxy): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a copy into tensor memory (ROADMAP U86).
@@ -518,6 +519,9 @@ impl<'a> Machine<'a> {
             Stmt::TensorMapFence { .. } => {
                 return Err(KernelTrap::Unsupported(MAP_FENCE_REFUSAL));
             }
+            Stmt::ClusterProxyFence { .. } => {
+                return Err(KernelTrap::Unsupported(CLUSTER_PROXY_FENCE_REFUSAL));
+            }
             Stmt::TensorMapCopyFence { .. } => {
                 return Err(KernelTrap::Unsupported(MAP_COPY_FENCE_REFUSAL));
             }
@@ -551,6 +555,7 @@ impl<'a> Machine<'a> {
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
+            | Stmt::Tcgen05St { .. }
             | Stmt::Tcgen05Shift { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
@@ -811,6 +816,9 @@ impl<'a> Machine<'a> {
             Stmt::TensorMapFence { .. } => {
                 return Err(KernelTrap::Unsupported(MAP_FENCE_REFUSAL));
             }
+            Stmt::ClusterProxyFence { .. } => {
+                return Err(KernelTrap::Unsupported(CLUSTER_PROXY_FENCE_REFUSAL));
+            }
             Stmt::TensorMapCopyFence { .. } => {
                 return Err(KernelTrap::Unsupported(MAP_COPY_FENCE_REFUSAL));
             }
@@ -861,6 +869,12 @@ impl<'a> Machine<'a> {
                 count,
                 dst,
             } => self.tcgen05_ld(*src, col, *count, *dst)?,
+            Stmt::Tcgen05St {
+                dst,
+                col,
+                count,
+                src,
+            } => self.tcgen05_st(*dst, col, *count, *src)?,
             Stmt::AsyncCommit => self.async_commit()?,
             Stmt::AsyncWait { pending } => self.async_wait(*pending)?,
             Stmt::CopyBulkStore { dst, src, elems } => self.copy_bulk_store(dst, src, *elems)?,

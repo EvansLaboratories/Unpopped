@@ -1897,6 +1897,15 @@ pub enum Stmt {
         /// The state space the fence orders: `Shared` only.
         space: MemorySpace,
     },
+    /// One side of a one-directional proxy fence between the generic and async proxies at cluster scope (PTX ISA
+    /// 9.7.15.4). With `acquire` false it is the **release**,
+    /// `fence.proxy.async::generic.release.sync_restrict::shared::cta.cluster`; with `acquire` true the **acquire**,
+    /// `fence.proxy.async::generic.acquire.sync_restrict::shared::cluster.cluster`. It needs a launch with cluster
+    /// dimensions. **Only an NVIDIA emitter lowers it**: the interpreter and `unpopped-cpu-c` refuse it by name.
+    ClusterProxyFence {
+        /// The acquire side rather than the release side.
+        acquire: bool,
+    },
     /// A warpgroup-level asynchronous matrix multiply-accumulate (`wgmma.mma_async.m64nNk16`; ROADMAP U7 S4, **option
     /// A: no swizzle and no descriptor bits are modelled, and there was no ISA text to check them against**). The 128
     /// threads of a warpgroup (a block of `Scope::Warpgroup` groups, 32-lane subgroups, a launch block `[x, 1, 1]` with
@@ -2269,6 +2278,22 @@ pub enum Stmt {
         count: u32,
         /// The `Private` allocation receiving them (at least `count` elements of the tensor element type).
         dst: u32,
+    },
+    /// `tcgen05.st.32x32b` (union rows CuTe 46, Triton 59, CUTLASS 67): each thread writes elements `0..count` of its
+    /// `Private` allocation `src` into `count` consecutive columns from `col` of its tensor-memory lane, the lane
+    /// [`Stmt::Tcgen05Ld`] reads. Two warps of one block that reach the same lane race. `tcgen05.wait::st` and the
+    /// other shapes are not modelled.
+    ///
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
+    Tcgen05St {
+        /// The `Tensor` allocation written.
+        dst: u32,
+        /// The first column. An integer expression.
+        col: ScalarExpr,
+        /// How many columns: a power of two, 1 to 128.
+        count: u32,
+        /// The `Private` allocation holding them (at least `count` elements of the tensor element type).
+        src: u32,
     },
     /// An asynchronous copy of `elems` contiguous elements from the global buffer place `src` to the `Shared`
     /// allocation place `dst`, issued by one thread (`cp.async`; ROADMAP U8 S1, `docs/options-u8-copy-atoms.md`). It

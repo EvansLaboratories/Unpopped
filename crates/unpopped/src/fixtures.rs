@@ -170,6 +170,7 @@ variants! {
     MatVec { .. },
     OuterAccumulate { .. },
     ProxyFence { .. },
+    ClusterProxyFence { .. },
     Wgmma { .. },
     WgmmaFence,
     WgmmaCommit,
@@ -185,6 +186,7 @@ variants! {
     Tcgen05Dealloc { .. },
     Tcgen05RelinquishPermit,
     Tcgen05Ld { .. },
+    Tcgen05St { .. },
     CopyAsync { .. },
     CopyBulk { .. },
     CopyBulkMulticast { .. },
@@ -1334,6 +1336,21 @@ fn proxy_fence() -> KernelFn {
     .with_launch(block32())
 }
 
+/// `ClusterProxyFence`: the release side. Only an NVIDIA emitter lowers it.
+fn cluster_proxy_fence() -> KernelFn {
+    let mut k = f32_kernel(
+        "cluster_proxy_fence",
+        &[],
+        vec![Stmt::ClusterProxyFence { acquire: false }],
+    )
+    .with_launch(block32());
+    k.launch = k.launch.map(|mut l| {
+        l.grid = [2, 1, 1];
+        l.with_cluster([2, 1, 1])
+    });
+    k
+}
+
 /// `Wgmma`: an `m64n8k16` `Bf16` -> `F32` warpgroup MMA with row-major (oracle-only) operand layouts. Needs a
 /// 128-thread launch, `Shared` tiles and a `Private` fragment.
 fn wgmma() -> KernelFn {
@@ -1539,6 +1556,25 @@ fn tcgen05_ld() -> KernelFn {
             col: u(0),
             count: 8,
             dst: 1,
+        }],
+    )
+    .with_launch(warpgroup())
+    .with_allocs(vec![
+        alloc("tmem", MemorySpace::Tensor, F32, 128 * 8),
+        alloc("frag", MemorySpace::Private, F32, 8),
+    ])
+}
+
+/// `Tcgen05St`: `tcgen05.st.32x32b` of 8 columns, from a `Private` fragment.
+fn tcgen05_st() -> KernelFn {
+    f32_kernel(
+        "tcgen05_st",
+        &[],
+        vec![Stmt::Tcgen05St {
+            dst: 0,
+            col: u(0),
+            count: 8,
+            src: 1,
         }],
     )
     .with_launch(warpgroup())
@@ -2179,6 +2215,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("MatVec", k(mat_vec())),
         ("OuterAccumulate", k(outer_accumulate())),
         ("ProxyFence", k(proxy_fence())),
+        ("ClusterProxyFence", k(cluster_proxy_fence())),
         ("Wgmma", k(wgmma())),
         ("WgmmaFence", k(wgmma_fence())),
         ("WgmmaCommit", k(wgmma_commit())),
@@ -2194,6 +2231,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Tcgen05Dealloc", k(tcgen05_dealloc())),
         ("Tcgen05RelinquishPermit", k(tcgen05_relinquish_permit())),
         ("Tcgen05Ld", k(tcgen05_ld())),
+        ("Tcgen05St", k(tcgen05_st())),
         ("CopyAsync", k(copy_async())),
         ("CopyBulk", k(copy_bulk())),
         ("CopyBulkMulticast", k(copy_bulk_multicast())),
@@ -2503,6 +2541,7 @@ pub fn needs(name: &str) -> &'static str {
         "CopyBulk" | "CopyUnpack" => "launch, shared tile, mbarrier",
         "CopyBulkMulticast" => "launch, two-block cluster, shared tile, mbarrier",
         "MbarCluster" => "launch, two-block cluster, mbarrier",
+        "ClusterProxyFence" => "launch, two-block cluster",
         "CopyTensor" => "launch, shared tile, mbarrier, tensor map",
         "PrefetchTensor" => "launch, tensor map",
         "CopyTensorStore" | "ScatterTensor" => "launch, shared tile, tensor map",
@@ -2518,7 +2557,7 @@ pub fn needs(name: &str) -> &'static str {
         "MmaRawDescriptor" => "warpgroup launch, shared operands, tensor memory",
         "Tcgen05Commit" => "warpgroup launch, mbarrier",
         "Tcgen05CommitMulticast" => "warpgroup launch, two-block cluster, mbarrier",
-        "Tcgen05Ld" => "warpgroup launch, tensor memory",
+        "Tcgen05Ld" | "Tcgen05St" => "warpgroup launch, tensor memory",
         "Tcgen05Alloc" | "Tcgen05Dealloc" => "warpgroup launch, tensor memory",
         "Tcgen05RelinquishPermit" => "warpgroup launch",
         "CollectiveTuple" | "Call" | "CallTuple" | "LaunchGrid" | "ExternCall" => "module",
@@ -2561,10 +2600,11 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
-        // U103 two more, U108 one, U52's whole-aggregate load one, U104 two and `TileShape` one
+        // U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
+        // `ClusterProxyFence` and `Tcgen05St` one each
         assert_eq!(
             ALL.len(),
-            108,
+            110,
             "the Stmt variants this list was written for"
         );
     }

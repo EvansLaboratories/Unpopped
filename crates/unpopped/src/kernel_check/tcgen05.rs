@@ -485,14 +485,21 @@ fn check_block_scale(
 }
 
 fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
-    let Stmt::Tcgen05Ld {
-        src,
-        col,
-        count,
-        dst,
-    } = st
-    else {
-        unreachable!("check_ld is called for a Tcgen05Ld");
+    // a load and a store name the same two allocations, in opposite directions
+    let (tmem, col, count, private) = match st {
+        Stmt::Tcgen05Ld {
+            src,
+            col,
+            count,
+            dst,
+        } => (src, col, count, dst),
+        Stmt::Tcgen05St {
+            dst,
+            col,
+            count,
+            src,
+        } => (dst, col, count, src),
+        _ => unreachable!("check_ld is called for a Tcgen05Ld or a Tcgen05St"),
     };
     let Some(launch) = k.launch.as_ref() else {
         return Err(KernelError::ExecWithoutLaunch);
@@ -502,23 +509,23 @@ fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
         || launch.block[2] != 1
     {
         return Err(refuse(
-            "a tensor-memory load outside a one-dimensional launch of 32-lane subgroups",
+            "a tensor-memory load or store outside a one-dimensional launch of 32-lane subgroups",
         ));
     }
-    let elem = check_tmem(k, *src)?;
+    let elem = check_tmem(k, *tmem)?;
     if !count.is_power_of_two() || *count > 128 {
         return Err(refuse(
             "a column count that is not a power of two up to 128",
         ));
     }
-    let ok = k.allocs.get(*dst as usize).is_some_and(|a| {
+    let ok = k.allocs.get(*private as usize).is_some_and(|a| {
         a.space == MemorySpace::Private
             && a.elem == elem
             && matches!(a.extent, Extent::Static(n) if n >= *count)
     });
     if !ok {
         return Err(refuse(
-            "a destination that is not Private of the tensor element type and at least count long",
+            "a register side that is not Private of the tensor element type and at least count long",
         ));
     }
     check_int(k, col, sc)
