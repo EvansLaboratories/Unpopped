@@ -3388,6 +3388,10 @@ pub struct KernelFn {
     /// [`KernelTrap::RestrictAliased`]: crate::oracle::kernel_eval::KernelTrap::RestrictAliased
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restrict_params: Vec<u32>,
+    /// The function asks not to be inlined at its calls (CUDA `__noinline__`, ROADMAP U55). A hint about code generation:
+    /// it changes no result, and a target that cannot say it may ignore it. `false` is not serialized.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_inline: bool,
     /// Sets of scalar locals that together form a struct, an optional or a tagged enum value (ROADMAP U52, PM Q7 ruled A,
     /// `docs/options-u52-aggregate-locals.md`, shape A2). Vocabulary only: each member is still an ordinary scalar local, so
     /// the oracle and every expression see scalars; the group says what an emitter may reassemble and what [`CallArg::Group`]
@@ -3593,6 +3597,7 @@ impl KernelFn {
             spec_consts: Vec::new(),
             fast_math: false,
             restrict_params: Vec::new(),
+            no_inline: false,
             groups: Vec::new(),
             max_depth: None,
             program_model: ProgramModel::ThreadSpmd,
@@ -3638,6 +3643,13 @@ impl KernelFn {
     #[must_use]
     pub fn with_restrict(mut self, param: u32) -> Self {
         self.restrict_params.push(param);
+        self
+    }
+
+    /// The same function asking not to be inlined (see [`KernelFn::no_inline`]).
+    #[must_use]
+    pub fn with_no_inline(mut self) -> Self {
+        self.no_inline = true;
         self
     }
 
