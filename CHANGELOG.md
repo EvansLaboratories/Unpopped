@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.126.2` — a `switch` that falls through lifts
+
+`unpopped-convert`: a `switch` whose groups fall through into later ones, or whose `default` is not last, lifts. A fall-through past an unbraced declaration still declines. Expected values are MSVC's (`tests/kernel_body_c_conversions.rs`).
+
+---
+
 ## `0.126.1` — a shift evaluates its left operand first
 
 `unpopped-convert`: in `i << i++` and `i >> (i = 1)` the left operand is now read before the right one writes it, as C++17 does (`tests/kernel_body_assignment_order.rs`).
