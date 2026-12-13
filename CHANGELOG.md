@@ -15,6 +15,20 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.121.2` — `view_layout::reshape_to_layout`, address math for a rank-changing reshape (union row CuTe 14)
+
+`reshape_to_layout(producer_shape, producer_strides, iter_shape)` gives the layout of a reshape of any rank change over a
+producer that need not be contiguous, or declines when no layout says it. `view_to_layout` is unchanged: a
+`View::Reshape` carries no producer shape and a rank change there is still refused. Checked by reading every accepted
+reshape of 24 elements, over five padded, transposed and broadcast producers, against the row-major producer offsets.
+
+`unpopped_vocab::layout_algebra::{TiledMma, TiledCopy}`: an MMA atom or thread grid, and a tile copy, as thread-value layouts,
+with `partition_A`/`B`/`C` and `partition_S`/`D` as methods and `TiledMma::repeat` for a thread grid of atoms. Vocabulary
+only: no new statement, no IR or emitter change. Checked against hand-written element formulas, and the CuTe 26 and 31 recipe
+kernels also run over partitions taken from the object.
+
+---
+
 ## `0.121.1` — `unpopped-convert` lifts C pointer arrays and 64-bit pointer/integer conversions
 
 C source with a local array of pointers (`T* a[N];`, `a[i] = p;`, a pointer read back from `a[i]`) and with conversions through a 64-bit integer (`(uintptr_t)p`, `(T*)x`) now lifts to the pointer arrays and conversions of 0.119.0; `uintptr_t` is read as `uint64_t`. Such pointers are in the `Generic` space, so only an emitter that takes `Generic` pointers lowers them. Verified by running the lifted kernels in the interpreter (`tests/kernel_body_pointer_values.rs`). ROADMAP U104.
