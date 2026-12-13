@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.129.0` — Breaking: `CollectiveKind::Sort`, a block or subgroup comparison sort (CUDA 35)
+
+- A new `CollectiveKind::Sort { order }`: the thread of rank `i` receives the `i`-th value, stably, NaN greatest. The interpreter runs it; cpu_c declines it by name. Exhaustive matches on `CollectiveKind` need the arm.
+
+- `TiledCopy::exact` refuses a thread-value layout that leaves an element of the tile out or holds one twice, so a loop over each thread's partition through views needs no bounds guard.
+
+- A `ViewDecl` names a sub-tile of an allocation by a static layout and a run-time origin, and `Place::View` is an element of it in a `Load` or a `Store`. It is rewritten into the allocation element before a kernel is checked, run or lowered.
+
+---
+
 ## `0.128.4` — names are looked up by namespace, or decline
 
 `unpopped-convert`: a file-scope constant is looked up from the namespace that uses it, and `ns::N` and `::N` read it. A kernel that reaches a function, struct, enum, alias or template that two namespaces declare now declines, where it could take the other namespace's declaration.

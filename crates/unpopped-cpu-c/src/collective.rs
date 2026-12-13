@@ -178,6 +178,9 @@ fn group_body(
         CollectiveKind::MatchAll => Err(refuse(
             "CollectiveKind::MatchAll is lowered only by an NVIDIA emitter",
         )),
+        CollectiveKind::Sort { .. } => Err(refuse(
+            "CollectiveKind::Sort is lowered only by an NVIDIA emitter",
+        )),
         CollectiveKind::TransposeM8N8 => Err(refuse(
             "CollectiveKind::TransposeM8N8 is lowered only by an NVIDIA emitter",
         )),

@@ -384,6 +384,14 @@ pub enum Place {
         /// An integer expression: elements past the pointer.
         offset: ScalarExpr,
     },
+    /// Element `index` (an `I32`) of the view `view` ([`KernelFn::views`]): rewritten into its allocation element
+    /// before the kernel is checked or run. A `Load` or a `Store` only. See [`crate::kernel_view`].
+    View {
+        /// Index into [`KernelFn::views`].
+        view: u32,
+        /// The element of the view.
+        index: ScalarExpr,
+    },
     /// The element at flat `index` of the `Shared` allocation `alloc` **of another block of this block's cluster**
     /// (distributed shared memory: PTX `mapa`, ROADMAP U12 slice 1). `block` is an integer expression: the rank of
     /// the block inside its cluster, `x` fastest (`%cluster_ctarank`), so `0..cluster x * y * z`; the rank of this very
@@ -3130,6 +3138,15 @@ pub enum CollectiveKind {
     ///
     /// **NVIDIA only:** of the emitters, only an NVIDIA one lowers it.
     TransposeM8N8,
+    /// **A comparison sort of one value per thread** (union row CUDA 35, a block sort): the thread of rank `i` in the scope
+    /// receives the `i`-th value in `order`. A float NaN compares greater than every other value, `-0.0` equals `0.0`, and
+    /// equal keys keep lane order (the sort is stable). A `Block` or `Subgroup` collective.
+    ///
+    /// **NVIDIA only:** of the emitters, only an NVIDIA one lowers it, as a merge sort.
+    Sort {
+        /// Ascending or descending.
+        order: crate::ir::SortOrder,
+    },
     /// Every lane receives the fold of the scope's values under `op`.
     Reduce(ReduceOp),
     /// Every lane receives the prefix fold up to itself (before itself when `exclusive`).
@@ -3413,6 +3430,10 @@ pub struct KernelFn {
     /// its revision hash. An emitter that cannot reassemble a group **declines the kernel by name**, never drops a local.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<LocalGroup>,
+    /// Sub-tiles of allocations, read and written through [`Place::View`] ([`crate::kernel_view`]). Empty for every kernel
+    /// that has none; an empty list is not serialized.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<crate::kernel_view::ViewDecl>,
     /// How many activations of this function one thread may have at once (`Some` is what lets the function lie on a cycle
     /// of the call graph; ROADMAP U49, `docs/design-bounded-recursion.md`). A call past it traps `DepthExceeded`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3613,6 +3634,7 @@ impl KernelFn {
             restrict_params: Vec::new(),
             no_inline: false,
             groups: Vec::new(),
+            views: Vec::new(),
             max_depth: None,
             program_model: ProgramModel::ThreadSpmd,
         }

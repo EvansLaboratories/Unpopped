@@ -28,7 +28,10 @@ impl KernelFn {
             groups: &self.groups,
             decls: self.locals.clone(),
         };
-        if !block(&mut body, &mut locals) {
+        let fields = block(&mut body, &mut locals);
+        // view elements after aggregates, so that a view loaded inside a rewritten statement is seen
+        let views = crate::kernel_view::resolve(&mut body, &self.views);
+        if !fields && !views {
             return Cow::Borrowed(self);
         }
         let decls = locals.decls;
