@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.127.1` — a struct field binds to a reference; nested brace lists
+
+`unpopped-convert`: a scalar struct field may be a reference argument or initialise a reference, and a brace list may hold a nested struct's own brace list. Expected values are MSVC's (`tests/kernel_body_struct_values.rs`).
+
+---
+
 ## `0.127.0` — **BREAKING**: `IntOp3::Dp4a` and `IntOp3::Dpx` (CUDA 88)
 
 - `AtomicOp::AddFtz` is `atom.add.f32` without `.noftz`: subnormal inputs and results are same-signed zeros, on an `F32` buffer element. The interpreter runs it; cpu_c declines it by name.
