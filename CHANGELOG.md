@@ -15,6 +15,28 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.120.1` — tools, `tools/gate-locked.sh` runs two gates at once, never two in one worktree
+
+The local gate lock has two slots (`C:/cb/gate.lock` and `C:/cb/gate.lock.2`; `GATE_SLOTS`, default 2), so a second worktree no longer waits behind a gate of about an hour. Two gates never run in one worktree, the queue order is unchanged, and `--status` prints every holder. Slot 1 keeps the old path, so worktrees with an older copy of the script still take part, in slot 1 only. To make that safe, `cpu_end_to_end.rs` now writes its generated C and programs under the build's `CARGO_TARGET_TMPDIR` instead of the shared `%TEMP%/unpopped-e2e`, where two runs could overwrite each other's files. `GATE_SLOTS=1` restores one gate at a time. Verified by `tools/test-gate.sh`, including a mutant without the same-worktree test. CI requirements are unchanged; no crate source changed.
+
+---
+
+## `0.120.0` — **BREAKING**: block-scaled `tcgen05.mma` at `K = 96` and `K = 128`, and the 128-lane scale A layout (U7)
+
+`Tcgen05BlockScale` gains `k` (32 for `.kind::mxf8f6f4`; 64, 96 or 128 for `.kind::mxf4` and `.kind::mxf4nvf4`) and
+`sfa_128_lane` (the `sm_107f` layout in which row `r` of the scale of `A` is held by lane `r` of one column). Code that
+builds the struct must set both: `k: 32` or `k: 64` and `sfa_128_lane: false` keep the previous meaning. `vec` is now
+`K / 32` (`.block32`) or `K / 16` (`.block16`, `mxf4nvf4`), so 3, 6 and 8 are admitted, and a row whose scale bytes pass
+the end of a tensor-memory word continues one column group on. Checker and interpreter only; `unpopped-cpu-c` still
+refuses block scaling. Layouts were read from the figures of PTX ISA 9.5 section 9.7.18.10.7 and checked against a
+reference written separately from the interpreter, `tests/kernel_tcgen05_block_scaled.rs`. Still refused: `m` other than
+128 (PTX's shape table gives the block-scaled kinds `M = 128`) and `mxf8f6f4` at `K = 64`.
+
+The scale of `.kind::mxf4nvf4` may also be `F8UE5M3` (`.ue5m3`, `sm_107f`). The `mma.sync` block-scaled atoms still
+refuse it: PTX gives `mma.sync` no `.ue5m3` form.
+
+---
+
 ## `0.119.1` — a pure extern call used as a value in a loop condition or a `for` bound (U11)
 
 `ScalarExpr::ExternPure` is now accepted in a `While` condition and in the `start`, `end` and `step` of a `For`; the

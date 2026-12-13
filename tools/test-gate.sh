@@ -105,7 +105,8 @@ red "a failing doc build with fixtures" fast '^doc -p unpopped' "" doc-fixtures
 cd "$T/r" || exit 2; git reset -q --hard origin/main; echo new > crates/unpopped-cpu-c/tests/added.rs; git add -A 2>/dev/null; git commit -qm add
 red "a failing ADDED cpu-c test file (fast)" fast '--test added' "" cpu-c
 echo "== the lock"
-L="$T/lock"; export GATE_LOCK_DIR="$L" GATE_WAIT_SECS=1 GATE_QUEUE_DIR="$T/queue"
+# one slot for the lock and queue-order assertions; the two-slot assertions below set GATE_SLOTS=2 themselves
+L="$T/lock"; export GATE_LOCK_DIR="$L" GATE_WAIT_SECS=1 GATE_QUEUE_DIR="$T/queue" GATE_SLOTS=1
 export GATE_CMD="bash -c 'echo \"[\$(date +%s)] start \$\$\"; sleep 4; echo \"[\$(date +%s)] end \$\$\"'"
 ( bash "$HERE/gate-locked.sh" > "$T/g1.out" 2>&1 ) & P1=$!
 sleep 1
@@ -202,5 +203,45 @@ somewhere
 bash "$HERE/gate-locked.sh" --status > "$T/st.out" 2>&1
 check "--status names the holder, the queue length and the order" "grep -q '^holder: pid $$,' '$T/st.out' && grep -q '^queue: 2 waiting' '$T/st.out' && grep -n '1. 0000000000004' '$T/st.out' >/dev/null && grep -q '2. 0000000000005' '$T/st.out'"
 check "--status took nothing" "[ -d '$L' ] && [ \"\$(sed -n 1p '$L/owner')\" = '$$' ]"
-rm -rf "$L" "$T"
+echo "== two slots: two worktrees run together, one worktree never runs two, a third caller waits"
+gate() { # script worktree tag seconds outfile: a gate for that worktree in the background, pid in $!
+  GATE_SLOTS=2 GATE_CMD="bash -c 'echo \"[\$(date +%s%N)] start $3\"; sleep $4; echo \"[\$(date +%s%N)] end $3\"'" bash "$1" --worktree "$2" > "$5" 2>&1 &
+}
+mkdir -p "$T/wa" "$T/wb" "$T/wc"
+run_two_worktrees() { # script
+  rm -rf "$L" "$L.2" "$T/queue"
+  gate "$1" "$T/wa" A 5 "$T/p.out"; P=$!; sleep 1.5
+  gate "$1" "$T/wb" B 5 "$T/q.out"; Q=$!; wait "$P" "$Q"
+}
+run_two_worktrees "$HERE/gate-locked.sh"
+check "two different worktrees overlap" "[ \"$(startof "$T/q.out")\" -lt \"$(endof "$T/p.out")\" ]"
+check "both slots are released" "[ ! -d '$L' ] && [ ! -d '$L.2' ]"
+run_same_worktree() { # script: the second caller names the same repo through a subdirectory
+  rm -rf "$L" "$L.2" "$T/queue"; mkrepo
+  gate "$1" "$T/r" A 5 "$T/p.out"; P=$!; sleep 1.5
+  gate "$1" "$T/r/docs" B 1 "$T/q.out"; Q=$!; wait "$P" "$Q"
+  cd "$T" || exit 2
+}
+run_same_worktree "$HERE/gate-locked.sh"
+check "one worktree never runs two gates, although a slot is free" "[ \"$(startof "$T/q.out")\" -ge \"$(endof "$T/p.out")\" ]"
+check "the waiter is told why" "grep -q 'this worktree already runs a gate' '$T/q.out'"
+echo "== MUTATION 4: the same-worktree test removed; the same assertion must fail"
+sed 's/ && busy="[^"]*"$//' "$HERE/gate-locked.sh" > "$T/gl-mut4.sh"
+if cmp -s "$HERE/gate-locked.sh" "$T/gl-mut4.sh"; then bad "mutation 4 applied"; else ok "mutation 4 applied"; fi
+run_same_worktree "$T/gl-mut4.sh"
+check "the no-same-worktree-test mutant is CAUGHT (the two overlapped)" "[ \"$(startof "$T/q.out")\" -lt \"$(endof "$T/p.out")\" ]"
+rm -rf "$L" "$L.2" "$T/queue"
+gate "$HERE/gate-locked.sh" "$T/wa" A 5 "$T/p.out"; P=$!; sleep 1.5
+gate "$HERE/gate-locked.sh" "$T/wb" B 5 "$T/q.out"; Q=$!; sleep 1.5
+gate "$HERE/gate-locked.sh" "$T/wc" C 1 "$T/s.out"; S=$!; sleep 1
+GATE_SLOTS=2 bash "$HERE/gate-locked.sh" --status > "$T/st.out" 2>&1
+wait "$P" "$Q" "$S"
+check "a third caller waits for a slot" "[ \"$(startof "$T/s.out")\" -ge \"$(endof "$T/p.out")\" ]"
+check "--status names both holders and the waiter" "[ \"$(grep -c '^holder: pid' "$T/st.out")\" = 2 ] && grep -q '^queue: 1 waiting' '$T/st.out'"
+echo "== two slots: a slot 1 holder written by an older copy (worktree as \$PWD) leaves slot 2 free; a dead owner in slot 2 is swept"
+rm -rf "$L" "$L.2" "$T/queue"; mkdir -p "$L" "$L.2"
+printf '%s\n%s\n%s\n' "$$" "$T/wa" "$(date +%s)" > "$L/owner"; printf '999999\nsomewhere\n%s\n' "$(date +%s)" > "$L.2/owner"
+gate "$HERE/gate-locked.sh" "$T/wb" D 1 "$T/q.out"; wait $!
+check "the waiter swept slot 2, took it and left the live slot 1 alone" "grep -q 'owner pid 999999 is dead' '$T/q.out' && grep -q 'start D' '$T/q.out' && [ -d '$L' ] && [ ! -d '$L.2' ]"
+rm -rf "$L" "$L.2" "$T"
 echo "failures: $FAILS"; [ "$FAILS" = 0 ]
