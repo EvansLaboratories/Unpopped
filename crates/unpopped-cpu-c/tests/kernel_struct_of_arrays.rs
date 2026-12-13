@@ -79,5 +79,13 @@ fn the_members_are_named_aligned_and_separate() {
     };
     let want: Vec<u8> = (0..N).flat_map(|t| (t + 100).to_le_bytes()).collect();
     assert_eq!(out.bytes, want);
-    CpuC.lower_kernel(&kernel).expect("CPU C spells it");
+    // CPU C places no memory, so it refuses a stated alignment by name and spells the struct without one
+    let err = CpuC.lower_kernel(&kernel).expect_err("an aligned member");
+    assert!(err.to_string().contains("storage.key"), "{err}");
+    let mut unaligned = kernel.clone();
+    unaligned
+        .allocs
+        .iter_mut()
+        .for_each(|a| a.align_bytes = None);
+    CpuC.lower_kernel(&unaligned).expect("CPU C spells it");
 }
