@@ -22,6 +22,8 @@ pub(super) enum PBase {
     Buffer(u32),
     /// An allocation (index into `KernelFn::allocs`).
     Alloc(u32),
+    /// A pointer read from a pointer array or made from an integer, held in this IR pointer local (ROADMAP U104).
+    Loaded(u32),
 }
 
 /// A pointer: where it points into, the type it is read as, and its byte offset from the base's first element.
@@ -105,7 +107,7 @@ impl<'s, 't> Walker<'s, 't> {
                 .params
                 .get(*i as usize)
                 .is_some_and(|q| self.null_buffers.contains(&q.name)),
-            PBase::Alloc(_) => false,
+            PBase::Alloc(_) | PBase::Loaded(_) => false,
         };
         if declared_null {
             Ok(Some(p))
@@ -146,6 +148,7 @@ impl<'s, 't> Walker<'s, 't> {
             "call_expression" => self.ptr_reinterpret(n),
             "binary_expression" => self.ptr_arith(n),
             "pointer_expression" => self.ptr_address_of(n),
+            "subscript_expression" => self.loaded_pointer(n),
             _ => Ok(None),
         }
     }
@@ -194,6 +197,11 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(None);
         };
         let Some(mut p) = self.ptr_expr(*a)? else {
+            if let Ok(elem) = self.ctype(tname)
+                && let Some(p) = self.integer_to_pointer(*a, elem)?
+            {
+                return Ok(Some(p));
+            }
             return self.not_yet(n, "a `reinterpret_cast` of something that is not a pointer");
         };
         if let Some((elem, lanes)) = super::vector_type(tname) {
@@ -226,10 +234,7 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(None);
         }
         let Some(mut p) = self.ptr_expr(v)? else {
-            return self.not_yet(
-                n,
-                "a cast to a pointer type of something that is not a pointer",
-            );
+            return self.cast_integer_to_pointer(n, ty, v);
         };
         let tname = ty.child_by_field_name("type").map(|t| {
             text(t, self.src)
@@ -246,6 +251,23 @@ impl<'s, 't> Walker<'s, 't> {
             (p.lanes, p.strukt) = (1, None);
         }
         Ok(Some(p))
+    }
+
+    /// `(T*)x` where `x` is not a pointer: a 64-bit integer converts; anything else declines.
+    fn cast_integer_to_pointer(
+        &mut self,
+        n: Node<'_>,
+        ty: Node<'_>,
+        v: Node<'_>,
+    ) -> R<Option<PtrVal>> {
+        let elem = self.type_of(ty.child_by_field_name("type"), ty)?;
+        match self.integer_to_pointer(v, elem)? {
+            Some(p) => Ok(Some(p)),
+            None => self.not_yet(
+                n,
+                "a cast to a pointer type of something that is not a pointer or a 64-bit integer",
+            ),
+        }
     }
 
     /// `p + i`, `i + p`, `p - i`.
@@ -328,6 +350,7 @@ impl<'s, 't> Walker<'s, 't> {
                 byte_offset: off,
                 elem: p.pointee,
             },
+            PBase::Loaded(local) => self.loaded_place(local, p, &off, at)?,
         };
         Ok((place, p.pointee))
     }
@@ -339,11 +362,20 @@ impl<'s, 't> Walker<'s, 't> {
         p.off = if self.assigned.contains(&name) {
             // the pointer moves (`p += n`): its offset is a local the assignment can update, even when it starts constant
             let local = self.new_local(E::I64);
+            self.aligned.insert(local, self.divisor(&p.off));
             out.push(Stmt::Let { local, init: p.off });
             ScalarExpr::Local(local)
         } else {
             self.pin_offset(p.off, out)
         };
+        if let ScalarExpr::Local(local) = p.off {
+            // a pointer moves in whole elements, so no more than one element's alignment survives a move
+            let size = byte_size(p.pointee).map_or(1, |s| s * i64::from(p.lanes));
+            if self.assigned.contains(&name) {
+                let d = self.aligned.get(&local).copied().unwrap_or(1);
+                self.aligned.insert(local, d.min(size));
+            }
+        }
         self.scopes
             .last_mut()
             .expect("a scope is open")
@@ -367,6 +399,9 @@ impl<'s, 't> Walker<'s, 't> {
         let id = id
             .filter(|i| i.kind() == "pointer_declarator")
             .and_then(|i| i.child_by_field_name("declarator"));
+        if id.is_some_and(|i| i.kind() == "array_declarator") {
+            return self.pointer_array_declarator(d, (ty, lanes), out);
+        }
         let (Some(id), Some(value)) = (id.filter(|i| i.kind() == "identifier"), value) else {
             return self.not_yet(
                 d,
@@ -457,6 +492,7 @@ impl<'s, 't> Walker<'s, 't> {
             return off;
         }
         let local = self.new_local(E::I64);
+        self.aligned.insert(local, self.divisor(&off));
         out.push(Stmt::Let { local, init: off });
         ScalarExpr::Local(local)
     }
