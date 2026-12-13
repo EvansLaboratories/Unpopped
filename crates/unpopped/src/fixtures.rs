@@ -155,6 +155,7 @@ variants! {
     MbarExpectTx { .. },
     MbarTestWait { .. },
     MbarInitFence,
+    MbarInval { .. },
     MbarCluster { .. },
     MatrixStore { .. },
     TileLoad { .. },
@@ -1174,6 +1175,13 @@ fn mbar_test_wait() -> KernelFn {
     k
 }
 
+/// `MbarInval`: invalidate an initialised `mbarrier`.
+fn mbar_inval() -> KernelFn {
+    f32_kernel("mbar_inval", &[], vec![Stmt::MbarInval { bar: bar() }])
+        .with_launch(block32())
+        .with_allocs(vec![mbar_alloc()])
+}
+
 /// `MbarInitFence`: publish initialised `mbarrier`s to the cluster.
 fn mbar_init_fence() -> KernelFn {
     f32_kernel("mbar_init_fence", &[], vec![Stmt::MbarInitFence])
@@ -2156,6 +2164,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("MbarExpectTx", k(mbar_expect_tx())),
         ("MbarTestWait", k(mbar_test_wait())),
         ("MbarInitFence", k(mbar_init_fence())),
+        ("MbarInval", k(mbar_inval())),
         ("MbarCluster", k(mbar_cluster())),
         ("MatrixStore", k(matrix_store())),
         ("TileLoad", k(tile_load())),
@@ -2393,10 +2402,10 @@ pub fn fixtures_integer() -> Vec<(&'static str, Fixture)> {
 
 /// The fixtures whose `Shared` 64-bit `mbarrier` (or a copy's barrier) wants a **`U64` compute type** (ROADMAP U62, vulkane: spirv
 /// stops them at "not a static shared array of the compute dtype"): `MbarInit`, `MbarArrive`, `MbarCompleteTx`, `MbarWait`,
-/// `MbarExpectTx`, `MbarTestWait`, `MbarInitFence`, `MbarCluster`, `CopyBulk`, `CopyBulkMulticast`, `CopyUnpack`, `Tcgen05Commit` and `Tcgen05CommitMulticast`, with a `U64` compute type, at their simplest launch.
+/// `MbarExpectTx`, `MbarTestWait`, `MbarInitFence`, `MbarInval`, `MbarCluster`, `CopyBulk`, `CopyBulkMulticast`, `CopyUnpack`, `Tcgen05Commit` and `Tcgen05CommitMulticast`, with a `U64` compute type, at their simplest launch.
 #[must_use]
 pub fn fixtures_u64_compute() -> Vec<(&'static str, Fixture)> {
-    const NAMES: [&str; 13] = [
+    const NAMES: [&str; 14] = [
         "MbarInit",
         "MbarArrive",
         "MbarCompleteTx",
@@ -2404,6 +2413,7 @@ pub fn fixtures_u64_compute() -> Vec<(&'static str, Fixture)> {
         "MbarExpectTx",
         "MbarTestWait",
         "MbarInitFence",
+        "MbarInval",
         "MbarCluster",
         "CopyBulk",
         "CopyBulkMulticast",
@@ -2485,7 +2495,7 @@ pub fn needs(name: &str) -> &'static str {
             "launch, tile allocations"
         }
         "MbarInit" | "MbarArrive" | "MbarCompleteTx" | "MbarWait" | "MbarExpectTx"
-        | "MbarTestWait" | "MbarInitFence" | "AsyncCopyArrive" => "launch, mbarrier",
+        | "MbarTestWait" | "MbarInitFence" | "MbarInval" | "AsyncCopyArrive" => "launch, mbarrier",
         "CopyAsync" | "CopyBulkStore" | "CopyBulkReduce" => "launch, shared tile",
         "CopyBulkCluster" | "StoreAsyncCluster" => {
             "launch, two-block cluster, shared tile, mbarrier"
@@ -2554,7 +2564,7 @@ mod tests {
         // U103 two more, U108 one, U52's whole-aggregate load one, U104 two and `TileShape` one
         assert_eq!(
             ALL.len(),
-            107,
+            108,
             "the Stmt variants this list was written for"
         );
     }
@@ -2757,6 +2767,7 @@ mod tests {
             "MbarExpectTx",
             "MbarTestWait",
             "MbarInitFence",
+            "MbarInval",
             "MbarCluster",
             "CopyBulk",
             "CopyBulkMulticast",

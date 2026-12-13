@@ -515,7 +515,7 @@ impl<'a> Walk<'a> {
                 self.read_alloc(*src);
                 self.write(dst);
             }
-            Stmt::MbarInit { bar, .. } => {
+            Stmt::MbarInit { bar, .. } | Stmt::MbarInval { bar } => {
                 self.write(bar);
                 self.out.ordering = true;
             }

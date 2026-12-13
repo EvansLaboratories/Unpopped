@@ -567,6 +567,7 @@ impl<'a> Machine<'a> {
             | Stmt::MbarExpectTx { .. }
             | Stmt::MbarTestWait { .. }
             | Stmt::MbarInitFence
+            | Stmt::MbarInval { .. }
             | Stmt::MbarWait { .. } => {
                 return Err(KernelTrap::Unsupported("an mbarrier statement"));
             }
