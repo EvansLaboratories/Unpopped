@@ -1014,7 +1014,10 @@ pub enum TensorMapField {
     SwizzleMode(u8),
     /// `.swizzle_atomicity`, an immediate 0 to 3.
     SwizzleAtomicity(u8),
-    /// `.fill_mode`, an immediate: 0 zero fill, 1 NaN fill.
+    /// `.fill_mode`, an immediate: 0 zero fill, 1 NaN fill. With zero fill, an element of a tile load's bounding box that
+    /// falls outside the tensor is loaded as 0 (PTX ISA 9.5 5.5.3.3, "Out of Boundary Access"). This field only sets the
+    /// descriptor: the IR has no tensor-map tile load, so the interpreter runs no fill. The zero-filled partial copies it
+    /// does run are a `CopyAsync` with `valid` and a masked load.
     FillMode(u8),
 }
 
