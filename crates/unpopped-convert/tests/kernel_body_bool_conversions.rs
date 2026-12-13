@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **A conversion to `bool` is `!= 0`, by every route C has one.** The walker holds a `bool` as a byte, so a route that
-//! converts like any other integer type keeps the low byte: 256 becomes 0 where C says 1, and 5 stays 5.
+//! **A conversion to `bool` is `!= 0`, by every route C has one.**
 
 use unpopped::exec::LaunchShape;
 use unpopped::oracle::TypedBuffer;
@@ -166,6 +165,13 @@ fn every_route_to_bool_gives_one_for_a_nonzero_value() {
 #[test]
 fn a_store_to_a_bool_buffer_writes_one() {
     let src = "void k(bool* out, int n) { out[0] = n; out[1] = false; out[1] += n; }";
+    store_both(src);
+    store_both("void k(bool* out, int n) { *out = n; bool* p = out + 1; *p = n; }");
+    store_both("void k(bool* out, int n) { *(out + 1) = n; (out)[0] = n; }");
+}
+
+/// `out` (two bytes) after `src` runs with `n` = 256: both `bool`s are one.
+fn store_both(src: &str) {
     let k = lift_kernel_launched(&C, src, "k", LaunchShape::new([1, 1, 1], [1, 1, 1])).unwrap();
     let mut args = vec![
         KernelArg::Buffer(TypedBuffer::from_u8(&[2], &[7, 7])),
@@ -176,4 +182,98 @@ fn a_store_to_a_bool_buffer_writes_one() {
         panic!("no buffer")
     };
     assert_eq!(o.to_f64_vec(), [1.0, 1.0]);
+}
+
+/// (route, declarations before the kernel, body): a store that goes through a `bool*`.
+const POINTER_ROUTES: &[(&str, &str, &str)] = &[
+    (
+        "address of a local",
+        "",
+        "bool b = false; bool* p = &b; *p = n; out[0] = (float)b;",
+    ),
+    (
+        "moved array pointer",
+        "",
+        "bool a[2] = {false, false}; bool* p = a + 1; *p = n; out[0] = (float)a[1];",
+    ),
+    (
+        "indexed element address",
+        "",
+        "bool a[2] = {false, false}; bool* p = &a[1]; p[0] = n; out[0] = (float)a[1];",
+    ),
+    (
+        "compound",
+        "",
+        "bool a[2] = {false, false}; bool* p = a; p += 1; *p += n; out[0] = (float)a[1];",
+    ),
+    (
+        "expression indexed",
+        "",
+        "bool a[2] = {false, false}; (a + 1)[0] = n; out[0] = (float)a[1];",
+    ),
+    (
+        "helper pointer parameter",
+        "void set(bool* p, int x) { *p = x; }",
+        "bool b = false; set(&b, n); out[0] = (float)b;",
+    ),
+    (
+        "pointer array",
+        "",
+        "bool x[1] = {false}; bool* a[1] = {x}; *a[0] = n; out[0] = (float)x[0];",
+    ),
+    (
+        "cast to bool*",
+        "",
+        "unsigned char c[1] = {0}; bool* p = (bool*)c; *p = n; out[0] = (float)c[0];",
+    ),
+    (
+        "reinterpret_cast to bool*",
+        "",
+        "unsigned char c[1] = {0}; bool* p = reinterpret_cast<bool*>(c); *p = n; out[0] = (float)c[0];",
+    ),
+    (
+        "reference to a pointee",
+        "void set(bool& b, int x) { b = x; }",
+        "bool b = false; bool* p = &b; set(*p, n); out[0] = (float)b;",
+    ),
+    (
+        "template expression",
+        "template <bool B> float f() { return (float)B; }",
+        "out[0] = f<128 + 128>();",
+    ),
+    (
+        "template constant",
+        "template <bool B> float f() { return (float)B; } constexpr int K = 256;",
+        "out[0] = f<K>();",
+    ),
+    (
+        "template default expression",
+        "template <bool B = 128 + 128> float f() { return (float)B; }",
+        "out[0] = f<>();",
+    ),
+    (
+        "template sizeof",
+        "template <bool B> float f() { return (float)B; }",
+        "out[0] = f<sizeof(int)>();",
+    ),
+];
+
+#[test]
+fn a_store_through_a_bool_pointer_and_a_bool_template_expression_give_one() {
+    let wrong: Vec<String> = POINTER_ROUTES
+        .iter()
+        .filter_map(|(route, head, body)| match run(head, body, 256) {
+            Ok(1.0) => None,
+            got => Some(format!("{route}: want 1, got {got:?}")),
+        })
+        .collect();
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    // control: a byte pointer into `bool` storage stores the byte, and the index's own `bool*` read does not decide
+    for body in [
+        "bool a[1] = {false}; unsigned char* p = (unsigned char*)a; *p = n; out[0] = (float)p[0];",
+        "unsigned char c[2] = {0, 0}; bool f = false; bool* q = &f; c[*q] = n; out[0] = (float)c[0];",
+        "bool f = false; bool* q = &f; unsigned char c[2] = {0, 0}; unsigned char* p = c; p[*q] = n; out[0] = (float)p[0];",
+    ] {
+        assert_eq!(run("", body, 5), Ok(5.0), "{body}");
+    }
 }

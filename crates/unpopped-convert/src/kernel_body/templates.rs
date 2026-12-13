@@ -10,7 +10,7 @@
 use super::class_templates::*;
 use super::context::LiftContext;
 use super::template_alias::{
-    instance_of, local_alias_arg, specialisation_instance, specialisation_key,
+    instance_of, local_alias_arg, resolve_alias, specialisation_instance, specialisation_key,
 };
 use super::{KernelLiftError, text};
 use std::collections::HashMap;
@@ -31,19 +31,38 @@ pub(super) struct TParam {
     pub(super) is_type: bool,
     /// A non-type parameter declared `bool`.
     pub(super) is_bool: bool,
+    /// The declared type of a non-type parameter whose values are not `int`s in C's arithmetic (unsigned, or wider).
+    pub(super) wide: Option<String>,
     pub(super) default: Option<String>,
 }
 
 impl TParam {
-    /// The text substituted for this parameter given `written`: an integer literal for a `bool` parameter is `true` or
-    /// `false`, as C++ converts it (textual substitution would keep the number).
+    /// The text substituted for this parameter given `written`, keeping the parameter's type (textual substitution would
+    /// give a number the type of its own spelling). For `bool`, an integer literal is `true` or `false` and any other
+    /// expression is cast; for an unsigned or 64-bit type the value is cast, so `N - 1` wraps and `N * N` widens as in C.
     pub(super) fn value_text(&self, written: String) -> String {
+        if let Some(t) = &self.wide {
+            return format!("(({t})({written}))");
+        }
         let bare = written.trim_matches(|c: char| c == '(' || c == ')' || c == ' ');
         match bare.parse::<i128>() {
-            Ok(v) if self.is_bool => (v != 0).to_string(),
-            _ => written,
+            _ if !self.is_bool || matches!(bare, "true" | "false") => written,
+            Ok(v) => (v != 0).to_string(),
+            // an expression (`128 + 128`, `K`) converts when it is evaluated
+            Err(_) => format!("((bool)({written}))"),
         }
     }
+}
+
+/// Whether arithmetic on a value of the type written `t` is not `int` arithmetic: the types `char` and `short` promote to
+/// `int`, the unsigned 32-bit and the 64-bit ones do not.
+fn not_an_int(t: &str) -> bool {
+    let t = t.strip_prefix("std::").unwrap_or(t);
+    let narrow = t.contains("char") || t.contains("short");
+    !narrow
+        && (t.contains("unsigned")
+            || t.contains("long")
+            || matches!(t, "uint32_t" | "uint64_t" | "int64_t" | "size_t"))
 }
 
 /// The kernel's `template<...>` parameters, or `None` for a function that is not directly under a template declaration.
@@ -77,6 +96,7 @@ pub(super) fn params_of_decl<'t>(
                     name,
                     is_type: true,
                     is_bool: false,
+                    wide: None,
                     default: None,
                 })
             }
@@ -84,18 +104,21 @@ pub(super) fn params_of_decl<'t>(
                 name,
                 is_type: true,
                 is_bool: false,
+                wide: None,
                 default: field("default_type"),
             }),
             "parameter_declaration" => field("declarator").map(|name| TParam {
                 name,
                 is_type: false,
                 is_bool: field("type").as_deref() == Some("bool"),
+                wide: field("type").filter(|t| not_an_int(t)),
                 default: None,
             }),
             "optional_parameter_declaration" => field("declarator").map(|name| TParam {
                 name,
                 is_type: false,
                 is_bool: field("type").as_deref() == Some("bool"),
+                wide: field("type").filter(|t| not_an_int(t)),
                 default: field("default_value"),
             }),
             other => return decline(format!("the template parameter form `{other}`")),
@@ -385,12 +408,28 @@ fn call_edits(tree: &Tree, src: &str, inst: &mut Instances) -> Vec<(usize, usize
                     .unwrap_or(written)
             })
             .collect();
+        // beside an explicit specialisation, an argument written through an alias is matched as the type it names
+        let specialised = specs
+            .keys()
+            .any(|k| k.strip_prefix(helper).is_some_and(|r| r.starts_with('<')));
+        let given: Vec<String> = if specialised {
+            given.iter().map(|g| resolve_alias(call, g, src)).collect()
+        } else {
+            given
+        };
         // an explicit specialisation with exactly these arguments wins over the primary template
-        let key = format!("{helper}<{}>", given.join(","));
+        let values: Vec<String> = given.iter().map(|g| canonical_arg(g)).collect();
+        let key = format!("{helper}<{}>", values.join(","));
+        let undecided = specs.keys().any(|k| {
+            k.strip_prefix(helper)
+                .and_then(|r| r.strip_prefix('<'))
+                .and_then(|r| r.strip_suffix('>'))
+                .is_some_and(|args| undecidable(args.split(','), &given))
+        });
         let instance = match (specs.get(&key), templates.get(helper)) {
             (Some(&(def, id)), _) => specialisation_instance(src, def, id, &key, inst),
-            (None, Some(&def)) => instance_of(src, def, helper, &given, inst),
-            (None, None) => None,
+            (None, Some(&def)) if !undecided => instance_of(src, def, helper, &given, inst),
+            _ => None,
         };
         if let Some(instance) = instance {
             edits.push((f.start_byte(), f.end_byte(), instance));
@@ -415,6 +454,9 @@ pub(super) fn pick_class_template<'a>(
     for sp in specs.get(class).into_iter().flatten() {
         let (_, params) = params_of_decl(sp.decl, src).ok().flatten()?;
         let pattern = sp.pattern.as_deref()?;
+        if undecidable(pattern.iter().map(String::as_str), given) {
+            return None;
+        }
         if let Some((subs, fixed)) = match_pattern(&params, pattern, given)
             && best.as_ref().is_none_or(|b| fixed > b.2)
         {

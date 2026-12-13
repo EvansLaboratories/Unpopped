@@ -2,6 +2,7 @@
 //! Class templates (ROADMAP U38b-1): a use with explicit arguments becomes a plain instantiated struct; explicit and partial
 //! specialisations, member specialisations and pattern matching (split out of `templates.rs`, ROADMAP U39 slice C2).
 
+use super::template_alias::resolve_alias;
 use super::templates::*;
 use super::{KernelLiftError, text};
 use std::collections::HashMap;
@@ -84,7 +85,10 @@ pub(super) fn type_edits(
             continue;
         };
         let class = text(name, src);
-        let given = template_args(args, src);
+        let mut given = template_args(args, src);
+        if defs.specs.contains_key(class) {
+            given = given.iter().map(|g| resolve_alias(u, g, src)).collect();
+        }
         if let Some(instance) = class_instance(src, class, &given, &defs, inst) {
             edits.push((u.start_byte(), u.end_byte(), instance));
         }
@@ -274,6 +278,59 @@ pub(super) fn bare(x: &str) -> String {
     }
 }
 
+/// The value of a template argument written as a literal (`7`, `(-1)`, `true`).
+fn value_of(x: &str) -> Option<i128> {
+    let x = bare(x);
+    // a typed parameter's value is substituted as `((unsigned)(7))`
+    if let Some((cast, value)) = x.strip_prefix('(').and_then(|r| r.split_once(")("))
+        && cast
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == ':')
+        && cast != "bool"
+    {
+        return value_of(value.strip_suffix(')')?);
+    }
+    match x.as_str() {
+        "true" => Some(1),
+        "false" => Some(0),
+        s => s.parse().ok(),
+    }
+}
+
+/// A template argument as specialisations are matched: a literal by its value, an integer type by one of its spellings
+/// (`uint32_t` is `unsigned`), anything else by its text.
+pub(super) fn canonical_arg(x: &str) -> String {
+    value_of(x).map_or_else(|| one_spelling(bare(x)), |v| v.to_string())
+}
+
+/// The one spelling of an integer type, `x` having no whitespace. `long` and `size_t` differ between targets and stay.
+fn one_spelling(x: String) -> String {
+    let name = x.strip_prefix("std::").unwrap_or(&x);
+    let one = match name {
+        "int32_t" | "signed" | "signedint" => "int",
+        "unsignedint" | "uint32_t" => "unsigned",
+        "shortint" | "int16_t" => "short",
+        "uint16_t" => "unsignedshort",
+        "int8_t" => "signedchar",
+        "uint8_t" => "unsignedchar",
+        "int64_t" | "longlongint" => "longlong",
+        "uint64_t" => "unsignedlonglong",
+        _ => return x,
+    };
+    one.to_string()
+}
+
+/// Whether a specialisation that names a value cannot be told from `given` by the text (`g<K>`, `g<1 - 1>` against `g<0>`).
+/// Picking the primary template then could run the wrong body, so the caller leaves the use unexpanded and it declines.
+pub(super) fn undecidable<'a>(
+    pattern: impl IntoIterator<Item = &'a str>,
+    given: &[String],
+) -> bool {
+    pattern.into_iter().zip(given).any(|(p, g)| {
+        (value_of(p).is_some() && value_of(g).is_none()) || g.starts_with("typename ")
+    })
+}
+
 /// The bindings a specialisation's pattern gives for `given`, and how many pattern arguments were fixed (not parameters); `None`
 /// when it does not match.
 pub(super) fn match_pattern(
@@ -292,7 +349,7 @@ pub(super) fn match_pattern(
                 let v = if p.is_type {
                     giv.clone()
                 } else {
-                    format!("({})", bare(giv))
+                    p.value_text(format!("({})", bare(giv)))
                 };
                 match subs.iter().find(|(n, _)| n == pat) {
                     Some((_, old)) if bare(old) != bare(&v) => return None,
@@ -300,7 +357,7 @@ pub(super) fn match_pattern(
                     None => subs.push((pat.clone(), v)),
                 }
             }
-            None if bare(pat) == bare(giv) => fixed += 1,
+            None if canonical_arg(pat) == canonical_arg(giv) => fixed += 1,
             None => return None,
         }
     }
@@ -330,7 +387,11 @@ pub(super) fn class_instance(
     } = *defs;
     let key = format!(
         "{class}<{}>",
-        given.iter().map(|g| bare(g)).collect::<Vec<_>>().join(",")
+        given
+            .iter()
+            .map(|g| canonical_arg(g))
+            .collect::<Vec<_>>()
+            .join(",")
     );
     if let Some(n) = inst.by_key.get(&key) {
         return Some(n.clone());

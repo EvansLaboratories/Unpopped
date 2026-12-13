@@ -151,6 +151,7 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(Some(PtrVal {
             base: PBase::Loaded(local),
             pointee: elem,
+            boolean: false,
             lanes: 1,
             off: ScalarExpr::ConstInt(0, E::I64),
             strukt: None,
@@ -184,6 +185,9 @@ impl<'s, 't> Walker<'s, 't> {
         self.locals
             .push(LocalDecl::pointer_array(elem, MemorySpace::Generic, *len));
         let local = u32::try_from(self.locals.len() - 1).unwrap_or(u32::MAX);
+        if self.declared_bool(d) {
+            self.bools.pointer_arrays.insert(local);
+        }
         let name = text(id, self.src).to_string();
         self.scopes
             .last_mut()
@@ -254,6 +258,7 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(Some(PtrVal {
             base: PBase::Loaded(local),
             pointee: elem,
+            boolean: self.bools.pointer_arrays.contains(&array),
             lanes: 1,
             off: ScalarExpr::ConstInt(0, E::I64),
             strukt: None,
