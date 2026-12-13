@@ -2227,6 +2227,7 @@ impl<'a> Machine<'a> {
                 let bits = match self.eval_expr(y)? {
                     Val::Raw(b, _) => b,
                     Val::Float(f) => super::encode_float(f, from),
+                    Val::Complex(re, im) => super::value::encode_complex(re, im, from),
                     _ => {
                         return Err(KernelTrap::Unsupported(
                             "a packed operand that is not bits or a float",

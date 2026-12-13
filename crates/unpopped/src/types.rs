@@ -112,6 +112,13 @@ pub enum TypeError {
         /// The node kind, e.g. `"Fma"`.
         node: &'static str,
     },
+    /// A node of a kernel body with no complex meaning here, applied to a `Complex64` or `Complex128` value: complex values
+    /// are added, subtracted, multiplied, divided and selected, and read or built as their two lanes (`BitcastPacked` to
+    /// `(re, im)`, `Bitcast` of a `Pack` back), and nothing else.
+    ComplexOperation {
+        /// The node kind, e.g. `"Unary"`.
+        node: &'static str,
+    },
     /// A libm operation the oracle has no reference implementation for yet (ROADMAP U44, `docs/options-libm-members.md`): it is a
     /// member of the IR and an emitter may spell it, but no expression using it is evaluated here, so it is refused by name rather
     /// than answered with a made-up value or a panic.
@@ -847,6 +854,19 @@ fn operator_ty(
         Ty::Packed(_, n) => Some(*n),
         Ty::Scalar(_) => None,
     });
+    let complex = |t: &ElementKind| matches!(t, ElementKind::Complex64 | ElementKind::Complex128);
+    // a plan body has its own complex gate (`plan::dtype_misc`)
+    let refused = match e {
+        ScalarExpr::Unary(..)
+        | ScalarExpr::Binary(..)
+        | ScalarExpr::Fma(..)
+        | ScalarExpr::Qualified(..) => elems.iter().any(complex),
+        ScalarExpr::Select(..) => elems.first().is_some_and(complex),
+        _ => false,
+    };
+    if mode == TyMode::Kernel && refused {
+        return Err(TypeError::ComplexOperation { node: node_name(e) });
+    }
     let Some(lanes) = lanes else {
         return node_ty(e, compute, &elems, mode).map(Ty::Scalar);
     };
@@ -891,6 +911,14 @@ pub fn check_packed_bitcast(
     lanes: u8,
     to: ElementKind,
 ) -> Result<(), TypeError> {
+    // a complex value is its `(re, im)` lanes, `re` in the low half
+    if matches!(
+        (elem, lanes, to),
+        (ElementKind::F32, 2, ElementKind::Complex64)
+            | (ElementKind::F64, 2, ElementKind::Complex128)
+    ) {
+        return Ok(());
+    }
     match (lane_bits(elem), typed_bits(to)) {
         (Some(a), Some(b)) if a * u32::from(lanes) == b => Ok(()),
         (Some(_), Some(_)) => Err(TypeError::IllegalBitcast {
