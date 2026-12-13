@@ -147,6 +147,10 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return Ok(false);
         };
+        // an unrolled body has no loop of its own for a `break` or `continue`: it would leave the one around it
+        if super::loops_support::leaves_loop(body) {
+            return Ok(false);
+        }
         let Some((name, ty, a)) = self.for_init(init)? else {
             return Ok(false);
         };
