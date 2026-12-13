@@ -345,6 +345,12 @@ impl<'s, 't> Walker<'s, 't> {
                 "an atomic through a pointer into an allocation at another type (the IR's allocation atomics take no raw place)",
             );
         }
+        // the IR's float `Max`/`Min` keeps a NaN; CUDA's atomic is not stated to, so it is not the same statement
+        if matches!(op, Some(AtomicOp::Max | AtomicOp::Min))
+            && unpopped::types::int_range(elem).is_none()
+        {
+            return self.not_yet(n, format!("`{name}` on a floating-point element"));
+        }
         let old = want_old.then(|| self.new_local(elem));
         let stmt = self.atomic_stmt(op, &args, (place, elem, scope), old)?;
         self.hoisted.push(stmt);
