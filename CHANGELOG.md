@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.128.2` — hex literals and bit operators in macros
+
+`unpopped-convert`: a macro body may be a hex literal, and macro bodies and `#if` take `<<`, `>>`, `&`, `^`, `|` and `~`. A literal or left shift that C does not type as `int` (or `long`) still declines at its use, now including a large octal literal.
+
+---
+
 ## `0.128.1` — preprocessor comparisons and dependent macros follow C
 
 `unpopped-convert`: in `#if`, `==`/`!=` bind looser than `<`/`>`; a condition that mixes a `u` literal with a value below zero declines; and a macro computed from a macro that is later redefined or undefined no longer keeps its old value (it declines at a use).

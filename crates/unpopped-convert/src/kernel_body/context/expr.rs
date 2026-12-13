@@ -11,6 +11,8 @@ pub(super) struct Expr<'a> {
     /// A `u` literal was read, and a value went below zero: C would compare those as unsigned, which this evaluator does not.
     unsigned: bool,
     negative: bool,
+    /// A left shift left `int`'s range: fine in `#if` (64-bit), not the value C gives a macro body of `int` literals.
+    pub(super) wide: bool,
 }
 
 impl<'a> Expr<'a> {
@@ -30,7 +32,10 @@ impl<'a> Expr<'a> {
                 i = j;
             } else {
                 let two: String = cs[i..(i + 2).min(cs.len())].iter().collect();
-                if matches!(two.as_str(), "&&" | "||" | "==" | "!=" | "<=" | ">=") {
+                if matches!(
+                    two.as_str(),
+                    "&&" | "||" | "==" | "!=" | "<=" | ">=" | "<<" | ">>"
+                ) {
                     t.push(two);
                     i += 2;
                 } else {
@@ -45,6 +50,7 @@ impl<'a> Expr<'a> {
             defs,
             unsigned: false,
             negative: false,
+            wide: false,
         }
     }
 
@@ -84,12 +90,60 @@ impl<'a> Expr<'a> {
     }
 
     fn and(&mut self) -> Result<i64, String> {
-        let mut v = self.equality()?;
+        let mut v = self.bit_or()?;
         while self.eat("&&") {
-            let r = self.equality()?;
+            let r = self.bit_or()?;
             v = i64::from(v != 0 && r != 0);
         }
         Ok(v)
+    }
+
+    fn bit_or(&mut self) -> Result<i64, String> {
+        let mut v = self.bit_xor()?;
+        while self.eat("|") {
+            v |= self.bit_xor()?;
+        }
+        Ok(v)
+    }
+
+    fn bit_xor(&mut self) -> Result<i64, String> {
+        let mut v = self.bit_and()?;
+        while self.eat("^") {
+            v ^= self.bit_and()?;
+        }
+        Ok(v)
+    }
+
+    fn bit_and(&mut self) -> Result<i64, String> {
+        let mut v = self.equality()?;
+        while self.eat("&") {
+            v &= self.equality()?;
+        }
+        Ok(v)
+    }
+
+    fn shift(&mut self) -> Result<i64, String> {
+        let mut v = self.sum()?;
+        loop {
+            let left = match self.peek() {
+                "<<" => true,
+                ">>" => false,
+                _ => return Ok(v),
+            };
+            self.i += 1;
+            let by = u32::try_from(self.sum()?)
+                .ok()
+                .filter(|n| *n < 63)
+                .ok_or("a shift count out of range in a preprocessor expression")?;
+            if left {
+                v = v
+                    .checked_mul(1i64 << by)
+                    .ok_or("an overflow in a preprocessor expression")?;
+                self.wide |= i32::try_from(v).is_err();
+            } else {
+                v >>= by;
+            }
+        }
     }
 
     fn equality(&mut self) -> Result<i64, String> {
@@ -107,14 +161,14 @@ impl<'a> Expr<'a> {
     }
 
     fn relational(&mut self) -> Result<i64, String> {
-        let mut v = self.sum()?;
+        let mut v = self.shift()?;
         loop {
             let op = self.peek().to_string();
             if !matches!(op.as_str(), "<" | "<=" | ">" | ">=") {
                 return Ok(v);
             }
             self.i += 1;
-            let r = self.sum()?;
+            let r = self.shift()?;
             v = i64::from(match op.as_str() {
                 "<" => v < r,
                 "<=" => v <= r,
@@ -176,6 +230,9 @@ impl<'a> Expr<'a> {
         if self.eat("!") {
             return Ok(i64::from(self.unary()? == 0));
         }
+        if self.eat("~") {
+            return Ok(!self.unary()?);
+        }
         if self.eat("-") {
             return self
                 .unary()?
@@ -201,7 +258,7 @@ impl<'a> Expr<'a> {
             }
             return Ok(i64::from(self.defs.contains_key(&name)));
         }
-        if let Some(n) = decimal_or_octal(tok.trim_end_matches(['u', 'U', 'l', 'L'])) {
+        if let Some(n) = c_integer(tok.trim_end_matches(['u', 'U', 'l', 'L'])) {
             self.unsigned |= tok.contains(['u', 'U']);
             return Ok(n);
         }
@@ -223,11 +280,15 @@ impl<'a> Expr<'a> {
     }
 }
 
-/// A decimal literal, or an octal one (a leading `0`, as C reads it), with an optional `-`.
-pub(super) fn decimal_or_octal(text: &str) -> Option<i64> {
+/// A decimal, hexadecimal or octal literal (a leading `0`, as C reads it), with an optional `-`.
+pub(super) fn c_integer(text: &str) -> Option<i64> {
     let digits = text.strip_prefix('-').unwrap_or(text);
     if digits.len() > 1 && digits.starts_with('0') {
-        let v = i64::from_str_radix(digits, 8).ok()?;
+        let (body, radix) = match digits.strip_prefix("0x").or(digits.strip_prefix("0X")) {
+            Some(hex) if hex.starts_with(|c: char| c.is_ascii_hexdigit()) => (hex, 16),
+            _ => (digits, 8),
+        };
+        let v = i64::from_str_radix(body, radix).ok()?;
         Some(if digits.len() < text.len() { -v } else { v })
     } else {
         text.parse().ok()

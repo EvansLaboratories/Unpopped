@@ -104,3 +104,48 @@ fn a_macro_computed_from_a_redefined_macro_is_not_stale() {
         assert!(got.is_err(), "{body}: {got:?}");
     }
 }
+
+#[test]
+fn hex_and_bit_operators_in_macros_follow_c() {
+    // the values are MSVC's
+    for (prelude, body, want) in [
+        ("#define M 0x10", "c = M + 1;", 17),
+        ("#define M 0X7fffffff", "c = M / 1000000;", 2147),
+        ("#define M (0xF0 >> 4)", "c = M;", 15),
+        ("#define M (1 << 3)", "c = M * 2;", 16),
+        ("#define M (~0)", "c = M;", -1),
+        ("#define M (6 & 3 | 8 ^ 1)", "c = M;", 11),
+        ("#define M (1 + 2 << 3)", "c = M;", 24),
+        ("#define M 010", "c = M;", 8),
+        ("#define M 0x10", "#if M == 16\nc = 1;\n#endif", 1),
+        (
+            "#define M 4",
+            "#if (M & 5) == 4 && M << 1 > 7\nc = 1;\n#endif",
+            1,
+        ),
+        ("#define M 4", "#if M & 5 == 4\nc = 1;\n#endif", 4),
+        ("#define M 1", "#if (M << 31) > 0\nc = 1;\n#endif", 1),
+        ("#define M 1", "#if ~M == -2\nc = 1;\n#endif", 1),
+    ] {
+        assert_eq!(
+            run(prelude, body).expect("lifts"),
+            want,
+            "{prelude} / {body}"
+        );
+    }
+}
+
+#[test]
+fn a_literal_or_shift_that_c_types_otherwise_declines_at_its_use() {
+    // `unsigned int` in C, or (`1 << 31`) negative
+    for prelude in [
+        "#define M 0xFFFFFFFF",
+        "#define M 037777777777",
+        "#define M 0x10u",
+        "#define M (1 << 31)",
+        "#define M (0x80000000 >> 31)",
+    ] {
+        let got = run(prelude, "c = M > 0;");
+        assert!(got.is_err(), "{prelude}: {got:?}");
+    }
+}
