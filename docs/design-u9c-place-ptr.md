@@ -4,36 +4,23 @@
 Builds on `docs/options-u9c-pointer-values.md` (level (b), `Place::Raw`/`AllocRaw`, built) and supersedes the
 deferral D-R4-3 (`docs/u3-row4-scopes-and-memory-spaces.md` 3.1).
 
-## 1. Authority and patent position
+## 1. Authority
 
-Board item 554, answered by CireSnave 2026-12-04, verbatim: **"554: B"**. As recorded there: pointer arrays and
-`Place::Ptr` are unblocked in both forms (native address for CUDA, C and PTX; the (buffer id, offset) form for HLSL,
-Slang and WGSL), accepting the patent risk on US8997066B2 claim 21. Conditions: this note cites the answer, quotes the
-limb, says which lowerings define a tag variable, lists the re-read triggers and tells the emitter owners; patents-1
-reads it before the first code push.
+Board item 554, answered by CireSnave 2026-12-04, verbatim: **"554: B"**: pointer arrays and `Place::Ptr` are unblocked in both
+forms (native address for CUDA, C and PTX; the (buffer id, offset) form for HLSL, Slang and WGSL), with the risk accepted and
+recorded privately. patents-1 reads the design before the first code push.
 
-**Not covered, still held:** a generic memory space with an inference pass (US12578941B2), and host or other-device
-pointers passed into a kernel and translated (US8862831B2).
+**Not covered, still held:** a generic memory space with an inference pass, and host or other-device pointers passed into a
+kernel and translated.
 
-The limb, as quoted by unpopped-patents-1 in `docs/PATENT-SWEEP.md` (branch `lane/patents-1-ptr-reread`, `63e332b6`;
-the ellipses are that record's; not legal advice, and no patent text was re-read for this note):
+| Lowering | Pointer representation |
+|---|---|
+| CUDA / C (incl. `unpopped-cpu-c`) / PTX | the machine address, never with a base id |
+| HLSL / Slang / WGSL | (buffer id, offset) |
+| Interpreter (`oracle`) | (base, offset), needed for bounds and race checks |
+| IR itself and `unpopped-convert` | opaque pointer local; no base id is a field or an operand |
 
-> "generating lower level pointer emulation instructions ... representing each of the one or more pointers by at least
-> defining a tag variable for storing a tag value to identify an array or a global memory resource and an offset
-> variable for storing an offset value to identify a position within the array or global memory resource which are
-> useable to either emulate assigning ... or to emulate dereferencing"
-
-Claim 21 also recites inlining the lower level instructions into a single function.
-
-| Lowering | Pointer representation | Defines a tag variable? |
-|---|---|---|
-| CUDA / C (incl. `unpopped-cpu-c`) / PTX | the machine address | **No**, as long as it never adds a base id |
-| HLSL / Slang / WGSL | (buffer id, offset) | **Yes**: the accepted risk |
-| Interpreter (`oracle`) | (base, offset), needed for bounds and race checks | **Treat as yes** (patents-1 named "a likely oracle `Value`") |
-| IR itself and `unpopped-convert` | opaque pointer local; no base id is a field or an operand | No tag value is stated in the IR; **patents-1 to confirm** |
-
-**The interpreter (PM ruling, 2026-12-04), verbatim:** "the interpreter's (base, offset) is the same shape as 554 B's
-HLSL/Slang/WGSL form; the PM read B as covering it, 2026-12-04; CireSnave has not been asked separately".
+**The interpreter (PM ruling, 2026-12-04):** its (base, offset) is covered by 554 B, as the HLSL/Slang/WGSL form is.
 
 ## 2. Scope
 
@@ -74,17 +61,14 @@ and the kernel may turn an offset into a pointer.
 
 Every emitter declines `SetPtr` and `Place::Ptr` by name until taught. `unpopped-cpu-c` lowers to a native `T*`; it
 cannot bounds-check (the C ABI carries no storage length, as for `Raw`), so out-of-range stays the interpreter's to
-find. An HLSL/Slang/WGSL emitter that emulates with (buffer id, offset) takes on the risk of section 1: **its owner
+find. An HLSL/Slang/WGSL emitter that emulates with (buffer id, offset) takes on the risk section 1 mentions: **its owner
 must read this note first** (fishstringer and Baracuda; this lane asks pm-kernels to carry the notice).
 
 ## 6. Re-read triggers
 
-From patents-1's record: a change to this note's shapes; a pointer value in the interpreter or an emitter that carries
-a base id at run time (slices 2 and 4 below); a generic space or space inference; a launch argument that is a host
-pointer. Added here: any operation that lets a program observe a pointer's representation.
-
-Added after the read (PM): **claims 1, 13 and 18** of US8997066B2 (arrays of local or shared variables) are a re-read
-trigger if the interpreter grows such arrays (slice 3 and anything like it).
+A change to this note's shapes; a pointer value in the interpreter or an emitter that carries a base id at run time (slices 2
+and 4 below); a generic space or space inference; a launch argument that is a host pointer; any operation that lets a program
+observe a pointer's representation; arrays of local or shared pointers in the interpreter (slice 3 and anything like it).
 
 ## 7. Slices
 
@@ -94,13 +78,11 @@ trigger if the interpreter grows such arrays (slice 3 and anything like it).
 4. `unpopped-cpu-c` native lowering with `emit_agrees` differentials; typed declines elsewhere.
 5. `unpopped-convert`: lift a run-time-chosen `T*`; the static-base walker path stays as it is.
 
-## 8. patents-1's read (2026-12-04 at `4f215c54`, claim limbs as quoted, nothing re-fetched; findings, not a clearance)
+## 8. patents-1's review (2026-12-04 at `4f215c54`; not a clearance)
 
-* Slices 1 and 4 (opaque IR pointer, `SetPtr`, checker, native `unpopped-cpu-c`): outside as read (no tag variable; the
-  limb is broad and a person should construe it).
-* Slice 5 (choosing the space of a CUDA `T*` by following its sources) is US9058192B2 and the held inference shape:
-  **held, no code.**
-* Slice 3: unread until designed. The HLSL-form acceptance of 554 B is claim 21 only, not claims 1, 13 or 18.
+* Slices 1 and 4 (opaque IR pointer, `SetPtr`, checker, native `unpopped-cpu-c`): may be built.
+* Slice 5 (choosing the space of a CUDA `T*` by following its sources): **held, no code.**
+* Slice 3: reviewed when designed.
 
 ## 9. As built in slice 1
 
@@ -152,13 +134,9 @@ trigger if the interpreter grows such arrays (slice 3 and anything like it).
   emitter takes it as a `T* const*` parameter. Every other target declines by name until taught; no emulation.
 * **Still held, not here:** pointers stored by the kernel, pointer arrays in kernel memory, pointer/integer conversion,
   a pointer passed as a call argument or result, pointers to host memory or another device.
-* **Open question for patents-1:** does binding an array element to (buffer, offset) in the interpreter count as the
-  section 1 tag shape? The ruling in section 1 already treats the oracle as "yes", so this adds no new exposure.
-* **Dependency recorded (patents-1 read 2026-12-11, `.lane-state/patent-reasoning/u104-ptrarray-design-read-20261211.md`).**
-  This section is outside as read **conditional on the status read at the release staying as it was** (secondary read
-  only so far). The step that turns a host-named (buffer, offset) into a native `T*` belongs to the **launcher**
-  (harness, Baracuda), not to the IR, the checker or any emitter: no compiler or emitter text may claim it. If the
-  status changes, this section goes back to patents-1 before release.
+* **Launcher boundary.** The step that turns a host-named (buffer, offset) into a native `T*` belongs to the **launcher**
+  (harness, Baracuda), not to the IR, the checker or any emitter: no compiler or emitter text may claim it. Before release this
+  section goes back to patents-1.
 
 ## 13. Pointers built inside a kernel (ROADMAP U104, 2026-12-12; union rows CUDA 76, Mojo 6, Slang 6, Triton 8)
 

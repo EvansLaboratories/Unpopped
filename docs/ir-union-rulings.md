@@ -64,7 +64,7 @@ The honest summary, by the four groups above (8 + 7 + 10 + 7 = 32): eight rows a
 
 ## 5. The 38 PATENT rows
 
-The documents each row waits on are recorded in `docs/PATENT-SWEEP.md`.
+The documents each row waits on are recorded in the private review record.
 
 ## 6. Rulings received 2026-11-25 (the PM, within precedent and the 2026-11-11 standard that a gap is a row)
 

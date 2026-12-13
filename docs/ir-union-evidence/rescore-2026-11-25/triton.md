@@ -98,10 +98,10 @@ PRs by blocker (sums of the per-row estimates, each shared implementation counte
 | A. Loop hints and small conformance kernels | 43, 45 (READY); 26, 50 (READY); 51 (READY); 24 (READY) | 3-4 | Take first: all unblocked, no new Stmt except fields (43/45), mostly tests. #51 and #26/#50 are kernels with integer BlockIdx arithmetic; #24 a sort-dim kernel |
 | B. Matmul finish | 15, 17, 16 (READY); 18 (TRIGGER) | 2.3-3.3 | Second: U7 is open and unblocked; fp8 atom plus promotion interval, then bf16x6. #18 waits for a second lane-table source |
 | C. Misc memory, dtype, effects | 9, 14, 29, 35, 39, 67 (READY) | 6-7 | Third: independent, each about one PR; #14 needs a `KernelInterface` field (check with fishstringer/Baracuda that they can supply a workspace) |
-| D. Packed locals in the kernel oracle | 40 (READY) | 1-2 | Oracle only. Lowering to a vector op needs the PATENT-SWEEP.md "U15" re-read first |
+| D. Packed locals in the kernel oracle | 40 (READY) | 1-2 | Oracle only. Lowering to a vector op needs the the review record "U15" re-read first |
 | E. Descriptor / TMA / cluster multicast | 10, 11, 12, 30, 56, 60 (TRIGGER) | 4-6 | Waits for Baracuda's sm_90 emitter or a descriptor operand kind (U8c). One descriptor operand design closes six rows, so do not start piecemeal |
 | F. Tile value model | 2, 13 (TRIGGER) | 4-8 | Largest item; waits for a Triton front-end consumer (U3 BlockSpmd) |
-| G. Hopper/Blackwell matrix unit finish | 19, 59 | 3-5 | Needs the PATENT-SWEEP.md "U7 S4"/"U7 S5" claim reads and ISA text for descriptors and swizzle before any slice |
+| G. Hopper/Blackwell matrix unit finish | 19, 59 | 3-5 | Needs the the review record "U7 S4"/"U7 S5" claim reads and ISA text for descriptors and swizzle before any slice |
 | H. Sync objects | 57, 58 | 2-3 | `MbarInval`, cluster arrive, `setmaxnreg`. |
 | I. Pointer values and views | 8, 65, 52 | 3-5 | Needs a D-R4-3 ruling (CireSnave/PM) and the "U9c" re-read first |
 | J. Decisions only | 5, 36 (DECISION) | 2-3 | `assume` facts; fp4 stored layout (D5) |
@@ -123,7 +123,7 @@ Order: A, B, C first (about 12-15 of the 32-48 PRs; 16 of the 45 rows are READY,
 - Row 58 relies on roles being an `If` on the thread index plus named barriers; the oracle test uses that form but warp specialization as a Triton region (per-partition registers) is not there.
 - Rows 13, 24, 63, 68, 70 were not re-opened; their statuses are "unchanged from 78c7d38e". Rows 3, 5, 10, 11, 12, 30, 39, 48, 49 rest on negative greps: `Descriptor`/`TensorMap`/`tensormap` over `crates/unpopped/src` and tests gave only unrelated hits (`TensorDesc` in contract.rs, `CacheHint`), control `CopyBulk`/`MbarInit` found; `Philox` 0, control `Cast` 19 hits; `Assume`/`Hint` found only `CacheHint`.
 - Row 50 and row 26 swizzle2d: I scored the absence of a kernel and a test as "not done", although the IR can express it; a conformance kernel is a small PR and would move both rows.
-- Blocker codes are my reading of ROADMAP 6.7 and PATENT-SWEEP.md. Where two apply I chose the first that binds before code is written: PATENT over TRIGGER for 19, 57, 58, 59, 8. No row names LANE because every missing item can be built in this repo (emitters only spell it).
+- Blocker codes are my reading of ROADMAP 6.7 and the review record. Where two apply I chose the first that binds before code is written: PATENT over TRIGGER for 19, 57, 58, 59, 8. No row names LANE because every missing item can be built in this repo (emitters only spell it).
 - PR estimates are guesses from the size of similar landed slices (a Stmt with oracle, checker and tests was one PR; cpu-c spelling was often a second).
 - I did not re-check whether the 78c7d38e rows 6/7/etc. were affected by the BREAKING renames beyond symbol existence; nothing cited was renamed away.
 - Row numbering: row 22 (`tl.topk`, Yes) is placed as in the 11-15 file's anchors; if the PM's generator numbers topk elsewhere, rows 23 to 26 may be off by one in other tools, the content of every row is stated in its name.

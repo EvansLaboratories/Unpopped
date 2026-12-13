@@ -21,7 +21,7 @@
 //! lift's tolerance mode (`row_reduce.rs`) plus the stage-value difference. At `block = 1` the
 //! kernel's bytes equal the serial lift's. `docs/e1d-parallel-mapping.md` ("E1d-3 as built").
 //!
-//! Geometry is the caller's and never derived from an extent (E1d rules, `docs/PATENT-SWEEP.md`).
+//! Geometry is the caller's and never derived from an extent (E1d rules, `docs/e1d-parallel-mapping.md`).
 
 use unpopped_vocab::ElementKind;
 

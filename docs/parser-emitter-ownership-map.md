@@ -235,17 +235,17 @@ CireSnave, 2026-10-30, as relayed by the PM (the relay ends in an ellipsis; the 
 
 Unpopped holds neither the parser nor the emitter for any target above; it keeps the IR, the traits and one reference emitter (`unpopped-cpu-c`). `unpopped-slang` is the exception only until the handover completes; the Slang parser (`parse_slang`, `SLANG`, `SLANG_RESIDUE`) leaves `convert.rs` for `vulkane-slang-parse`. The IR-union work (ROADMAP I*) is unchanged by this. Recorded here without a code change.
 
-## 10. Emitter handling of the `mbarrier` statements and `WgmmaWait` (CireSnave 2026-11-16, `docs/PATENT-SWEEP.md`, US11803380B2, US12204897B2)
+## 10. Emitter handling of the `mbarrier` statements and `WgmmaWait` (CireSnave 2026-11-16)
 
 | Statement | NVIDIA targets | Other manufacturers' targets |
 |---|---|---|
-| `Stmt::MbarInit` | may lower, with the risk note in the sweep | decline by name |
-| `Stmt::MbarArrive` | may lower, with the risk note in the sweep | decline by name |
-| `Stmt::MbarCompleteTx` | may lower, with the risk note in the sweep | decline by name |
-| `Stmt::MbarWait` | may lower, with the risk note in the sweep | decline by name |
-| `Stmt::CopyBulk (completing on an mbarrier)` | may lower, with the risk note in the sweep | decline by name |
-| `Stmt::Tcgen05Commit` (arrives on an mbarrier) | may lower, with the risk note in the sweep | decline by name |
-| `Stmt::WgmmaWait` | may lower, with the risk note in the sweep | decline by name |
-| `Stmt::LaunchGrid` | a CUDA target may lower | decline by name: implementing it would likely violate those patents |
+| `Stmt::MbarInit` | may lower | decline by name |
+| `Stmt::MbarArrive` | may lower | decline by name |
+| `Stmt::MbarCompleteTx` | may lower | decline by name |
+| `Stmt::MbarWait` | may lower | decline by name |
+| `Stmt::CopyBulk (completing on an mbarrier)` | may lower | decline by name |
+| `Stmt::Tcgen05Commit` (arrives on an mbarrier) | may lower | decline by name |
+| `Stmt::WgmmaWait` | may lower | decline by name |
+| `Stmt::LaunchGrid` | a CUDA target may lower | decline by name |
 
-A decline here is by statement name, so the refusal text should contain the variant name. Not a legal opinion; the sweep holds the reading.
+A decline here is by statement name, so the refusal text should contain the variant name. The reasons are recorded privately.

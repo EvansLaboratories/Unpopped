@@ -2,7 +2,7 @@
 //! **Triton rows 2, 10, 13 and 26 as C-recipes** (`docs/ir-union-evidence/rescore-2026-11-25/triton.md` section 2; ruled by the
 //! unpopped lane 2026-11-28): block tensors and their shape ops (row 2), `tl.gather` over a register tile (row 13) and
 //! `tl.swizzle2d` (row 26). Each is index arithmetic over a `Shared` or `Private` allocation: no statement, no `Tile`
-//! allocation (US12405770B2 hold), no tile-granular operation. Every test has a hand-written reference and a mutant that
+//! allocation (held), no tile-granular operation. Every test has a hand-written reference and a mutant that
 //! changes the VALUE, and the verdict of each row is PASS.
 
 #[path = "c_recipes/harness.rs"]

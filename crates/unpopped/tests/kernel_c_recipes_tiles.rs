@@ -3,7 +3,7 @@
 //! TK 1 and 2 (a register tile `rt` with a layout, and a swap between row and column layout), TK 3 (register vectors `rv`,
 //! `col_vec`/`row_vec` broadcasts), TK 5 (a shared vector `sv` with alignment), TK 39 (a tile-granular cooperative move in a
 //! fragment layout), and CuTe 17 (a tensor as engine plus hierarchical layout). A tile is a `Private` allocation or a run of
-//! locals plus a `Layout`; a vector is a short run of locals. No view statement and no `Tile` allocation (US12405770B2 hold).
+//! locals plus a `Layout`; a vector is a short run of locals. No view statement and no `Tile` allocation (held).
 //! Each test has a hand-written reference and a mutant that changes the VALUE.
 
 #[path = "c_recipes/harness.rs"]

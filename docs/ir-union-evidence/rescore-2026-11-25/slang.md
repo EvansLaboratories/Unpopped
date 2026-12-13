@@ -49,7 +49,7 @@ No cited symbol or test name of a Yes row has disappeared.
 
 ## Rows still not a full Yes at b21af35c (36 rows)
 
-Blocker codes: PATENT sections are in `docs/PATENT-SWEEP.md`. Rule I used for PATENT: the next piece of work falls under a section that records a re-read trigger or "claims UNREAD" before building. Rows 19/21/22 sit near hit 23; I coded them DECISION/READY because the added forms do not change `Collective` barrier semantics, which is that hit's re-read trigger.
+Blocker codes: PATENT sections are in the private review record. Rule I used for PATENT: the next piece of work falls under a section that records a re-read trigger or "claims UNREAD" before building. Rows 19/21/22 sit near hit 23; I coded them DECISION/READY because the added forms do not change `Collective` barrier semantics, which is that hit's re-read trigger.
 
 | # | Capability | IR | ORACLE | What is missing | Blocker | PRs |
 |---|---|---|---|---|---|---|

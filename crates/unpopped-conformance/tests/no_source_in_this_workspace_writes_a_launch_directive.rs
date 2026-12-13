@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **No source file in this workspace writes a kernel launch directive.**
 //!
-//! A standing constraint, not a style rule (`docs/e1d-parallel-mapping.md`, "Patent re-read",
-//! rule 3; `docs/PATENT-SWEEP.md` hit 10, US10949182B2). Unpopped emits kernel source and
-//! *declares* a `LaunchShape` that a manifest reports; the host launches. An emitter that wrote
-//! `kernel<<<blocks, threads>>>(...)` or a dispatch call carrying block and thread counts would be
-//! doing the one thing the re-read said to stop and re-read the patent before doing.
+//! A standing constraint, not a style rule (`docs/e1d-parallel-mapping.md`, "Standing design constraints",
+//! rule 3). Unpopped emits kernel source and *declares* a `LaunchShape` that a manifest reports; the host
+//! launches. An emitter that wrote `kernel<<<blocks, threads>>>(...)` or a dispatch call carrying block and
+//! thread counts would be breaking that rule.
 //!
 //! The scan is deliberately crude (substrings, in every `crates/*/src/**/*.rs`) because it must be
 //! hard to fool by accident and cheap to read. Two controls keep it honest: it must find a real
@@ -85,7 +84,7 @@ fn no_crate_source_writes_a_launch_directive() {
         .collect();
     assert!(
         offenders.is_empty(),
-        "a launch directive in source: {offenders:#?}\n\nSTOP and re-read US10949182B2 before \
+        "a launch directive in source: {offenders:#?}\n\nSTOP and ask the PM before \
          keeping it (docs/e1d-parallel-mapping.md, rule 3)."
     );
 }

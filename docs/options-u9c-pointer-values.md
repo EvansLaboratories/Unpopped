@@ -75,4 +75,4 @@ Place::AllocRaw { alloc: u32,  byte_offset: ScalarExpr, elem: ElementKind }
    first; asymmetric data so a wrong offset or a type pun shows; seeded mutants for alignment, bounds and role).
 2. `Place::AllocRaw`, and `CopyAsync` with both.
 3. cpu-c lowering and `kernel_*_emit_agrees` differentials; the other emitters' typed decline.
-4. `docs/PATENT-SWEEP.md` U9c section; ROADMAP U9c row; changelog fragment.
+4. the private review record U9c section; ROADMAP U9c row; changelog fragment.

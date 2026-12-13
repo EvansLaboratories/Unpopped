@@ -359,7 +359,7 @@ fn a_scalar_field_is_not_a_pointer() {
     ));
 }
 
-// ---- struct stores stay parked (docs/PATENT-SWEEP.md, U38d) ----
+// ---- struct stores stay parked (U38d) ----
 
 #[test]
 fn no_route_writes_a_buffer_that_is_read_through_a_layout() {
