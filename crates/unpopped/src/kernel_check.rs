@@ -817,7 +817,8 @@ fn check_sync_stmt(
 }
 
 /// Whether `scope` is `Warpgroup` in a launch made of whole warpgroups: 32-lane subgroups and a block `[x, 1, 1]` with `x` a
-/// multiple of 128. Only a `Full` `Barrier` asks this: a fence, an atomic and an extern call admit no `Warpgroup` scope.
+/// multiple of 128. A `Full` `Barrier` and a `Shuffle` or `Broadcast` collective ask this: a fence, an atomic and an extern
+/// call admit no `Warpgroup` scope.
 fn whole_warpgroups(k: &KernelFn, scope: ExecScope) -> bool {
     scope == ExecScope::Warpgroup
         && k.launch.is_some_and(|l| {

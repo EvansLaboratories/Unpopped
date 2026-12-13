@@ -81,6 +81,11 @@ impl Emitter<'_> {
             ty,
             local: *result,
         };
+        if matches!(scope, Scope::Warpgroup) {
+            return Err(refuse(
+                "a Warpgroup collective: it is lowered only by an NVIDIA emitter",
+            ));
+        }
         let group = if matches!(scope, Scope::Block) {
             info.threads()
         } else {
