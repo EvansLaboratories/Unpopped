@@ -750,10 +750,15 @@ fn nibble_args(elem: ElementKind) -> Vec<KernelArg> {
     ]
 }
 
-/// A vector `Load` of four-bit lanes, a round trip through a `Private` allocation, and each lane widened out.
+/// A vector `Load` of four-bit or two-bit lanes, a round trip through a `Private` allocation, and each lane widened out.
 #[test]
 fn four_bit_packed_lanes_agree() {
-    for elem in [ElementKind::I4, ElementKind::U4] {
+    for elem in [
+        ElementKind::I4,
+        ElementKind::U4,
+        ElementKind::I2,
+        ElementKind::U2,
+    ] {
         for (lanes, first) in [(2u8, 2i64), (4, 12), (8, 24), (16, 16)] {
             let n = i64::from(lanes);
             let mut body = vec![
@@ -812,8 +817,19 @@ fn a_bitcast_packed_value_of_four_bit_lanes_agrees() {
             ScalarExpr::ConstInt(0xF807_0605_0403_02F8, ElementKind::U64),
         ),
     ];
-    for elem in [ElementKind::I4, ElementKind::U4] {
-        for (lanes, word) in &words {
+    // a two-bit lane is half as wide, so each word takes twice the lanes
+    let pair_words = [
+        (4u8, narrowed(0xA7, ElementKind::U8)),
+        (8, narrowed(0x80F1, ElementKind::U16)),
+        (16, ScalarExpr::ConstInt(0x8F07_1CA9, ElementKind::U32)),
+    ];
+    for (elem, words) in [
+        (ElementKind::I4, &words[..]),
+        (ElementKind::U4, &words[..]),
+        (ElementKind::I2, &pair_words[..]),
+        (ElementKind::U2, &pair_words[..]),
+    ] {
+        for (lanes, word) in words {
             let value = ScalarExpr::BitcastPacked(Box::new(word.clone()), elem, *lanes);
             let mut body = vec![Stmt::Let {
                 local: 0,

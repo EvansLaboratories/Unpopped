@@ -1775,9 +1775,13 @@ const fn canonical_dtype(dt: ElementKind) -> ElementKind {
 const fn contraction_acc(primary: ElementKind) -> ElementKind {
     match primary {
         ElementKind::F64 => ElementKind::F64,
-        ElementKind::I8 | ElementKind::U8 | ElementKind::I4 | ElementKind::U4 | ElementKind::B1 => {
-            ElementKind::I32
-        }
+        ElementKind::I8
+        | ElementKind::U8
+        | ElementKind::I4
+        | ElementKind::U4
+        | ElementKind::I2
+        | ElementKind::U2
+        | ElementKind::B1 => ElementKind::I32,
         _ => ElementKind::F32,
     }
 }
@@ -2708,10 +2712,12 @@ pub const fn dtype_storage_bits(dt: ElementKind) -> u32 {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
         F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ,
-        Fp8E5M2, Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        Fp8E5M2, Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, U2, U4, U8, U16, U32, U64,
+        U128, U256,
     };
     match dt {
         B1 => 1,
+        I2 | U2 => 2,
         // MX elements (KISS-CLASSIFY §6.1-0014): 4 and 6 stored bits, sub-byte.
         I4 | U4 | F4E2M1 => 4,
         F6E2M3 | F6E3M2 => 6,
@@ -2749,14 +2755,15 @@ pub const fn dtype_numeric_kind(dt: ElementKind) -> &'static str {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
         F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ,
-        Fp8E5M2, Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        Fp8E5M2, Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, U2, U4, U8, U16, U32, U64,
+        U128, U256,
     };
     match dt {
         F16 | Bf16 | F32 | F32Strict | F64 | Fp8E4M3FN | Fp8E4M3FNUZ | Fp8E5M2 | Fp8E5M2FNUZ
         | F8E8M0 | F8E6M2 | F4E2M1 | F6E2M3 | F6E3M2 | F128 | F8E3M4 | F8UE4M3 | F8UE5M3
         | Fp8E4M3B15 => "float",
-        I8 | I16 | I32 | I64 | I4 | I128 | I256 => "int",
-        U8 | U16 | U32 | U64 | U4 | B1 | U128 | U256 => "uint",
+        I8 | I16 | I32 | I64 | I2 | I4 | I128 | I256 => "int",
+        U8 | U16 | U32 | U64 | U2 | U4 | B1 | U128 | U256 => "uint",
         Bool => "bool",
         Complex64 | Complex128 => "complex",
     }
@@ -4443,7 +4450,8 @@ const fn dtype_code(v: ElementKind) -> &'static str {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
         F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ,
-        Fp8E5M2, Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        Fp8E5M2, Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, U2, U4, U8, U16, U32, U64,
+        U128, U256,
     };
     match v {
         F16 => "f16",
@@ -4497,6 +4505,8 @@ const fn dtype_code(v: ElementKind) -> &'static str {
         F8E3M4 => "f8e3m4",
         F8UE4M3 => "f8ue4m3",
         F8UE5M3 => "f8ue5m3",
+        I2 => "i2",
+        U2 => "u2",
         I4 => "i4",
         U4 => "u4",
         B1 => "b1",
@@ -4820,7 +4830,7 @@ fn dtype_from_code(s: &str) -> Option<ElementKind> {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
         F8UE4M3, F8UE5M3, F16, F32, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2,
-        Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, U2, U4, U8, U16, U32, U64, U128, U256,
     };
     Some(match s {
         "f16" => F16,
@@ -4863,6 +4873,8 @@ fn dtype_from_code(s: &str) -> Option<ElementKind> {
         "bool" => Bool,
         "f8e4m3fn" => Fp8E4M3FN,
         "f8e5m2" => Fp8E5M2,
+        "i2" => I2,
+        "u2" => U2,
         "i4" => I4,
         "u4" => U4,
         "b1" => B1,
@@ -5549,6 +5561,8 @@ mod contraction_mutation_pins {
             ElementKind::U8,
             ElementKind::I4,
             ElementKind::U4,
+            ElementKind::I2,
+            ElementKind::U2,
             ElementKind::B1,
         ] {
             assert_eq!(contraction_acc(dt), ElementKind::I32, "{dt:?}");
@@ -5735,6 +5749,8 @@ mod codec_and_helper_pins {
             Bool,
             I4,
             U4,
+            I2,
+            U2,
             B1,
             Complex64,
             Complex128,

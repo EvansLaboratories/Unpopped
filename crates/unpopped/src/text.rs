@@ -57,7 +57,8 @@ fn ek_to_str(k: unpopped_vocab::ElementKind) -> &'static str {
     use unpopped_vocab::ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
         F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ,
-        Fp8E5M2, Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        Fp8E5M2, Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, U2, U4, U8, U16, U32, U64,
+        U128, U256,
     };
     match k {
         F16 => "F16",
@@ -80,6 +81,8 @@ fn ek_to_str(k: unpopped_vocab::ElementKind) -> &'static str {
         I16 => "I16",
         U16 => "U16",
         U64 => "U64",
+        I2 => "I2",
+        U2 => "U2",
         I4 => "I4",
         U4 => "U4",
         B1 => "B1",
@@ -105,7 +108,8 @@ fn ek_from_str(s: &str) -> Result<unpopped_vocab::ElementKind, String> {
     use unpopped_vocab::ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
         F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ,
-        Fp8E5M2, Fp8E5M2FNUZ, I4, I8, I16, I32, I64, I128, I256, U4, U8, U16, U32, U64, U128, U256,
+        Fp8E5M2, Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, U2, U4, U8, U16, U32, U64,
+        U128, U256,
     };
     Ok(match s {
         "F16" => F16,
@@ -139,6 +143,8 @@ fn ek_from_str(s: &str) -> Result<unpopped_vocab::ElementKind, String> {
         "Bool" => Bool,
         "Fp8E4M3FN" => Fp8E4M3FN,
         "Fp8E5M2" => Fp8E5M2,
+        "I2" => I2,
+        "U2" => U2,
         "I4" => I4,
         "U4" => U4,
         "B1" => B1,

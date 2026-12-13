@@ -117,7 +117,9 @@ pub fn scalar_ctype(dt: ElementKind) -> Option<&'static str> {
         ElementKind::Bool => "unsigned char",
         // Sub-byte dtypes spell their CONTAINER: several elements share a byte,
         // and the packing lives in `sub_byte_helpers`, not in the type name.
-        ElementKind::I4 | ElementKind::U4 | ElementKind::B1 => "unsigned char",
+        ElementKind::I4 | ElementKind::U4 | ElementKind::I2 | ElementKind::U2 | ElementKind::B1 => {
+            "unsigned char"
+        }
         // Complex is a STRUCT, emitted with the kernel (`complex_helpers`).
         // C99 `_Complex` is not an option: MSVC does not implement it.
         ElementKind::Complex64 => "unpopped_c64",
@@ -149,6 +151,8 @@ pub fn dtype_tag(dt: ElementKind) -> &'static str {
         ElementKind::Bool => "bool",
         ElementKind::I4 => "i4",
         ElementKind::U4 => "u4",
+        ElementKind::I2 => "i2",
+        ElementKind::U2 => "u2",
         ElementKind::B1 => "b1",
         ElementKind::Complex64 => "c64",
         ElementKind::Complex128 => "c128",
@@ -486,6 +490,36 @@ static unsigned char unpopped_f8e5m2_store(float x) {
 /// looks copyable is exactly the code that gets copied.
 pub fn sub_byte_helpers(kind: ElementKind) -> Option<&'static str> {
     match kind {
+        ElementKind::I2 => Some(
+            r"
+/* i2: four per byte, element 0 in the two LOW bits (KISS-CLASSIFY 6.1-0023); SIGN-extended. */
+static int unpopped_i2_load(const unsigned char* p, long long i) {
+    return (int)(((p[i >> 2] >> ((i & 3) * 2)) & 3) ^ 2) - 2;
+}
+
+static void unpopped_i2_store(unsigned char* p, long long i, int v) {
+    int shift = (int)(i & 3) * 2;
+    unsigned char* b = &p[i >> 2];
+    /* Read-modify-write: the other three elements of this byte belong to neighbours. */
+    *b = (unsigned char)((*b & ~(3 << shift)) | ((v & 3) << shift));
+}
+",
+        ),
+        ElementKind::U2 => Some(
+            r"
+/* u2: packing identical to i2; ZERO-extended on read. */
+static int unpopped_u2_load(const unsigned char* p, long long i) {
+    return (int)((p[i >> 2] >> ((i & 3) * 2)) & 3);
+}
+
+static void unpopped_u2_store(unsigned char* p, long long i, int v) {
+    int shift = (int)(i & 3) * 2;
+    unsigned char* b = &p[i >> 2];
+    /* Read-modify-write: the other three elements of this byte belong to neighbours. */
+    *b = (unsigned char)((*b & ~(3 << shift)) | ((v & 3) << shift));
+}
+",
+        ),
         ElementKind::I4 => Some(
             r"
 /* i4: two per byte, LOW nibble = even index (KISS-CLASSIFY 6.1); SIGN-extended. */
@@ -671,6 +705,8 @@ pub fn sub_byte_load_fn(kind: ElementKind) -> Option<&'static str> {
     match kind {
         ElementKind::I4 => Some("unpopped_i4_load"),
         ElementKind::U4 => Some("unpopped_u4_load"),
+        ElementKind::I2 => Some("unpopped_i2_load"),
+        ElementKind::U2 => Some("unpopped_u2_load"),
         ElementKind::B1 => Some("unpopped_b1_load"),
         _ => None,
     }
@@ -682,6 +718,8 @@ pub fn sub_byte_store_fn(kind: ElementKind) -> Option<&'static str> {
     match kind {
         ElementKind::I4 => Some("unpopped_i4_store"),
         ElementKind::U4 => Some("unpopped_u4_store"),
+        ElementKind::I2 => Some("unpopped_i2_store"),
+        ElementKind::U2 => Some("unpopped_u2_store"),
         ElementKind::B1 => Some("unpopped_b1_store"),
         _ => None,
     }

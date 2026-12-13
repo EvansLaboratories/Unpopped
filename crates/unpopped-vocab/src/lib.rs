@@ -80,8 +80,8 @@ pub use dispatch::{
 pub use element::{
     BiasElement, BiasElementKind, Bin, BinElement, Bool, Complex64, Complex128, Element,
     ElementKind, F32Strict, Fp8E4M3FN, Fp8E5M2, FpElement, IndexElement, IndexElementKind,
-    IndexOutputElement, IndexOutputKind, IntElement, KernelDtype, MathPrecision, S4, S8,
-    ScalarType, U4, U8,
+    IndexOutputElement, IndexOutputKind, IntElement, KernelDtype, MathPrecision, S2, S4, S8,
+    ScalarType, U2, U4, U8,
 };
 pub use layout::{ActivationKind, ArchSku, EpilogueKind, LayoutSku};
 pub use ops::{

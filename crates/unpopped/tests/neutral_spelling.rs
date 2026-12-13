@@ -91,7 +91,7 @@ fn expected(dt: ElementKind) -> Spelling {
 
         // Sub-byte dtypes spell their CONTAINER (`unsigned char`); the packing is
         // emitted helpers (`cfamily::sub_byte_helpers`), portable and vendor-free.
-        I4 | U4 | B1 => Spelling::PortableC,
+        I4 | U4 | I2 | U2 | B1 => Spelling::PortableC,
 
         // Complex spells a STRUCT this crate defines and emits. C99 `_Complex`
         // is not portable — MSVC does not implement it (`error C2440`) — so the

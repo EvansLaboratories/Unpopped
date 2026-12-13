@@ -36,7 +36,7 @@ fn kiss_all_dtypes() -> Vec<String> {
 }
 
 /// The set this crate actually implements, taken from the **codec** rather than
-/// from the enum: `ElementKind` has 37 variants but only 36 distinct tokens,
+/// from the enum: `ElementKind` has 39 variants but only 38 distinct tokens,
 /// because `F32Strict` folds to the canonical `f32` (sk3 D4 retired `f32s`; the
 /// strict axis rides the `<mp>` coordinate). Comparing variant counts across
 /// implementations manufactures phantom divergence — the token image is the only
@@ -149,8 +149,8 @@ fn the_manifest_storage_bits_and_kind_match_our_real_types() {
     let rows = manifest_dtype_rows(MANIFEST);
     assert_eq!(
         rows.len(),
-        36,
-        "expected all 36 §6.1 dtype rows from the manifest; got {}",
+        38,
+        "expected all 38 §6.1 dtype rows from the manifest; got {}",
         rows.len()
     );
 
@@ -188,7 +188,7 @@ fn the_manifest_storage_bits_and_kind_match_our_real_types() {
 #[test]
 fn the_json_scanner_actually_reads_the_manifest() {
     let all = kiss_all_dtypes();
-    assert_eq!(all.len(), 36, "KISS's closed §6.1 set is 36 members");
+    assert_eq!(all.len(), 38, "KISS's closed §6.1 set is 38 members");
     assert!(all.contains(&"f8e4m3fn".to_string()), "a known member");
     assert!(
         all.contains(&"c128".to_string()),
@@ -399,6 +399,8 @@ fn every_dtype_arm_is_pinned_by_identity_not_by_set_membership() {
         (F8UE4M3, "f8ue4m3"),
         (F8UE5M3, "f8ue5m3"),
         (Fp8E4M3B15, "f8e4m3b15"),
+        (I2, "i2"),
+        (U2, "u2"),
     ];
 
     for (kind, token) in pinned {

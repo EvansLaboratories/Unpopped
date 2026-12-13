@@ -173,6 +173,8 @@ pub fn is_int_dtype(dt: ElementKind) -> bool {
             | ElementKind::U64
             | ElementKind::I4
             | ElementKind::U4
+            | ElementKind::I2
+            | ElementKind::U2
             | ElementKind::B1
     )
 }
