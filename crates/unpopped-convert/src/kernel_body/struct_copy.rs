@@ -32,6 +32,9 @@ impl<'s, 't> Walker<'s, 't> {
             let from = self.struct_value(e, &f.ty)?;
             return Ok(Sym::Struct(self.clone_struct(&from, path, e, out)?));
         }
+        if f.array.is_some() && f.unsupported.is_none() && e.kind() == "initializer_list" {
+            return self.init_array_field(f, path, e, out);
+        }
         let (Ok(t), None, None) = (self.ctype(&f.ty), &f.array, &f.unsupported) else {
             return self.not_yet(e, format!("the field `{path}`: only scalar, pointer and struct fields take a brace element"));
         };
@@ -45,6 +48,45 @@ impl<'s, 't> Walker<'s, 't> {
         }
         out.push(Stmt::Let { local, init: v });
         Ok(Sym::Scalar(local, t, Fixed::No))
+    }
+
+    /// `{ e0, e1 }` for an array field: the zero-filled array, then each element given.
+    fn init_array_field(
+        &mut self,
+        f: &FieldDef,
+        path: &str,
+        list: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<Sym> {
+        let made = self.new_field(f, path, list, out)?;
+        let Sym::Alloc(alloc, elem) = made else {
+            return self.not_yet(
+                list,
+                format!("a brace list for the array field `{path}` of this element type"),
+            );
+        };
+        let Extent::Static(n) = self.allocs[alloc as usize].extent else {
+            return Err(self.invalid("a struct array field with a dynamic size"));
+        };
+        let mut c = list.walk();
+        let elems: Vec<_> = list.named_children(&mut c).collect();
+        if elems.len() > n as usize {
+            return self.not_yet(list, format!("more elements than `{path}` holds"));
+        }
+        let boolean = self.bools.allocs.contains(&alloc);
+        for (i, e) in elems.into_iter().enumerate() {
+            let (v, vt) = self.expr(e)?;
+            let value = self.convert_c(v, (vt, elem), boolean, e)?;
+            self.flush(out);
+            out.push(Stmt::Store {
+                place: Place::Alloc {
+                    alloc,
+                    index: ScalarExpr::ConstInt(i as i128, E::I32),
+                },
+                value,
+            });
+        }
+        Ok(made)
     }
 
     /// A struct array field copied into a fresh private allocation of the same static size.

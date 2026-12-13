@@ -257,7 +257,13 @@ impl<'s, 't> Walker<'s, 't> {
         }))
     }
 
-    fn new_field(&mut self, f: &FieldDef, path: &str, at: Node<'_>, out: &mut Vec<Stmt>) -> R<Sym> {
+    pub(super) fn new_field(
+        &mut self,
+        f: &FieldDef,
+        path: &str,
+        at: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<Sym> {
         if self.is_struct(&f.ty) {
             if f.array.is_some() {
                 return self.not_yet(at, format!("an array of structs (`{path}`)"));
@@ -415,7 +421,8 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// `S x = { e0, e1, ... };`: one element per field, in order. A scalar field is a fresh local, a nested struct a copy of the
-    /// struct value, a pointer field the pointer expression (fixed now). An array field and a short list decline.
+    /// struct value, a pointer field the pointer expression (fixed now), an array field a brace list of its own. Fields and
+    /// array elements the list leaves out are zero, as in C.
     pub(super) fn struct_init(
         &mut self,
         sname: &str,
@@ -432,13 +439,31 @@ impl<'s, 't> Walker<'s, 't> {
         if elems.is_empty() {
             return self.new_struct(sname, label, list, out);
         }
-        if elems.len() != defs.len() {
-            return self.not_yet(list, format!("a brace list of {} element(s) for `{sname}`, which has {} field(s) (every field must be given)", elems.len(), defs.len()));
+        if elems.len() > defs.len() {
+            return self.not_yet(
+                list,
+                format!(
+                    "a brace list of {} element(s) for `{sname}`, which has {} field(s) (brace elision)",
+                    elems.len(),
+                    defs.len()
+                ),
+            );
         }
+        let mut elems = elems.into_iter();
         let mut fields = Vec::new();
-        for (f, e) in defs.iter().zip(elems) {
+        for f in &defs {
             let path = format!("{label}.{}", f.name);
-            fields.push((f.name.clone(), self.init_field(f, &path, e, out)?));
+            let value = match elems.next() {
+                Some(e) => self.init_field(f, &path, e, out)?,
+                None if f.pointer || f.unsupported.is_some() => {
+                    return self.not_yet(
+                        list,
+                        format!("the field `{path}`, which the brace list leaves out"),
+                    );
+                }
+                None => self.new_field(f, &path, list, out)?,
+            };
+            fields.push((f.name.clone(), value));
         }
         Ok(Rc::new(StructInst {
             sname: sname.to_string(),

@@ -321,13 +321,13 @@ fn a_constant_condition_decides_whether_the_right_side_is_evaluated() {
 }
 
 #[test]
-fn a_brace_list_must_give_every_field() {
+fn a_brace_list_cannot_leave_out_a_pointer_field() {
     not_yet(
         lift(
             "struct V { unsigned int n; const float* d; };\nvoid k(float* out, const float* a) { V v = {1}; out[0] = 1.0f; }",
             &ctx(),
         ),
-        "every field must be given",
+        "which the brace list leaves out",
     );
 }
 
