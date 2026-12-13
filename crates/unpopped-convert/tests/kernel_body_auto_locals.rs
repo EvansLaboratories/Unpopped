@@ -46,6 +46,21 @@ fn auto_takes_the_type_of_its_initialiser() {
 }
 
 #[test]
+fn unary_plus_promotes_a_narrow_integer() {
+    // `+a` of an `unsigned char` is an `int`: 200 + 256 does not wrap; a plain copy keeps the byte, so it does
+    let k = lift(
+        "void k(int* out) { unsigned char a = 200; auto b = +a; b += 256; auto c = a; c += 256; out[0] = b; out[1] = c; }",
+    )
+    .unwrap();
+    let mut args = vec![KernelArg::Buffer(TypedBuffer::from_i32(&[2], &[0, 0]))];
+    run_launch(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    assert_eq!(o.to_f64_vec(), vec![456.0, 200.0]);
+}
+
+#[test]
 fn an_auto_without_an_initialiser_a_pointer_or_an_array_declines() {
     for body in ["auto x;", "auto p = in;", "auto a[2] = {1, 2};"] {
         let r = lift(&format!(

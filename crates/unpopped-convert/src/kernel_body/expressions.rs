@@ -446,6 +446,10 @@ impl<'s, 't> Walker<'s, 't> {
             self.expr(arg)?
         };
         match text(op, self.src) {
+            "+" if int_range(t).is_some() => {
+                let wide = promote(t);
+                Ok((self.convert(v, t, wide, arg)?, wide))
+            }
             "+" => Ok((v, t)),
             "-" => self.negated(v, t, arg),
             "!" => {
