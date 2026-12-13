@@ -21,6 +21,8 @@ pub(crate) fn ctype(t: ElementKind, what: &str) -> Result<&'static str, LowerErr
     match t {
         ElementKind::I4 => return Ok("signed char"),
         ElementKind::U4 => return Ok("unsigned char"),
+        ElementKind::I2 => return Ok("signed char"),
+        ElementKind::U2 => return Ok("unsigned char"),
         // a narrow float is its 16-bit pattern in C (`narrow.rs`)
         ElementKind::F16 | ElementKind::Bf16 => return Ok("unsigned short"),
         _ => {}
@@ -35,7 +37,7 @@ pub(crate) fn ctype(t: ElementKind, what: &str) -> Result<&'static str, LowerErr
 /// The C element type a buffer pointer points to, `const` unless the kernel writes the buffer.
 pub(crate) fn buffer_ptr_base(elem: ElementKind, role: BufferRole) -> Result<String, LowerError> {
     let t = if unpopped::types::is_subbyte_int(elem) {
-        "unsigned char" // packed two elements to a byte, low nibble first
+        "unsigned char" // packed two or four elements to a byte, lowest bits first
     } else {
         ctype(elem, "a buffer")?
     };

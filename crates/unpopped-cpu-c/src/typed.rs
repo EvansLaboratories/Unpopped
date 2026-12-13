@@ -273,11 +273,13 @@ fn cpu_narrow_cast(x: String, from: ElementKind, spec: CastSpec) -> Result<Spell
 }
 
 /// Spell a `Cast` with a sub-byte endpoint (the checker allows only `Saturation::Wrap` and an integer on the other side).
-/// A sub-byte local already holds its widened value, so widening is the plain C conversion; narrowing wraps modulo 16.
+/// A sub-byte local already holds its widened value, so widening is the plain C conversion; narrowing wraps modulo 16 (4-bit) or 4 (2-bit).
 fn cpu_subbyte_cast(x: String, from: ElementKind, to: ElementKind) -> Result<Spelling, LowerError> {
     let spelled = match to {
         ElementKind::I4 => format!("((signed char)(((((long long)({x})) + 8) & 15) - 8))"),
         ElementKind::U4 => format!("((unsigned char)(((long long)({x})) & 15))"),
+        ElementKind::I2 => format!("((signed char)(((((long long)({x})) + 2) & 3) - 2))"),
+        ElementKind::U2 => format!("((unsigned char)(((long long)({x})) & 3))"),
         _ => match c_type(to) {
             Some(c) if unpopped::types::is_cast_int(to) => format!("(({c})({x}))"),
             _ => {

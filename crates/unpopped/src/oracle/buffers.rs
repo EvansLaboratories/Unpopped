@@ -284,6 +284,14 @@ impl TypedBuffer {
                     assert!((0..=15).contains(&v), "u4 value {v} outside [0, 15]");
                     u128::from(v as u8 & 0x0f)
                 }
+                ElementKind::I2 => {
+                    assert!((-2..=1).contains(&v), "i2 value {v} outside [-2, 1]");
+                    u128::from((v as u8) & 3)
+                }
+                ElementKind::U2 => {
+                    assert!((0..=3).contains(&v), "u2 value {v} outside [0, 3]");
+                    u128::from(v as u8 & 3)
+                }
                 _ => {
                     assert!((0..=1).contains(&v), "b1 value {v} outside [0, 1]");
                     u128::from(v as u8 & 1)

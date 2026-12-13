@@ -608,6 +608,7 @@ pub(super) fn encode_float(f: f64, out: ElementKind) -> u128 {
         ElementKind::U32 => u128::from(f as u32),
         ElementKind::U64 => u128::from(f as u64),
         ElementKind::I4 | ElementKind::U4 => u128::from((f as i8 as u8) & 0x0f),
+        ElementKind::I2 | ElementKind::U2 => u128::from((f as i8 as u8) & 3),
         ElementKind::B1 => u128::from(u8::from(f != 0.0)),
         // an F6 buffer is written from a canonical 6-bit pattern (`Val::Raw`, `docs/design-f6-storage.md`); a `Val::Float`
         // has no rounding mode here, so reaching this is a defect in the caller (unreachable today)
@@ -630,6 +631,7 @@ pub(super) fn encode_int(i: i128, out: ElementKind) -> u128 {
         ElementKind::U32 => u128::from(i as u32),
         ElementKind::U64 => u128::from(i as u64),
         ElementKind::I4 | ElementKind::U4 => u128::from((i as u8) & 0x0f),
+        ElementKind::I2 | ElementKind::U2 => u128::from((i as u8) & 3),
         ElementKind::B1 => u128::from((i as u8) & 1),
         other => panic!("oracle: encode_int to unsupported dtype {other:?}"),
     }

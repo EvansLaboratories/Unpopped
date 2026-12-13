@@ -24,6 +24,7 @@ pub(super) fn packed_bytes(dt: ElementKind, n: usize) -> usize {
 ///
 /// The packing is KISS's, not a choice made here:
 /// * `i4`/`u4` — packed pair, **low nibble = even index, high nibble = odd**.
+/// * `i2`/`u2` — four per byte, **element 0 in the two least-significant bits**.
 /// * `b1` — 8 per byte, **LSB = lowest logical index**.
 ///
 /// Getting either backwards produces a buffer that round-trips through itself
@@ -35,6 +36,7 @@ pub(super) fn read_elem(bytes: &[u8], i: usize, dt: ElementKind) -> u128 {
             let b = bytes[i / 2];
             u128::from(if i % 2 == 0 { b & 0x0f } else { b >> 4 })
         }
+        2 => u128::from((bytes[i / 4] >> ((i % 4) * 2)) & 3),
         1 => u128::from((bytes[i / 8] >> (i % 8)) & 1),
         _ => {
             let sz = elem_size(dt);
@@ -57,6 +59,11 @@ pub(super) fn write_elem(bytes: &mut [u8], i: usize, dt: ElementKind, bits: u128
             } else {
                 *b = (*b & 0x0f) | (v << 4);
             }
+        }
+        2 => {
+            let shift = (i % 4) * 2;
+            let b = &mut bytes[i / 4];
+            *b = (*b & !(3u8 << shift)) | (((bits as u8) & 3) << shift);
         }
         1 => {
             let v = (bits as u8) & 1;
@@ -112,6 +119,8 @@ pub(super) fn is_int(dt: ElementKind) -> bool {
             | ElementKind::U64
             | ElementKind::I4
             | ElementKind::U4
+            | ElementKind::I2
+            | ElementKind::U2
             | ElementKind::B1
             | ElementKind::Bool
     )

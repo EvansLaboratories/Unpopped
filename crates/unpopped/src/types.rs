@@ -352,28 +352,35 @@ pub const fn is_cast_int(t: ElementKind) -> bool {
     )
 }
 
-/// A sub-byte integer (`I4`, `U4`): a `Cast` endpoint (ROADMAP U9b S1, `docs/options-u9b-subbyte-dequant.md`),
+/// A sub-byte integer (`I4`, `U4`, `I2`, `U2`): a `Cast` endpoint (ROADMAP U9b S1, `docs/options-u9b-subbyte-dequant.md`),
 /// against an integer endpoint and with `Saturation::Wrap` only. It is not an arithmetic type: `int_range` does not
 /// cover it, and a kernel reads one from a `Read` buffer and widens it.
 #[must_use]
 pub const fn is_subbyte_int(t: ElementKind) -> bool {
-    matches!(t, ElementKind::I4 | ElementKind::U4)
+    matches!(
+        t,
+        ElementKind::I4 | ElementKind::U4 | ElementKind::I2 | ElementKind::U2
+    )
 }
 
-/// The value range of a sub-byte integer: `I4` is `-8..=7`, `U4` is `0..=15`.
+/// The value range of a sub-byte integer: `I4` is `-8..=7`, `U4` is `0..=15`, `I2` is `-2..=1`, `U2` is `0..=3`.
 #[must_use]
 pub const fn subbyte_range(t: ElementKind) -> Option<(i128, i128)> {
     match t {
         ElementKind::I4 => Some((-8, 7)),
         ElementKind::U4 => Some((0, 15)),
+        ElementKind::I2 => Some((-2, 1)),
+        ElementKind::U2 => Some((0, 3)),
         _ => None,
     }
 }
 
-/// The bits one lane of a packed value takes: 4 for the sub-byte integers, otherwise the type's own [`typed_bits`] width.
+/// The bits one lane of a packed value takes: 4 or 2 for the sub-byte integers, otherwise the type's own [`typed_bits`] width.
 #[must_use]
 pub const fn lane_bits(t: ElementKind) -> Option<u32> {
-    if is_subbyte_int(t) {
+    if matches!(t, ElementKind::I2 | ElementKind::U2) {
+        Some(2)
+    } else if is_subbyte_int(t) {
         Some(4)
     } else {
         typed_bits(t)
@@ -1540,6 +1547,7 @@ pub fn map_children<E>(
 pub(crate) fn elem_bits(dt: ElementKind) -> usize {
     match dt {
         ElementKind::I4 | ElementKind::U4 | ElementKind::F4E2M1 => 4,
+        ElementKind::I2 | ElementKind::U2 => 2,
         ElementKind::B1 => 1,
         other => elem_size(other) * 8,
     }
@@ -1574,7 +1582,12 @@ pub(crate) fn elem_size(dt: ElementKind) -> usize {
         // Sub-byte dtypes share a byte. `elem_size` is the CONTAINER width here,
         // not the element width — use `elem_bits` for the latter and
         // `packed_bytes` for allocation.
-        ElementKind::I4 | ElementKind::U4 | ElementKind::F4E2M1 | ElementKind::B1 => 1,
+        ElementKind::I4
+        | ElementKind::U4
+        | ElementKind::I2
+        | ElementKind::U2
+        | ElementKind::F4E2M1
+        | ElementKind::B1 => 1,
         other => panic!("oracle: unsupported dtype {other:?} (v1)"),
     }
 }

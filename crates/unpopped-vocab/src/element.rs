@@ -542,6 +542,50 @@ pub struct S4(pub u8);
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct U4(pub u8);
 
+/// Signed 2-bit integer element marker, **packed four per byte** (`i2`, KISS-CLASSIFY-6.1-0023): element `k` occupies
+/// bits `2(k mod 4)` and up of byte `k / 4`, two's complement in `[-2, 1]`, sign-extended on read. A storage type: it has
+/// no matrix operation, so it is not an [`IntElement`].
+#[repr(transparent)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct S2(pub u8);
+
+/// Unsigned 2-bit integer element marker (`u2`), packed as [`S2`]; `[0, 3]`, zero-extended on read.
+#[repr(transparent)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct U2(pub u8);
+
+// SAFETY: S2 / U2 are #[repr(transparent)] around u8, which is DeviceRepr.
+unsafe impl DeviceRepr for S2 {}
+unsafe impl DeviceRepr for U2 {}
+
+impl S2 {
+    /// Pack four s2 values, element 0 in the two least-significant bits. Values are masked to their low 2 bits.
+    #[inline]
+    pub fn pack(v: [i8; 4]) -> Self {
+        Self(U2::pack(v.map(|x| x as u8)).0)
+    }
+
+    /// The four elements, each sign-extended from its 2 bits.
+    #[inline]
+    pub fn unpack(self) -> [i8; 4] {
+        U2(self.0).unpack().map(|x| (x as i8 ^ 2) - 2)
+    }
+}
+
+impl U2 {
+    /// Pack four u2 values, element 0 in the two least-significant bits. Values are masked to their low 2 bits.
+    #[inline]
+    pub fn pack(v: [u8; 4]) -> Self {
+        Self((v[0] & 3) | ((v[1] & 3) << 2) | ((v[2] & 3) << 4) | ((v[3] & 3) << 6))
+    }
+
+    /// The four elements, each in `[0, 3]`.
+    #[inline]
+    pub fn unpack(self) -> [u8; 4] {
+        [0, 2, 4, 6].map(|shift| (self.0 >> shift) & 3)
+    }
+}
+
 // SAFETY: S4 / U4 are #[repr(transparent)] around u8, which is DeviceRepr.
 // Same ABI, same Copy + 'static bounds.
 unsafe impl DeviceRepr for S4 {}
@@ -1037,6 +1081,8 @@ impl_kerneldtype! {
     U8         => U8,
     S4         => I4,
     U4         => U4,
+    S2         => I2,
+    U2         => U2,
     // FpElement family (FP8)
     Fp8E4M3FN    => Fp8E4M3FN,
     Fp8E5M2    => Fp8E5M2,
@@ -1263,6 +1309,11 @@ pub enum ElementKind {
     /// `f8ue5m3` (KISS-CLASSIFY §6.1-0022, KISS 0.35.0; `float_ue5m3_t` in NVIDIA/cutlass `float8.h`, and the bias has that
     /// one source). A scale type like [`F8UE4M3`](Self::F8UE4M3): a stored element read and written through a `Cast`.
     F8UE5M3,
+    /// `i2` (KISS-CLASSIFY-6.1-0023): signed 2-bit, two's complement in `[-2, 1]`, four per byte with element 0 in the two
+    /// least-significant bits. Maps to the [`S2`] wrapper type. No matrix operation takes it.
+    I2,
+    /// `u2` (§6.1-0023): unsigned 2-bit in `[0, 3]`, packed as [`I2`](Self::I2). Maps to the [`U2`] wrapper type.
+    U2,
 }
 
 impl ElementKind {
@@ -1276,13 +1327,13 @@ impl ElementKind {
     /// checks half the property (a *missing* token and an *extra* one are
     /// different bugs).
     ///
-    /// # This is 37 entries against a 36-token vocabulary
+    /// # This is 39 entries against a 38-token vocabulary
     ///
     /// Not a discrepancy. [`F32Strict`](Self::F32Strict) is a derivation input
     /// on the operand channel, not a key dtype: it folds to
     /// [`F32`](Self::F32) and spells the same `f32` token (sk3 D4 retired
-    /// `f32s`; §6.1-0005 forbids a strict-precision dtype token). So 37 variants
-    /// produce 36 distinct tokens, and **the token image is the thing to compare
+    /// `f32s`; §6.1-0005 forbids a strict-precision dtype token). So 39 variants
+    /// produce 38 distinct tokens, and **the token image is the thing to compare
     /// across implementations** — comparing variant counts manufactures
     /// divergence that isn't on the wire.
     ///
@@ -1293,7 +1344,7 @@ impl ElementKind {
     /// every match site including the token codec. If a new variant carries a
     /// §6.1 token but is missed here, `tests/kiss_dtype_manifest.rs` fails — the
     /// vendored manifest would list a token this list cannot produce.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 39] = [
         Self::F16,
         Self::Bf16,
         Self::F32,
@@ -1331,6 +1382,8 @@ impl ElementKind {
         Self::F8UE4M3,
         Self::Fp8E4M3B15,
         Self::F8UE5M3,
+        Self::I2,
+        Self::U2,
     ];
 
     /// Whether this dtype is **reserved** by KISS-Classify §6.1-0001: part of
