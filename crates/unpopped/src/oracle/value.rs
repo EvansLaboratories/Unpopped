@@ -61,6 +61,8 @@ pub(super) fn raw_to_i128(bits: u128, dt: ElementKind) -> i128 {
             }
         }
         ElementKind::U4 => i128::from((bits as u8) & 0x0f),
+        ElementKind::I2 => i128::from((((bits as u8) & 3) ^ 2) as i8 - 2),
+        ElementKind::U2 => i128::from((bits as u8) & 3),
         ElementKind::B1 => i128::from((bits as u8) & 1),
         other => panic!("oracle: raw_to_i128 on non-int dtype {other:?}"),
     }
@@ -160,6 +162,8 @@ pub(super) fn raw_to_f64(bits: u128, dt: ElementKind) -> f64 {
         | ElementKind::U64
         | ElementKind::I4
         | ElementKind::U4
+        | ElementKind::I2
+        | ElementKind::U2
         | ElementKind::B1
         | ElementKind::Bool => raw_to_i128(bits, dt) as f64,
         other => panic!("oracle: raw_to_f64 on unsupported dtype {other:?}"),

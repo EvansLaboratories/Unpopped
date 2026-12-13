@@ -144,6 +144,8 @@ impl Backend for CpuC {
             | ElementKind::Bf16
             | ElementKind::I4
             | ElementKind::U4
+            | ElementKind::I2
+            | ElementKind::U2
             | ElementKind::B1
             | ElementKind::Complex64
             | ElementKind::Complex128 => DtypeSupport::Supported,
@@ -576,6 +578,8 @@ fn cpu_binary(
         | ElementKind::Bool
         | ElementKind::I4
         | ElementKind::U4
+        | ElementKind::I2
+        | ElementKind::U2
         | ElementKind::B1 => binary_int(op, a, b, dtype),
         _ => {
             return Ok(Spelling::Declined(Decline::UnsupportedDtypeForOp {

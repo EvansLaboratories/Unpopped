@@ -771,8 +771,9 @@ impl Emitter<'_> {
         self.unpack_nibble(place, format!("b{buffer}[({off}) + cp_]"))
     }
 
-    /// The element a load reads: `at` itself, or for a sub-byte buffer the nibble of the byte `at` indexes
-    /// (`b[o]` becomes `b[o >> 1]` shifted by `4 * (o & 1)`; an `I4` is sign-extended by the xor-and-subtract).
+    /// The element a load reads: `at` itself, or for a sub-byte buffer the field of the byte `at` indexes
+    /// (`b[o]` becomes `b[o >> 1]` shifted by `4 * (o & 1)`, or `b[o >> 2]` by `2 * (o & 3)`; a signed element is
+    /// sign-extended by the xor-and-subtract).
     fn unpack_nibble(&self, place: &Place, at: String) -> Result<String, LowerError> {
         let Place::Logical { buffer, .. } = place else {
             return Ok(at);
@@ -789,11 +790,18 @@ impl Emitter<'_> {
             .ok_or_else(|| {
                 refuse("a sub-byte load through an address this emitter does not unpack")
             })?;
-        let nib = format!("((b{buffer}[({off}) >> 1] >> ((({off}) & 1) * 4)) & 15)");
-        Ok(if *elem == ElementKind::I4 {
-            format!("(({nib} ^ 8) - 8)")
-        } else {
-            nib
+        // the byte shift, the mask and the sign bit of an element of a buffer holding two (4-bit) or four (2-bit) per byte
+        let (log2, width) = match elem {
+            ElementKind::I2 | ElementKind::U2 => (2, 2),
+            _ => (1, 4),
+        };
+        let (last, mask) = ((1 << log2) - 1, (1 << width) - 1);
+        let field =
+            format!("((b{buffer}[({off}) >> {log2}] >> ((({off}) & {last}) * {width})) & {mask})");
+        Ok(match elem {
+            ElementKind::I4 => format!("(({field} ^ 8) - 8)"),
+            ElementKind::I2 => format!("(({field} ^ 2) - 2)"),
+            _ => field,
         })
     }
 

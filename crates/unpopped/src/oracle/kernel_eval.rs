@@ -1815,7 +1815,7 @@ impl<'a> Machine<'a> {
         Ok(Val::Wide(w, t))
     }
 
-    /// A sub-byte integer expression (`I4`, `U4`): only a local, a constant or a narrowing `Cast` of an integer exists
+    /// A sub-byte integer expression (`I4`, `U4`, `I2`, `U2`): only a local, a constant or a narrowing `Cast` of an integer exists
     /// (a sub-byte value is read, widened and narrowed, never computed on). The value is in the type's range.
     fn eval_subbyte(&self, e: &ScalarExpr, t: ElementKind) -> Result<i128, KernelTrap> {
         let (lo, hi) = types::subbyte_range(t).expect("a sub-byte type");
@@ -2605,11 +2605,11 @@ pub(super) fn int_bit_op(op: UnaryOp, t: ElementKind, v: i128) -> i128 {
     wrap(t, out)
 }
 
-/// The bits one lane of a packed value takes: 4 for the sub-byte integers and `F4E2M1`, otherwise the type's own width.
+/// The bits one lane of a packed value takes: [`types::lane_bits`], and 4 for `F4E2M1`.
 fn lane_width(elem: ElementKind) -> Option<u32> {
-    if types::is_subbyte_int(elem) || elem == ElementKind::F4E2M1 {
+    if elem == ElementKind::F4E2M1 {
         Some(4)
     } else {
-        types::typed_bits(elem)
+        types::lane_bits(elem)
     }
 }

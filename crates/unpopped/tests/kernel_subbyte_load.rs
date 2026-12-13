@@ -195,6 +195,44 @@ fn a_nested_narrowing_cast_wraps_in_the_expression_itself() {
     }
 }
 
+/// `i2`/`u2` (KISS-CLASSIFY-6.1-0023): four per byte, element 0 in the two low bits. The wanted values are read off the bit
+/// patterns by hand.
+#[test]
+fn two_bit_elements_widen_and_narrow() {
+    const I2: ElementKind = ElementKind::I2;
+    const U2: ElementKind = ElementKind::U2;
+    // 0xE4 holds the fields 0, 1, 2, 3 from element 0 up; 0x1B holds 3, 2, 1, 0
+    let bytes = vec![0xE4u8, 0x1B];
+    let x = [9, -9, 16, 7, 8, -8, 100, -1];
+    for (sub, widened, narrowed) in [
+        (
+            I2,
+            [0, 1, -2, -1, -1, -2, 1, 0],
+            [1, -1, 0, -1, 0, 0, 0, -1],
+        ),
+        (U2, [0, 1, 2, 3, 3, 2, 1, 0], [1, 3, 0, 3, 0, 0, 0, 3]),
+    ] {
+        let k = widen(sub, Saturation::Wrap, I32);
+        assert_eq!(check_kernel(&k), Ok(()), "{sub:?}");
+        let mut args = [
+            KernelArg::Buffer(TypedBuffer::new(sub, vec![8], vec![1], bytes.clone())),
+            i32_buf(&[0; 8]),
+        ];
+        run_launch(&k, &mut args).expect("the oracle runs it");
+        assert_eq!(words(&args[1]), widened, "{sub:?}");
+
+        for k in [round_trip(sub), nested(sub)] {
+            assert_eq!(check_kernel(&k), Ok(()), "{sub:?}");
+            let mut args = [i32_buf(&x), i32_buf(&[0; 8])];
+            run_launch(&k, &mut args).expect("the oracle runs it");
+            assert_eq!(words(&args[1]), narrowed, "{sub:?}");
+        }
+    }
+    // packing through the public buffer constructor: -2, 1, 0, -1 are the fields 2, 1, 0, 3
+    let packed = TypedBuffer::from_sub_byte(I2, &[5], &[-2, 1, 0, -1, 1]);
+    assert_eq!(packed.bytes, [0xC6, 0x01]);
+}
+
 fn illegal_cast_text(k: &KernelFn) -> String {
     match check_kernel(k) {
         Err(KernelError::Type(TypeError::IllegalCast { why, .. })) => why.to_string(),
