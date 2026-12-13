@@ -112,8 +112,8 @@ Built: the declaration, the checker, the oracle and cpu-c running the `reference
 | Pointer/descriptor operands (section 2) | **built as `Place` operands** (ROADMAP U105): `ExternDecl::mem`, a `Place` per operand at the call, no view value, no reference run. Descriptors (tensor maps) as operands are not built |
 | The PTX device leg (build order 3) | an emitter that spells `Asm`; this repository has none, so **every `Asm` body is unexercised** |
 | Link-time constants (section 5) | unblocked, ranked lower |
-| `ScalarExpr::ExternPure` in an index or a mask (built in a `Let`, `Assign`, `Store` or `MaskedStore` value, an `If` or `While` condition and a `For` bound, hoisted to an `ExternCall`) | unblocked, ranked lower |
-| Triton's `pack` (elements per asm instance) | no field says it yet; unblocked, ranked lower |
+| `ScalarExpr::ExternPure` in an index or a mask | **built**: hoisted from the addresses, masks, fills and atomic operands of the memory statements, as from values, conditions and `For` bounds. Elsewhere (a tile or tensor-map coordinate) type inference still refuses it |
+| Triton's `pack` (elements per asm instance) | **no field needed**: a call here is one thread's, so an asm instance over `N` elements is a declaration with `N` times the parameters and results, which the checker already holds it to. A field nothing reads would add nothing |
 
 ## Decisions for the PM
 

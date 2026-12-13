@@ -5,13 +5,14 @@
 //! condition is evaluated on every pass, so its calls move to the top of the body, followed by
 //! `if cond {} else { break; }`; a `continue` comes back to them.
 //!
-//! It hoists from the value of a `Let`, `Assign`, `Store` or `MaskedStore`, from an `If` or `While` condition and from the
-//! bounds of a `For`. A node anywhere else (an index, a mask) stays where it is and type inference refuses it.
+//! It hoists from the value of a `Let`, `Assign`, `Store`, `MaskedStore` or atomic, from an `If` or `While` condition, from
+//! the bounds of a `For`, and from the addresses, masks and fills of the memory statements ([`address_exprs`]). A node
+//! anywhere else (a tile or tensor-map coordinate, say) stays where it is and type inference refuses it.
 
 use std::borrow::Cow;
 
 use crate::ir::ScalarExpr;
-use crate::kernel::{Block, KernelError, KernelFn, LocalDecl, Module, Stmt};
+use crate::kernel::{Block, KernelError, KernelFn, LocalDecl, Module, Place, Stmt};
 use crate::types::map_children;
 use unpopped_vocab::ElementKind;
 
@@ -53,6 +54,70 @@ pub(crate) fn hoist_extern_pure(m: &Module) -> Result<Cow<'_, Module>, KernelErr
     Ok(Cow::Owned(out))
 }
 
+/// The expressions of the addresses, masks and fills of a memory statement, and the operands of an atomic. One body for
+/// the shared and the exclusive borrow, so the rewrite and the effects analysis cannot disagree about where to look.
+macro_rules! address_exprs {
+    ($name:ident, $place:ident, $($m:tt)?) => {
+        fn $place(p: &$($m)? Place) -> Vec<&$($m)? ScalarExpr> {
+            match p {
+                Place::Logical { coords, .. } | Place::Multicast { coords, .. } => {
+                    coords.into_iter().collect()
+                }
+                Place::Peer { device, coords, .. } => {
+                    std::iter::once(device).chain(coords).collect()
+                }
+                Place::Alloc { index, .. } => vec![index],
+                Place::Raw { byte_offset, .. } | Place::AllocRaw { byte_offset, .. } => {
+                    vec![byte_offset]
+                }
+                Place::Ptr { offset, .. } => vec![offset],
+                Place::ClusterPeer { block, index, .. } => vec![block, index],
+            }
+        }
+
+        /// The address, mask, fill and atomic-operand expressions of `st`; none for a statement that has none.
+        pub(crate) fn $name(st: &$($m)? Stmt) -> Vec<&$($m)? ScalarExpr> {
+            match st {
+                Stmt::Load { place, .. }
+                | Stmt::Store { place, .. }
+                | Stmt::MarkedLoad { place, .. }
+                | Stmt::MarkedStore { place, .. }
+                | Stmt::AtomicLoad { place, .. }
+                | Stmt::AtomicStore { place, .. }
+                | Stmt::MulticastLoadReduce { place, .. } => $place(place),
+                Stmt::MaskedLoad { place, mask, fill, .. } => {
+                    let mut out = $place(place);
+                    out.extend([mask, fill]);
+                    out
+                }
+                Stmt::MaskedStore { place, mask, .. } => {
+                    let mut out = $place(place);
+                    out.push(mask);
+                    out
+                }
+                Stmt::AtomicRmw { place, value, .. } => {
+                    let mut out = $place(place);
+                    out.push(value);
+                    out
+                }
+                Stmt::AtomicCas { place, expected, desired, .. } => {
+                    let mut out = $place(place);
+                    out.extend([expected, desired]);
+                    out
+                }
+                Stmt::StorePtr { index, .. } => vec![index],
+                Stmt::StoreAggregate { byte_offset, .. } | Stmt::LoadGroup { byte_offset, .. } => {
+                    vec![byte_offset]
+                }
+                _ => Vec::new(),
+            }
+        }
+    };
+}
+
+address_exprs!(address_exprs, place_exprs,);
+address_exprs!(address_exprs_mut, place_exprs_mut, mut);
+
 fn block(m: &Module, f: &mut KernelFn, b: Block) -> Result<Block, KernelError> {
     let mut out = Vec::with_capacity(b.0.len());
     for mut st in b.0 {
@@ -74,6 +139,9 @@ fn block(m: &Module, f: &mut KernelFn, b: Block) -> Result<Block, KernelError> {
                 }
             }
             _ => {}
+        }
+        for e in address_exprs_mut(&mut st) {
+            *e = expr(m, f, e, &mut out)?;
         }
         match &mut st {
             Stmt::If { then, els, .. } => {
