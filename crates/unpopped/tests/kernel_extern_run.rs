@@ -441,6 +441,51 @@ fn effects_list_a_pure_extern_that_only_a_loop_header_holds() {
     }
 }
 
+/// `a[inc(0)] = 7`, then `x = a[inc(0)]` under mask `inc(0) < 2`, then `a[inc(2)] = x + 1`.
+#[test]
+fn pure_externs_in_addresses_and_masks_are_called() {
+    let body = vec![
+        store(inc_pure(cu(0)), cu(7)),
+        Stmt::MaskedLoad {
+            local: 0,
+            place: slot(inc_pure(cu(0))),
+            mask: lt(inc_pure(cu(0)), cu(2)),
+            fill: inc_pure(cu(90)),
+        },
+        store(inc_pure(cu(2)), add(local(0), cu(1))),
+        Stmt::MaskedStore {
+            place: slot(inc_pure(cu(3))),
+            value: cu(5),
+            mask: lt(inc_pure(cu(0)), cu(1)),
+        },
+    ];
+    let mut args = [buffer(5)];
+    run_module(&loop_module(1, body), 0, &mut args).unwrap();
+    // slot 1 = 7, slot 3 = 7 + 1, and the last store's mask (1 < 1) is false
+    assert_eq!(words(&args[0]), [0, 7, 0, 8, 0]);
+}
+
+/// The effects analysis looks in the same places as the rewrite: one statement per position, each the only use.
+#[test]
+fn effects_list_a_pure_extern_that_only_an_address_or_a_mask_holds() {
+    let only = [
+        store(inc_pure(cu(0)), cu(1)),
+        Stmt::Load {
+            local: 0,
+            place: slot(inc_pure(cu(0))),
+        },
+        Stmt::MaskedStore {
+            place: slot(cu(0)),
+            value: cu(1),
+            mask: lt(inc_pure(cu(0)), cu(1)),
+        },
+    ];
+    for st in only {
+        let k = main_fn(1, false, vec![st]);
+        assert_eq!(effects(&k).externs, BTreeSet::from([0]));
+    }
+}
+
 /// `while inc(x) < 3 { barrier; break; }` in a launched kernel: the barrier is refused when `x` differs between threads.
 #[test]
 fn a_barrier_in_a_loop_with_a_pure_extern_condition_follows_the_arguments() {
