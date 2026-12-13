@@ -359,6 +359,10 @@ impl<'s, 't> Walker<'s, 't> {
         let Some((name, ty, a)) = self.for_init(init)? else {
             return Ok(None);
         };
+        // C steps a counter narrower than `int` in `int` and converts back, which a counted `For` cannot say
+        if super::pointer::byte_size(ty).is_some_and(|s| s < 4) {
+            return Ok(None);
+        }
         let Some((b, op)) = self.counted_condition(cond, &name) else {
             return Ok(None);
         };
