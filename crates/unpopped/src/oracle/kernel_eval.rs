@@ -903,20 +903,16 @@ impl<'a> Machine<'a> {
         bias: Option<&Place>,
         (rows, cols): (usize, usize),
     ) -> Result<(), KernelTrap> {
-        let m = self.f32_run(matrix, rows * cols)?;
-        let x = self.f32_run(input, cols)?;
-        let mut y = match bias {
-            Some(b) => self.f32_run(b, rows)?,
-            None => vec![0.0; rows],
+        let m = self.element_run(matrix, rows * cols)?;
+        let x = self.element_run(input, cols)?;
+        let b = match bias {
+            Some(b) => self.element_run(b, rows)?,
+            None => Vec::new(),
         };
-        for (yi, row) in y.iter_mut().zip(m.chunks(cols)) {
-            for (a, b) in row.iter().zip(&x) {
-                *yi += a * b;
-            }
-        }
-        for (i, v) in y.into_iter().enumerate() {
+        for (i, row) in m.chunks(cols).enumerate() {
             let at = self.run_element(out, i)?;
-            self.store(&at, Val::Float(f64::from(v)))?;
+            let y = row_sum(b.get(i).copied(), row, &x);
+            self.store(&at, y)?;
         }
         Ok(())
     }
@@ -928,17 +924,16 @@ impl<'a> Machine<'a> {
         col: &Place,
         (rows, cols): (usize, usize),
     ) -> Result<(), KernelTrap> {
-        let a = self.f32_run(row, rows)?;
-        let b = self.f32_run(col, cols)?;
+        let a = self.element_run(row, rows)?;
+        let b = self.element_run(col, cols)?;
         for (i, x) in a.iter().enumerate() {
             for (j, y) in b.iter().enumerate() {
                 let at = self.run_element(matrix, i * b.len() + j)?;
-                let bits = u128::from((x * y).to_bits());
                 self.set_site(
                     crate::kernel::MemoryOrder::Relaxed,
                     crate::exec::Scope::Device,
                 );
-                self.atomic_rmw(AtomicOp::Add, &at, Val::Raw(bits, ElementKind::F32))?;
+                self.atomic_rmw(AtomicOp::Add, &at, product(*x, *y))?;
             }
         }
         Ok(())
@@ -963,11 +958,11 @@ impl<'a> Machine<'a> {
         }
     }
 
-    fn f32_run(&mut self, base: &Place, n: usize) -> Result<Vec<f32>, KernelTrap> {
+    fn element_run(&mut self, base: &Place, n: usize) -> Result<Vec<Val>, KernelTrap> {
         (0..n)
             .map(|k| {
                 let at = self.run_element(base, k)?;
-                Ok(self.load(&at)?.f64() as f32)
+                self.load(&at)
             })
             .collect()
     }
@@ -2375,7 +2370,7 @@ fn wide_atomic_bits(
 /// `F16`/`Bf16` `Add`: the exact sum, rounded once to the element (ROADMAP U12b); `Exchange` moves the bits.
 /// `F32`/`F64` `Add`: one correctly rounded add in the element type (an `f32` sum of two `f32` is
 /// exact in an `f64`, so adding there and rounding once is the same number); `F32`/`F64` `Exchange`
-/// moves the bits unchanged.
+/// moves the bits unchanged. A floating-point `Max`/`Min` is [`float_extremum`].
 pub(super) fn atomic_apply(
     op: AtomicOp,
     t: ElementKind,
@@ -2406,6 +2401,10 @@ pub(super) fn atomic_apply(
             let sum = f64::from_bits(old as u64) + f64::from_bits(new as u64);
             Ok(Val::Raw(u128::from(sum.to_bits()), t))
         }
+        (
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16,
+            AtomicOp::Max | AtomicOp::Min,
+        ) => Ok(Val::Raw(float_extremum(op, t, old, new), t)),
         _ if types::int_range(t).is_some() => {
             let (a, b) = (raw_to_i128(old, t), raw_to_i128(new, new_ty));
             Ok(int_val(
@@ -2437,6 +2436,21 @@ pub(super) fn atomic_apply(
         }
         _ => Err(KernelTrap::Unsupported("an atomic outside the v1 form")),
     }
+}
+
+/// `Max` or `Min` of two floating-point elements as [`BinaryOp::Max`] and [`BinaryOp::Min`] define it with `old` first:
+/// a NaN operand wins (`old`'s if both are), and `old` is kept on a tie, `-0.0` against `+0.0` included. The winner's bits
+/// move unchanged.
+fn float_extremum(op: AtomicOp, t: ElementKind, old: u128, new: u128) -> u128 {
+    let (a, b) = (super::raw_to_f64(old, t), super::raw_to_f64(new, t));
+    let keep = if a.is_nan() || b.is_nan() {
+        a.is_nan()
+    } else if op == AtomicOp::Max {
+        a >= b
+    } else {
+        a <= b
+    };
+    if keep { old } else { new }
 }
 
 /// The reduction by `op` of the raw values `seen` (one per device, in device order) of an element of type `dt`
@@ -2472,6 +2486,40 @@ fn reduce_devices(op: AtomicOp, dt: ElementKind, seen: &[u128]) -> Result<Val, K
             }
             Ok(acc)
         }
+    }
+}
+
+/// Whether a matrix-vector factor is one of the two 8-bit integers (the checker admits no other integer).
+fn is_int_factor(v: Val) -> bool {
+    matches!(
+        v,
+        Val::Int(_) | Val::Raw(_, ElementKind::I8 | ElementKind::U8)
+    )
+}
+
+/// One row of a `MatVec`: integer terms summed exactly and wrapped to `I32`, floating-point terms added in order with
+/// every product and sum rounded to `F32`.
+fn row_sum(bias: Option<Val>, row: &[Val], x: &[Val]) -> Val {
+    let terms = row.iter().zip(x);
+    if row.first().is_some_and(|v| is_int_factor(*v)) {
+        let start = bias.map_or(0, Val::i128);
+        let sum = terms.fold(start, |s, (a, b)| s + a.i128() * b.i128());
+        Val::Int(wrap(ElementKind::I32, sum))
+    } else {
+        let start = bias.map_or(0.0, |b| b.f64() as f32);
+        let sum = terms.fold(start, |s, (a, b)| s + a.f64() as f32 * b.f64() as f32);
+        Val::Float(f64::from(sum))
+    }
+}
+
+/// One element of an `OuterAccumulate`, encoded at the accumulator's element.
+fn product(a: Val, b: Val) -> Val {
+    if is_int_factor(a) {
+        let p = wrap(ElementKind::I32, a.i128() * b.i128());
+        Val::Raw(u128::from(p as i32 as u32), ElementKind::I32)
+    } else {
+        let p = a.f64() as f32 * b.f64() as f32;
+        Val::Raw(u128::from(p.to_bits()), ElementKind::F32)
     }
 }
 

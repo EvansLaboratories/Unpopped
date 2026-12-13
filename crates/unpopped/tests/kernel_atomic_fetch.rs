@@ -188,7 +188,7 @@ fn a_float_exchange_is_admitted_and_float_and_or_xor_are_not() {
         check_kernel(&kernel_with(ElementKind::F32, body))
     };
     assert_eq!(f(AtomicOp::Exchange), Ok(()));
-    for op in [AtomicOp::And, AtomicOp::Or, AtomicOp::Xor, AtomicOp::Max] {
+    for op in [AtomicOp::And, AtomicOp::Or, AtomicOp::Xor] {
         assert!(
             matches!(f(op), Err(KernelError::AtomicUnsupported { .. })),
             "{op:?}"

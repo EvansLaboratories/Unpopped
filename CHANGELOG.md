@@ -15,6 +15,31 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.121.1` — `unpopped-convert` lifts C pointer arrays and 64-bit pointer/integer conversions
+
+C source with a local array of pointers (`T* a[N];`, `a[i] = p;`, a pointer read back from `a[i]`) and with conversions through a 64-bit integer (`(uintptr_t)p`, `(T*)x`) now lifts to the pointer arrays and conversions of 0.119.0; `uintptr_t` is read as `uint64_t`. Such pointers are in the `Generic` space, so only an emitter that takes `Generic` pointers lowers them. Verified by running the lifted kernels in the interpreter (`tests/kernel_body_pointer_values.rs`). ROADMAP U104.
+
+---
+
+## `0.121.0` — **BREAKING**: `Stmt::MatVec` and `Stmt::OuterAccumulate` take half, FP8 and 8-bit integer factors
+
+`matrix` and `input` (`row` and `col` for `OuterAccumulate`) may each be `F32`, `F16`, `Bf16`, `Fp8E4M3FN` or `Fp8E5M2`,
+with the sums in `F32`, or each `I8` or `U8`, with the sums in `I32` (exact, then wrapped). Before, all operands were
+`F32`. The statements and their fields are unchanged, so nothing stops compiling, but **an emitter that lowers either
+statement must now read the element of each place and decline a combination it cannot spell**; one that assumes `F32`
+would emit a wrong program. `unpopped-cpu-c` still refuses both statements by name. No emitter lowering is added.
+Checker and oracle tests in `crates/unpopped/tests/kernel_matvec.rs`. Union row Slang 27.
+
+An `AtomicRmw` `Max` or `Min` on an `F16`, `Bf16`, `F32` or `F64` element used to be refused by the checker. It now
+checks and runs, with the rule of `BinaryOp::Max`/`Min` on (old, operand): a NaN wins (the old one if both are), and the
+old value is kept on a tie, `-0.0` against `+0.0` included. **An emitter that spells `AtomicOp::Max`/`Min` from the op
+alone must now look at the element**: a `maxNum`-style native atomic drops a NaN and is not this statement, so write a
+compare-and-swap loop or decline. `unpopped-cpu-c` refuses the float forms by name, the CUDA converter declines
+`atomicMax`/`atomicMin` on floating-point elements, and the scatter lift still declines a float atomic max or min.
+Tests in `crates/unpopped/tests/kernel_atomic_rmw.rs`. Union row Slang 30.
+
+---
+
 ## `0.120.1` — tools, `tools/gate-locked.sh` runs two gates at once, never two in one worktree
 
 The local gate lock has two slots (`C:/cb/gate.lock` and `C:/cb/gate.lock.2`; `GATE_SLOTS`, default 2), so a second worktree no longer waits behind a gate of about an hour. Two gates never run in one worktree, the queue order is unchanged, and `--status` prints every holder. Slot 1 keeps the old path, so worktrees with an older copy of the script still take part, in slot 1 only. To make that safe, `cpu_end_to_end.rs` now writes its generated C and programs under the build's `CARGO_TARGET_TMPDIR` instead of the shared `%TEMP%/unpopped-e2e`, where two runs could overwrite each other's files. `GATE_SLOTS=1` restores one gate at a time. Verified by `tools/test-gate.sh`, including a mutant without the same-worktree test. CI requirements are unchanged; no crate source changed.

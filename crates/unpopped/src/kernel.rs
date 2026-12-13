@@ -1239,8 +1239,8 @@ pub enum Stmt {
     /// element never race, whatever threads or blocks issue them; an atomic and a plain access to one
     /// element do, unless a barrier orders them (`docs/ir-kernel-layer.md`, "Atomics"). v1: a global
     /// buffer (`ReadWrite`) place or a `Shared` allocation element, an integer element type (the
-    /// result wraps at the element width) or an `F32`/`F64` `Add` or `Exchange` (accumulation order
-    /// unspecified, so a float sum is defined only inside a band: section 5a). `order` must be
+    /// result wraps at the element width) or an `F16`/`Bf16`/`F32`/`F64` `Add`, `Max`, `Min` or `Exchange` (accumulation order
+    /// unspecified, so a float sum is defined only inside a band: section 5a; see [`AtomicOp::Max`] for `Max`/`Min`). `order` must be
     /// any [`MemoryOrder`] (since 0.42.7 a release-class atomic and an acquire-class one on one element order the
     /// plain accesses around them in the oracle; `SeqCst` is treated as `AcqRel`) and `scope` `Subgroup`, `Block` or
     /// `Device`, or `Cluster` in a launch that names cluster dimensions (`Thread` is a typed refusal).
@@ -1824,9 +1824,12 @@ pub enum Stmt {
     },
     /// A matrix-vector product by one thread: `out[i] = bias[i] + sum_j matrix[i * cols + j] * input[j]` for `i < rows`
     /// and `j < cols` (no `bias` adds nothing). Each place names the **first** element of a run of consecutive elements:
-    /// an allocation element or a rank-1 buffer element; the matrix is row-major. All `F32`. Everything is read before
-    /// `out` is written. The oracle adds the terms in `j` order, rounding each product and each sum; a hardware unit may
-    /// order or round them differently.
+    /// an allocation element or a rank-1 buffer element; the matrix is row-major. `matrix` and `input` are each `F32`,
+    /// `F16`, `Bf16` or an FP8 (`Fp8E4M3FN`, `Fp8E5M2`) element, with `out` and `bias` `F32`; or each `I8` or `U8`, with
+    /// `out` and `bias` `I32`. The two need not be the same element. An emitter reads the elements from the places and
+    /// declines a pair it cannot spell. Everything is read before `out` is written. For the floating-point elements the
+    /// oracle widens each factor exactly to `F32` and adds the terms in `j` order, rounding each product and each sum; a
+    /// hardware unit may order or round them differently. The integer sum is exact, then wraps to `I32`.
     MatVec {
         /// The first of `rows` results.
         out: Place,
@@ -1842,7 +1845,8 @@ pub enum Stmt {
         cols: u32,
     },
     /// Accumulate an outer product into a matrix by one thread: `matrix[i * cols + j] += row[i] * col[j]`. Places and
-    /// shape are as on [`Stmt::MatVec`]; `matrix` is a `ReadWrite` buffer or `Shared` run. Each element's addition is a
+    /// shape are as on [`Stmt::MatVec`]; `row` and `col` take the elements `matrix` and `input` take there, and `matrix`
+    /// is `F32` or `I32` as `out` is there. `matrix` is a `ReadWrite` buffer or `Shared` run. Each element's addition is a
     /// `Relaxed` `Device`-scope atomic add, so threads may accumulate into one matrix; the elements are not updated
     /// together, and the order of the additions is unspecified. Both vectors are read before the first addition.
     OuterAccumulate {
@@ -3249,9 +3253,14 @@ pub enum TileShapeOp {
 pub enum AtomicOp {
     /// `old + value`, wrapping at the element width.
     Add,
-    /// The larger of the two.
+    /// The larger of the two. On `F16`, `Bf16`, `F32` and `F64` it is [`BinaryOp::Max`](crate::ir::BinaryOp::Max) of the
+    /// old value and the operand: NaN-propagating (the old value's NaN if both are), and the old value is kept on a tie,
+    /// `-0.0` against `+0.0` included, so which zero or NaN is left can depend on the order of the threads. A native
+    /// `maxNum` atomic drops a NaN instead: an emitter whose target has no atomic with this rule writes a
+    /// compare-and-swap loop or declines.
     Max,
-    /// The smaller of the two.
+    /// The smaller of the two; on floating-point elements, [`BinaryOp::Min`](crate::ir::BinaryOp::Min) with the rules on
+    /// [`AtomicOp::Max`].
     Min,
     /// `old & value` (integers).
     And,

@@ -1646,15 +1646,17 @@ fn check_atomic(
 ) -> Result<(), KernelError> {
     let AtomicForm { op, site } = form;
     let elem = check_atomic_site(k, place, site, sc)?;
-    let float_ok = matches!(op, AtomicOp::Add | AtomicOp::Exchange)
-        && matches!(
-            elem,
-            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
-        );
+    let float_ok = matches!(
+        op,
+        AtomicOp::Add | AtomicOp::Exchange | AtomicOp::Max | AtomicOp::Min
+    ) && matches!(
+        elem,
+        ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+    );
     let wide_ok = !matches!(op, AtomicOp::Inc | AtomicOp::Dec) && wide_atomic(place, elem);
     if crate::types::int_range(elem).is_none() && !float_ok && !wide_ok {
         return Err(KernelError::AtomicUnsupported {
-            what: "an atomic on a non-integer element (only an F16/Bf16/F32/F64 Add or Exchange is admitted)",
+            what: "an atomic on a non-integer element (only an F16/Bf16/F32/F64 Add, Max, Min or Exchange is admitted)",
         });
     }
     if matches!(op, AtomicOp::Inc | AtomicOp::Dec) && elem != ElementKind::U32 {

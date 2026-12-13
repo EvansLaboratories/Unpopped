@@ -67,7 +67,7 @@ impl<'s, 't> Walker<'s, 't> {
                     .params
                     .get(i as usize)
                     .is_some_and(|q| self.null_buffers.contains(&q.name)),
-                super::pointer::PBase::Alloc(_) => false,
+                super::pointer::PBase::Alloc(_) | super::pointer::PBase::Loaded(_) => false,
             },
             _ => false,
         }
