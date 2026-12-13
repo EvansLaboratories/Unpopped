@@ -1687,7 +1687,7 @@ fn check_atomic(
     let elem = check_atomic_site(k, place, site, sc)?;
     let float_ok = matches!(
         op,
-        AtomicOp::Add | AtomicOp::Exchange | AtomicOp::Max | AtomicOp::Min
+        AtomicOp::Add | AtomicOp::AddFtz | AtomicOp::Exchange | AtomicOp::Max | AtomicOp::Min
     ) && matches!(
         elem,
         ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
@@ -1696,6 +1696,13 @@ fn check_atomic(
     if crate::types::int_range(elem).is_none() && !float_ok && !wide_ok {
         return Err(KernelError::AtomicUnsupported {
             what: "an atomic on a non-integer element (only an F16/Bf16/F32/F64 Add, Max, Min or Exchange is admitted)",
+        });
+    }
+    if op == AtomicOp::AddFtz
+        && !(elem == ElementKind::F32 && matches!(place, Place::Logical { .. }))
+    {
+        return Err(KernelError::AtomicUnsupported {
+            what: "an AddFtz atomic outside an F32 buffer element",
         });
     }
     if matches!(op, AtomicOp::Inc | AtomicOp::Dec) && elem != ElementKind::U32 {

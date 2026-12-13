@@ -3297,6 +3297,11 @@ pub enum TileShapeOp {
 pub enum AtomicOp {
     /// `old + value`, wrapping at the element width.
     Add,
+    /// An `F32` [`AtomicOp::Add`] with **flush to zero** (PTX `atom.add.f32` without `.noftz`, which flushes on global
+    /// memory): a subnormal element and a subnormal operand are read as same-signed zeros, and a subnormal sum is written as
+    /// one. Admitted on a buffer element (`Place::Logical`) of `F32` only. An emitter that cannot honour it **declines by
+    /// name**; it never spells the plain `Add`.
+    AddFtz,
     /// The larger of the two. On `F16`, `Bf16`, `F32` and `F64` it is [`BinaryOp::Max`](crate::ir::BinaryOp::Max) of the
     /// old value and the operand: NaN-propagating (the old value's NaN if both are), and the old value is kept on a tie,
     /// `-0.0` against `+0.0` included, so which zero or NaN is left can depend on the order of the threads. A native
