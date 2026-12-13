@@ -925,16 +925,19 @@ fn an_overflow_column_past_the_allocation_traps() {
     ));
 }
 
+/// Whether the checker refuses the kernel of `sc` once `edit` has changed its block scale.
+fn scale_refused(sc: Sc, edit: &dyn Fn(&mut Tcgen05BlockScale)) -> bool {
+    let mut k = kernel(sc);
+    edit_scale(&mut k, edit);
+    matches!(
+        check_kernel(&k),
+        Err(KernelError::Tcgen05Unsupported { .. })
+    )
+}
+
 #[test]
 fn the_checker_applies_the_k_rules() {
-    let refused = |sc: Sc, edit: &dyn Fn(&mut Tcgen05BlockScale)| {
-        let mut k = kernel(sc);
-        edit_scale(&mut k, edit);
-        matches!(
-            check_kernel(&k),
-            Err(KernelError::Tcgen05Unsupported { .. })
-        )
-    };
+    let refused = scale_refused;
     let fp8 = Sc::mxf8(E4, E4, 8);
     // PTX gives mxf8f6f4 a K = 64 form too, whose block the text states two ways: not built
     assert!(refused(fp8, &|b| b.k = 64), "mxf8f6f4 K is 32");
@@ -950,6 +953,13 @@ fn the_checker_applies_the_k_rules() {
             "K = {k} is not a K of the FP4 kinds"
         );
     }
+}
+
+#[test]
+fn the_checker_applies_the_scale_id_and_vec_rules_of_k_96_and_128() {
+    let refused = scale_refused;
+    let six = wide(NVF4, 96, 6, UE8, 8, (0, 0));
+    assert_eq!(check_kernel(&kernel(six)), Ok(()), "the control passes");
     assert!(
         refused(six, &|b| b.sfa_id = 1),
         "SFA_ID is 0 or 2 for six scales"
