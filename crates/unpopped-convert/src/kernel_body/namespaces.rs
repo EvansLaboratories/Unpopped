@@ -110,48 +110,18 @@ pub(super) fn ambiguity<'t>(
 
 /// Every namespace-scope declaration under `n`, by short name.
 fn collect<'t>(n: Node<'t>, src: &str, out: &mut Decls<'t>) {
-    let mut add = |name: Node<'_>, constant: bool| {
-        out.entry(text(name, src).to_string())
-            .or_default()
-            .push(Decl {
+    let constant = n.kind() == "declaration";
+    let names = declares(n, src);
+    if !names.is_empty() {
+        let place = path(n, src).join("::");
+        for name in names {
+            let entry = out.entry(text(name, src).to_string()).or_default();
+            entry.push(Decl {
                 node: n,
-                place: path(n, src).join("::"),
+                place: place.clone(),
                 constant,
             });
-    };
-    match n.kind() {
-        "function_definition" => {
-            if let Some(name) = declared_name(n) {
-                add(name, false);
-            }
         }
-        "struct_specifier" | "class_specifier" | "alias_declaration" | "enum_specifier" => {
-            let named = n.child_by_field_name("name");
-            if let Some(name) = named.filter(|k| k.kind() == "type_identifier") {
-                let defined = n.child_by_field_name("body").is_some();
-                if defined || n.kind() == "alias_declaration" {
-                    add(name, false);
-                }
-            }
-            for name in enumerators(n, src) {
-                add(name, false);
-            }
-        }
-        "type_definition" => {
-            if let Some(name) = declared_name(n) {
-                add(name, false);
-            }
-        }
-        "declaration" => {
-            let mut c = n.walk();
-            for d in n.children_by_field_name("declarator", &mut c) {
-                let id = d.child_by_field_name("declarator");
-                if let Some(id) = id.filter(|i| i.kind() == "identifier") {
-                    add(id, true);
-                }
-            }
-        }
-        _ => {}
     }
     if !matches!(
         n.kind(),
@@ -161,6 +131,29 @@ fn collect<'t>(n: Node<'t>, src: &str, out: &mut Decls<'t>) {
         for child in n.named_children(&mut c) {
             collect(child, src, out);
         }
+    }
+}
+
+/// The names `n` itself declares (a definition: a forward declaration of a struct or enum declares nothing here).
+fn declares<'t>(n: Node<'t>, src: &str) -> Vec<Node<'t>> {
+    match n.kind() {
+        "function_definition" | "type_definition" => declared_name(n).into_iter().collect(),
+        "struct_specifier" | "class_specifier" | "alias_declaration" | "enum_specifier" => {
+            let defined =
+                n.kind() == "alias_declaration" || n.child_by_field_name("body").is_some();
+            let named = n
+                .child_by_field_name("name")
+                .filter(|k| defined && k.kind() == "type_identifier");
+            named.into_iter().chain(enumerators(n, src)).collect()
+        }
+        "declaration" => {
+            let mut c = n.walk();
+            n.children_by_field_name("declarator", &mut c)
+                .filter_map(|d| d.child_by_field_name("declarator"))
+                .filter(|i| i.kind() == "identifier")
+                .collect()
+        }
+        _ => Vec::new(),
     }
 }
 
