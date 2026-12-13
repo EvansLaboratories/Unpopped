@@ -387,6 +387,16 @@ fn check_plain_with(
         {
             return Err(LiftDecline::UnsupportedForm("an ill-formed view"));
         }
+        // A lifted place is addressed by logical coordinates, which say neither a view's own strides nor a change of rank.
+        if op.views.iter().any(|v| match v {
+            View::Layout { .. } => true,
+            View::Reshape { producer_rank } => *producer_rank != rank,
+            View::Identity | View::Permute { .. } | View::Broadcast { .. } => false,
+        }) {
+            return Err(LiftDecline::UnsupportedForm(
+                "a strided layout or rank-changing reshape view",
+            ));
+        }
     }
     if op.dtypes.iter().any(|d| *d != dtype) {
         return Err(LiftDecline::MixedDtypes);
