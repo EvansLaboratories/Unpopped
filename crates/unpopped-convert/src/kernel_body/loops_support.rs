@@ -258,6 +258,20 @@ pub(crate) fn has_continue(n: Node<'_>) -> bool {
     n.children(&mut c).any(has_continue)
 }
 
+/// Whether `n` holds a `break` or a `continue` that belongs to the loop around it. One inside a nested loop belongs to that
+/// loop, and a `break` inside a `switch` belongs to the `switch`.
+pub(crate) fn leaves_loop(n: Node<'_>) -> bool {
+    match n.kind() {
+        "break_statement" | "continue_statement" => true,
+        "for_statement" | "while_statement" | "do_statement" => false,
+        "switch_statement" => has_continue(n),
+        _ => {
+            let mut c = n.walk();
+            n.children(&mut c).any(leaves_loop)
+        }
+    }
+}
+
 /// The IR's limit is exclusive: `i >= b` stops above `b - 1`, `i <= b` stops at `b + 1`.
 pub(crate) fn exclusive_limit(op: &str, be: ScalarExpr, ty: E) -> ScalarExpr {
     match op {

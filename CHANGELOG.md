@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.125.1` — a parenthesised assignment or increment lifts as a statement
+
+`unpopped-convert`: `(x = 5);` and `(x++);` lift as statements (`tests/kernel_body_assign_comma_values.rs`).
+
+`unpopped-convert` fix: a constant `for` whose body held a `break` or `continue` was unrolled into the loop around it, so those statements left or restarted the outer loop (wrong results, no error), and with no outer loop the kernel failed `check_kernel`. Such a loop now lifts as a loop (`tests/kernel_body_constant_loop_exits.rs`).
+
+---
+
 ## `0.125.0` — **BREAKING**: `Stmt::ClusterProxyFence`, one-directional proxy fences at cluster scope (CuTe 53)
 
 - `Stmt::ClusterProxyFence { acquire }` is the `fence.proxy.async::generic` release, or acquire, at cluster scope. It needs a launch with cluster dimensions.

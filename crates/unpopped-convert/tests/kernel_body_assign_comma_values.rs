@@ -110,6 +110,11 @@ fn a_comma_runs_its_left_side_first() {
 }
 
 #[test]
+fn a_parenthesised_effect_is_a_statement() {
+    check(&[("int x = 1; (x = 5); (x++); out[0] = x;", 6)]);
+}
+
+#[test]
 fn what_has_no_one_value_declines() {
     declines(&[
         "int a[2] = {0, 0}; int i = 0; int y = (a[i++] = 3); out[0] = y;",
