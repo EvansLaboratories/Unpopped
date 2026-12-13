@@ -237,6 +237,14 @@ impl<'s, 't> Walker<'s, 't> {
         if logical {
             return self.short_circuit(op, lv.0, r, n);
         }
+        // C++17 evaluates a shift's left operand before its right: a value taken now when the right one writes something
+        let lv = if matches!(op, "<<" | ">>") && self.may_write(r) {
+            let local = self.new_local(lv.1);
+            self.hoisted.push(Stmt::Let { local, init: lv.0 });
+            (ScalarExpr::Local(local), lv.1)
+        } else {
+            lv
+        };
         let rv = self.expr(r)?;
         self.binary(op, lv, rv, n)
     }

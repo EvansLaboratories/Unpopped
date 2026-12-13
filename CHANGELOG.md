@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.126.1` — a shift evaluates its left operand first
+
+`unpopped-convert`: in `i << i++` and `i >> (i = 1)` the left operand is now read before the right one writes it, as C++17 does (`tests/kernel_body_assignment_order.rs`).
+
+---
+
 ## `0.126.0` — **BREAKING**: complex element lanes in kernels; unsupported complex nodes are refused (ThunderKittens 8)
 
 - In a kernel body `BitcastPacked(z, F32, 2)` reads a `Complex64` as its `(re, im)` lanes (`F64` for `Complex128`), and `Bitcast` of a two-lane `Pack` builds one, so real part, imaginary part, conjugate and negation can be written.
