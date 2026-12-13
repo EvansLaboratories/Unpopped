@@ -631,6 +631,21 @@ impl AllocDecl {
         self
     }
 
+    /// The members of a **named struct of arrays** in one space (union row CuTe 19, `cute.struct`): each member keeps its own
+    /// element type, length and alignment, and is named `name.member`. They are separate allocations, addressed by their
+    /// index in [`KernelFn::allocs`](crate::kernel::KernelFn::allocs), so nothing fixes their relative placement: a kernel
+    /// cannot reach one member by running past another.
+    #[must_use]
+    pub fn struct_of_arrays(name: &str, members: Vec<AllocDecl>) -> Vec<AllocDecl> {
+        members
+            .into_iter()
+            .map(|mut member| {
+                member.name = format!("{name}.{}", member.name);
+                member
+            })
+            .collect()
+    }
+
     /// The same allocation with its base address aligned to `bytes` (a power of two; checked by `check_kernel`).
     #[must_use]
     pub fn with_align_bytes(mut self, bytes: u32) -> Self {
