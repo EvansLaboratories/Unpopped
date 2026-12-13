@@ -272,6 +272,12 @@ pub(crate) fn leaves_loop(n: Node<'_>) -> bool {
     }
 }
 
+/// Whether `n` holds a `return` at any depth.
+pub(crate) fn has_return(n: Node<'_>) -> bool {
+    let mut c = n.walk();
+    n.kind() == "return_statement" || n.children(&mut c).any(has_return)
+}
+
 /// The IR's limit is exclusive: `i >= b` stops above `b - 1`, `i <= b` stops at `b + 1`.
 pub(crate) fn exclusive_limit(op: &str, be: ScalarExpr, ty: E) -> ScalarExpr {
     match op {

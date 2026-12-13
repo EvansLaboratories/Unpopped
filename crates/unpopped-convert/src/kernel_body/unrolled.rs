@@ -148,7 +148,10 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(false);
         };
         // an unrolled body has no loop of its own for a `break` or `continue`: it would leave the one around it
-        if super::loops_support::leaves_loop(body) {
+        // (in an inlined function with early returns a `return` is such a `break`)
+        if super::loops_support::leaves_loop(body)
+            || (self.flag_ret.is_some() && super::loops_support::has_return(body))
+        {
             return Ok(false);
         }
         let Some((name, ty, a)) = self.for_init(init)? else {
