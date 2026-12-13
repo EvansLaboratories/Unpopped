@@ -76,6 +76,8 @@ struct Pass<'a> {
     quals: Vec<String>,
     /// Every macro's value history: `Some(v)` while one value only, `None` once redefined, removed or empty.
     history: HashMap<String, Option<i64>>,
+    /// For each macro, the constant-expression macros whose value was computed from it.
+    dependents: HashMap<String, Vec<String>>,
     /// Function-like macros with a plain body (parameters, text): each call whose arguments sit on one line is replaced by the body.
     functions: HashMap<String, (Vec<String>, String)>,
 }
@@ -106,6 +108,7 @@ pub(super) fn preprocess(
             .map(|(n, v)| (n.clone(), Some(*v)))
             .collect(),
         functions: HashMap::new(),
+        dependents: HashMap::new(),
     };
     pass.run(None, src, &mut Vec::new())?;
     Ok(Preprocessed {
@@ -119,6 +122,15 @@ pub(super) fn preprocess(
             .filter_map(|(n, v)| v.map(|v| (n, v)))
             .collect(),
     })
+}
+
+/// The macro a `define`/`undef` directive names.
+fn macro_name(d: &str) -> String {
+    d.trim_start_matches(|c: char| c.is_ascii_alphabetic())
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect()
 }
 
 /// Where a preprocessor directive sits: its file, the source lines, the first and last physical line it spans, and its text with
@@ -136,6 +148,36 @@ impl Pass<'_> {
     fn emit(&mut self, line: &str, origin: (&Option<String>, usize)) {
         self.out.push_str(line);
         self.origins.push((origin.0.clone(), origin.1));
+    }
+
+    /// Remember which macros `name`'s integer value was computed from.
+    fn note_dependencies(&mut self, d: &str, name: &str) {
+        if !matches!(self.defs.get(name), Some(Some(_))) {
+            return;
+        }
+        let body = strip_body_comments(d);
+        let words = body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+        // the first two words are the directive and the macro's own name
+        for word in words.filter(|w| !w.is_empty()).skip(2) {
+            if self.defs.contains_key(word) {
+                let entry = self.dependents.entry(word.to_string()).or_default();
+                entry.push(name.to_string());
+            }
+        }
+    }
+
+    /// C expands a macro where it is used, so a value computed from a macro that has since changed is no longer the macro's
+    /// value: its dependents (and theirs) keep their definitions but have no value, and decline at a use.
+    fn invalidate_dependents(&mut self, name: &str) {
+        for dependent in self.dependents.remove(name).unwrap_or_default() {
+            if matches!(self.defs.get(&dependent), Some(Some(_))) {
+                let why = format!("the macro `{dependent}`, whose value changed with `{name}`");
+                self.defs.insert(dependent.clone(), None);
+                self.history.insert(dependent.clone(), None);
+                self.unexpanded.push((dependent.clone(), why));
+                self.invalidate_dependents(&dependent);
+            }
+        }
     }
 
     /// Note the macro a just-handled `#define`/`#undef` line `d` touched in its value history.
@@ -261,10 +303,17 @@ impl Pass<'_> {
             blank_all(self);
             return Ok(());
         }
+        let changed = (active && (d.starts_with("define") || d.starts_with("undef")))
+            .then(|| macro_name(d))
+            .map(|name| (self.defs.get(&name).copied(), name));
         let defs_unexp = (&mut self.defs, &mut self.unexpanded);
         let keep = handle(d, active, stack, defs_unexp)?;
-        if active && (d.starts_with("define") || d.starts_with("undef")) {
+        if let Some((old, name)) = changed {
             self.record_macro(d);
+            if old.is_some() && old != self.defs.get(&name).copied() {
+                self.invalidate_dependents(&name);
+            }
+            self.note_dependencies(d, &name);
         }
         if keep && physical.len() == 1 {
             self.emit(line, at);
