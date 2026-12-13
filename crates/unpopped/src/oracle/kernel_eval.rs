@@ -69,8 +69,7 @@ const MAP_REPLACE_REFUSAL: &str =
     "TensorMapReplace (tensormap.replace): only an NVIDIA emitter lowers it";
 const MAP_FENCE_REFUSAL: &str =
     "TensorMapFence (fence.proxy.tensormap::generic): only an NVIDIA emitter lowers it";
-const CLUSTER_PROXY_FENCE_REFUSAL: &str =
-    "ClusterProxyFence (fence.proxy.async::generic at cluster scope): only an NVIDIA emitter lowers it";
+const CLUSTER_PROXY_FENCE_REFUSAL: &str = "ClusterProxyFence (fence.proxy.async::generic at cluster scope): only an NVIDIA emitter lowers it";
 const MAP_COPY_FENCE_REFUSAL: &str =
     "TensorMapCopyFence (tensormap.cp_fenceproxy): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a copy into tensor memory (ROADMAP U86).
