@@ -201,6 +201,7 @@ impl<'a> Machine<'a> {
             | Stmt::Sample { .. }
             | Stmt::BindlessLoad { .. }
             | Stmt::BindlessStore { .. }
+            | Stmt::LaneShuffle { .. }
             | Stmt::Assign { .. }
             | Stmt::Store { .. }
             | Stmt::MaskedStore { .. }

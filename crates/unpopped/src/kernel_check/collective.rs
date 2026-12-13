@@ -9,7 +9,7 @@
 
 use unpopped_vocab::ElementKind;
 
-use super::{Scope, check_expr, declare, scope_ok};
+use super::{Scope, check_expr, declare, scope_ok, whole_warpgroups};
 use crate::exec::Scope as ExecScope;
 use crate::ir::{ReduceOp, ScalarExpr};
 use crate::kernel::{CollectiveKind, KernelError, KernelFn, ParamKind, Stmt, VoteKind};
@@ -36,6 +36,16 @@ pub(super) fn check_collective(
     }
     match scope {
         ExecScope::Subgroup | ExecScope::Block => {}
+        ExecScope::Warpgroup if whole_warpgroups(k, *scope) => {
+            if !matches!(
+                kind,
+                CollectiveKind::Shuffle { .. } | CollectiveKind::Broadcast { .. }
+            ) {
+                return Err(refuse(
+                    "a Warpgroup collective other than Shuffle and Broadcast",
+                ));
+            }
+        }
         ExecScope::Cluster if scope_ok(k, *scope) => {
             if !matches!(
                 kind,

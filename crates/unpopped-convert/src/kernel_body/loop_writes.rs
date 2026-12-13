@@ -64,7 +64,8 @@ fn written(s: &Stmt) -> Vec<u32> {
         Stmt::Call { result, .. } => result.iter().copied().collect(),
         Stmt::CallTuple { results, .. }
         | Stmt::ExternCall { results, .. }
-        | Stmt::CollectiveTuple { results, .. } => results.clone(),
+        | Stmt::CollectiveTuple { results, .. }
+        | Stmt::LaneShuffle { results, .. } => results.clone(),
         Stmt::ReadCounter { result, .. }
         | Stmt::Collective { result, .. }
         | Stmt::MaskedCollective { result, .. }
