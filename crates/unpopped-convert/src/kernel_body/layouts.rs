@@ -204,6 +204,8 @@ impl<'s, 't> Walker<'s, 't> {
 
     fn load_at(&mut self, place: Place, elem: E) -> ScalarExpr {
         let local = self.new_local(elem);
+        // a laid-out field is never `bool`: a `bool*` used just before must not decide for it
+        self.bools.through_pointer = false;
         self.hoisted.push(Stmt::Load { local, place });
         ScalarExpr::Local(local)
     }
