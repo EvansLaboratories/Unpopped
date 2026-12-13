@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **The serial C of a sub-byte kernel agrees with the launch interpreter** (ROADMAP U9b S2, `docs/options-u9b-subbyte-dequant.md`).
-//! cpu-c spells an `I4`/`U4` buffer as packed bytes (two elements to a byte, low nibble first), a load as a shift and mask
-//! (sign-extended for `I4`), a widening `Cast` as the plain C conversion and a narrowing `Cast` as a wrap modulo 16. The C,
+//! cpu-c spells an `I4`/`U4`/`I2`/`U2` buffer as packed bytes (two or four elements to a byte, lowest bits first), a load as a shift and mask
+//! (sign-extended for `I4`), a widening `Cast` as the plain C conversion and a narrowing `Cast` as a wrap modulo 16 (4-bit) or 4 (2-bit). The C,
 //! compiled with a host compiler and run, must write the bytes `run_launch` writes, over every nibble value.
 
 use unpopped::backend::Backend;
@@ -28,6 +28,8 @@ use launch_run::agree_launch;
 const I32: ElementKind = ElementKind::I32;
 const I4: ElementKind = ElementKind::I4;
 const U4: ElementKind = ElementKind::U4;
+const I2: ElementKind = ElementKind::I2;
+const U2: ElementKind = ElementKind::U2;
 const N: u32 = 16;
 
 fn at(buffer: u32) -> Place {
@@ -111,7 +113,9 @@ fn i32_buf(v: &[i32]) -> KernelArg {
 fn every_nibble_widens_the_same_in_c_and_in_the_oracle() {
     // the bytes 0x10, 0x32, ... 0xFE: each of the 16 nibble values appears once, in order
     let bytes: Vec<u8> = (0..8u8).map(|i| (2 * i) | ((2 * i + 1) << 4)).collect();
-    for sub in [I4, U4] {
+    // the 2-bit types: sixteen elements in four bytes, every field value at every position in a byte
+    let pairs = vec![0xE4u8, 0x39, 0x4E, 0x93];
+    for (sub, bytes) in [(I4, &bytes), (U4, &bytes), (I2, &pairs), (U2, &pairs)] {
         let w = KernelArg::Buffer(TypedBuffer::new(sub, vec![16], vec![1], bytes.clone()));
         assert!(CpuC.lower_kernel(&widen(sub)).is_ok(), "{sub:?} lowers");
         agree_launch(
@@ -142,7 +146,7 @@ fn narrowing_wraps_the_same_in_c_and_in_the_oracle() {
         -256,
         i32::MAX,
     ];
-    for sub in [I4, U4] {
+    for sub in [I4, U4, I2, U2] {
         agree_launch(
             &format!("narrow {sub:?}"),
             &narrow(sub),

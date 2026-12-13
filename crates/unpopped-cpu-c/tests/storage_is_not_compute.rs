@@ -147,6 +147,8 @@ fn the_admission_set_is_pinned_so_a_widening_is_loud() {
         ElementKind::Fp8E5M2,
         ElementKind::I4,
         ElementKind::U4,
+        ElementKind::I2,
+        ElementKind::U2,
         ElementKind::B1,
         ElementKind::Complex64,
         ElementKind::Complex128,

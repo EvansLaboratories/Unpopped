@@ -77,13 +77,15 @@ pub(crate) fn is_integer(k: ElementKind) -> bool {
     use ElementKind as K;
     matches!(
         k,
-        K::I4
+        K::I2
+            | K::I4
             | K::I8
             | K::I16
             | K::I32
             | K::I64
             | K::I128
             | K::I256
+            | K::U2
             | K::U4
             | K::U8
             | K::U16
