@@ -1227,8 +1227,8 @@ pub enum Stmt {
     /// element never race, whatever threads or blocks issue them; an atomic and a plain access to one
     /// element do, unless a barrier orders them (`docs/ir-kernel-layer.md`, "Atomics"). v1: a global
     /// buffer (`ReadWrite`) place or a `Shared` allocation element, an integer element type (the
-    /// result wraps at the element width) or an `F32`/`F64` `Add` or `Exchange` (accumulation order
-    /// unspecified, so a float sum is defined only inside a band: section 5a). `order` must be
+    /// result wraps at the element width) or an `F16`/`Bf16`/`F32`/`F64` `Add`, `Max`, `Min` or `Exchange` (accumulation order
+    /// unspecified, so a float sum is defined only inside a band: section 5a; see [`AtomicOp::Max`] for `Max`/`Min`). `order` must be
     /// any [`MemoryOrder`] (since 0.42.7 a release-class atomic and an acquire-class one on one element order the
     /// plain accesses around them in the oracle; `SeqCst` is treated as `AcqRel`) and `scope` `Subgroup`, `Block` or
     /// `Device`, or `Cluster` in a launch that names cluster dimensions (`Thread` is a typed refusal).
@@ -3165,9 +3165,14 @@ impl Stmt {
 pub enum AtomicOp {
     /// `old + value`, wrapping at the element width.
     Add,
-    /// The larger of the two.
+    /// The larger of the two. On `F16`, `Bf16`, `F32` and `F64` it is [`BinaryOp::Max`](crate::ir::BinaryOp::Max) of the
+    /// old value and the operand: NaN-propagating (the old value's NaN if both are), and the old value is kept on a tie,
+    /// `-0.0` against `+0.0` included, so which zero or NaN is left can depend on the order of the threads. A native
+    /// `maxNum` atomic drops a NaN instead: an emitter whose target has no atomic with this rule writes a
+    /// compare-and-swap loop or declines.
     Max,
-    /// The smaller of the two.
+    /// The smaller of the two; on floating-point elements, [`BinaryOp::Min`](crate::ir::BinaryOp::Min) with the rules on
+    /// [`AtomicOp::Max`].
     Min,
     /// `old & value` (integers).
     And,

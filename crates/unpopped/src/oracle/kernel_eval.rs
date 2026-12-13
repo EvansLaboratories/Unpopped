@@ -2369,7 +2369,7 @@ fn wide_atomic_bits(
 /// `F16`/`Bf16` `Add`: the exact sum, rounded once to the element (ROADMAP U12b); `Exchange` moves the bits.
 /// `F32`/`F64` `Add`: one correctly rounded add in the element type (an `f32` sum of two `f32` is
 /// exact in an `f64`, so adding there and rounding once is the same number); `F32`/`F64` `Exchange`
-/// moves the bits unchanged.
+/// moves the bits unchanged. A floating-point `Max`/`Min` is [`float_extremum`].
 pub(super) fn atomic_apply(
     op: AtomicOp,
     t: ElementKind,
@@ -2400,6 +2400,10 @@ pub(super) fn atomic_apply(
             let sum = f64::from_bits(old as u64) + f64::from_bits(new as u64);
             Ok(Val::Raw(u128::from(sum.to_bits()), t))
         }
+        (
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16,
+            AtomicOp::Max | AtomicOp::Min,
+        ) => Ok(Val::Raw(float_extremum(op, t, old, new), t)),
         _ if types::int_range(t).is_some() => {
             let (a, b) = (raw_to_i128(old, t), raw_to_i128(new, new_ty));
             Ok(int_val(
@@ -2431,6 +2435,21 @@ pub(super) fn atomic_apply(
         }
         _ => Err(KernelTrap::Unsupported("an atomic outside the v1 form")),
     }
+}
+
+/// `Max` or `Min` of two floating-point elements as [`BinaryOp::Max`] and [`BinaryOp::Min`] define it with `old` first:
+/// a NaN operand wins (`old`'s if both are), and `old` is kept on a tie, `-0.0` against `+0.0` included. The winner's bits
+/// move unchanged.
+fn float_extremum(op: AtomicOp, t: ElementKind, old: u128, new: u128) -> u128 {
+    let (a, b) = (super::raw_to_f64(old, t), super::raw_to_f64(new, t));
+    let keep = if a.is_nan() || b.is_nan() {
+        a.is_nan()
+    } else if op == AtomicOp::Max {
+        a >= b
+    } else {
+        a <= b
+    };
+    if keep { old } else { new }
 }
 
 /// The reduction by `op` of the raw values `seen` (one per device, in device order) of an element of type `dt`
