@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.129.1` — constant arrays at file scope lift
+
+`unpopped-convert`: a `const` or `constexpr` array at file or namespace scope, with an initialiser list and an explicit size, is readable in the kernel and in its functions. Expected values are MSVC's (`tests/kernel_body_global_arrays.rs`).
+
+---
+
 ## `0.129.0` — Breaking: `CollectiveKind::Sort`, a block or subgroup comparison sort (CUDA 35)
 
 - A new `CollectiveKind::Sort { order }`: the thread of rank `i` receives the `i`-th value, stably, NaN greatest. The interpreter runs it; cpu_c declines it by name. Exhaustive matches on `CollectiveKind` need the arm.
