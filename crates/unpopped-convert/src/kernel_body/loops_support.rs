@@ -145,6 +145,10 @@ impl<'s, 't> Walker<'s, 't> {
     /// A `For` bound is read once by the IR and every iteration by C: they agree only if nothing it names is assigned while the
     /// loop runs (`assigned`, from `loop_assigned`) and nothing is loaded from memory.
     pub(super) fn require_invariant(&mut self, n: Node<'_>, assigned: &HashSet<String>) -> R<()> {
+        // `sizeof` does not evaluate its operand
+        if n.kind() == "sizeof_expression" {
+            return Ok(());
+        }
         if n.kind() == "subscript_expression" || n.kind() == "call_expression" {
             return self.not_yet(n, "a loop bound that reads memory or calls a function");
         }

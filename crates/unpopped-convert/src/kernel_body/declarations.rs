@@ -421,7 +421,10 @@ impl<'s, 't> Walker<'s, 't> {
         } else {
             (d, None)
         };
-        let (id, dims) = self.array_shape(d, what)?;
+        let (id, dims) = match unsized_shape(d, init) {
+            Some(shape) => shape,
+            None => self.array_shape(d, what)?,
+        };
         let count = self.array_extent(d, id, &dims, (lanes, init.is_some()), what)?;
         let name = text(id, self.src).to_string();
         self.allocs.push(AllocDecl::new(
@@ -510,4 +513,20 @@ fn array_symbol(index: u32, ty: E, lanes: u8) -> Sym {
     } else {
         Sym::Alloc(index, ty)
     }
+}
+
+/// `T name[] = { a, b, c }`: a one-dimensional array as long as its brace list.
+fn unsized_shape<'n>(d: Node<'n>, init: Option<Node<'n>>) -> Option<(Node<'n>, Vec<u32>)> {
+    let list = init.filter(|l| l.kind() == "initializer_list")?;
+    let id = d.child_by_field_name("declarator")?;
+    if d.child_by_field_name("size").is_some() || id.kind() != "identifier" {
+        return None;
+    }
+    let mut c = list.walk();
+    let elements = list
+        .named_children(&mut c)
+        .filter(|e| e.kind() != "comment")
+        .count();
+    let count = u32::try_from(elements).ok().filter(|n| *n > 0)?;
+    Some((id, vec![count]))
 }
