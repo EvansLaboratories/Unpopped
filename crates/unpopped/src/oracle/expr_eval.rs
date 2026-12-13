@@ -164,6 +164,9 @@ pub(super) fn eval(e: &ScalarExpr, ev: &Eval<'_>) -> Val {
                 .f64()
                 .mul_add(eval(b, ev).f64(), eval(c, ev).f64()),
         ),
+        ScalarExpr::IntOp3(..) => {
+            panic!("oracle: an IntOp3 is evaluated by the kernel interpreter")
+        }
         // Conversions are computed by `cast_ref`, from exact integers and IEEE bit
         // patterns, never from an emitter's spelling. The operand's type is inferred
         // (the plan gate has already rejected an ill-typed expression), and its value

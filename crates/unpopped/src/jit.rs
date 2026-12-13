@@ -577,7 +577,7 @@ fn expr_contains_cmp_outside_select_cond(e: &ScalarExpr) -> bool {
         | ScalarExpr::ExternPure { args: xs, .. } => {
             xs.iter().any(expr_contains_cmp_outside_select_cond)
         }
-        ScalarExpr::Fma(a, b, c) => {
+        ScalarExpr::Fma(a, b, c) | ScalarExpr::IntOp3(_, a, b, c) => {
             expr_contains_cmp_outside_select_cond(a)
                 || expr_contains_cmp_outside_select_cond(b)
                 || expr_contains_cmp_outside_select_cond(c)

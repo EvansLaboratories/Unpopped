@@ -94,6 +94,7 @@ pub(crate) fn check_complex_op_admissibility(
             ScalarExpr::Fma(_, _, _) => {
                 reject("Fma", "no complex fused multiply-add lowering exists")
             }
+            ScalarExpr::IntOp3(..) => reject("IntOp3", "a kernel-layer operation"),
             ScalarExpr::Cast(..) | ScalarExpr::Bitcast(..) => reject(
                 "Cast/Bitcast",
                 "typed expressions are f32/f32s/f64-compute only in v1",
@@ -175,6 +176,7 @@ pub(crate) fn check_bool_op_admissibility(op: &OpDef, dtype: ElementKind) -> Res
             }
             ScalarExpr::Select(_, _, _) => reject("Select", "no bool select lowering"),
             ScalarExpr::Fma(_, _, _) => reject("Fma", "no fused multiply-add on a truth value"),
+            ScalarExpr::IntOp3(..) => reject("IntOp3", "a kernel-layer operation"),
             ScalarExpr::Cast(..) | ScalarExpr::Bitcast(..) => reject(
                 "Cast/Bitcast",
                 "typed expressions are f32/f32s/f64-compute only in v1",

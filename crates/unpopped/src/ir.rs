@@ -506,6 +506,9 @@ pub enum ScalarExpr {
     /// Added by increment I1 of the IR-as-full-union programme
     /// (`docs/ir-union-design.md` 3.12).
     Fma(Box<ScalarExpr>, Box<ScalarExpr>, Box<ScalarExpr>),
+    /// A three-operand operation on 32-bit integers ([`IntOp3`]), operands `(a, b, c)` as PTX orders them. Every
+    /// operand is `U32` or `I32` and the node is `U32`. Kernel bodies only: a plan body is refused.
+    IntOp3(IntOp3, Box<ScalarExpr>, Box<ScalarExpr>, Box<ScalarExpr>),
     /// Convert the VALUE of the operand to another type, with explicit rounding and
     /// saturation ([`CastSpec`]). The node's type is `spec.to`; see
     /// `docs/ir-typed-expressions.md` for the typing rules and the legality table.
@@ -537,6 +540,53 @@ pub enum ScalarExpr {
         /// The operands, in the order of the declared parameters.
         args: Vec<ScalarExpr>,
     },
+}
+
+/// The operation of a [`ScalarExpr::IntOp3`], as PTX ISA 9.5 defines it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum IntOp3 {
+    /// `lop3.b32`: any bitwise function of `a`, `b` and `c`. Bit `i` of the result is the bit of `lut` at the index
+    /// `(a_i << 2) | (b_i << 1) | c_i`, so `lut` is the function applied to `0xF0`, `0xCC` and `0xAA`.
+    Lop3(u8),
+    /// `prmt.b32`: four bytes picked from the eight of `{b, a}` (byte 0 is the low byte of `a`), as `c` says under
+    /// the mode.
+    Prmt(PrmtMode),
+    /// `shf.{l,r}.{clamp,wrap}.b32`: shift the 64-bit value with `b` above `a` by `c`, and keep the high word for a
+    /// left shift or the low word for a right one. `clamp` limits `c` to 32; otherwise `c` is taken modulo 32.
+    FunnelShift {
+        /// Shift left (the high word is the result), or right (the low word).
+        left: bool,
+        /// `.clamp` rather than `.wrap`.
+        clamp: bool,
+    },
+    /// `cvt.pack.sat`: the signed 32-bit `a` and `b`, each saturated to `bits` bits (2, 4, 8 or 16), in the low
+    /// `2 * bits` bits (`b` lowest); the bits above are the low bits of `c`. At 16 bits `c` has no bit left and an
+    /// emitter leaves it out.
+    PackSat {
+        /// Saturate to the signed range rather than the unsigned one.
+        signed: bool,
+        /// The width of each packed value.
+        bits: u8,
+    },
+}
+
+/// How [`IntOp3::Prmt`] reads its selector `c`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PrmtMode {
+    /// No mode: four 4-bit selectors, the low three bits naming the source byte and the top one replicating its sign.
+    Bytes,
+    /// `.f4e`: forward four-byte extract at `c & 3`.
+    F4e,
+    /// `.b4e`: backward four-byte extract.
+    B4e,
+    /// `.rc8`: replicate one byte.
+    Rc8,
+    /// `.ecl`: edge clamp left.
+    Ecl,
+    /// `.ecr`: edge clamp right.
+    Ecr,
+    /// `.rc16`: replicate one halfword.
+    Rc16,
 }
 
 /// A unary math / activation op. Variant names line up with the FKC §4.1
@@ -1476,6 +1526,8 @@ pub enum DagNode {
     /// Fused multiply-add over three nodes — `(a, b, c)` = `a*b + c`, one
     /// rounding ([`ScalarExpr::Fma`]). Positional like `Select`: never reordered.
     Fma(NodeId, NodeId, NodeId),
+    /// [`ScalarExpr::IntOp3`].
+    IntOp3(IntOp3, NodeId, NodeId, NodeId),
     /// Value conversion of one node ([`ScalarExpr::Cast`]).
     Cast(NodeId, CastSpec),
     /// Bit reinterpretation of one node ([`ScalarExpr::Bitcast`]).
@@ -1692,6 +1744,12 @@ impl ExprDag {
                 Box::new(self.rebuild(a)),
                 Box::new(self.rebuild(b)),
             ),
+            DagNode::IntOp3(op, a, b, c) => ScalarExpr::IntOp3(
+                op,
+                Box::new(self.rebuild(a)),
+                Box::new(self.rebuild(b)),
+                Box::new(self.rebuild(c)),
+            ),
             DagNode::Fma(a, b, c) => ScalarExpr::Fma(
                 Box::new(self.rebuild(a)),
                 Box::new(self.rebuild(b)),
@@ -1737,6 +1795,7 @@ enum DagKey {
     Select(NodeId, NodeId, NodeId),
     /// 3-child fused multiply-add key; strictly positional like `Select`.
     Fma(NodeId, NodeId, NodeId),
+    IntOp3(IntOp3, NodeId, NodeId, NodeId),
     Cast(NodeId, CastSpec),
     Bitcast(NodeId, ElementKind),
     Qualified(NodeId, Numerics),
@@ -1774,6 +1833,7 @@ impl DagKey {
             DagNode::Binary(op, a, b) => DagKey::Binary(op, a, b),
             DagNode::Select(c, a, b) => DagKey::Select(c, a, b),
             DagNode::Fma(a, b, c) => DagKey::Fma(a, b, c),
+            DagNode::IntOp3(op, a, b, c) => DagKey::IntOp3(op, a, b, c),
             DagNode::Cast(x, spec) => DagKey::Cast(x, spec),
             DagNode::Bitcast(x, to) => DagKey::Bitcast(x, to),
             DagNode::Qualified(x, n) => DagKey::Qualified(x, n),
@@ -1833,6 +1893,10 @@ impl DagBuilder {
             ScalarExpr::Fma(a, b, c) => {
                 let (a, b, c) = (self.intern(a), self.intern(b), self.intern(c));
                 DagNode::Fma(a, b, c)
+            }
+            ScalarExpr::IntOp3(op, a, b, c) => {
+                let (a, b, c) = (self.intern(a), self.intern(b), self.intern(c));
+                DagNode::IntOp3(*op, a, b, c)
             }
             ScalarExpr::Cast(x, spec) => {
                 let x = self.intern(x);
@@ -1913,7 +1977,7 @@ pub(crate) fn node_children(n: &DagNode) -> Vec<NodeId> {
         | DagNode::Div(a, b)
         | DagNode::Binary(_, a, b) => vec![a, b],
         DagNode::Select(c, a, b) => vec![c, a, b],
-        DagNode::Fma(a, b, c) => vec![a, b, c],
+        DagNode::Fma(a, b, c) | DagNode::IntOp3(_, a, b, c) => vec![a, b, c],
     }
 }
 
