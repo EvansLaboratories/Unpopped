@@ -90,6 +90,8 @@ impl<'s, 't> Walker<'s, 't> {
             "conditional_expression" => self.conditional(n),
             "cast_expression" => self.cast_node(n),
             "update_expression" => self.update_value(n),
+            "assignment_expression" => self.assignment_value(n),
+            "comma_expression" => self.comma_value(n),
             "subscript_expression" | "pointer_expression" => {
                 if let Some(r) = self.layout_member(n)? {
                     return Ok(r);

@@ -96,6 +96,7 @@ mod complex;
 mod cpasync;
 mod declarations;
 mod deduce;
+mod effects;
 mod entry;
 mod expressions;
 mod globals;

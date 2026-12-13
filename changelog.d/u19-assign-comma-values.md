@@ -1,0 +1,1 @@
+- U19: assignment (`while ((x = a[i++]) != 0)`) to a named scalar and the comma operator (`i++, j--`, also as a `for` update) now lift as values (`unpopped_convert`).

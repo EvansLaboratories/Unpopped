@@ -96,6 +96,7 @@ impl<'s, 't> Walker<'s, 't> {
             "assignment_expression" => self.assignment(e, out),
             "update_expression" => self.update(e, out),
             "call_expression" => self.call_statement(e, out),
+            "comma_expression" => self.effect(e, out),
             "gnu_asm_expression" => self.asm_statement(e, out),
             // `cg::thread_block_tile<32> w = cg::tiled_partition<32>(b);` parses as a comparison chain
             "binary_expression" => match self.tile_declaration(n) {

@@ -161,11 +161,7 @@ impl<'s, 't> Walker<'s, 't> {
         let lead = std::mem::take(&mut self.hoisted);
         let body = self.block_of(body)?;
         let mut update = Vec::new();
-        if upd.kind() == "assignment_expression" {
-            self.assignment(upd, &mut update)?;
-        } else {
-            self.update(upd, &mut update)?;
-        }
+        self.effect(upd, &mut update)?;
         self.flush(&mut update);
         Ok((cond, lead, body, update))
     }
@@ -212,7 +208,10 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return Ok(false);
         };
-        if !matches!(upd.kind(), "assignment_expression" | "update_expression") {
+        if !matches!(
+            upd.kind(),
+            "assignment_expression" | "update_expression" | "comma_expression"
+        ) {
             return Ok(false);
         }
         let declared = match n.child_by_field_name("initializer") {
