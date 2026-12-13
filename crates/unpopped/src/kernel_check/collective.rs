@@ -74,6 +74,14 @@ pub(super) fn check_collective(
             }
             ElementKind::U32
         }
+        CollectiveKind::TransposeM8N8 => {
+            if !matches!(scope, ExecScope::Subgroup) || t != ElementKind::U32 {
+                return Err(refuse(
+                    "TransposeM8N8 takes a U32 (two 16-bit elements) over a Subgroup",
+                ));
+            }
+            t
+        }
         CollectiveKind::Reduce(op) => fold_op(*op, t).map(|()| t)?,
         CollectiveKind::Scan { op, .. } => fold_op(*op, t).map(|()| t)?,
         CollectiveKind::ReduceWith { combine } | CollectiveKind::ScanWith { combine } => {

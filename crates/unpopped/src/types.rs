@@ -10,7 +10,7 @@
 //!
 //! The rules and the reasoning are in `docs/ir-typed-expressions.md`.
 
-use crate::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr, UnaryOp};
+use crate::ir::{BinaryOp, CastSpec, IntOp3, RoundMode, Saturation, ScalarExpr, UnaryOp};
 use unpopped_vocab::ElementKind;
 
 /// Why an expression does not type-check.
@@ -110,6 +110,13 @@ pub enum TypeError {
     /// transcendental, no minimum or maximum, no bit operation, no packing, no qualifier).
     F128Operation {
         /// The node kind, e.g. `"Fma"`.
+        node: &'static str,
+    },
+    /// A node of a kernel body with no complex meaning here, applied to a `Complex64` or `Complex128` value: complex values
+    /// are added, subtracted, multiplied, divided and selected, and read or built as their two lanes (`BitcastPacked` to
+    /// `(re, im)`, `Bitcast` of a `Pack` back), and nothing else.
+    ComplexOperation {
+        /// The node kind, e.g. `"Unary"`.
         node: &'static str,
     },
     /// A libm operation the oracle has no reference implementation for yet (ROADMAP U44, `docs/options-libm-members.md`): it is a
@@ -847,6 +854,19 @@ fn operator_ty(
         Ty::Packed(_, n) => Some(*n),
         Ty::Scalar(_) => None,
     });
+    let complex = |t: &ElementKind| matches!(t, ElementKind::Complex64 | ElementKind::Complex128);
+    // a plan body has its own complex gate (`plan::dtype_misc`)
+    let refused = match e {
+        ScalarExpr::Unary(..)
+        | ScalarExpr::Binary(..)
+        | ScalarExpr::Fma(..)
+        | ScalarExpr::Qualified(..) => elems.iter().any(complex),
+        ScalarExpr::Select(..) => elems.first().is_some_and(complex),
+        _ => false,
+    };
+    if mode == TyMode::Kernel && refused {
+        return Err(TypeError::ComplexOperation { node: node_name(e) });
+    }
     let Some(lanes) = lanes else {
         return node_ty(e, compute, &elems, mode).map(Ty::Scalar);
     };
@@ -891,6 +911,14 @@ pub fn check_packed_bitcast(
     lanes: u8,
     to: ElementKind,
 ) -> Result<(), TypeError> {
+    // a complex value is its `(re, im)` lanes, `re` in the low half
+    if matches!(
+        (elem, lanes, to),
+        (ElementKind::F32, 2, ElementKind::Complex64)
+            | (ElementKind::F64, 2, ElementKind::Complex128)
+    ) {
+        return Ok(());
+    }
     match (lane_bits(elem), typed_bits(to)) {
         (Some(a), Some(b)) if a * u32::from(lanes) == b => Ok(()),
         (Some(_), Some(_)) => Err(TypeError::IllegalBitcast {
@@ -933,6 +961,7 @@ pub fn lane_of(e: &ScalarExpr, i: u8) -> Result<ScalarExpr, TypeError> {
             ScalarExpr::Binary(*op, one(a)?, one(b)?)
         }
         ScalarExpr::Fma(a, b, c) => ScalarExpr::Fma(one(a)?, one(b)?, one(c)?),
+        ScalarExpr::IntOp3(op, a, b, c) => ScalarExpr::IntOp3(*op, one(a)?, one(b)?, one(c)?),
         // A scalar condition selects the whole value, so it is the same in every lane; a packed
         // one (lane-wise mask) contributes its own lane `i`.
         ScalarExpr::Select(c, a, b) => {
@@ -1019,7 +1048,9 @@ pub(crate) fn operands(e: &ScalarExpr) -> Vec<&ScalarExpr> {
         | ScalarExpr::Qualified(x, _)
         | ScalarExpr::Extract(x, _)
         | ScalarExpr::BitcastPacked(x, ..) => vec![x],
-        ScalarExpr::Fma(a, b, c) | ScalarExpr::Select(a, b, c) => vec![a, b, c],
+        ScalarExpr::Fma(a, b, c) | ScalarExpr::Select(a, b, c) | ScalarExpr::IntOp3(_, a, b, c) => {
+            vec![a, b, c]
+        }
         ScalarExpr::Field(x, _) => vec![x],
         ScalarExpr::Pack(xs)
         | ScalarExpr::Aggregate(xs)
@@ -1047,6 +1078,7 @@ pub(crate) const fn node_name(e: &ScalarExpr) -> &'static str {
         ScalarExpr::Unary(..) => "Unary",
         ScalarExpr::Binary(..) => "Binary",
         ScalarExpr::Fma(..) => "Fma",
+        ScalarExpr::IntOp3(..) => "IntOp3",
         ScalarExpr::Select(..) => "Select",
         ScalarExpr::Cast(..) => "Cast",
         ScalarExpr::Bitcast(..) => "Bitcast",
@@ -1210,6 +1242,7 @@ fn node_ty(
             }
         }
         ScalarExpr::Unary(..) => no_int("Unary", k[0]),
+        ScalarExpr::IntOp3(op, ..) => int_op3_type(*op, mode, [k[0], k[1], k[2]]),
         ScalarExpr::Fma(..) => {
             let ab = no_int("Fma", same("Fma", k[0], k[1])?)?;
             same("Fma", ab, k[2])
@@ -1371,9 +1404,33 @@ pub fn has_qualified(e: &ScalarExpr) -> bool {
         | ScalarExpr::Mul(a, b)
         | ScalarExpr::Div(a, b)
         | ScalarExpr::Binary(_, a, b) => has_qualified(a) || has_qualified(b),
-        ScalarExpr::Select(a, b, c) | ScalarExpr::Fma(a, b, c) => {
+        ScalarExpr::Select(a, b, c) | ScalarExpr::Fma(a, b, c) | ScalarExpr::IntOp3(_, a, b, c) => {
             has_qualified(a) || has_qualified(b) || has_qualified(c)
         }
+    }
+}
+
+/// The type of a [`ScalarExpr::IntOp3`]: `U32`, from 32-bit integer operands, in a kernel body.
+fn int_op3_type(
+    op: IntOp3,
+    mode: TyMode,
+    operands: [ElementKind; 3],
+) -> Result<ElementKind, TypeError> {
+    let word = |t| matches!(t, ElementKind::U32 | ElementKind::I32);
+    // `cvt.pack` converts two signed integers, and there is no other width than these four
+    let [a, b, _] = operands;
+    let ok = match op {
+        IntOp3::PackSat { bits, .. } => {
+            matches!(bits, 2 | 4 | 8 | 16) && a == ElementKind::I32 && b == ElementKind::I32
+        }
+        _ => true,
+    };
+    match operands.iter().find(|t| !word(**t)) {
+        None if mode == TyMode::Kernel && ok => Ok(ElementKind::U32),
+        found => Err(TypeError::IntegerOnlyOperand {
+            node: "IntOp3",
+            ty: found.copied().unwrap_or(a),
+        }),
     }
 }
 
@@ -1413,7 +1470,7 @@ pub fn has_packed(e: &ScalarExpr) -> bool {
         | ScalarExpr::Mul(a, b)
         | ScalarExpr::Div(a, b)
         | ScalarExpr::Binary(_, a, b) => has_packed(a) || has_packed(b),
-        ScalarExpr::Select(a, b, c) | ScalarExpr::Fma(a, b, c) => {
+        ScalarExpr::Select(a, b, c) | ScalarExpr::Fma(a, b, c) | ScalarExpr::IntOp3(_, a, b, c) => {
             has_packed(a) || has_packed(b) || has_packed(c)
         }
     }
@@ -1461,7 +1518,7 @@ pub(crate) fn is_typed_beyond(e: &ScalarExpr, compute: Option<ElementKind>) -> b
         | ScalarExpr::Mul(a, b)
         | ScalarExpr::Div(a, b)
         | ScalarExpr::Binary(_, a, b) => is_typed(a) || is_typed(b),
-        ScalarExpr::Select(a, b, c) | ScalarExpr::Fma(a, b, c) => {
+        ScalarExpr::Select(a, b, c) | ScalarExpr::Fma(a, b, c) | ScalarExpr::IntOp3(_, a, b, c) => {
             is_typed(a) || is_typed(b) || is_typed(c)
         }
     }
@@ -1521,6 +1578,7 @@ pub fn map_children<E>(
         S::Unary(op, x) => S::Unary(*op, bx(f(x))?),
         S::Select(c, a, b) => S::Select(bx(f(c))?, bx(f(a))?, bx(f(b))?),
         S::Fma(a, b, c) => S::Fma(bx(f(a))?, bx(f(b))?, bx(f(c))?),
+        S::IntOp3(op, a, b, c) => S::IntOp3(*op, bx(f(a))?, bx(f(b))?, bx(f(c))?),
         S::Cast(x, s) => S::Cast(bx(f(x))?, *s),
         S::Bitcast(x, t) => S::Bitcast(bx(f(x))?, *t),
         S::Qualified(x, n) => S::Qualified(bx(f(x))?, *n),

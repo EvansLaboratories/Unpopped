@@ -1677,6 +1677,14 @@ impl<'a> Machine<'a> {
             ScalarExpr::Select(c, a, b) => self.eval_int_select(c, a, b, t)?,
             // an integer bit operation reads its operand at the result's own type (the typing rule: same type)
             ScalarExpr::Unary(op, x) if op.is_bit_op() => int_bit_op(*op, t, self.eval_int(x, t)?),
+            ScalarExpr::IntOp3(op, a, b, c) => {
+                // each operand is read at its own type (`U32` or `I32`) and taken as its 32-bit pattern
+                let word = |x| {
+                    self.eval_operand_int(x)
+                        .map(|v| (v as u128 & 0xFFFF_FFFF) as u32)
+                };
+                i128::from(super::int_op3::apply(*op, word(a)?, word(b)?, word(c)?))
+            }
             _ => Err(KernelTrap::Unsupported(
                 "integer expression outside the v0 subset",
             ))?,
@@ -2227,6 +2235,7 @@ impl<'a> Machine<'a> {
                 let bits = match self.eval_expr(y)? {
                     Val::Raw(b, _) => b,
                     Val::Float(f) => super::encode_float(f, from),
+                    Val::Complex(re, im) => super::value::encode_complex(re, im, from),
                     _ => {
                         return Err(KernelTrap::Unsupported(
                             "a packed operand that is not bits or a float",

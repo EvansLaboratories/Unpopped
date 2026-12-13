@@ -245,6 +245,7 @@ fn add_expr(eg: &mut EGraph, e: &ScalarExpr, compute: Compute) -> Id {
         | ScalarExpr::BitcastPacked(..)
         | ScalarExpr::Local(_)
         | ScalarExpr::ExternPure { .. }
+        | ScalarExpr::IntOp3(..)
         | ScalarExpr::Exec(_) => {
             unreachable!("typed expressions bypass the e-graph (optimize returns them unchanged)")
         }
@@ -872,6 +873,7 @@ fn expr_cost(e: &ScalarExpr) -> u64 {
         | ScalarExpr::BitcastPacked(..)
         | ScalarExpr::Local(_)
         | ScalarExpr::ExternPure { .. }
+        | ScalarExpr::IntOp3(..)
         | ScalarExpr::Exec(_) => {
             unreachable!("typed expressions bypass the e-graph (optimize returns them unchanged)")
         }
@@ -947,6 +949,7 @@ fn expr_cmp(a: &ScalarExpr, b: &ScalarExpr) -> std::cmp::Ordering {
             ScalarExpr::Unary(..) => 10,
             ScalarExpr::Select(..) => 11,
             ScalarExpr::Fma(..) => 12,
+            ScalarExpr::IntOp3(..) => 21,
             ScalarExpr::Cast(..) => 13,
             ScalarExpr::Bitcast(..) => 14,
             ScalarExpr::Qualified(..) => 15,
@@ -2458,6 +2461,7 @@ mod tests {
             | ScalarExpr::BitcastPacked(..)
             | ScalarExpr::Local(_)
             | ScalarExpr::ExternPure { .. }
+            | ScalarExpr::IntOp3(..)
             | ScalarExpr::Exec(_) => {
                 unreachable!("typed expressions bypass the e-graph")
             }

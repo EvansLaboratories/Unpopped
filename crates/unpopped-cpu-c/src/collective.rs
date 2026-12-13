@@ -173,6 +173,9 @@ fn group_body(
         CollectiveKind::MatchAll => Err(refuse(
             "CollectiveKind::MatchAll is lowered only by an NVIDIA emitter",
         )),
+        CollectiveKind::TransposeM8N8 => Err(refuse(
+            "CollectiveKind::TransposeM8N8 is lowered only by an NVIDIA emitter",
+        )),
         CollectiveKind::Vote(v) => vote(s, *v),
         CollectiveKind::MatchAny => Ok(match_any(s)),
         _ => Err(refuse("a collective kind this emitter has not been taught")),

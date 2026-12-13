@@ -218,7 +218,7 @@ pub(crate) fn check_row_reduce(
                 check(a, n_inputs, max_reduced, in_stage, is_col)?;
                 check(b, n_inputs, max_reduced, in_stage, is_col)
             }
-            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) => {
+            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
                 check(c, n_inputs, max_reduced, in_stage, is_col)?;
                 check(a, n_inputs, max_reduced, in_stage, is_col)?;
                 check(b, n_inputs, max_reduced, in_stage, is_col)
@@ -424,7 +424,9 @@ pub(super) fn validate_scan(
                 check(a, n_inputs, allow_reduced, ctx, name);
                 check(b, n_inputs, allow_reduced, ctx, name);
             }
-            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) => {
+            ScalarExpr::Select(c, a, b)
+            | ScalarExpr::Fma(c, a, b)
+            | ScalarExpr::IntOp3(_, c, a, b) => {
                 check(c, n_inputs, allow_reduced, ctx, name);
                 check(a, n_inputs, allow_reduced, ctx, name);
                 check(b, n_inputs, allow_reduced, ctx, name);

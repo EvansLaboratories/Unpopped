@@ -103,6 +103,7 @@
 //! mask, not the runtime value.
 
 mod accum_policy;
+mod int_op3;
 mod kernel_async;
 mod kernel_bindless;
 mod kernel_bulk_store;
