@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **U19**: a function template called without `<...>` (`add(p + i, v)`). Only the narrow case is deduced: every template
-//! parameter is a `typename` that some `T*` parameter names, so its type is the argument pointer's pointee. An explicit
-//! specialisation of the same name for that type would be the function C++ calls, so it declines.
+//! **U19**: a function template called without `<...>` (`add(p + i, v)`). Only the narrow cases are deduced: every template
+//! parameter is a `typename` named by some `T*` parameter (the argument pointer's pointee) or some `T`/`T&` parameter given a
+//! name or a literal whose C++ type is certain. An explicit specialisation of the same name for that type would be the
+//! function C++ calls, so it declines.
 
-use super::{R, Walker, text};
+use super::{R, Sym, Walker, text};
 use tree_sitter::Node;
 
 /// The parameters of a function definition, comments left out (none when it has no parameter list).
@@ -16,6 +17,31 @@ fn formals_of(def: Node<'_>) -> Vec<Node<'_>> {
         .named_children(&mut cursor)
         .filter(|p| p.kind() != "comment")
         .collect()
+}
+
+/// `T x`, `T& x`, `const T& x`: not a pointer and not an array.
+fn is_value_param(p: Node<'_>) -> bool {
+    p.child_by_field_name("declarator")
+        .is_some_and(|d| matches!(d.kind(), "identifier" | "reference_declarator"))
+}
+
+/// The type of a decimal literal: `3`, `3u`, `3.0f`, `3.0`. Other forms (hex, long suffixes, exponents) are not read.
+fn literal_spelling(t: &str) -> Option<&'static str> {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let point = |s: &str| {
+        s.split_once('.')
+            .is_some_and(|(a, b)| digits(a) && (b.is_empty() || digits(b)))
+    };
+    if digits(t) {
+        return t.parse::<i32>().ok().map(|_| "int");
+    }
+    if let Some(u) = t.strip_suffix(['u', 'U']) {
+        return (digits(u) && u.parse::<u32>().is_ok()).then_some("unsigned int");
+    }
+    if let Some(f) = t.strip_suffix(['f', 'F']) {
+        return point(f).then_some("float");
+    }
+    point(t).then_some("double")
 }
 
 fn is_pointer_param(p: Node<'_>) -> bool {
@@ -64,21 +90,29 @@ impl<'s, 't> Walker<'s, 't> {
     ) -> R<Option<&'static str>> {
         let mut spelled: Option<&'static str> = None;
         for (p, &a) in formals.iter().zip(args) {
-            let names_it = is_pointer_param(*p)
-                && p.child_by_field_name("type")
-                    .is_some_and(|ty| text(ty, self.src) == param);
-            if !names_it {
+            if p.child_by_field_name("type")
+                .is_none_or(|ty| text(ty, self.src) != param)
+            {
                 continue;
             }
-            // reading the pointer only to learn its type: what it hoisted is dropped, the binding reads it again
-            let hoisted = self.hoisted.len();
-            let ptr = self.ptr_expr(a)?;
-            self.hoisted.truncate(hoisted);
-            let s = ptr
-                .filter(|p| p.lanes == 1 && p.strukt.is_none())
-                .and_then(|p| c_spelling(p.pointee));
-            let Some(s) = s else {
-                return Ok(None);
+            let s = if is_pointer_param(*p) {
+                // reading the pointer only to learn its type: what it hoisted is dropped, the binding reads it again
+                let hoisted = self.hoisted.len();
+                let ptr = self.ptr_expr(a)?;
+                self.hoisted.truncate(hoisted);
+                let s = ptr
+                    .filter(|p| p.lanes == 1 && p.strukt.is_none())
+                    .and_then(|p| c_spelling(p.pointee));
+                let Some(s) = s else {
+                    return Ok(None);
+                };
+                s
+            } else if is_value_param(*p)
+                && let Some(s) = self.certain_spelling(a)
+            {
+                s
+            } else {
+                continue;
             };
             if spelled.is_some_and(|was| was != s) {
                 return self.not_yet(call, format!("`{name}` with conflicting deductions"));
@@ -86,6 +120,21 @@ impl<'s, 't> Walker<'s, 't> {
             spelled = Some(s);
         }
         Ok(spelled)
+    }
+
+    /// The C++ type of an argument that is a scalar name or a literal, where the walker's type is exactly it: `None` for
+    /// anything computed, a `bool`, or a type with more than one C spelling.
+    fn certain_spelling(&self, a: Node<'_>) -> Option<&'static str> {
+        match a.kind() {
+            "number_literal" => literal_spelling(text(a, self.src)),
+            "identifier" => match self.lookup(text(a, self.src))? {
+                Sym::Scalar(local, e, _) if !self.bools.locals.contains(&local) => c_spelling(e),
+                Sym::VecAlloc(alloc, e, 1) if !self.bools.allocs.contains(&alloc) => c_spelling(e),
+                Sym::Element(place, e) if !self.is_bool_place(&place) => c_spelling(e),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// What would make binding the parameters differ from what C++ calls: another plain function of the name (preferred over

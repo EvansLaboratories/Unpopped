@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.124.4` — local references lift
+
+`unpopped-convert`: `T& r = x;`, `auto& e = a[i];` and `const T& c = v;` lift. Verified on the launch oracle (`tests/kernel_body_local_references.rs`).
+
+`unpopped-convert`: a function template called without `<...>` deduces its type from a `T` or `T&` argument that is a name or a literal of type `int`, `unsigned`, `float` or `double`. Anything computed, `bool` or narrower still declines. Verified on the launch oracle (`tests/kernel_body_scalar_deduction.rs`).
+
+`unpopped-convert`: a source function written `auto f(...) -> T` with a scalar or `void` `T` lifts. Verified on the launch oracle (`tests/kernel_body_trailing_return.rs`).
+
+---
+
 ## `0.124.3` — a fallback cluster shape and a dependent-launch opt-in on `LaunchShape`
 
 `LaunchShape::fallback_cluster` and `LaunchShape::dependent_launch` (union row CuTe 62), with the builders
