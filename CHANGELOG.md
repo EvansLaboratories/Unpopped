@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.128.4` — names are looked up by namespace, or decline
+
+`unpopped-convert`: a file-scope constant is looked up from the namespace that uses it, and `ns::N` and `::N` read it. A kernel that reaches a function, struct, enum, alias or template that two namespaces declare now declines, where it could take the other namespace's declaration.
+
+---
+
 ## `0.128.3` — A contraction with transposed operand roles evaluates and lifts (CUDA 55)
 
 - The plan evaluator and `lift_contraction_opdef` read each operand of a contraction by its `ContractionAxes` roles, so `[K,M]`, `[N,K]` and other role orders give the right product. Before, the plan evaluator assumed `[M,K]` by `[K,N]` positions and the lift declined any other order. No key changes.
