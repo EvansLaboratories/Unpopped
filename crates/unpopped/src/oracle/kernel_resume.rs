@@ -220,6 +220,7 @@ impl<'a> Machine<'a> {
             | Stmt::ScatterTensor { .. }
             | Stmt::TensorMapReplace { .. }
             | Stmt::TensorMapFence { .. }
+            | Stmt::ClusterProxyFence { .. }
             | Stmt::TensorMapCopyFence { .. }
             | Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05MmaPair { .. }

@@ -69,6 +69,8 @@ const MAP_REPLACE_REFUSAL: &str =
     "TensorMapReplace (tensormap.replace): only an NVIDIA emitter lowers it";
 const MAP_FENCE_REFUSAL: &str =
     "TensorMapFence (fence.proxy.tensormap::generic): only an NVIDIA emitter lowers it";
+const CLUSTER_PROXY_FENCE_REFUSAL: &str =
+    "ClusterProxyFence (fence.proxy.async::generic at cluster scope): only an NVIDIA emitter lowers it";
 const MAP_COPY_FENCE_REFUSAL: &str =
     "TensorMapCopyFence (tensormap.cp_fenceproxy): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a copy into tensor memory (ROADMAP U86).
@@ -518,6 +520,9 @@ impl<'a> Machine<'a> {
             Stmt::TensorMapFence { .. } => {
                 return Err(KernelTrap::Unsupported(MAP_FENCE_REFUSAL));
             }
+            Stmt::ClusterProxyFence { .. } => {
+                return Err(KernelTrap::Unsupported(CLUSTER_PROXY_FENCE_REFUSAL));
+            }
             Stmt::TensorMapCopyFence { .. } => {
                 return Err(KernelTrap::Unsupported(MAP_COPY_FENCE_REFUSAL));
             }
@@ -809,6 +814,9 @@ impl<'a> Machine<'a> {
             }
             Stmt::TensorMapFence { .. } => {
                 return Err(KernelTrap::Unsupported(MAP_FENCE_REFUSAL));
+            }
+            Stmt::ClusterProxyFence { .. } => {
+                return Err(KernelTrap::Unsupported(CLUSTER_PROXY_FENCE_REFUSAL));
             }
             Stmt::TensorMapCopyFence { .. } => {
                 return Err(KernelTrap::Unsupported(MAP_COPY_FENCE_REFUSAL));

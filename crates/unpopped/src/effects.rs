@@ -488,6 +488,7 @@ impl<'a> Walk<'a> {
             | Stmt::GridDepLaunchDependents
             | Stmt::Fence { .. }
             | Stmt::ProxyFence { .. }
+            | Stmt::ClusterProxyFence { .. }
             | Stmt::TensorMapFence { .. }
             | Stmt::WgmmaFence
             | Stmt::WgmmaCommit

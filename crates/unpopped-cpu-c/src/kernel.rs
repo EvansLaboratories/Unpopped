@@ -507,6 +507,11 @@ impl Emitter<'_> {
                     "a tensor-map fence (TensorMapFence) is lowered by an NVIDIA emitter only",
                 ));
             }
+            Stmt::ClusterProxyFence { .. } => {
+                return Err(refuse(
+                    "a cluster proxy fence (ClusterProxyFence) is lowered by an NVIDIA emitter only",
+                ));
+            }
             Stmt::TensorMapCopyFence { .. } => {
                 return Err(refuse(
                     "a tensor-map copy and fence (TensorMapCopyFence) is lowered by an NVIDIA emitter only",

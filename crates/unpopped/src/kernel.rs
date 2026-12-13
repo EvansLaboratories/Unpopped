@@ -1886,6 +1886,15 @@ pub enum Stmt {
         /// The state space the fence orders: `Shared` only.
         space: MemorySpace,
     },
+    /// One side of a one-directional proxy fence between the generic and async proxies at cluster scope (PTX ISA
+    /// 9.7.15.4). With `acquire` false it is the **release**,
+    /// `fence.proxy.async::generic.release.sync_restrict::shared::cta.cluster`; with `acquire` true the **acquire**,
+    /// `fence.proxy.async::generic.acquire.sync_restrict::shared::cluster.cluster`. It needs a launch with cluster
+    /// dimensions. **Only an NVIDIA emitter lowers it**: the interpreter and `unpopped-cpu-c` refuse it by name.
+    ClusterProxyFence {
+        /// The acquire side rather than the release side.
+        acquire: bool,
+    },
     /// A warpgroup-level asynchronous matrix multiply-accumulate (`wgmma.mma_async.m64nNk16`; ROADMAP U7 S4, **option
     /// A: no swizzle and no descriptor bits are modelled, and there was no ISA text to check them against**). The 128
     /// threads of a warpgroup (a block of `Scope::Warpgroup` groups, 32-lane subgroups, a launch block `[x, 1, 1]` with

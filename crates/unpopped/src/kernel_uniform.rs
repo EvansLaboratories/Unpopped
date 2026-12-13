@@ -585,6 +585,7 @@ impl Walk<'_> {
             | Stmt::ScheduleHint { .. }
             | Stmt::Fence { .. }
             | Stmt::ProxyFence { .. }
+            | Stmt::ClusterProxyFence { .. }
             // its mask names who takes part, so it may sit under thread-dependent control
             | Stmt::MaskedSync { .. }
             | Stmt::CopyAsync { .. }

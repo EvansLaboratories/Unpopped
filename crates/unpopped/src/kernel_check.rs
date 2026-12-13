@@ -667,6 +667,13 @@ fn check_sync_stmt(
                 });
             }
         }
+        Stmt::ClusterProxyFence { .. } => {
+            if !scope_ok(k, crate::exec::Scope::Cluster) {
+                return Err(KernelError::SyncUnsupported {
+                    what: "a ClusterProxyFence in a launch with no cluster dimensions",
+                });
+            }
+        }
         Stmt::Collective { .. } => collective::check_collective(k, st, sc, declared_here)?,
         Stmt::MaskedSync { members } => participants::check_masked_sync(k, members, sc)?,
         Stmt::MaskedCollective { .. } => {
@@ -1146,6 +1153,7 @@ fn check_stmt(
         | Stmt::ScatterTensor { .. }
         | Stmt::TensorMapReplace { .. }
         | Stmt::TensorMapFence { .. }
+        | Stmt::ClusterProxyFence { .. }
         | Stmt::TensorMapCopyFence { .. }
         | Stmt::CopyAsync { .. }
         | Stmt::AsyncCommit

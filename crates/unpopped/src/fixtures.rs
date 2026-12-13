@@ -169,6 +169,7 @@ variants! {
     MatVec { .. },
     OuterAccumulate { .. },
     ProxyFence { .. },
+    ClusterProxyFence { .. },
     Wgmma { .. },
     WgmmaFence,
     WgmmaCommit,
@@ -1326,6 +1327,21 @@ fn proxy_fence() -> KernelFn {
     .with_launch(block32())
 }
 
+/// `ClusterProxyFence`: the release side. Only an NVIDIA emitter lowers it.
+fn cluster_proxy_fence() -> KernelFn {
+    let mut k = f32_kernel(
+        "cluster_proxy_fence",
+        &[],
+        vec![Stmt::ClusterProxyFence { acquire: false }],
+    )
+    .with_launch(block32());
+    k.launch = k.launch.map(|mut l| {
+        l.grid = [2, 1, 1];
+        l.with_cluster([2, 1, 1])
+    });
+    k
+}
+
 /// `Wgmma`: an `m64n8k16` `Bf16` -> `F32` warpgroup MMA with row-major (oracle-only) operand layouts. Needs a
 /// 128-thread launch, `Shared` tiles and a `Private` fragment.
 fn wgmma() -> KernelFn {
@@ -2170,6 +2186,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("MatVec", k(mat_vec())),
         ("OuterAccumulate", k(outer_accumulate())),
         ("ProxyFence", k(proxy_fence())),
+        ("ClusterProxyFence", k(cluster_proxy_fence())),
         ("Wgmma", k(wgmma())),
         ("WgmmaFence", k(wgmma_fence())),
         ("WgmmaCommit", k(wgmma_commit())),
@@ -2493,6 +2510,7 @@ pub fn needs(name: &str) -> &'static str {
         "CopyBulk" | "CopyUnpack" => "launch, shared tile, mbarrier",
         "CopyBulkMulticast" => "launch, two-block cluster, shared tile, mbarrier",
         "MbarCluster" => "launch, two-block cluster, mbarrier",
+        "ClusterProxyFence" => "launch, two-block cluster",
         "CopyTensor" => "launch, shared tile, mbarrier, tensor map",
         "PrefetchTensor" => "launch, tensor map",
         "CopyTensorStore" | "ScatterTensor" => "launch, shared tile, tensor map",
@@ -2551,10 +2569,11 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
-        // U103 two more, U108 one, U52's whole-aggregate load one, U104 two and `TileShape` one
+        // U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
+        // `ClusterProxyFence` one
         assert_eq!(
             ALL.len(),
-            107,
+            108,
             "the Stmt variants this list was written for"
         );
     }
