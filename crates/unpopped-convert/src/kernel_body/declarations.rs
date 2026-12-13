@@ -189,8 +189,8 @@ impl<'s, 't> Walker<'s, 't> {
                 .insert(text(id, self.src).to_string(), Sym::Pointer(p));
             return Ok(());
         }
-        let (ty, e) = self.scalar_initialiser(n, d, declared, value)?;
-        self.bind_scalar(n, id, value, ty, e, out)
+        let (ty, e, boolean) = self.scalar_initialiser(n, d, declared, value)?;
+        self.bind_scalar(n, id, value, (ty, boolean), e, out)
     }
 
     /// The type and initial value of a scalar declarator: converted initialiser, normalised bool, or zero.
@@ -200,8 +200,8 @@ impl<'s, 't> Walker<'s, 't> {
         d: Node<'_>,
         declared: Option<E>,
         value: Option<Node<'_>>,
-    ) -> R<(E, ScalarExpr)> {
-        let is_bool = self.declared_bool(n);
+    ) -> R<(E, ScalarExpr, bool)> {
+        let mut is_bool = self.declared_bool(n);
         let mut ty = declared.unwrap_or(E::I32);
         let e = match value {
             // `bool b = e;` is `e != 0`: normalised, so a value other than 0 or 1 still gives 1
@@ -211,17 +211,23 @@ impl<'s, 't> Walker<'s, 't> {
             }
             Some(v) => {
                 let (e, et) = self.expr(v)?;
-                if declared.is_none() {
-                    ty = et;
+                is_bool = declared.is_none() && self.deduces_bool(v, Some(&e));
+                if is_bool {
+                    ty = E::U8;
+                    self.truth_byte(e, et, v)?
+                } else {
+                    if declared.is_none() {
+                        ty = et;
+                    }
+                    self.convert(e, et, ty, v)?
                 }
-                self.convert(e, et, ty, v)?
             }
             None if declared.is_none() => {
                 return self.not_yet(d, "an `auto` declaration with no initialiser");
             }
             None => self.zero_of(ty, d)?,
         };
-        Ok((ty, e))
+        Ok((ty, e, is_bool))
     }
 
     /// Binds a scalar declarator's name: in memory when its address escapes, else a `Let` local.
@@ -230,7 +236,7 @@ impl<'s, 't> Walker<'s, 't> {
         n: Node<'_>,
         id: Node<'_>,
         value: Option<Node<'_>>,
-        ty: E,
+        (ty, boolean): (E, bool),
         e: ScalarExpr,
         out: &mut Vec<Stmt>,
     ) -> R<()> {
@@ -242,16 +248,14 @@ impl<'s, 't> Walker<'s, 't> {
         {
             self.flush(out);
             self.vector_alloc_declaration(text(id, self.src), (ty, 1), vec![e], out)?;
-            if self.declared_bool(n)
-                && let Some(Sym::VecAlloc(alloc, ..)) = self.lookup(text(id, self.src))
-            {
+            if boolean && let Some(Sym::VecAlloc(alloc, ..)) = self.lookup(text(id, self.src)) {
                 self.bools.allocs.insert(alloc);
             }
             return Ok(());
         }
         self.flush(out);
         let local = self.new_local(ty);
-        if self.declared_bool(n) {
+        if boolean {
             self.bools.locals.insert(local);
         }
         self.scopes.last_mut().expect("a scope is open").insert(
@@ -495,6 +499,7 @@ fn array_symbol(index: u32, ty: E, lanes: u8) -> Sym {
         Sym::Pointer(PtrVal {
             base: PBase::Alloc(index),
             pointee: ty,
+            boolean: false,
             lanes,
             off: ScalarExpr::ConstInt(0, E::I64),
             strukt: None,

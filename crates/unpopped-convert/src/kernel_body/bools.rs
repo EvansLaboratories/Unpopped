@@ -11,6 +11,10 @@ pub(super) struct Bools {
     pub(super) locals: HashSet<u32>,
     pub(super) allocs: HashSet<u32>,
     pub(super) buffers: HashSet<u32>,
+    /// Pointer arrays declared `bool* a[N]`, by IR pointer-array id.
+    pub(super) pointer_arrays: HashSet<u32>,
+    /// Whether the pointer the last pointer place went through points to `bool`.
+    pub(super) through_pointer: bool,
     /// Whether the function being inlined returns `bool`.
     pub(super) returning: bool,
 }
@@ -42,13 +46,76 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
-    /// Whether a store through `place` writes a `bool` element.
+    /// Whether a store through `place` writes a `bool` element. For a pointer place this is the pointer's own type, not the
+    /// memory's (`(unsigned char*)flags` stores bytes), so ask right after the place is resolved.
     pub(super) fn is_bool_place(&self, place: &Place) -> bool {
         match place {
             Place::Logical { buffer, .. } => self.bools.buffers.contains(buffer),
             Place::Alloc { alloc, .. } => self.bools.allocs.contains(alloc),
+            Place::Raw { .. } | Place::AllocRaw { .. } | Place::Ptr { .. } => {
+                self.bools.through_pointer
+            }
             _ => false,
         }
+    }
+
+    /// Whether the C type of the initialiser `v`, lowered to `e`, is `bool`: what `auto` deduces.
+    pub(super) fn deduces_bool(&self, v: Node<'_>, e: Option<&ScalarExpr>) -> bool {
+        let inner = |k: Option<Node<'_>>| k.is_some_and(|k| self.deduces_bool(k, e));
+        let operator = || {
+            v.child_by_field_name("operator")
+                .map_or("", |o| text(o, self.src))
+        };
+        match v.kind() {
+            "true" | "false" => true,
+            "parenthesized_expression" => inner(v.named_child(0)),
+            "comma_expression" => inner(v.child_by_field_name("right")),
+            "binary_expression" => matches!(
+                operator(),
+                "==" | "!=" | "<" | ">" | "<=" | ">=" | "&&" | "||" | "and" | "or" | "not_eq"
+            ),
+            "unary_expression" => matches!(operator(), "!" | "not"),
+            // the arms are not lowered apart, so only what their source says counts
+            "conditional_expression" => ["consequence", "alternative"].iter().all(|arm| {
+                v.child_by_field_name(arm)
+                    .is_some_and(|a| self.deduces_bool(a, None))
+            }),
+            "cast_expression" => v
+                .child_by_field_name("type")
+                .is_some_and(|t| self.is_bool_name(text(t, self.src))),
+            "identifier" if self.lookup(text(v, self.src)).is_none() => self
+                .consts
+                .get(text(v, self.src))
+                .is_some_and(|(t, _)| self.is_bool_name(t)),
+            "identifier" => matches!(
+                self.lookup(text(v, self.src)),
+                Some(Sym::Scalar(l, ..)) if self.bools.locals.contains(&l)
+            ),
+            "call_expression" if self.casts_to_bool(v) => true,
+            _ => e.is_some_and(|e| self.holds_bool(e)),
+        }
+    }
+
+    /// `bool(x)` or `static_cast<bool>(x)`.
+    fn casts_to_bool(&self, call: Node<'_>) -> bool {
+        call.child_by_field_name("function").is_some_and(|f| {
+            let f = text(f, self.src);
+            let named = f
+                .strip_prefix("static_cast<")
+                .and_then(|t| t.strip_suffix('>'));
+            self.is_bool_name(named.unwrap_or(f))
+        })
+    }
+
+    /// Whether `e` is a local that holds a `bool`, or one just loaded from `bool` storage.
+    fn holds_bool(&self, e: &ScalarExpr) -> bool {
+        let ScalarExpr::Local(local) = e else {
+            return false;
+        };
+        self.bools.locals.contains(local)
+            || self.hoisted.iter().any(
+                |s| matches!(s, Stmt::Load { local: l, place } if l == local && self.is_bool_place(place)),
+            )
     }
 
     /// `e` of type `from` as the C type that `to` stands for; `boolean` says that type is `bool`.

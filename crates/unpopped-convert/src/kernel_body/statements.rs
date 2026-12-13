@@ -250,8 +250,9 @@ impl<'s, 't> Walker<'s, 't> {
         rhs: Node<'_>,
         out: &mut Vec<Stmt>,
     ) -> R<()> {
-        let (r, rt) = self.expr(rhs)?;
+        // before `rhs`, which may go through pointers of its own
         let boolean = self.is_bool_place(&place);
+        let (r, rt) = self.expr(rhs)?;
         let value = if op.is_empty() {
             self.convert_c(r, (rt, elem), boolean, rhs)?
         } else {

@@ -17,6 +17,7 @@ use crate::kernel::{
     Block, CallArg, CollectiveKind, KernelFn, Module, Place, PrintPart, PtrBase, PtrExpr, Stmt,
     TileShapeOp,
 };
+use crate::kernel_extern_pure::address_exprs;
 use crate::types::map_children;
 
 /// A piece of storage a kernel can name.
@@ -335,6 +336,9 @@ impl<'a> Walk<'a> {
         | Stmt::While { cond: value, .. } = st
         {
             self.pure_calls(value);
+        }
+        for e in address_exprs(st) {
+            self.pure_calls(e);
         }
         if let Stmt::For {
             start, end, step, ..

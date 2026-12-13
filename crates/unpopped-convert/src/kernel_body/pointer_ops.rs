@@ -19,6 +19,7 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(Some(PtrVal {
                 base: PBase::Alloc(i),
                 pointee: e,
+                boolean: self.bools.allocs.contains(&i),
                 lanes: 1,
                 off: ScalarExpr::ConstInt(0, E::I64),
                 strukt: None,

@@ -15,6 +15,43 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.122.5` — fix: `auto` deduces `bool` in the source walker
+
+`unpopped-convert`: `auto x = e;` whose initialiser has the C type `bool` (a literal, comparison, `&&`, `||`, `!`, a cast to
+`bool`, or a read of a `bool` name, element, field or call result) is now a `bool`, so later stores into it are `!= 0`; so is
+a scalar `bool` parameter. Template-deduced arguments, `auto` return types, `decltype` and references still decline. Tests:
+`kernel_body_bool_conversions.rs`, `kernel_body_struct_layouts.rs`.
+
+---
+
+## `0.122.4` — a pure extern call in an address or a mask
+
+`ScalarExpr::ExternPure` (ROADMAP U11) is now hoisted from the addresses, masks, fills and atomic operands of the
+memory statements too, not only from values, conditions and `For` bounds, and the effects analysis looks in the same
+places. Triton's `pack` needs no field: an asm instance over `N` elements is a declaration with `N` times the
+parameters and results.
+
+---
+
+## `0.122.3` — conversions to `bool` follow C on further routes
+
+- `unpopped-convert`: conversions to `bool` in stores through a `bool*` and in `bool` template arguments follow C.
+
+- `unpopped-convert`: template argument types and explicit specialisation selection follow C++; an argument the walker
+  cannot evaluate beside a specialisation declines.
+
+---
+
+## `0.122.2` — a tensor-memory cell as a memory operand of `Stmt::ExternCall`
+
+A `Place::Alloc` of a `MemorySpace::Tensor` allocation can now be a memory operand of an extern call (ROADMAP U105,
+union row Triton 65): the cell is `lane * columns + column`, the kernel must be launched, the allocation must have the
+shape the `tcgen05` statements take, and the declaration must list `Tensor` in the effect it uses. Ordinary loads and
+stores still refuse tensor memory. The interpreter and `unpopped-cpu-c` refuse the call by name, as they refuse every
+call with memory operands, so only a target body runs it.
+
+---
+
 ## `0.122.1` — docs: review records are no longer kept in this repository
 
 The two review record files are removed, and comments, error text, the roadmap, the changelog and design notes now say what
@@ -1626,11 +1663,11 @@ expressible (one accumulator type per atom). Tests: `tests/mma_atoms_f8_pairs.rs
 
 ---
 
-## `0.66.28` — additive: 1-bit `TileMma`, statement only; lowering held on a patent read (ROADMAP U75)
+## `0.66.28` — additive: 1-bit `TileMma`, statement only; lowering held (ROADMAP U75)
 
 `TileShape` gains `bit_op: Option<BitOp>`, made with `AllocDecl::b1_tile`: `B1` operand tiles whose `TileMma` combines
-bits with `and` or `xor` and counts the set bits into an `S32` sum with `C`. Statement only; lowering is held on a patent
-read: no emitter spells it, there is no `Popc` statement and no per-field count. A `B1` tile cannot be stored. The tile patent text on `Stmt::TileLoad` applies.
+bits with `and` or `xor` and counts the set bits into an `S32` sum with `C`. Statement only; lowering is held:
+no emitter spells it, there is no `Popc` statement and no per-field count. A `B1` tile cannot be stored. The tile patent text on `Stmt::TileLoad` applies.
 Tests: `tests/kernel_tile_b1.rs`.
 
 ---
