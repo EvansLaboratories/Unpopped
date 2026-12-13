@@ -182,6 +182,29 @@ impl TiledCopy {
         Ok(Self { len, tv_s, tv_d })
     }
 
+    /// The copy of [`TiledCopy::new`] that moves every element of the tile exactly once, on both sides (CuTe `PartitionCopy`
+    /// over a tile its threads divide): a loop over each thread's partition then needs no bounds guard.
+    /// [`LayoutError::NotDivisible`] when an element is left out or held twice; [`LayoutError::Overflow`] for a tile of
+    /// more than 2^20 elements, which is not checked.
+    pub fn exact(len: i64, tv_s: Layout, tv_d: Layout) -> Result<Self, LayoutError> {
+        let copy = Self::new(len, tv_s, tv_d)?;
+        if len > 1 << 20 {
+            return Err(LayoutError::Overflow);
+        }
+        for tv in [&copy.tv_s, &copy.tv_d] {
+            if tv.size() != len {
+                return Err(LayoutError::NotDivisible);
+            }
+            let mut held = vec![false; usize::try_from(len).map_err(|_| LayoutError::Overflow)?];
+            for i in 0..len {
+                let element = usize::try_from(tv.call(i)?).ok();
+                let free = element.and_then(|e| held.get_mut(e)).filter(|h| !**h);
+                *free.ok_or(LayoutError::NotDivisible)? = true;
+            }
+        }
+        Ok(copy)
+    }
+
     /// The number of elements of the tile.
     pub fn len(&self) -> i64 {
         self.len
