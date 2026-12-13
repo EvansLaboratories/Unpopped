@@ -176,7 +176,14 @@ impl<'a> Expr<'a> {
             .next()
             .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         {
-            return Ok(self.defs.get(&tok).copied().unwrap_or(0));
+            // an undefined name is 0, as in C; a defined one the pass cannot evaluate must not be
+            return match self.defs.get(&tok) {
+                None => Ok(0),
+                Some(Some(v)) => Ok(*v),
+                Some(None) => Err(format!(
+                    "the macro `{tok}`, which has no integer value, in a preprocessor condition"
+                )),
+            };
         }
         Err(format!("the token `{tok}` in a preprocessor condition"))
     }

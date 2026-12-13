@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.127.2` — `defined` and `#ifdef` see every macro
+
+`unpopped-convert`: `defined(M)`, `#ifdef M` and `#ifndef M` now count a macro whatever its body (function-like, or not an integer), as C does. An `#if` that needs the value of such a macro declines.
+
+---
+
 ## `0.127.1` — a struct field binds to a reference; nested brace lists
 
 `unpopped-convert`: a scalar struct field may be a reference argument or initialise a reference, and a brace list may hold a nested struct's own brace list. Expected values are MSVC's (`tests/kernel_body_struct_values.rs`).
