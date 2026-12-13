@@ -29,10 +29,8 @@ pub(super) fn decline<T>(what: String) -> Res<T> {
 pub(super) struct TParam {
     pub(super) name: String,
     pub(super) is_type: bool,
-    /// A non-type parameter declared `bool`.
-    pub(super) is_bool: bool,
-    /// The declared type of a non-type parameter whose values are not `int`s in C's arithmetic (unsigned, or wider).
-    pub(super) wide: Option<String>,
+    /// A non-type parameter's declared type, with `using` and `typedef` names followed; empty for a type parameter.
+    pub(super) ty: String,
     pub(super) default: Option<String>,
 }
 
@@ -40,13 +38,18 @@ impl TParam {
     /// The text substituted for this parameter given `written`, keeping the parameter's type (textual substitution would
     /// give a number the type of its own spelling). For `bool`, an integer literal is `true` or `false` and any other
     /// expression is cast; for an unsigned or 64-bit type the value is cast, so `N - 1` wraps and `N * N` widens as in C.
-    pub(super) fn value_text(&self, written: String) -> String {
-        if let Some(t) = &self.wide {
-            return format!("(({t})({written}))");
+    /// `earlier` are the substitutions of the parameters before this one, which its type may name (`template <class T, T N>`).
+    pub(super) fn value_text(&self, written: String, earlier: &[(String, String)]) -> String {
+        if self.is_type {
+            return written;
+        }
+        let ty = substitute(&self.ty, earlier);
+        if not_an_int(&ty) {
+            return format!("(({ty})({written}))");
         }
         let bare = written.trim_matches(|c: char| c == '(' || c == ')' || c == ' ');
         match bare.parse::<i128>() {
-            _ if !self.is_bool || matches!(bare, "true" | "false") => written,
+            _ if ty != "bool" || matches!(bare, "true" | "false") => written,
             Ok(v) => (v != 0).to_string(),
             // an expression (`128 + 128`, `K`) converts when it is evaluated
             Err(_) => format!("((bool)({written}))"),
@@ -62,7 +65,19 @@ fn not_an_int(t: &str) -> bool {
     !narrow
         && (t.contains("unsigned")
             || t.contains("long")
-            || matches!(t, "uint32_t" | "uint64_t" | "int64_t" | "size_t"))
+            || matches!(
+                t,
+                "uint"
+                    | "ulong"
+                    | "uint32_t"
+                    | "uint64_t"
+                    | "int64_t"
+                    | "size_t"
+                    | "uintptr_t"
+                    | "intptr_t"
+                    | "ptrdiff_t"
+                    | "ssize_t"
+            ))
 }
 
 /// The kernel's `template<...>` parameters, or `None` for a function that is not directly under a template declaration.
@@ -85,6 +100,7 @@ pub(super) fn params_of_decl<'t>(
     let mut c = list.walk();
     for p in list.named_children(&mut c) {
         let field = |f: &str| p.child_by_field_name(f).map(|n| text(n, src).to_string());
+        let value_type = || resolve_alias(decl, &field("type").unwrap_or_default(), src);
         let one = match p.kind() {
             "type_parameter_declaration" => {
                 let mut k = p.walk();
@@ -95,30 +111,26 @@ pub(super) fn params_of_decl<'t>(
                 name.map(|name| TParam {
                     name,
                     is_type: true,
-                    is_bool: false,
-                    wide: None,
+                    ty: String::new(),
                     default: None,
                 })
             }
             "optional_type_parameter_declaration" => field("name").map(|name| TParam {
                 name,
                 is_type: true,
-                is_bool: false,
-                wide: None,
+                ty: String::new(),
                 default: field("default_type"),
             }),
             "parameter_declaration" => field("declarator").map(|name| TParam {
                 name,
                 is_type: false,
-                is_bool: field("type").as_deref() == Some("bool"),
-                wide: field("type").filter(|t| not_an_int(t)),
+                ty: value_type(),
                 default: None,
             }),
             "optional_parameter_declaration" => field("declarator").map(|name| TParam {
                 name,
                 is_type: false,
-                is_bool: field("type").as_deref() == Some("bool"),
-                wide: field("type").filter(|t| not_an_int(t)),
+                ty: value_type(),
                 default: field("default_value"),
             }),
             other => return decline(format!("the template parameter form `{other}`")),
@@ -163,7 +175,10 @@ fn resolve(params: &[TParam], ctx: &LiftContext, kernel: &str) -> Res<Vec<(Strin
                 .map(|(_, v)| format!("({v})"))
         };
         match given.or_else(|| p.default.clone()) {
-            Some(v) => out.push((p.name.clone(), p.value_text(v))),
+            Some(v) => {
+                let v = p.value_text(v, &out);
+                out.push((p.name.clone(), v));
+            }
             None => {
                 let how = if p.is_type { "with_type" } else { "with_const" };
                 return decline(format!(
@@ -408,15 +423,8 @@ fn call_edits(tree: &Tree, src: &str, inst: &mut Instances) -> Vec<(usize, usize
                     .unwrap_or(written)
             })
             .collect();
-        // beside an explicit specialisation, an argument written through an alias is matched as the type it names
-        let specialised = specs
-            .keys()
-            .any(|k| k.strip_prefix(helper).is_some_and(|r| r.starts_with('<')));
-        let given: Vec<String> = if specialised {
-            given.iter().map(|g| resolve_alias(call, g, src)).collect()
-        } else {
-            given
-        };
+        // an argument written through an alias is the type it names, to a specialisation and to a dependent parameter type
+        let given: Vec<String> = given.iter().map(|g| resolve_alias(call, g, src)).collect();
         // an explicit specialisation with exactly these arguments wins over the primary template
         let values: Vec<String> = given.iter().map(|g| canonical_arg(g)).collect();
         let key = format!("{helper}<{}>", values.join(","));

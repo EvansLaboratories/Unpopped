@@ -80,14 +80,20 @@ fn an_unsigned_or_wide_template_value_keeps_its_type() {
             "S<0>::v()",
             ALL_ONES,
         ),
-        // control: the value still works as an array extent and a loop bound
+    ]);
+}
+
+#[test]
+fn controls_an_extent_a_loop_bound_and_a_narrow_type() {
+    check(&[
+        // the value still works as an array extent and a loop bound
         (
             "template <size_t N> float f() { float a[N] = {0}; a[N - 1] = 7.0f; float s = 0; \
              for (int i = 0; i < N; i++) s += a[i]; return s; }",
             "f<4>()",
             7.0,
         ),
-        // control: a narrow type promotes to `int`
+        // a narrow type promotes to `int`
         (
             "template <unsigned short N> float f() { return (float)(N - 1); }",
             "f<0>()",
@@ -175,4 +181,33 @@ fn a_type_specialisation_is_picked_by_the_type_not_its_spelling() {
         matches!(&got, Err(e) if e.starts_with("lift: NotYetLifted")),
         "{got:?}"
     );
+}
+
+#[test]
+fn a_parameter_type_is_read_as_the_type_it_names() {
+    const ALL_ONES: f64 = 4_294_967_296.0;
+    const F: &str = "float f() { return (float)(N - 1); }";
+    let using = format!("using U = unsigned; template <U N> {F}");
+    let typedef = format!("typedef unsigned U; template <U N> {F}");
+    let chain = format!("using U = unsigned; using V = U; template <V N> {F}");
+    let cuda = format!("template <uint N> {F}");
+    let dependent = format!("template <class T, T N> {F}");
+    check(&[
+        (&using, "f<0>()", ALL_ONES),
+        (&typedef, "f<0>()", ALL_ONES),
+        (&chain, "f<0>()", ALL_ONES),
+        (&cuda, "f<0>()", ALL_ONES),
+        (&dependent, "f<unsigned, 0>()", ALL_ONES),
+        (&dependent, "f<int, 0>()", -1.0),
+        (
+            "using U = unsigned; template <class T, T N> float f() { return (float)(N - 1); }",
+            "f<U, 0>()",
+            ALL_ONES,
+        ),
+        (
+            "using B = bool; template <B X> float f() { return (float)X; }",
+            "f<256>()",
+            1.0,
+        ),
+    ]);
 }

@@ -86,9 +86,7 @@ pub(super) fn type_edits(
         };
         let class = text(name, src);
         let mut given = template_args(args, src);
-        if defs.specs.contains_key(class) {
-            given = given.iter().map(|g| resolve_alias(u, g, src)).collect();
-        }
+        given = given.iter().map(|g| resolve_alias(u, g, src)).collect();
         if let Some(instance) = class_instance(src, class, &given, &defs, inst) {
             edits.push((u.start_byte(), u.end_byte(), instance));
         }
@@ -308,7 +306,7 @@ fn one_spelling(x: String) -> String {
     let name = x.strip_prefix("std::").unwrap_or(&x);
     let one = match name {
         "int32_t" | "signed" | "signedint" => "int",
-        "unsignedint" | "uint32_t" => "unsigned",
+        "unsignedint" | "uint32_t" | "uint" => "unsigned",
         "shortint" | "int16_t" => "short",
         "uint16_t" => "unsignedshort",
         "int8_t" => "signedchar",
@@ -349,7 +347,7 @@ pub(super) fn match_pattern(
                 let v = if p.is_type {
                     giv.clone()
                 } else {
-                    p.value_text(format!("({})", bare(giv)))
+                    p.value_text(format!("({})", bare(giv)), &subs)
                 };
                 match subs.iter().find(|(n, _)| n == pat) {
                     Some((_, old)) if bare(old) != bare(&v) => return None,
@@ -428,16 +426,15 @@ pub(super) fn bind_explicit(params: &[TParam], given: &[String]) -> Option<Vec<(
     if given.len() > params.len() {
         return None;
     }
-    params
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let v = match given.get(i) {
-                Some(a) if p.is_type => a.clone(),
-                Some(a) => format!("({})", bare(a)),
-                None => p.default.clone()?,
-            };
-            Some((p.name.clone(), p.value_text(v)))
-        })
-        .collect()
+    let mut subs = Vec::with_capacity(params.len());
+    for (i, p) in params.iter().enumerate() {
+        let v = match given.get(i) {
+            Some(a) if p.is_type => a.clone(),
+            Some(a) => format!("({})", bare(a)),
+            None => p.default.clone()?,
+        };
+        let v = p.value_text(v, &subs);
+        subs.push((p.name.clone(), v));
+    }
+    Some(subs)
 }
