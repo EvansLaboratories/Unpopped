@@ -5,6 +5,9 @@ use super::globals::fold_with;
 use super::pointer::byte_size;
 use super::*;
 
+/// A place in memory and the type of the element there.
+type Slot = (Place, E);
+
 /// A value and its element type.
 type Typed = (ScalarExpr, E);
 
@@ -281,12 +284,13 @@ impl<'s, 't> Walker<'s, 't> {
     /// [`Self::assign_place`] with the right side already evaluated.
     fn store_value(
         &mut self,
-        (place, elem): (Place, E),
+        target: Slot,
         lhs: Node<'_>,
         op: &str,
-        (r, rt): Typed,
+        value: Typed,
         out: &mut Vec<Stmt>,
     ) -> R<()> {
+        let ((place, elem), (r, rt)) = (target, value);
         let boolean = self.is_bool_place(&place);
         let value = if op.is_empty() {
             self.convert_c(r, (rt, elem), boolean, lhs)?
