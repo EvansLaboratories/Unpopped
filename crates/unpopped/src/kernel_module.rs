@@ -256,6 +256,7 @@ fn holds_barrier(b: &Block, externs: &[ExternDecl]) -> bool {
         | Stmt::TileMma { .. }
         | Stmt::TileFill { .. }
         | Stmt::TileConvert { .. }
+        | Stmt::TileAxpby { .. }
         | Stmt::TileShape { .. }
         | Stmt::TileStore { .. } => true,
         Stmt::MmaRawDescriptor { op, .. } => matches!(**op, Stmt::Wgmma { .. }),

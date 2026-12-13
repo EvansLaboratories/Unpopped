@@ -141,6 +141,7 @@ fn tile_operands(st: &Stmt) -> (u32, Vec<&ScalarExpr>) {
             ..
         } => (*a, moved(dst, elements_per_row, origin)),
         Stmt::TileFill { d, value } => (*d, vec![value]),
+        Stmt::TileAxpby { d, alpha, beta, .. } => (*d, vec![alpha, beta]),
         Stmt::TileShape {
             d,
             op: TileShapeOp::Arange { start, step },
@@ -661,6 +662,7 @@ impl Walk<'_> {
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }
             | Stmt::TileConvert { .. }
+            | Stmt::TileAxpby { .. }
             | Stmt::TileShape { .. }
             | Stmt::TileStore { .. } => {
                 if self.check && (div || *poisoned) {

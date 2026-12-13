@@ -373,10 +373,11 @@ impl Emitter<'_> {
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }
             | Stmt::TileConvert { .. }
+            | Stmt::TileAxpby { .. }
             | Stmt::TileShape { .. }
             | Stmt::TileStore { .. } => {
                 return Err(refuse(
-                    "an opaque-tile statement (TileLoad, TileMma, TileFill, TileStore, TileConvert, TileShape; ROADMAP T2) is not spelled by this emitter",
+                    "an opaque-tile statement (TileLoad, TileMma, TileFill, TileStore, TileConvert, TileShape, TileAxpby; ROADMAP T2) is not spelled by this emitter",
                 ));
             }
             Stmt::MatrixLoad { .. } => {

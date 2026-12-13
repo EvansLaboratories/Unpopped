@@ -1733,6 +1733,21 @@ pub enum Stmt {
         /// The value.
         value: ScalarExpr,
     },
+    /// `d = alpha * x + beta * d` over tiles (CuTe `axpby`). `x` differs from `d` in nothing but its index; the element type
+    /// is `F32`, `F64`, `F16` or `BF16`, and `alpha` and `beta` are of it, the same in every thread of the holder. Both tiles
+    /// are read at every element (a `beta` of zero does not skip `d`), so every element of each must have been written. The
+    /// element is computed in `f64` and rounded to the element type: a device that rounds each product is compared within a
+    /// tolerance, never by bytes. Uniform control, like [`Stmt::TileLoad`].
+    TileAxpby {
+        /// The tile read and written.
+        d: u32,
+        /// The other tile read.
+        x: u32,
+        /// The factor of `x`.
+        alpha: ScalarExpr,
+        /// The factor of `d`.
+        beta: ScalarExpr,
+    },
     /// Convert the tile `a` to the layout of the tile `d` (ROADMAP U108): element `(r, c)` of `d` becomes element `(r, c)` of
     /// `a`. A tile states no layout in the IR (which lane holds which element is the target's choice, per tile), so the
     /// statement changes no value; it is where a target that holds the two tiles differently moves the elements. The two

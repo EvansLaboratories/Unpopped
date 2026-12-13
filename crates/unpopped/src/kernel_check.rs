@@ -712,6 +712,7 @@ fn check_sync_stmt(
         | Stmt::TileMma { .. }
         | Stmt::TileFill { .. }
         | Stmt::TileConvert { .. }
+        | Stmt::TileAxpby { .. }
         | Stmt::TileShape { .. }
         | Stmt::TileStore { .. } => tile::check_tile(k, st, sc)?,
         Stmt::Wgmma { .. } => wgmma::check_wgmma(k, st, sc)?,
@@ -1169,6 +1170,7 @@ fn check_stmt(
         | Stmt::TileMma { .. }
         | Stmt::TileFill { .. }
         | Stmt::TileConvert { .. }
+        | Stmt::TileAxpby { .. }
         | Stmt::TileShape { .. }
         | Stmt::TileStore { .. }
         | Stmt::CopyBulk { .. }
