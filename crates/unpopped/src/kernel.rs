@@ -1620,6 +1620,17 @@ pub enum Stmt {
     /// (`fence.mbarrier_init.release.cluster`). The oracle runs one proxy that sees an initialisation at once, so it does
     /// nothing there; an emitter for hardware spells it. `unpopped-cpu-c` refuses it.
     MbarInitFence,
+    /// Invalidate the `mbarrier` object at `bar` (`mbarrier.inval`), so that its element can be used for something else or
+    /// initialised again. The barrier must be initialised; every later `mbarrier` statement on it, other than
+    /// [`Stmt::MbarInit`], is `KernelTrap::MbarrierMisuse` (a thread still waiting on it included). It is a logged write to
+    /// the element, like the initialisation, so it must be ordered after every other thread's use. Not a rendezvous.
+    /// `unpopped-cpu-c` refuses it.
+    ///
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
+    MbarInval {
+        /// The barrier.
+        bar: Place,
+    },
     /// An `mbarrier` operation on **other blocks of the cluster** (ROADMAP U93): `op` is applied to the barrier at the
     /// same offset as `bar` in the shared memory of each block `target` names (PTX ISA 9.5 9.7.15.16.14 to .16). The
     /// launch must name cluster dimensions.

@@ -628,6 +628,7 @@ impl Walk<'_> {
             | Stmt::MbarCompleteTx { .. }
             | Stmt::MbarExpectTx { .. }
             | Stmt::MbarInitFence
+            | Stmt::MbarInval { .. }
             | Stmt::MbarWait { .. } => {}
             // A `Return` under control that may differ between the lanes of a subgroup takes some lanes out. It is no poison
             // for a barrier (the checker has always accepted one before a `Barrier`; the oracle traps a stranded peer), but
