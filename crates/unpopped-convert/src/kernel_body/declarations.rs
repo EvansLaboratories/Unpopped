@@ -495,6 +495,7 @@ fn array_symbol(index: u32, ty: E, lanes: u8) -> Sym {
         Sym::Pointer(PtrVal {
             base: PBase::Alloc(index),
             pointee: ty,
+            boolean: false,
             lanes,
             off: ScalarExpr::ConstInt(0, E::I64),
             strukt: None,

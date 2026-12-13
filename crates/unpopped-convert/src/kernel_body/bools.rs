@@ -11,6 +11,10 @@ pub(super) struct Bools {
     pub(super) locals: HashSet<u32>,
     pub(super) allocs: HashSet<u32>,
     pub(super) buffers: HashSet<u32>,
+    /// Pointer arrays declared `bool* a[N]`, by IR pointer-array id.
+    pub(super) pointer_arrays: HashSet<u32>,
+    /// Whether the pointer the last pointer place went through points to `bool`.
+    pub(super) through_pointer: bool,
     /// Whether the function being inlined returns `bool`.
     pub(super) returning: bool,
 }
@@ -42,11 +46,15 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
-    /// Whether a store through `place` writes a `bool` element.
+    /// Whether a store through `place` writes a `bool` element. For a pointer place this is the pointer's own type, not the
+    /// memory's (`(unsigned char*)flags` stores bytes), so ask right after the place is resolved.
     pub(super) fn is_bool_place(&self, place: &Place) -> bool {
         match place {
             Place::Logical { buffer, .. } => self.bools.buffers.contains(buffer),
             Place::Alloc { alloc, .. } => self.bools.allocs.contains(alloc),
+            Place::Raw { .. } | Place::AllocRaw { .. } | Place::Ptr { .. } => {
+                self.bools.through_pointer
+            }
             _ => false,
         }
     }

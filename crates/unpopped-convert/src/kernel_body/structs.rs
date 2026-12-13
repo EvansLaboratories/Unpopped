@@ -380,6 +380,7 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(Sym::Pointer(super::pointer::PtrVal {
             base: super::pointer::PBase::Alloc(alloc),
             pointee: elem,
+            boolean: false,
             lanes,
             off: ScalarExpr::ConstInt(0, E::I64),
             strukt: None,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Aliases and specialisation instances of the template expander: local alias arguments, member aliases, instance naming (split out of `templates.rs`, ROADMAP U39 slice C2).
 
+use super::class_templates::canonical_arg;
 use super::class_templates::*;
 use super::templates::*;
 use super::text;
@@ -38,6 +39,44 @@ pub(crate) fn local_alias_arg(
         .collect();
     let (ct, subs) = pick_class_template(class.trim(), &given, (primary, specs), src)?;
     member_alias(ct, member.trim(), &subs, src)
+}
+
+/// `written` with the `using` or `typedef` names in scope before `at` followed to what they name (function, namespace or file
+/// scope, the nearest first). Anything that is not such a name is returned as written.
+pub(crate) fn resolve_alias(at: Node<'_>, written: &str, src: &str) -> String {
+    let mut name = written.to_string();
+    // a chain of aliases, bounded so a self-referring one stops
+    for _ in 0..8 {
+        match scoped_alias(at, &name, src) {
+            Some(next) => name = next,
+            None => break,
+        }
+    }
+    name
+}
+
+/// The type the nearest `using ident = ...;` or `typedef ... ident;` before `at` gives `ident`.
+fn scoped_alias(at: Node<'_>, ident: &str, src: &str) -> Option<String> {
+    let scopes = std::iter::successors(at.parent(), Node::parent);
+    for scope in scopes {
+        let mut c = scope.walk();
+        let found = scope
+            .named_children(&mut c)
+            .take_while(|n| n.start_byte() < at.start_byte())
+            .filter_map(|n| {
+                let name = match n.kind() {
+                    "alias_declaration" => n.child_by_field_name("name"),
+                    "type_definition" => n.child_by_field_name("declarator"),
+                    _ => None,
+                }?;
+                (text(name, src) == ident).then(|| n.child_by_field_name("type"))?
+            })
+            .last();
+        if let Some(t) = found {
+            return Some(text(t, src).trim().to_string());
+        }
+    }
+    None
 }
 
 /// The text of the `using ident = ...;` written before `call` in its enclosing function.
@@ -102,7 +141,7 @@ pub(crate) fn specialisation_key(id: Node<'_>, src: &str) -> Option<String> {
     let mut c = args.walk();
     let parts: Vec<String> = args
         .named_children(&mut c)
-        .map(|a| text(a, src).trim().to_string())
+        .map(|a| canonical_arg(text(a, src).trim()))
         .collect();
     Some(format!("{name}<{}>", parts.join(",")))
 }
