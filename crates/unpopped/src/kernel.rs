@@ -2705,8 +2705,10 @@ pub enum Stmt {
         results: Vec<u32>,
         /// The memory operands, in the declaration's [`ExternDecl::mem`] order: a [`Place`] each, which the call reads
         /// or writes as the declaration says (ROADMAP U11, Triton 65). A place, never a view value: a view stays
-        /// `Place` arithmetic. The oracle and `unpopped-cpu-c` do not run a call that has any (there is no reference
-        /// to run); only a target body does.
+        /// `Place` arithmetic. A [`Place::Alloc`] of a [`MemorySpace::Tensor`] allocation names one tensor-memory cell,
+        /// `lane * columns + column`, in a launched kernel: the only way a statement other than the `tcgen05` ones reaches
+        /// tensor memory. The oracle and `unpopped-cpu-c` do not run a call that has any (there is no reference to run);
+        /// only a target body does, and an emitter for a target with no tensor memory declines it by name.
         #[serde(default)]
         places: Vec<Place>,
     },

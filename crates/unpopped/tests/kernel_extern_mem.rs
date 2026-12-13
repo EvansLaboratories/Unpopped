@@ -232,3 +232,54 @@ fn the_effects_count_each_place_as_read_and_written() {
     let e = module_effects(&none, 0).expect("entry");
     assert!(e.reads.is_empty() && e.writes.is_empty());
 }
+
+/// `main` with a `Tensor` allocation of `lanes` cells beside the `Shared` array, and a call that writes one cell of it.
+fn tensor_module(cells: u32, index: ScalarExpr) -> Module {
+    let mut m = module(vec![global(1), Place::Alloc { alloc: 1, index }], stage());
+    m.fns[0].allocs.push(AllocDecl::new(
+        "tmem",
+        MemorySpace::Tensor,
+        U32,
+        Extent::Static(cells),
+    ));
+    m.externs[0].effects.writes = vec![MemorySpace::Tensor];
+    m
+}
+
+#[test]
+fn a_tensor_memory_cell_is_a_memory_operand() {
+    let m = tensor_module(128 * 8, cu(130));
+    assert_eq!(check_module(&m, 0), Ok(()));
+    let e = module_effects(&m, 0).expect("entry");
+    assert!(e.writes.contains(&Storage::Alloc(1)), "{:?}", e.writes);
+    let mut args = [buffer(), buffer()];
+    match run_launch_module(&m, 0, &mut args) {
+        Err(KernelTrap::Unsupported(why)) => assert!(why.contains("memory operands"), "{why}"),
+        other => panic!("expected the refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_tensor_operand_is_held_to_the_tensor_memory_rules() {
+    // not 128 lanes of whole columns
+    assert!(matches!(
+        check_module(&tensor_module(64, cu(0)), 0),
+        Err(KernelError::Tcgen05Unsupported { .. })
+    ));
+    // a cell index that is not an integer
+    assert!(matches!(
+        check_module(
+            &tensor_module(128, ScalarExpr::Bitcast(Box::new(cu(0)), F32)),
+            0
+        ),
+        Err(KernelError::BadPlace { buffer: 1 })
+    ));
+    // the space has to be listed like any other
+    let mut m = tensor_module(128, cu(0));
+    m.externs[0].effects.writes = vec![MemorySpace::Shared];
+    refused(&m, "space the declaration does not list");
+    // no launch, no tensor memory
+    let mut m = tensor_module(128, cu(0));
+    m.fns[0].launch = None;
+    assert!(check_module(&m, 0).is_err());
+}

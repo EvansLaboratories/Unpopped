@@ -80,11 +80,11 @@ fn check_memory(d: &ExternDecl) -> Result<(), KernelError> {
             "a declared memory effect that its memory operands do not match (an operand that reads needs a read space, and a read space needs an operand that reads; the same for writes)",
         ));
     }
-    let reachable = |s: &MemorySpace| !s.is_tile() && *s != MemorySpace::Tensor;
+    let reachable = |s: &MemorySpace| !s.is_tile();
     if !e.reads.iter().chain(&e.writes).all(reachable) || e.writes.contains(&MemorySpace::Constant)
     {
         return Err(refuse(
-            "a memory space a place operand cannot name (a tile, tensor memory, or a write to Constant)",
+            "a memory space a place operand cannot name (a tile, or a write to Constant)",
         ));
     }
     if !d.mem.is_empty() && d.reference.is_some() {

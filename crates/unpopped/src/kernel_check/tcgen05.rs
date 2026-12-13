@@ -18,7 +18,7 @@ fn refuse(what: &'static str) -> KernelError {
 }
 
 /// The element type of the tensor-memory allocation `alloc`, once it is shown to be one.
-fn check_tmem(k: &KernelFn, alloc: u32) -> Result<ElementKind, KernelError> {
+pub(super) fn check_tmem(k: &KernelFn, alloc: u32) -> Result<ElementKind, KernelError> {
     let Some(a) = k.allocs.get(alloc as usize) else {
         return Err(refuse("a tensor allocation that is not declared"));
     };
