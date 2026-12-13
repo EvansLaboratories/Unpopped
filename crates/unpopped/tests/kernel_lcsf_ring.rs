@@ -94,9 +94,9 @@ fn drain() -> Stmt {
     }
 }
 
-/// The kernel on `blocks` resident blocks; without `barrier` a thread refills a stage others are still draining.
-fn kernel(blocks: u32, barrier: bool) -> KernelFn {
-    let mut one_task = vec![
+/// One iteration: compute the task into its stage while the previous task's stage is stored out.
+fn one_task(barrier: bool) -> Vec<Stmt> {
+    let mut out = vec![
         Stmt::Load {
             local: VALUE,
             place: task_element(0, local(TASK)),
@@ -106,12 +106,12 @@ fn kernel(blocks: u32, barrier: bool) -> KernelFn {
             value: add(mul(local(VALUE), c(3)), local(TASK)),
         },
     ];
-    one_task.push(drain());
+    out.push(drain());
     // the next task fills the stage just drained
     if barrier {
-        one_task.push(Stmt::barrier(Scope::Block));
+        out.push(Stmt::barrier(Scope::Block));
     }
-    one_task.extend([
+    out.extend([
         Stmt::Assign {
             local: PENDING,
             value: local(TASK),
@@ -121,6 +121,11 @@ fn kernel(blocks: u32, barrier: bool) -> KernelFn {
             value: sub(c(1), local(SLOT)),
         },
     ]);
+    out
+}
+
+/// The kernel on `blocks` resident blocks; without `barrier` a thread refills a stage others are still draining.
+fn kernel(blocks: u32, barrier: bool) -> KernelFn {
     let body = vec![
         Stmt::Let {
             local: PENDING,
@@ -136,7 +141,7 @@ fn kernel(blocks: u32, barrier: bool) -> KernelFn {
             end: local(NTASKS),
             step: id(ExecId::GridDim(0)),
             unroll: Unroll::default(),
-            body: Block(one_task),
+            body: Block(one_task(barrier)),
         },
         // finalize: the last task is still in its stage
         drain(),

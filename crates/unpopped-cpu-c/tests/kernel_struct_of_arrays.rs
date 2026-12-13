@@ -18,22 +18,13 @@ fn tid() -> ScalarExpr {
     ScalarExpr::Exec(ExecId::ThreadIdx(0))
 }
 
-#[test]
-fn the_members_are_named_aligned_and_separate() {
-    let member = |name, elem| {
-        AllocDecl::new(name, MemorySpace::Shared, elem, Extent::Static(N)).with_align_bytes(64)
-    };
-    let allocs =
-        AllocDecl::struct_of_arrays("storage", vec![member("key", U32), member("value", F32)]);
-    let names: Vec<&str> = allocs.iter().map(|a| a.name.as_str()).collect();
-    assert_eq!(names, ["storage.key", "storage.value"]);
-    assert!(allocs.iter().all(|a| a.align_bytes == Some(64)));
-
+/// Each thread writes both members at its index, then reads the key back after a barrier.
+fn kernel(allocs: Vec<AllocDecl>) -> KernelFn {
     let at = |alloc| Place::Alloc {
         alloc,
         index: tid(),
     };
-    let kernel = KernelFn::new(
+    KernelFn::new(
         "soa",
         U32,
         vec![Param::buffer("out", U32, BufferRole::Write, Some(1))],
@@ -69,7 +60,21 @@ fn the_members_are_named_aligned_and_separate() {
         ]),
     )
     .with_launch(LaunchShape::new([N, 1, 1], [1, 1, 1]))
-    .with_allocs(allocs);
+    .with_allocs(allocs)
+}
+
+#[test]
+fn the_members_are_named_aligned_and_separate() {
+    let member = |name, elem| {
+        AllocDecl::new(name, MemorySpace::Shared, elem, Extent::Static(N)).with_align_bytes(64)
+    };
+    let allocs =
+        AllocDecl::struct_of_arrays("storage", vec![member("key", U32), member("value", F32)]);
+    let names: Vec<&str> = allocs.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["storage.key", "storage.value"]);
+    assert!(allocs.iter().all(|a| a.align_bytes == Some(64)));
+
+    let kernel = kernel(allocs);
 
     let out = TypedBuffer::new(U32, vec![i64::from(N)], vec![1], vec![0; N as usize * 4]);
     let mut args = [KernelArg::Buffer(out)];
