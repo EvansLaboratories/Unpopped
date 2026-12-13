@@ -121,8 +121,8 @@ impl<'s, 't> Walker<'s, 't> {
         let Some((target, ty, boolean)) = self.step_target(arg)? else {
             return Ok(None);
         };
-        if int_range(ty).is_none() {
-            return self.not_yet(arg, "an increment of something that is not an integer");
+        if int_range(ty).is_none() && !matches!(ty, E::F32 | E::F64) {
+            return self.not_yet(arg, "an increment of something that is not a number");
         }
         if boolean {
             return self.not_yet(arg, "an increment of a `bool`");
@@ -141,8 +141,8 @@ impl<'s, 't> Walker<'s, 't> {
         at: Node<'_>,
         out: &mut Vec<Stmt>,
     ) -> R<(u32, u32)> {
-        // C adds `int` 1 to a narrower operand, and the IR has no narrow integer leaf
-        let one_ty = if byte_size(ty).is_some_and(|s| s < 4) {
+        // C adds `int` 1: to a narrower operand (the IR has no narrow integer leaf) and to a floating one
+        let one_ty = if byte_size(ty).is_some_and(|s| s < 4) || int_range(ty).is_none() {
             E::I32
         } else {
             ty

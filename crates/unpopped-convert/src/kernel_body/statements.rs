@@ -371,10 +371,11 @@ impl<'s, 't> Walker<'s, 't> {
     pub(super) fn lit_one_for(sym: Option<Sym>) -> Option<(ScalarExpr, E)> {
         match sym {
             Some(Sym::Scalar(_, t, _) | Sym::VecAlloc(_, t, 1) | Sym::Element(_, t))
-                if int_range(t).is_some() =>
+                if int_range(t).is_some() || matches!(t, E::F32 | E::F64) =>
             {
-                // C adds `int` 1 to a narrower operand, and the IR has no narrow integer leaf
-                let one = if byte_size(t).is_some_and(|s| s < 4) {
+                // C adds `int` 1: to a narrower operand (the IR has no narrow integer leaf) and to a floating one, which the
+                // usual conversions then turn into its type
+                let one = if byte_size(t).is_some_and(|s| s < 4) || int_range(t).is_none() {
                     E::I32
                 } else {
                     t

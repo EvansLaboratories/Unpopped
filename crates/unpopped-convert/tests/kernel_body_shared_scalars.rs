@@ -58,8 +58,7 @@ fn one_thread_writes_and_every_thread_reads_after_the_barrier() {
     let src = format!(
         "{HEAD}__shared__ float s, t; if (threadIdx.x == 0) {{ s = x[i]; t = 1.0f; t += s; t++; }} __syncthreads(); out[i] = s * 100.0f + t; }}"
     );
-    // `t++` on a float is not lifted; the integer form is below
-    assert!(launched(&src).is_err());
+    assert_eq!(run(&src).expect("runs"), per_block(103.0, 1012.0));
     let src = format!(
         "{HEAD}__shared__ float s; __shared__ int t; if (threadIdx.x == 0) {{ s = x[i]; s += 0.5f; t = 1; t++; }} __syncthreads(); out[i] = s * 100.0f + (float)t; }}"
     );

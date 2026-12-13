@@ -152,7 +152,6 @@ fn a_loop_bound_that_the_body_steps_declines() {
 #[test]
 fn what_cannot_be_stepped_declines() {
     declines(&[
-        "float a[1]; a[0]++; out[0] = 0;",
         "bool a[1]; a[0]++; out[0] = 0;",
         "int2 d[1]; d[0]++; out[0] = 0;",
         "int* ps[1]; ps[0] = out; ps[0]++; out[0] = 0;",
