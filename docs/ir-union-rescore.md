@@ -170,7 +170,7 @@ Per-row evidence for every changed row, and the blocker and PR estimate for ever
 - **Nothing was built or run** (read-only). A statement-level check of the 192 `file.rs::test_name` pairs the seven files cite found 191 present at b21af35c (the 192nd is the module name `tests`, a mis-quote) and every cited test file present; presence is not proof the test asserts the claim. One downward move and one test family (`kernel_matrix_store.rs`) were opened by hand.
 - **Oracle semantics for three families have no second source in the repository**: the `mbarrier` phase/parity rule (`docs/options-u8-copy-atoms.md`), the `stmatrix` row rule (ROADMAP U8b says by symmetry), and the `wgmma`/`tcgen05` fragment layouts. The oracle runs them, but a Yes on those rows means "the oracle executes our reading", not "matches hardware".
 - **Judgement calls that move the headline**: CUTLASS 61 (counted Partial; Yes would be 163/250), ThunderKittens 27 and CUDA 23 (`mbarrier`; Yes on a lenient bar, no `inval`, no non-blocking test-wait, no returned token: strict gives -2 Yes), CuTe 58 and Slang 6 and 12 (generous Partials; strict gives -3 Partial, +3 No). Strict: Yes 160, Partial 250, index 56.2%. Lenient: 57% at most. The sums of the seven agents' PR estimates count a capability once per survey it appears in.
-- **Patent rows** are in the "blocked" list below as PATENT. The blocker is the PATENT-SWEEP.md section named in each survey file; no capability is called clear, and this is research, not an opinion of counsel. Only sections relevant to each row were read, not all 106 KB.
+- **Patent rows** are in the "blocked" list below as PATENT. The blocker is the the review record section named in each survey file; no capability is called clear, and this is research, not an opinion of counsel. Only sections relevant to each row were read, not all 106 KB.
 - **Equal weight per row** and **a Partial counts half**, as before. 32 rows are OUTSCOPE (host-side or frontend; listed per survey); if the PM rules them n/a rather than gaps the index rises (about 60% at today's counts), but that is a ruling, not a measurement.
 
 ### Where the work stands: the 345 rows that are not a full Yes, by what blocks them
@@ -184,7 +184,7 @@ Per-row evidence for every changed row, and the blocker and PR estimate for ever
 | LANE (another lane or repo: Fuel, KISS, Baracuda, fishstringer, Vulkane) | 23 | no |
 | OUTSCOPE (host-side or frontend; needs a "not IR" ruling) | 32 | n/a |
 
-Every blocked row, by survey (numbers are the survey's row numbers; the survey file names the missing piece and the PATENT-SWEEP section or ROADMAP row for each):
+Every blocked row, by survey (numbers are the survey's row numbers; the survey file names the missing piece and the the review record section or ROADMAP row for each):
 - **DECISION:** CUDA 13, 17, 26, 44, 55, 75, 78, 80, 81, 90, 91, 93; CuTe 3, 15, 17, 22, 23, 24, 25, 26, 27, 30, 31, 40, 47, 66; CUTLASS 14, 20, 21, 41, 52, 53, 54, 72, 76, 78, 79; Mojo 17, 38; Slang 19, 25, 26, 36, 49; ThunderKittens 1, 2, 3, 5, 6, 29, 30, 38, 39, 54, 59; Triton 5, 36, 52, 65.
 - **LANE:** CUDA 56, 61, 62, 64, 65; CuTe 39; CUTLASS 3, 4, 5, 15, 23, 31, 35, 38, 51; Mojo 44, 48, 71, 72; Slang 50, 52; ThunderKittens 35, 58.
 - **TRIGGER:** CUDA 4, 15, 25, 38, 39, 42, 46, 47, 48, 59, 79; CuTe 20, 36, 42, 48, 62; CUTLASS 25, 61, 83; Mojo 49, 52, 53, 54; Slang 5, 8, 9, 30; ThunderKittens 9, 22, 23, 25, 26, 48, 55; Triton 2, 10, 11, 12, 13, 18, 30, 31, 56, 60.

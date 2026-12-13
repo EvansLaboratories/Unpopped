@@ -38,7 +38,7 @@ Yes rows spot-checked at b21af35c for a downward move or a stale citation (all s
 
 ## Rows still not a full Yes at b21af35c (37)
 
-Blocker codes read from ROADMAP.md section 6.7 (U-rows) and docs/PATENT-SWEEP.md. PRs = my estimate of ~150k-diff-character PRs for the Unpopped lane, alone. Per the 2026-11-15 PM ruling quoted in `docs/options-u7-mma-atoms.md` ("the IR is the union regardless of an emitter") an emitter asking is not required for U7/U8 work; where a ROADMAP row still names a trigger I say so.
+Blocker codes read from ROADMAP.md section 6.7 (U-rows) and the review record. PRs = my estimate of ~150k-diff-character PRs for the Unpopped lane, alone. Per the 2026-11-15 PM ruling quoted in `docs/options-u7-mma-atoms.md` ("the IR is the union regardless of an emitter") an emitter asking is not required for U7/U8 work; where a ROADMAP row still names a trigger I say so.
 
 | # | Capability | IR | ORACLE | What is missing | Blocker | PRs |
 |---|---|---|---|---|---|---|
@@ -53,12 +53,12 @@ Blocker codes read from ROADMAP.md section 6.7 (U-rows) and docs/PATENT-SWEEP.md
 | 9 | Global layout `gl` (static/dynamic dims, TMA descriptor bundle) | Partial | Partial | A descriptor attribute and a static-vs-dynamic dim marker | TRIGGER: U8c ("a descriptor operand kind lands" / sm_90 emitter asks) | with #22 |
 | 12 | Scope attribute on every op | Partial | Partial | `Collective` at `Warpgroup` scope; a test that names `Scope::Warpgroup` on a `Barrier`/`Fence`/atomic | READY: no row | 1 |
 | 14 | Leader election | Partial | Yes | `elect.sync` any-active-lane choice (an `ElectOne` predicate); `LaneId == 0` already runs | READY: no row | 1 |
-| 16 | Warpgroup `wgmma` | Partial | Yes | Register-resident A, transposed operands, fp8/tf32/sparse inputs, fp16 accumulate, `wgmma.fence`, descriptors and swizzle | READY: U7 S4 (descriptor/swizzle part first needs the U7 S4 re-read in PATENT-SWEEP.md "U7 S4"; its hit 22 claims are unread) | 2-3 |
+| 16 | Warpgroup `wgmma` | Partial | Yes | Register-resident A, transposed operands, fp8/tf32/sparse inputs, fp16 accumulate, `wgmma.fence`, descriptors and swizzle | READY: U7 S4 (descriptor/swizzle part first needs the U7 S4 re-read in the review record "U7 S4"; its hit 22 claims are unread) | 2-3 |
 | 17 | wgmma operand legality table | No | No | Per-variant legality (dtype pairs, ABt rule) beyond the one modelled variant | READY: U7 S4 | with #16 |
 | 18 | Blackwell `tcgen05` | Partial | Yes | `cta_group::2`, A in TMEM, descriptors, alloc/dealloc, 8-bit/tf32/sparse/block-scaled kinds, other shapes | READY: U7 S5 | 2-3 |
 | 19 | Block-scaled MMA (mxfp8, nvfp4) | Partial | Partial | Only a toy `F32` atom is tested; no `F8E8M0` scale, no fp8 operand atom (grep `F8E8M0\|F4E2M1\|Fp8` over `kernel_mma.rs`, `kernel_mma_flags.rs`, `mma_atoms.rs`, `kernel_check/mma.rs`, `mma.rs`: 0 hits; control `with_block_scale` in `kernel_mma_flags.rs`: 4). The fp4-operand half waits on #54 | READY: U7 S3 (the PTX scaled constructor is held until its lane tables have a second source, ROADMAP U7) | 1 |
 | 20 | Complex MMA | No | No | No complex atom (grep `Complex` in `kernel.rs`, `exec.rs`, `mma.rs`, `kernel_check/`: 0 hits; control `MmaAtom`: 40) | READY: no row | with #8 |
-| 22 | TMA tensor load (descriptor, coords, axis, cache policy) | Partial | Yes | Tensor-map descriptor operand and tile copy (1-D `CopyBulk` exists) | TRIGGER: U8c ("tensor-map (descriptor) copies open"; trigger: Baracuda's sm_90 emitter asks, or a descriptor operand kind lands); PATENT-SWEEP.md "U8c slice 2" re-read trigger applies | 2-3 |
+| 22 | TMA tensor load (descriptor, coords, axis, cache policy) | Partial | Yes | Tensor-map descriptor operand and tile copy (1-D `CopyBulk` exists) | TRIGGER: U8c ("tensor-map (descriptor) copies open"; trigger: Baracuda's sm_90 emitter asks, or a descriptor operand kind lands); the review record "U8c slice 2" re-read trigger applies | 2-3 |
 | 23 | TMA store, reduce-stores, store commit/wait groups | Partial | Partial | Async store direction and its commit/wait; `AtomicRmw` combines per element only | TRIGGER: U8c | 1-2 |
 | 24 | TMA / tensormap prefetch hint | No | No | A prefetch statement (only `CopyAsync::l2_prefetch`, a size hint, exists; grep `^\s+Prefetch\|tensormap\|Stmt::Prefetch` in `kernel.rs`: 0 hits; control `l2_prefetch`: 3) | - | 1 |
 | 25 | OOB zero-fill of a tile load | Partial | Yes | Tying zero-fill to a tile/TMA load (`CopyAsync::valid` zero-fills, `kernel_unroll_copy_forms.rs::valid_reads_that_many_elements_and_zero_fills_the_rest`; `CopyBulk` has no `valid`) | TRIGGER: U8c | with #22 |
@@ -88,7 +88,7 @@ Each row is counted once, under its anchor.
 
 | Theme | Rows | Blocker | PRs | Order and why |
 |---|---|---|---|---|
-| A. Close what the existing slices left open in U7 (wgmma operands and legality; tcgen05 alloc/CTA pair/kinds; TMEM store and shapes) | 7, 16, 17, 18, 40 | READY (U7 S4, S5) | 4-6 (16: 2-3; 18: 2-3; 7, 17, 40 ride along) | First: largest TK block (the Hopper/Blackwell MMA path) already scaffolded and tested; do the patent re-reads in PATENT-SWEEP.md "U7 S4"/"U7 S5" before the descriptor/alloc/CTA-pair parts. |
+| A. Close what the existing slices left open in U7 (wgmma operands and legality; tcgen05 alloc/CTA pair/kinds; TMEM store and shapes) | 7, 16, 17, 18, 40 | READY (U7 S4, S5) | 4-6 (16: 2-3; 18: 2-3; 7, 17, 40 ride along) | First: largest TK block (the Hopper/Blackwell MMA path) already scaffolded and tested; do the patent re-reads in the review record "U7 S4"/"U7 S5" before the descriptor/alloc/CTA-pair parts. |
 | B. Conformance kernels for pipelines and persistent scheduling (stage ring with mbarriers, producer/consumer, megakernel interpreter, `sm_id`) | 42, 43, 44, 12, 14 | READY (U8 S4; no row for 12, 14) | 3.5-6 (42: 1; 43: 1-2; 44: 1; 12: 1; 14: 1) | Second: no IR node needed except a small `ExecId`/`Collective` scope/`ElectOne` increment; all ingredients landed in the last 10 days and have no composed test, so these turn the 78c7d38e "No" cluster into running evidence cheaply. |
 | C. Block-scaled MMA with fp8 scales, a swizzle attribute, complex tiles | 19, 4, 8, 20 | READY (U7 S3; no row) | 4-5 (19: 1; 4: 1; 8: 2-3) | Third: independent, small to medium; 19 first (needs only `F8E8M0` and an fp8 atom). |
 | D. Metal 8x8 atom | 60 | READY (no row) | 1 | With C; check the lane-layout source before starting. |

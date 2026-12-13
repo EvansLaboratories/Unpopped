@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! A shared-memory tile addressed through an XOR swizzle at the kernel layer (CUTLASS survey row 66: swizzled shared tiles,
-//! `Crosswise`/`Congruous`, the CuTe `Swizzle`). The swizzle is index arithmetic only (`col ^ row`), the pure-data form of
-//! `docs/PATENT-SWEEP.md` idea 15 (no copy hardware, no lookup tables). An 8 x 8 transpose goes through the tile: thread
+//! `Crosswise`/`Congruous`, the CuTe `Swizzle`). The swizzle is index arithmetic only (`col ^ row`), the pure-data form
+//! (no copy hardware, no lookup tables). An 8 x 8 transpose goes through the tile: thread
 //! `(x, y)` stores `in[y][x]` at `tile[y][x ^ y]`, the block synchronises, and thread `(x, y)` loads `tile[x][y ^ x]`, which
 //! holds `in[x][y]`, and stores it as `out[y][x]`.
 

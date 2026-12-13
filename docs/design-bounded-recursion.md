@@ -3,7 +3,7 @@
 
 **Built:** `KernelFn::max_depth`, `KernelTrap::DepthExceeded`, `tests/kernel_bounded_recursion.rs`. Differences from the note below: the bounds of the functions on cycles sum to at most 64; a cycle through a `LaunchGrid` stays refused; `unpopped-cpu-c` declines a `max_depth` by name instead of spelling recursion (not built). The text below is the note as written.
 
-Written 2026-11-29 by `unpopped-leaves` at pm-kernels' notice `board-530`: the launch-and-wait statement of U49 **stays HELD** (the two file wrappers, 17/169,283 and 16/746,714, are unreadable to a lane); the **recursion with a depth bound** is the part no read has put a claim limb on, so it is written up as the option-C candidate. **A note: no code.** `docs/design-device-launch-and-recursion.md` states the proposal in two paragraphs; this note is what it needs.
+Written 2026-11-29 by `unpopped-leaves` at pm-kernels' notice `board-530`: the launch-and-wait statement of U49 **stays HELD**; the **recursion with a depth bound** is written up as the option-C candidate. **A note: no code.** `docs/design-device-launch-and-recursion.md` states the proposal in two paragraphs; this note is what it needs.
 
 ## The semantics
 
@@ -28,7 +28,7 @@ A self-recursive factorial to depth 5 returns the value; the same function at `m
 
 Additive in the type system (a field and a trap variant on `non_exhaustive` types; `KernelError::CallCycle` unchanged). The only behavioural widening is that `check_module` now accepts some cyclic modules, so an emitter that assumed an acyclic module must spell the recursion or decline by name (the counts for baracuda, vulkane and the Slang emitter are to be measured when the slice starts). Size M: the checker pass and the fixpoint are about 120 lines, the oracle counter 40, the cpu-c forward declarations and guard 80, tests the rest.
 
-## Patent
+## Review
 
 The row stays held until pm-kernels and CireSnave decide board 530 (option C builds this half only).
 

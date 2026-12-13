@@ -61,8 +61,8 @@ Q1 (`docs/ir-union-rulings.md`): **A** a tensor/tile value in the IR; **B** reci
 
 New `Stmt` variants (4: `TileLoad`, `TileMma`, `TileStore`, `TileFill`; `TileMap` only with the WMMA lowering) and a new `MemorySpace` variant: **BREAKING** for every exhaustive match (`unpopped-convert`, `unpopped-cpu-c`, the Baracuda and Vulkane emitter crates); batch with the U8c lineage (Q14 A). Slices, red-first: (1) `MemorySpace::Tile` + `TileShape` + checker (uniform control, subgroup of 32, element types, `Shared`/`Global` places); (2) oracle for the three statements with the differential against a hand-written product; (3) the serial C (the CPU reference can run it: a tile is a small array); (4) `TileFill` and the `saturate` flag; (5) the lift from the C frontend (`simdgroup_load` and friends are Metal source, which the C-family walker does not read today: a Vulkane/Slang-side matter).
 
-## 6. Patent line
+## 6. Review
 
-None of the 38 PATENT rows of the union re-score names Apple or Metal simdgroup matrices, and `docs/PATENT-SWEEP.md` records only Apple's unified-IR and language-library families, none about matrix operations. No search was run for this note: it is a design, not a build. Before building, a patent sub-lane search for "simdgroup matrix multiply accumulate" and "tile load store opaque matrix fragment" is read-only work and is proposed as the first slice. Read-only; never "clear".
+No review was run for this note: it is a design, not a build. A review comes before building.
 
 — lane: unpopped

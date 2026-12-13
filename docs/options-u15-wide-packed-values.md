@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Options: 8- and 16-lane packed values in a kernel (ROADMAP U15)
 
-Written 2026-11-29 by `unpopped-leaves` after pm-kernels' patents batch 4 lifted the park for a design note. **A note. The design and the pass may be built, with ONE constraint: the pass must not choose what to pack by computed latency of expression trees or by isomorphism or independence of expressions ("no latency- or isomorphism-driven selection"; it says so in its row and PR).**
+Written 2026-11-29 by `unpopped-leaves` after pm-kernels lifted the park for a design note. **A note. The design and the pass may be built, with ONE constraint: the pass must not choose what to pack by computed latency of expression trees or by isomorphism or independence of expressions ("no latency- or isomorphism-driven selection"; it says so in its row and PR).**
 
 ## What exists (origin/main 0.66.10)
 

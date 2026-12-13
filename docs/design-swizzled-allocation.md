@@ -93,12 +93,10 @@ Each rule has an accepted control beside its refusal in the tests.
 fails the same way. A new field on a `non_exhaustive` struct is not a breaking release (plan section 4, P1); T2's
 statements are.
 
-## 7. Patents and what this does not claim
+## 7. What this does not claim
 
-This note adds a declared
-property of an allocation and **no statement**, so no standing hold is touched. It says nothing about whether any use of a
-swizzle in a descriptor is outside any claim: the descriptor and swizzle parts are the re-read trigger recorded in
-`docs/ir-union-rulings.md` (the `wgmma` families), and this note does not clear them.
+This note adds a declared property of an allocation and **no statement**, so no standing hold is touched. The descriptor and swizzle
+parts are the re-check trigger recorded in `docs/ir-union-rulings.md` (the `wgmma` families).
 
 ## 8. Open points for `unpopped`
 

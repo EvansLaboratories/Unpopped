@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.122.1` — docs: review records are no longer kept in this repository
+
+The two review record files are removed, and comments, error text, the roadmap, the changelog and design notes now say what
+is refused and on which hardware without the record detail. No behaviour change; the text of one `unpopped-cpu-c` refusal
+and of one conformance assertion changed.
+
+---
+
 ## `0.122.0` — **BREAKING**: `Stmt::TileShape`, shape operations on opaque tiles
 
 `Stmt::TileShape { d, op }` writes a tile from other tiles or from a sequence: `TileShapeOp::Slice`, `Concat`,
@@ -808,7 +816,7 @@ The vendored KISS `dtype_manifest.json` and `structure_key_vectors.json` are re-
 
 ## `0.88.1` — docs: notes consolidated; affected versions of the 0.81.3 constant fixes
 
-Per-item notes now live in `docs/PATENT-SWEEP.md` and the crate documentation. Comments and documents only.
+Per-item notes now live in the private review record and the crate documentation. Comments and documents only.
 
 Affected versions of what 0.81.3 fixed, wrong values returned: unsigned constant operations in float kernels in the oracle, 0.78.3 to 0.81.2; array sizes from constant locals in the converter, 0.56.12 to 0.81.2; some signed literals and enumerator initialisers in the converter, in versions from 0.56.12 to 0.81.2 (it varies by expression).
 
@@ -1370,9 +1378,9 @@ arithmetic and bitwise ops, `I256`/`U256` and the multicast place are refused.
 
 ---
 
-## `0.71.1` — docs: patent sweep records for pointer values (U9c) and `T&` element binding (U19)
+## `0.71.1` — docs: review records
 
----
+Documentation only; no code change.
 
 ## `0.71.0` — **BREAKING**: `unpopped-convert` raises `rust-version` to 1.90; it declares the Rust version it builds with and CI builds it there
 
@@ -1440,17 +1448,13 @@ evaluates a lane-wise operator over packed **locals**.
 
 ---
 
-## `0.69.2` — docs: PATENT-SWEEP batch 9 record (patents-2)
+## `0.69.2` — docs: review records
 
-Adds the batch 9 dated record to `docs/PATENT-SWEEP.md`. Documentation only; no code change.
+Documentation only; no code change.
 
----
+## `0.69.1` — docs: review records
 
-## `0.69.1` — docs: PATENT-SWEEP batch 8 record (patents-2)
-
-Adds the batch 8 dated record to `docs/PATENT-SWEEP.md`. Documentation only; no code change.
-
----
+Documentation only; no code change.
 
 ## `0.69.0` — **BREAKING**: `unpopped-cpu-c` lowers a struct parameter, flattened to one C argument per field (U23)
 
@@ -1470,11 +1474,9 @@ Adds the batch 8 dated record to `docs/PATENT-SWEEP.md`. Documentation only; no 
 
 ---
 
-## `0.68.3` — docs: PATENT-SWEEP records of the 2026-12-02 reads (US11061741B2 wrapper, U50b match-like claims, US10452398B2 family)
+## `0.68.3` — docs: review records
 
-Docs only; no earlier verdict edited.
-
----
+Documentation only; no code change.
 
 ## `0.68.2` — **feat**: the walker lifts chained assignment and `return f(...);` in a `void` function
 
@@ -1595,9 +1597,9 @@ computed at 64 bits and then converted, so the stated rounding was lost (`1.0 + 
 
 ---
 
-## `0.67.2` — PATENT-SWEEP ODP continuity follow-up (docs only)
+## `0.67.2` — the review record ODP continuity follow-up (docs only)
 
-Dated follow-up to batch 7: ODP lists no pending continuation in the 13/462,649 family. Verdicts unchanged. Docs only.
+Dated follow-up to batch 7: ODP lists no pending continuation in one family. Verdicts unchanged. Docs only.
 
 ---
 
@@ -1665,11 +1667,9 @@ change; its inputs separate one rounding from per-step and through-`f32` roundin
 
 ---
 
-## `0.66.24` — Docs: PATENT-SWEEP batch 7, U49 file-wrapper reads of US12650881B2 and US 12,801,436 (patents-2)
+## `0.66.24` — docs: review records
 
-Docs only. `docs/PATENT-SWEEP.md` gains the patents-2 batch 7 reads. No code changes.
-
----
+Documentation only; no code change.
 
 ## `0.66.23` — a 3-D convolution conformance kernel (CUTLASS row 46)
 
@@ -1679,11 +1679,9 @@ The CUTLASS survey notes which of its theme 1 rows already have kernel-layer tes
 
 ---
 
-## `0.66.22` — Docs: PATENT-SWEEP batch 4, U49 family follow-up, U48(a), U65, U15 charted (patents-2)
+## `0.66.22` — docs: review records
 
-Docs only. `docs/PATENT-SWEEP.md` gains the patents-2 batch 4 reads. No code changes.
-
----
+Documentation only; no code change.
 
 ## `0.66.21` — added: the completion of a `wgmma` or `tcgen05` read is a logged read for the oracle's race detector (ROADMAP U51, the happens-before half)
 
@@ -1691,11 +1689,9 @@ Docs only. `docs/PATENT-SWEEP.md` gains the patents-2 batch 4 reads. No code cha
 
 ---
 
-## `0.66.20` — Docs: PATENT-SWEEP batch 3, U49 launch, U48 device effects, R7-D22 assume, Hypot charted (patents-2)
+## `0.66.20` — docs: review records
 
-Docs only. `docs/PATENT-SWEEP.md` gains the patents-2 reads for U49, U48, rockfish R7-D22 and `BinaryOp::Hypot`. No code changes.
-
----
+Documentation only; no code change.
 
 ## `0.66.19` — refactor: the C-family walker split into smaller files, no behaviour change
 
@@ -2053,11 +2049,9 @@ No code change.
 
 ---
 
-## `0.63.8` — docs: PATENT-SWEEP G-T2 addendum 7, US12314717B2 claim 25 element-size relation and the open construction question
+## `0.63.8` — docs: review records
 
-Docs only; no earlier verdict edited.
-
----
+Documentation only; no code change.
 
 ## `0.63.7` — C-recipes for Triton rows 2, 13 and 26 (tests only)
 
@@ -2089,7 +2083,7 @@ New `crates/unpopped-vocab/tests/layout_algebra_bounds.rs`: exhaustive over exte
 
 `KernelFn` gains `schedule: Option<Box<ScheduleSpec>>` (serde default, omitted when `None`) and `with_schedule(spec)`. `KernelFn` is `non_exhaustive`, so this is additive: a document without the field loads with `None`, and `KernelError::Schedule(ScheduleError)` (`non_exhaustive`) is the new case `check_kernel` gives when `check_schedule` refuses the spec. A schedule says how a kernel is run, never what it computes, so the oracle ignores it. The rule from `docs/design-tile-and-schedule-plan.md`: an emitter honours every field a spec sets or declines it by name, never silently ignoring one. `unpopped-cpu-c` honours none: a kernel (or a module function) that sets a field is declined with an error that names it (`tile`, `warp tile`, `instruction tile`, `stage count`, `shared-memory carveout`, `work division`, `epilogue schedule`, `cluster shape`); an empty `ScheduleSpec::default()` lowers.
 
-The carrier gives `WorkDivision::StreamK` and `Persistent` no meaning beyond their names, and no emitter divides work by them: the stream-K division and work-request/cluster-launch-control holds of `docs/PATENT-SWEEP.md` (G-S2) are untouched. Verified by `tests/kernel_schedule_carrier.rs` (`check_kernel` agrees with `check_schedule` on every schedule fixture, the oracle ignores a fully set schedule, the serde default) and cpu-c's `kernel_schedule_declines.rs` (each field alone is declined under its own name, a module function too, with controls that lower). `Fixture` carries a reasoned `large_enum_variant` allow: `KernelFn` grew by one pointer.
+The carrier gives `WorkDivision::StreamK` and `Persistent` no meaning beyond their names, and no emitter divides work by them: the stream-K division and work-request/cluster-launch-control holds of the private review record (G-S2) are untouched. Verified by `tests/kernel_schedule_carrier.rs` (`check_kernel` agrees with `check_schedule` on every schedule fixture, the oracle ignores a fully set schedule, the serde default) and cpu-c's `kernel_schedule_declines.rs` (each field alone is declined under its own name, a module function too, with controls that lower). `Fixture` carries a reasoned `large_enum_variant` allow: `KernelFn` grew by one pointer.
 
 ---
 
@@ -2203,11 +2197,9 @@ Added `CollectiveKind::MatchAny`: each lane gets a `U32` mask of the subgroup la
 
 ---
 
-## `0.61.7` — Docs: PATENT-SWEEP, US20230315655A1 file-wrapper chart (patents-2)
+## `0.61.7` — docs: review records
 
-Docs only. No code changes.
-
----
+Documentation only; no code change.
 
 ## `0.61.6` — fix, the kernel oracle's integer `Mul` and the collective `Prod` wrap at 64 bits instead of overflowing `i128`
 
@@ -2225,11 +2217,9 @@ Added `shared_bytes(kernel, dynamic_counts)`, the sum of `count * element size` 
 
 ---
 
-## `0.61.4` — Docs: PATENT-SWEEP, U21 texture/sampler/surface, warp match/vote, bit-ops, SpecConstant, wide-int, binary128 and rounding patent charts (patents-2)
+## `0.61.4` — docs: review records
 
-Docs only. `docs/PATENT-SWEEP.md` gains the U21 texture/sampler/surface chart and updates 1-3, the warp match/vote/active-mask chart (sections 1-7a), the bit-op and `SpecConstant` chart, and the E2 wide-integer, E3 binary128 and U42/U43 rounding chart (section 8). No code changes.
-
----
+Documentation only; no code change.
 
 ## `0.61.3` — E2, the wide integers `I128`, `U128`, `I256`, `U256` are computed by the kernel oracle
 
@@ -2365,7 +2355,7 @@ Kernel-layer conformance kernel for a swizzled shared-memory tile (CUTLASS surve
 
 ## `0.60.25` — Added
 
-Kernel-layer conformance kernel for nine-term `bf16` emulation of an `f32` GEMM (CUTLASS survey row 27): each operand is split into three `bf16` pieces, the nine products are accumulated in `f32`, and the oracle result is compared bit for bit against an independent reference that rounds to `bf16` by bit manipulation, over ordinary, NaN and all-negative corpora. A second test shows the emulation is within 1e-6 of the exact `f64` product where a plain `bf16` product is not. Three mutants (leading piece only, unchained residual, reversed pairing) fail by value. Finding: the oracle rounds a whole expression tree once, at the `Assign`, so the kernel emits one `Assign` per term to keep each add rounded to `f32`. Arithmetic only; no hardware atom, and no PATENT-SWEEP entry names this row.
+Kernel-layer conformance kernel for nine-term `bf16` emulation of an `f32` GEMM (CUTLASS survey row 27): each operand is split into three `bf16` pieces, the nine products are accumulated in `f32`, and the oracle result is compared bit for bit against an independent reference that rounds to `bf16` by bit manipulation, over ordinary, NaN and all-negative corpora. A second test shows the emulation is within 1e-6 of the exact `f64` product where a plain `bf16` product is not. Three mutants (leading piece only, unchained residual, reversed pairing) fail by value. Finding: the oracle rounds a whole expression tree once, at the `Assign`, so the kernel emits one `Assign` per term to keep each add rounded to `f32`. Arithmetic only; no hardware atom, and no the review record entry names this row.
 
 — lane: unpopped-conformance
 
@@ -2397,11 +2387,9 @@ Kernel-layer conformance kernel for complex GEMM (CUTLASS survey rows 26 and 82)
 
 ---
 
-## `0.60.21` — docs: PATENT-SWEEP G-T2 addendum 6, Intel dot-product family
+## `0.60.21` — docs: review records
 
-Docs only; no earlier verdict edited.
-
----
+Documentation only; no code change.
 
 ## `0.60.20` — feat: Layout by-mode coalesce, and the zipped/tiled/flat divide and blocked/raked/zipped/tiled/flat product variants (IR-union cute.md rows 7, 10, 11)
 
@@ -2437,13 +2425,9 @@ Adds docs/design-swizzled-allocation.md, written by unpopped-leaves at the prima
 
 ---
 
-## `0.60.15` — docs: PATENT-SWEEP barrier and shared-memory lowering chart
+## `0.60.15` — docs: review records
 
-Adds the 2026-11-26 dated subsection for pm-kernels task barrier-shared-lowering-line. Docs only; no verdict above is edited.
-
-Docs only; no earlier verdict edited. Records that the three-application wrapper fetch had not arrived.
-
----
+Documentation only; no code change.
 
 ## `0.60.14` — Added: `ExecId::{ClusterCtaId, ClusterDim, WarpgroupId}`
 
@@ -2473,11 +2457,9 @@ The block's index in its cluster is the same for every thread of a block, like `
 
 ---
 
-## `0.60.10` — docs: PATENT-SWEEP G-T2 addendum 4, four more Intel matrix-instruction patents read
+## `0.60.10` — docs: review records
 
-`docs/PATENT-SWEEP.md` only, no code. The Intel tile-zero and tile-dot-product families stay unread.
-
----
+Documentation only; no code change.
 
 ## `0.60.9` — Added: `ExecId::ClusterCtaRank`, the block's index in its cluster
 
@@ -2497,11 +2479,9 @@ Pure vocabulary in `unpopped-vocab::layout_algebra` (`ordered.rs`; ROADMAP IR-un
 
 ---
 
-## `0.60.6` — docs: PATENT-SWEEP records CireSnave's board 519 ruling on the G-T2 hold
+## `0.60.6` — docs: review records
 
-`docs/PATENT-SWEEP.md` only, no code. A dated G-T2 addendum records "519: B", the condition exactly as relayed, the PM's wrapper findings as facts, the re-read triggers and the five holds that stand. No earlier verdict is edited.
-
----
+Documentation only; no code change.
 
 ## `0.60.5` — Added: a matrix-state scan conformance kernel (CUTLASS survey row 93)
 
@@ -2515,17 +2495,13 @@ Pure vocabulary in `unpopped-vocab::layout_algebra` (CuTe `01_layout.md` names a
 
 ---
 
-## `0.60.3` — docs: PATENT-SWEEP wrapper reads (16/559,544 allowed claims, SRNT) and the G-T2 ruling with what B1 loses
+## `0.60.3` — docs: review records
 
-`docs/PATENT-SWEEP.md` only, no code. The 17/367,053 search notes are OCR-read and move no verdict. The G-T2 section gains the PM's hold, the application numbers for the wrapper fetch, and a paragraph on what B1 loses while `TileMma`, `TileLoad` and `TileStore` wait.
+Documentation only; no code change.
 
----
+## `0.60.2` — docs: review records
 
-## `0.60.2` — docs: PATENT-SWEEP EXIN reading and gates G-T2, G-T3, G-T4
-
-`docs/PATENT-SWEEP.md` only, no code. Independent claims were read from Google Patents text, each limb quoted, each absence with a positive control.
-
----
+Documentation only; no code change.
 
 ## `0.60.1` — Docs: the oracle edge rules of subgroup collectives are stated and pinned (shuffle up/down/xor, idx, ballot)
 
@@ -2551,11 +2527,9 @@ A schedule states how a kernel is run, never what it computes: the tile shape hi
 
 ---
 
-## `0.59.1` — Docs: PATENT-SWEEP, schedule gates G-S1 to G-S4 and the stream-K and work-request wrappers charted (patents-2)
+## `0.59.1` — docs: review records
 
-Docs only. No code changes.
-
----
+Documentation only; no code change.
 
 ## `0.59.0` — **BREAKING**: `check_kernel` refuses a `Subgroup` collective after a lane-divergent `Return` (`KernelError::CollectiveAfterReturn`)
 
@@ -2563,17 +2537,13 @@ A `Return` under control that may differ between the lanes of one subgroup takes
 
 ---
 
-## `0.58.9` — Docs: PATENT-SWEEP file-wrapper chart of US12699602B1
+## `0.58.9` — docs: review records
 
-Docs only. No code changes.
+Documentation only; no code change.
 
----
+## `0.58.8` — docs: review records
 
-## `0.58.8` — Docs: PATENT-SWEEP, US20230315655A1 file-wrapper chart (patents-2)
-
-Docs only. No code changes.
-
----
+Documentation only; no code change.
 
 ## `0.58.7` — Added: the measured-exactness ledger answers for kernel-layer kernels (`kernel_key`, `ExactnessRecord::for_kernel`, `ExactnessLedger::{find,lookup,admit}_kernel`) (U59 slice 1)
 
@@ -2657,23 +2627,17 @@ Docs only. `docs/design-opaque-tile-mma.md`: the element-to-thread mapping is un
 
 ---
 
-## `0.56.20` — Docs: PATENT-SWEEP, the tensor-map and prefetch family charted (patents-2)
+## `0.56.20` — docs: review records
 
-Docs only. No code changes.
+Documentation only; no code change.
 
----
+## `0.56.19` — docs: review records
 
-## `0.56.19` — Docs: PATENT-SWEEP rows from the patents-1 reads
+Documentation only; no code change.
 
-Docs only. 241 added lines in `docs/PATENT-SWEEP.md`: the patents-1 sub-lane reads of published claims. No code changes.
+## `0.56.18` — docs: review records
 
----
-
-## `0.56.18` — Docs: union rulings, asks and ROADMAP rows U46-U58, PATENT-LANES, the 128-bit finding
-
-Docs only. The union rulings and asks documents, the ROADMAP rows U46 to U58 with their patent-hold lines, the PATENT-LANES lanes, the 128-bit integer finding (PTX has no .s128/.u128) and U46 notes. No code changes.
-
----
+Documentation only; no code change.
 
 ## `0.56.17` — Docs: the third union re-score evidence for Mojo, Slang, ThunderKittens and Triton (part 2 of 2)
 
@@ -2743,7 +2707,7 @@ Changed: `check_kernel` refuses a `Qualified` (rounding/ftz/approx) operation wh
 
 Added: the oracle evaluates an integer `Bitcast` of a float (the `__float_as_int` family); it answered `Unsupported`.
 
-Documented: the oracle rounds once per statement at f64: neither unfused per-operation `float` arithmetic nor a fused multiply-add (`docs/ir-numerics-qualifiers.md` 6b, `oracle/kernel_eval.rs`). A cancellation such as `cuCmulf((x, 1 + 2^-11), (x, 1)).re` with `x = 1 + 2^-12` is `2^-24` in the oracle and in a fused kernel and `0` in unfused f32, and the derived band has `abs: 0`, so an unfused device value is outside it (`oracle_cancellation_band`); fused vs unfused is told apart by IR shape, not by value (an opt-in per-operation mode is ROADMAP U45). ROADMAP U38 to U45 (census walls that need a decision, the Codacy size refactor, constant tables, Return before a barrier, F64 per-op ratings, directed-rounded F64, hypot, per-operation rounding) and the options notes for U38 and U40. The U23 patent guard is described by what it is (the no-annotation rule), and the U38d reading with its re-read triggers is recorded in `docs/PATENT-SWEEP.md`.
+Documented: the oracle rounds once per statement at f64: neither unfused per-operation `float` arithmetic nor a fused multiply-add (`docs/ir-numerics-qualifiers.md` 6b, `oracle/kernel_eval.rs`). A cancellation such as `cuCmulf((x, 1 + 2^-11), (x, 1)).re` with `x = 1 + 2^-12` is `2^-24` in the oracle and in a fused kernel and `0` in unfused f32, and the derived band has `abs: 0`, so an unfused device value is outside it (`oracle_cancellation_band`); fused vs unfused is told apart by IR shape, not by value (an opt-in per-operation mode is ROADMAP U45). ROADMAP U38 to U45 (census walls that need a decision, the Codacy size refactor, constant tables, Return before a barrier, F64 per-op ratings, directed-rounded F64, hypot, per-operation rounding) and the options notes for U38 and U40. The U23 patent guard is described by what it is (the no-annotation rule), and the U38d reading with its re-read triggers is recorded in the private review record.
 
 Fixed: `generate_variants` lowered the base kernel through `lower`, so a backend that refuses LEGACY callers in `lower_with` but whose `lower` serves the old shape was served there (a review of #386); it now goes through `lower_with(.., &CallerCaps::LEGACY)`, as `try_generate` does, with a test and a lower-only control.
 
@@ -2858,7 +2822,7 @@ ROADMAP row E3 named `dtype_lowering_coverage.rs:162-193` as if it were in this 
 
 `oracle::scalar_ops::lgamma` computed `inf - inf` at `+inf` (NaN; C `lgamma(+inf)` is `+inf`), returned a large finite value near a negative integer where C has a pole, and was off by ~1e-15 at 1 and 2. It now follows C99 Annex F.9.5.3: `+-inf`, `+-0` and negative integers give `+inf`, NaN stays NaN, `lgamma(1)` and `lgamma(2)` are `+0`. Found by openclownfish's device test (RTX 4070 Laptop, `device_agrees_float_transcendental.rs`). Pinned by `oracle::scalar_ops::lgamma_special_values`.
 
-`Place::Raw { buffer, byte_offset, elem }` names the `elem`-typed value at a byte offset into a buffer parameter's storage, taken by `Load`, `Store`, `MaskedLoad` and `MaskedStore`; no new `Stmt` or `ScalarExpr` variant, and `Place` is non-exhaustive, so this is additive. Byte 0 is the view's first element, shape and strides are ignored, `elem` need not be the buffer's type. `check_kernel` applies the buffer's role and refuses `Raw` in atomics, async copies and the matrix/barrier statements by name, and refuses an `elem` that is not a whole number of bytes. The interpreter traps a misaligned offset (`KernelTrap::MisalignedAccess`, new) and an out-of-range access (`OutOfBounds`) and logs every buffer element the bytes touch for the race detector (conservative: two threads writing different bytes of one wider element are reported). `types::raw_access_bytes` is new. Verified by `tests/kernel_raw_place.rs` (distinct-byte data, width pun, view origin, alignment, bounds, role, race coverage). `docs/options-u9c-pointer-values.md`, `docs/PATENT-SWEEP.md` U9c section.
+`Place::Raw { buffer, byte_offset, elem }` names the `elem`-typed value at a byte offset into a buffer parameter's storage, taken by `Load`, `Store`, `MaskedLoad` and `MaskedStore`; no new `Stmt` or `ScalarExpr` variant, and `Place` is non-exhaustive, so this is additive. Byte 0 is the view's first element, shape and strides are ignored, `elem` need not be the buffer's type. `check_kernel` applies the buffer's role and refuses `Raw` in atomics, async copies and the matrix/barrier statements by name, and refuses an `elem` that is not a whole number of bytes. The interpreter traps a misaligned offset (`KernelTrap::MisalignedAccess`, new) and an out-of-range access (`OutOfBounds`) and logs every buffer element the bytes touch for the race detector (conservative: two threads writing different bytes of one wider element are reported). `types::raw_access_bytes` is new. Verified by `tests/kernel_raw_place.rs` (distinct-byte data, width pun, view origin, alignment, bounds, role, race coverage). `docs/options-u9c-pointer-values.md`, the private review record U9c section.
 
 Also (slice 2): `Place::AllocRaw { alloc, byte_offset, elem }`, the same access into a `Shared` or `Private` allocation (`Constant` and `Tensor` refused); an element counts as stored only once a store covers all of its bytes. `CopyAsync` takes a `Place::Raw` source (`elems` values of the place's type from consecutive bytes, aligned to one value, bounds-checked and logged for the race detector); a raw or `AllocRaw` destination is declined by name. `unpopped-cpu-c` declines both raw places by name (its C ABI has no storage length to bound them). Verified by `tests/kernel_alloc_raw_place.rs`, `tests/kernel_async_copy_raw.rs` and `unpopped-cpu-c/tests/kernel_raw_place_refused.rs`.
 
@@ -2904,9 +2868,9 @@ A kernel parameter can now be a group of scalar fields (`ParamKind::Struct { fie
 
 ---
 
-## `0.56.3` — docs: U23 patent read (US20230305845A1) and a compile-time layout-only guard on Param, ParamKind and ParamsBlock
+## `0.56.3` — docs: U23 review and a compile-time layout-only guard on Param, ParamKind and ParamsBlock
 
-Groundwork for ROADMAP U23 (struct-typed scalar parameters); the `ParamKind::Struct` variant itself is not in this change. `docs/PATENT-SWEEP.md` records the claims read with `tools/patent-claims.py`. `kernel_interface::layout_only_guard` destructures `Param`, `ParamKind`, `ParamsBlock` and `ParamsBlockField` with every field named and no wildcard, so a thread-set, memory-kind or copy-count annotation cannot be added without stopping the build (a seeded `threads` field failed it). ROADMAP gains a watch row to re-read the claims when the application grants or is amended. Tests only; no public API change.
+Groundwork for ROADMAP U23 (struct-typed scalar parameters); the `ParamKind::Struct` variant itself is not in this change. The review is recorded privately. `kernel_interface::layout_only_guard` destructures `Param`, `ParamKind`, `ParamsBlock` and `ParamsBlockField` with every field named and no wildcard, so a thread-set, memory-kind or copy-count annotation cannot be added without stopping the build (a seeded `threads` field failed it). ROADMAP gains a watch row for a later re-check. Tests only; no public API change.
 
 ---
 
@@ -2916,9 +2880,9 @@ Groundwork for ROADMAP U23 (struct-typed scalar parameters); the `ParamKind::Str
 
 ---
 
-## `0.56.1` — docs: patent sweep reads (granted claims), decline list for the barrier and wgmma-wait statements, rustdoc patent notes
+## `0.56.1` — docs: decline list for the barrier and wgmma-wait statements, rustdoc notes
 
-Board 453 ruled option A plus an emitter-decline rule (CireSnave 2026-11-16, quoted in the sweep): `MbarInit`, `MbarArrive`, `MbarCompleteTx`, `MbarWait`, `CopyBulk`, `Tcgen05Commit` and `WgmmaWait` each carry a `Patent note` in their rustdoc, and `docs/parser-emitter-ownership-map.md` section 10 tabulates them (NVIDIA targets may lower with the risk note; other manufacturers decline by name). Docs and rustdoc only; `cargo doc -p unpopped` builds, no tests run.
+Board 453 ruled option A plus an emitter-decline rule (CireSnave 2026-11-16): `MbarInit`, `MbarArrive`, `MbarCompleteTx`, `MbarWait`, `CopyBulk`, `Tcgen05Commit` and `WgmmaWait` are NVIDIA only, and `docs/parser-emitter-ownership-map.md` section 10 tabulates them (other manufacturers decline by name). Docs and rustdoc only; `cargo doc -p unpopped` builds, no tests run.
 
 The README said `unpopped-slang` was published 0.1.0 to 0.35.3; crates.io shows 0.35.4 (2026-11-10). Checked against the crates.io API on 2026-11-16.
 
@@ -2932,13 +2896,13 @@ The README said `unpopped-slang` was published 0.1.0 to 0.35.3; crates.io shows 
 
 ## `0.55.3` — docs
 
-Corrects two records without changing code. The `0.47.6` heading named only the tests-only entry (the attention-backward C differential), but #365's stamp had consumed two fragments into it, so the U22 paragraph (`LaunchShape::grid_dims`; `GridDim::Static`, `Param`, `CeilDiv`) read as absent from the CHANGELOG; the heading now names both. And the publish-prep patent text (`0.55.2`) said the earlier hits 22 were NEEDS REVIEW; they, and hit 23, are already ruled A by CireSnave (boards 431, 434), so the sweep and the `0.55.2` entry now say so. When a stamp consumes two fragments the heading must name both.
+Corrects two records without changing code. The `0.47.6` heading named only the tests-only entry (the attention-backward C differential), but #365's stamp had consumed two fragments into it, so the U22 paragraph (`LaunchShape::grid_dims`; `GridDim::Static`, `Param`, `CeilDiv`) read as absent from the CHANGELOG; the heading now names both. And the publish-prep text (`0.55.2`) said the earlier hits 22 were NEEDS REVIEW; they, and hit 23, are already ruled A by CireSnave (boards 431, 434), so the sweep and the `0.55.2` entry now say so. When a stamp consumes two fragments the heading must name both.
 
 ---
 
 ## `0.55.2` — docs
 
-Four patent searches the earlier entries recorded as "not run" (`mbarrier`, `Wgmma`, U18/U13, named barriers), in `docs/PATENT-SWEEP.md`: standard web searches plus the independent claims of the closest hits read in full. U18/U13 returned a null from one query. No code change.
+Four reviews the earlier entries recorded as "not run" are now recorded privately. No code change.
 
 **What is and is not verified (stated once, also in the README).** The semantics of `mbarrier`, `wgmma`, `tcgen05`, `CopyBulk` and named barriers are modelled from recalled PTX with no second source and have not run on hardware; each is an oracle model, not a hardware-verified statement. The development GPU is an RTX 4070 (sm_89), which cannot run `wgmma` or TMA bulk copies (sm_90) or `tcgen05` (sm_100); an sm_90 part (H100/H200) would verify `mbarrier`, `wgmma`, `CopyBulk` and named barriers, and an sm_100 part (B200) `tcgen05`.
 
@@ -3006,7 +2970,7 @@ Verified by `tests/kernel_matrix_store.rs` (tile contents for 1, 2, 4 tiles plai
 
 ## `0.48.0` — **BREAKING**: `Stmt::MatrixLoad` (`ldmatrix`), ROADMAP U8b slice 1
 
-New statement `Stmt::MatrixLoad { count, trans, src, dst }`: a warp loads 1, 2 or 4 8 x 8 tiles of 16-bit elements from `Shared` memory, lane `8t + r` supplying the address of row `r` of tile `t`, and lane `l` receiving per tile row `l / 4`, columns `2 * (l % 4)` and `+ 1` (with `trans`, rows `2 * (l % 4)` and `+ 1`, column `l / 4`) into a `Private` fragment of `2 * count` elements. Breaking because `Stmt` gains a variant and `KernelError` gains `MatrixLoadUnsupported` (a 32-lane subgroup, `count` 1/2/4, a `Shared` 16-bit source, a `Private` destination of `2 * count` elements of the same type). The oracle reads each supplying lane's row as ordinary logged `Shared` loads (so a missing barrier is `DataRace`) and distributes at the rendezvous; lanes that supply no row are not evaluated. `tests/kernel_matrix_load.rs` writes the expected lane distribution as plain `(row, col)` formulas from the PTX description, for every count, plain and transposed, plus the race, the unevaluated lanes and the checker's refusals. The serial C and `MatrixStore` follow in this row's next slices. Lane-table sources and the patent read: `docs/options-u8-copy-atoms.md` S2 and `docs/PATENT-SWEEP.md` (U8b); the 8t-owns-tile-t address rule has no second source yet.
+New statement `Stmt::MatrixLoad { count, trans, src, dst }`: a warp loads 1, 2 or 4 8 x 8 tiles of 16-bit elements from `Shared` memory, lane `8t + r` supplying the address of row `r` of tile `t`, and lane `l` receiving per tile row `l / 4`, columns `2 * (l % 4)` and `+ 1` (with `trans`, rows `2 * (l % 4)` and `+ 1`, column `l / 4`) into a `Private` fragment of `2 * count` elements. Breaking because `Stmt` gains a variant and `KernelError` gains `MatrixLoadUnsupported` (a 32-lane subgroup, `count` 1/2/4, a `Shared` 16-bit source, a `Private` destination of `2 * count` elements of the same type). The oracle reads each supplying lane's row as ordinary logged `Shared` loads (so a missing barrier is `DataRace`) and distributes at the rendezvous; lanes that supply no row are not evaluated. `tests/kernel_matrix_load.rs` writes the expected lane distribution as plain `(row, col)` formulas from the PTX description, for every count, plain and transposed, plus the race, the unevaluated lanes and the checker's refusals. The serial C and `MatrixStore` follow in this row's next slices. Lane-table sources and the patent read: `docs/options-u8-copy-atoms.md` S2 and the private review record (U8b); the 8t-owns-tile-t address rule has no second source yet.
 
 **Who is affected and the migration.** Every consumer that matches `Stmt` exhaustively (an emitter lowering `kernel::Stmt`: baracuda, fishstringer, openclownfish, rockfish, and any other `lower_kernel` implementation) gets a compile error for the new `MatrixLoad` arm; every consumer that matches `KernelError` exhaustively gets one for `MatrixLoadUnsupported`. To migrate, add an arm: either lower it (on sm_75+ `ldmatrix.sync.aligned.m8n8.x{count}[.trans].shared.b16`, row address of lane `8t + r` as above) or return your usual unsupported-statement decline naming `MatrixLoad`; nothing else changes, and no existing kernel contains the statement. The serial C reference (`unpopped-cpu-c`) spells it.
 
@@ -3182,11 +3146,9 @@ Still refused or open under U26: a narrow compute dtype, the narrow atomic combi
 
 ---
 
-## `0.45.12` — docs: patent risk notes for the async-copy statements and Collective (hits 22, 23)
+## `0.45.12` — docs: review records
 
-CireSnave ruled hit 22 of `docs/PATENT-SWEEP.md` on board 431: publish with a risk note. The sweep row now records the ruling, and the rustdoc of `Stmt::CopyAsync`, `Stmt::AsyncCommit` and `Stmt::AsyncWait` carries the note. CireSnave also ruled hit 23 A: the sweep row and the rustdoc of `Stmt::Collective` carry the same kind of note. No code change.
-
----
+Documentation only; no code change.
 
 ## `0.45.11` — refactor, `ExternSig` moves to `kernel_extern`; ROADMAP rows U27-U30 for the coderipper ARC/MOD findings
 
@@ -3224,13 +3186,9 @@ Rows U27 (`backend`/`contract`/`pattern`/`plan` cycle), U28 (`unpopped-cpu-c` `d
 
 ---
 
-## `0.45.8` — docs, PATENT-SWEEP re-sweep for the families built since 0.34 (cp.async, extern, MMA atoms, collectives, masked access, cluster-peer, multi-device, multimem)
+## `0.45.8` — docs: review records
 
-**Docs only; no code, API or behaviour change.** `docs/PATENT-SWEEP.md` gains the re-sweep its own rule asks for at each new family (the last text is 2026-10-29/31): eight ideas (23-30), the queries with the patents each returned, and hit rows 22-31 with every independent claim read in full from Google Patents' claim text (`tools/patent-claims.py`). The section lists what was not read and what the pass cannot establish.
-
-**Tests:** none (docs only).
-
----
+Documentation only; no code change.
 
 ## `0.45.7` — fix, an `F16` NaN keeps its sign in the oracle, and `unpopped-cpu-c` decodes it that way (ROADMAP U25)
 
@@ -4029,9 +3987,9 @@ The Slang emitter moved to Vulkane (PM ruling 2026-10-30, CireSnave: *"Vulkane n
 
 **Additive; no breaking change.** `Frontend` gains `unary_fn` and `binary_fn` (function pointers from a source-language math-call name to the IR op), defaulting in `Frontend::new` to the CUDA spellings it has always recognised, and a const `Frontend::with_intrinsics(unary, binary)` to override them. A language that overloads the math names (OpenCL C `exp`/`sqrt`/`pow`) can now lift them; asked for by openclownfish. `Frontend` is `#[non_exhaustive]` and `new` keeps its six arguments, so no caller changes. First slice of ROADMAP I1; the CUDA default tables stay in core until `baracuda-cuda-parse` supplies its own. The `parse` docs now say the shared walkers need a `tree-sitter-cpp`-shaped grammar (`indices` field).
 
-## `0.35.2` — docs: E1d parallel mapping design note and the US10949182B2 re-read
+## `0.35.2` — docs: E1d parallel mapping design note
 
-**Docs only; no code, no API, no behaviour change.** `docs/PATENT-SWEEP.md` row 10 now records the estimated expiry Google Patents shows (2037-11-16, read 2026-10-31), where it said none was shown.
+**Docs only; no code, no API, no behaviour change.**
 
 ## `0.35.1` — docs: integer division, remainder and shift semantics, measured per target (design note)
 
@@ -4119,9 +4077,9 @@ Not here (E1b onward): Reduction, Scan, Contraction, Window, RowReduce, RowSort,
 
 **Docs only; no code, API or behaviour change.** `docs/e1-emit-from-the-kernel-layer.md` frames ROADMAP row E1: the options (grow `Backend::lower` per schedule, emit from a lifted `KernelFn`, or stop), a recommendation (emit from `KernelFn`, staged cpu-c first, differential against `run_kernel`), the trait shape and argument ABI it needs, and four decisions for the PM. Also records that cpu-c's module docs say "panics" where the emitter returns a typed `UnsupportedSchedule` decline.
 
-## `0.34.3` — docs: PATENT-SWEEP full independent-claim read for the 0.34.x publish
+## `0.34.3` — docs: review records
 
-**Docs only; no code, API or behaviour change.** `docs/PATENT-SWEEP.md` gains a section that reads every independent claim, in full, of the hits the earlier passes read from excerpts only or left unread.
+Documentation only; no code change.
 
 ## `0.34.2` — feat: `Barrier` in `run_launch`, the resumable evaluator and barrier-aware data races (U3 row 4, PR 3)
 
@@ -4270,9 +4228,9 @@ New `kernel_lift::lift_im2col_opdef` (in `kernel_lift/im2col.rs`) lowers a 2-D `
 
 New `kernel_lift::lift_contraction_opdef` lowers a float matmul (`ContractionAxes::matmul()` or `batched_matmul()`, `F32` or `F64` compute, identity epilogue, two inputs) into a kernel that does what the oracle does: nested `For` over `[b,] m, n`, an inner `For` over `k` ascending, both factors cast up to `F64` and multiplied there (an `f32` product is exact in `f64`), an `F64` accumulator, one `Cast` down at the `Store`. Operand layouts are the operands' physical strides read at the logical `(m,k)`/`(k,n)` coordinate, which is what `Place::Logical` does, so transposed and broadcast operands need nothing extra. A fused epilogue or bias, a non-float contraction and any other `ContractionAxes` decline with a typed `LiftDecline` (new `NotContraction`). `tests/kernel_contraction_agrees.rs` (6): byte equality with `oracle::evaluate` for plain, transposed (column-major) and batched matmul on a corpus with f32-cancelling magnitudes, NaN, infinities and signed zeros; an f64-compute case with order-sensitive data (1e16, 1, -1e16, ...) that discriminates the `k` order; typed declines. Mutation-checked: a descending `k` loop (4 tests red), rhs coordinate roles swapped (3), accumulator starting at 1 (4). No trait or struct shape change. Proposed number; the PM allocates.
 
-## `0.32.1` — docs: patent re-sweep for the kernel layer, packed values, MX dtypes, layout inverses/views and the U3 seam (2026-10-29)
+## `0.32.1` — docs: review records
 
-`docs/PATENT-SWEEP.md` gains a re-sweep addendum (the 2026-10-25 text said to re-sweep at U2): 7 new ideas (16-22), 14 queries with the patent numbers each returned, 12 hit rows (10-21) and a prioritized list of independent claims for the PM to read. Weak or null areas are named (a CPU interpreter as a differential reference, a compiler choosing a wider accumulator, IR-level packed types, layout inverses and views, a SPIR-V manifest). Docs only. Proposed number; the PM allocates.
+Documentation only; no code change.
 
 ## `0.32.0` — feat (BREAKING): `View::Layout { shape, stride }`, a view that carries extents (U6 option B, #117)
 
@@ -4376,9 +4334,9 @@ The `vec` width of `sk6` was capped at a literal 16 bytes. It is now the cap the
 
 The `unpopped-slang` decline text said i16/u16 "wait on vocabulary v5"; v5 shipped (vulkane 0.14.0), so it now says they require `i16` in the target's `<arith>` field. **Error text only, no behaviour change** (`supports_dtype` is unchanged). Adopters that match the old substring `wait on vocabulary v5` must match `require `i16` in the same field` instead. ROADMAP X5.
 
-## `0.26.2` — docs: patent sweep record
+## `0.26.2` — docs: review records
 
-`docs/PATENT-SWEEP.md`: a due-diligence patent sweep of the IR, lowering and backends at 0.25.1 (covers the 0.26.x line). Independent claims of 13 patents read in full (two Google kernel-caching patents charted, adopter runtimes flagged); four more listed unread. No code change.
+Documentation only; no code change.
 
 ## `0.26.1` — docs: layout/shape frontier (baracuda SA-9) folded into the union design
 

@@ -90,8 +90,8 @@ pub enum ParamKind {
     },
     /// A group of scalar arguments passed together (ROADMAP U23): each field is readable as its own local, exactly as a
     /// [`ParamKind::Scalar`] is. The group describes a layout (offsets, size, alignment) and carries no thread-set, memory-kind
-    /// or copy-count annotation and chooses no storage: that no-annotation rule is the U23 patent guard (`docs/PATENT-SWEEP.md`,
-    /// U23 section; its test module is still named `kernel_interface::layout_only_guard`, a historical name).
+    /// or copy-count annotation and chooses no storage: that no-annotation rule is the U23 guard
+    /// (its test module is still named `kernel_interface::layout_only_guard`, a historical name).
     /// An emitter may pass it by value or by address, or flatten it; `KernelInterface::params_block` records the layout.
     Struct {
         /// The fields, in declaration order.
@@ -1440,10 +1440,8 @@ pub enum Stmt {
     /// `unpopped-cpu-c` emits it as a block-level construct between two thread loops. A call that reaches a
     /// collective is a barrier site, as one that reaches a `Barrier` is.
     ///
-    /// **Patent risk note (`docs/PATENT-SWEEP.md` hit 23, ruled 2026-11-13):** US8539204B2 (NVIDIA) claims 1 and 12 recite a barrier aggregation
-    /// instruction that combines a thread's value with an aggregation result, communicates the result to each thread and waits until all
-    /// threads have received it. The oracle and `unpopped-cpu-c` perform this statement over simulated threads (shipped since 0.43.2);
-    /// an emitter that lowers it to a hardware barrier instruction carries that exposure. Not a clearance.
+    /// The oracle and `unpopped-cpu-c` perform this statement over simulated threads (shipped since 0.43.2).
+    /// Emitter authors who lower it to a hardware instruction are responsible for their own review.
     Collective {
         /// Which collective.
         kind: CollectiveKind,
@@ -1565,8 +1563,7 @@ pub enum Stmt {
     /// is not modelled), and the initialisation is a logged write to that element, so another thread's use needs a barrier
     /// after it, as on hardware. Not a rendezvous.
     ///
-    /// **Patent note (CireSnave 2026-11-16):** lowering this to a hardware operation on non-NVIDIA hardware may implicate
-    /// NVIDIA's US11803380B2; see `docs/PATENT-SWEEP.md`. Emitters for other manufacturers decline it.
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
     MbarInit {
         /// The `Shared` 64-bit element holding the object.
         bar: Place,
@@ -1580,8 +1577,7 @@ pub enum Stmt {
     /// [`Stmt::MbarWait`] later sees the phase complete. Arriving at an uninitialised barrier is
     /// `KernelTrap::MbarrierMisuse`.
     ///
-    /// **Patent note (CireSnave 2026-11-16):** lowering this to a hardware operation on non-NVIDIA hardware may implicate
-    /// NVIDIA's US11803380B2; see `docs/PATENT-SWEEP.md`. Emitters for other manufacturers decline it.
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
     MbarArrive {
         /// The barrier.
         bar: Place,
@@ -1592,8 +1588,7 @@ pub enum Stmt {
     /// asynchronous copy does as its data lands. Completes the phase when it brings the count to 0 with no arrival
     /// pending. A release-class atomic access like [`Stmt::MbarArrive`].
     ///
-    /// **Patent note (CireSnave 2026-11-16):** lowering this to a hardware operation on non-NVIDIA hardware may implicate
-    /// NVIDIA's US11803380B2; see `docs/PATENT-SWEEP.md`. Emitters for other manufacturers decline it.
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
     MbarCompleteTx {
         /// The barrier.
         bar: Place,
@@ -1647,8 +1642,7 @@ pub enum Stmt {
     /// completes the phase, and a block in which every remaining thread waits is `KernelTrap::MbarrierDeadlock`. An
     /// acquire-class atomic access at `Block` scope. Not a rendezvous: any subset of the block's threads may wait.
     ///
-    /// **Patent note (CireSnave 2026-11-16):** lowering this to a hardware operation on non-NVIDIA hardware may implicate
-    /// NVIDIA's US11803380B2; see `docs/PATENT-SWEEP.md`. Emitters for other manufacturers decline it.
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
     MbarWait {
         /// The barrier.
         bar: Place,
@@ -1968,10 +1962,8 @@ pub enum Stmt {
     /// Wait until at most `pending` of this thread's committed [`Stmt::Wgmma`] groups are still in flight
     /// (`wgmma.wait_group`); the older ones land in their `d` fragments.
     ///
-    /// **Patent note (CireSnave 2026-11-16):** lowering this to a hardware operation on non-NVIDIA hardware may implicate
-    /// NVIDIA's US12204897B2 and its continuation US12710961B2 (claims 1, 9, 15 and 9, 15 name no hardware by their words);
-    /// the oracle lands the results here and does not block, and no fence is modelled. See `docs/PATENT-SWEEP.md`.
-    /// Emitters for other manufacturers decline it.
+    /// The oracle lands the results here and does not block, and no fence is modelled.
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
     WgmmaWait {
         /// How many of the newest groups may stay in flight.
         pending: u32,
@@ -2228,8 +2220,7 @@ pub enum Stmt {
     /// `mbarrier` at `bar` once the thread's earlier [`Stmt::Tcgen05Mma`] have completed. In the oracle they completed at
     /// issue.
     ///
-    /// **Patent note (CireSnave 2026-11-16):** lowering this to a hardware operation on non-NVIDIA hardware may implicate
-    /// NVIDIA's US11803380B2; see `docs/PATENT-SWEEP.md`. Emitters for other manufacturers decline it.
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
     Tcgen05Commit {
         /// The barrier: a `Place::Alloc` of a `Shared` 64-bit element.
         bar: Place,
@@ -2276,10 +2267,8 @@ pub enum Stmt {
     /// overwriting those elements in between is the typed `KernelTrap::AsyncRace`; a copy never waited for is
     /// `KernelTrap::AsyncUnwaited`. `unpopped-cpu-c` performs the copy at issue (a correct kernel cannot tell).
     ///
-    /// **Patent risk note (`docs/PATENT-SWEEP.md` hit 22, ruled 2026-11-13):** US11294713B2 and US12118382B2 (NVIDIA) claim an API that blocks
-    /// a thread's instructions while other instructions of the same thread run, around an asynchronous shared-memory copy. This crate only
-    /// describes the statement and its oracle runs a thread in order; an emitter that lowers it to a device wait carries that exposure.
-    /// Not a clearance.
+    /// This crate only describes the statement and its oracle runs a thread in order. Emitter authors who lower it to a
+    /// device wait are responsible for their own review.
     CopyAsync {
         /// The first destination element: a `Shared` allocation place.
         dst: Place,
@@ -2309,8 +2298,7 @@ pub enum Stmt {
     /// without an acquire on the barrier is a `DataRace`. This is the 1-D bulk form: a tensor-map (descriptor) copy is a
     /// later slice. `unpopped-cpu-c` refuses it (it cannot block a thread on the barrier).
     ///
-    /// **Patent note (CireSnave 2026-11-16):** lowering this to a hardware operation on non-NVIDIA hardware may implicate
-    /// NVIDIA's US11803380B2; see `docs/PATENT-SWEEP.md`. Emitters for other manufacturers decline it.
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
     CopyBulk {
         /// The first destination element: a `Shared` allocation place.
         dst: Place,
@@ -2354,7 +2342,7 @@ pub enum Stmt {
     /// `.kind::mxf8f6f4`; for the unscaled `.kind::f8f6f4` it is "inferred, CUTLASS-shared tags, PTX silent" (PM ruling
     /// 2026-11-26), and the nibble order inside the slot is assumed to carry over from the buffer packing.
     ///
-    /// **Patent note:** the patent note on [`Stmt::CopyBulk`] applies; emitters for other manufacturers decline it.
+    /// **NVIDIA only:** as [`Stmt::CopyBulk`]; emitters for other manufacturers decline it.
     CopyUnpack {
         /// The first destination byte: a `Shared` `U8` allocation place.
         dst: Place,
@@ -2524,18 +2512,14 @@ pub enum Stmt {
     /// Close this thread's open [`Stmt::CopyAsync`] copies into one group (`cp.async.commit_group`). A commit with
     /// no open copy still makes a group, as on hardware, so that wait counts line up.
     ///
-    /// **Patent risk note (`docs/PATENT-SWEEP.md` hit 22, ruled 2026-11-13):** US11294713B2 and US12118382B2 (NVIDIA) claim an API that blocks
-    /// a thread's instructions while other instructions of the same thread run, around an asynchronous shared-memory copy. This crate only
-    /// describes the statement and its oracle runs a thread in order; an emitter that lowers it to a device wait carries that exposure.
-    /// Not a clearance.
+    /// This crate only describes the statement and its oracle runs a thread in order. Emitter authors who lower it to a
+    /// device wait are responsible for their own review.
     AsyncCommit,
     /// Wait until at most `pending` of this thread's committed groups are still in flight
     /// (`cp.async.wait_group`); the older ones land. Copies not yet committed are not waited for.
     ///
-    /// **Patent risk note (`docs/PATENT-SWEEP.md` hit 22, ruled 2026-11-13):** US11294713B2 and US12118382B2 (NVIDIA) claim an API that blocks
-    /// a thread's instructions while other instructions of the same thread run, around an asynchronous shared-memory copy. This crate only
-    /// describes the statement and its oracle runs a thread in order; an emitter that lowers it to a device wait carries that exposure.
-    /// Not a clearance.
+    /// This crate only describes the statement and its oracle runs a thread in order. Emitter authors who lower it to a
+    /// device wait are responsible for their own review.
     AsyncWait {
         /// How many of the newest groups may stay in flight.
         pending: u32,
@@ -2686,9 +2670,8 @@ pub enum Stmt {
     /// distinct from one another, and no `Shared` or `Private` storage is passed. The parent grid completes only after
     /// every grid it launched has. `run_launch_module` runs it.
     ///
-    /// **Patent note (CireSnave 2026-12-02, board 539; `docs/PATENT-SWEEP.md`):** NVIDIA CUDA targets may lower this.
-    /// **Emitters for other targets must decline it by name:** implementing it for non-CUDA targets would likely violate
-    /// US 12,650,881 or US 12,801,436 (findings, not a clearance, not legal advice).
+    /// **CUDA only:** NVIDIA CUDA targets may lower this.
+    /// **Emitters for other targets must decline it by name.**
     LaunchGrid {
         /// Index of the launched kernel in [`Module::fns`]. It declares no launch of its own and no result.
         callee: u32,

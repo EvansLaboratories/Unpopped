@@ -30,7 +30,7 @@
 //! to the compute dtype, exactly as the serial lift does.
 //!
 //! The geometry is the caller's and never derived from an extent; the parallel axes are declared
-//! from the op family, not found by inspecting loops (`docs/PATENT-SWEEP.md`, E1d rules).
+//! from the op family, not found by inspecting loops (E1d rules, `docs/e1d-parallel-mapping.md`).
 
 use super::{LiftDecline, ReductionShape, check_reduction, fold_step, for_axis, widen};
 use crate::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};

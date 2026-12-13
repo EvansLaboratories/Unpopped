@@ -40,9 +40,9 @@ A local is in at most one group; a group's locals are declared and typed as its 
 
 Oracle: no new evaluation (locals are scalars). cpu-c: a group is emitted as individual locals (a comment names the group); reassembling a `struct` is optional. Other emitters: MAY reassemble, MUST NOT drop a local; a `CallArg::Group` to a struct parameter spells the fields in order (as `CallArg::Struct` does today).
 
-## Patent
+## Review
 
-No hardware, no memory operation, no statement beyond a parameter kind: nothing to read.
+No hardware, no memory operation, no statement beyond a parameter kind: nothing to review.
 
 ## A1 as built (expression slice; A1 is not done)
 

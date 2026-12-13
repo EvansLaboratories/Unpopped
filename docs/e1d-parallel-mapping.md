@@ -1,7 +1,7 @@
-# E1d: parallel mapping from the kernel layer, and the patent re-read it triggers
+# E1d: parallel mapping from the kernel layer, and the review it triggers
 
 **Status: design note, docs only. Awaiting the PM's ruling.** `docs/e1-emit-from-the-kernel-layer.md` section 6 names E1d ("grid-stride over the outer loop; block-tree
-`RowReduce` with `Barrier`") and section 7.4 says E1d is the stage that triggers the patent re-read.
+`RowReduce` with `Barrier`") and section 7.4 says E1d is the stage that triggers the review.
 
 ## What exists, and who owns what
 
@@ -31,15 +31,13 @@ documented tolerance case for float `Sum`; that is a numerics ruling for the PM,
 
 **Parallelism is declared, never discovered.** The lift knows which axes are independent because of the `Access` family it
 lifted (every output coordinate of an Elementwise op; every row of a `RowReduce`), so it marks the axis parallel. The transform
-trusts the mark; the proof is the differential, not an analysis. This is deliberate, and the patent section below is why.
+trusts the mark; the proof is the differential, not an analysis. This is deliberate, and the constraints section below says so.
 
 **The emitters consume the result.** A backend that receives a `KernelFn` with a `launch` spells `Exec` as its thread ids
 (`SV_DispatchThreadID`/`threadIdx` and so on) and reports the declared `LaunchShape` in its manifest so the host launches it.
 Unpopped emits no launch directive.
 
-## Patent re-read
-
-The reading is recorded in `docs/PATENT-SWEEP.md`.
+## Standing design constraints
 
 The standing design constraints, to be enforced as written rules rather than remembered:
 
@@ -49,7 +47,7 @@ The standing design constraints, to be enforced as written rules rather than rem
 2. No pass decides which loops are parallel by inspecting them. The mark comes from the lift's `Access` family.
 3. No emitter in this repo writes a launch directive. The manifest reports the declared shape.
 4. If anyone proposes an automatic dependence/independence analysis, a derived geometry, or a launch statement, **stop and
-   re-read this patent first.**
+   ask the PM first.**
 
 ## Decisions for the PM
 
@@ -59,7 +57,7 @@ The standing design constraints, to be enforced as written rules rather than rem
    simple.
 3. **Float `Sum` order** in E1d-1: accept a documented tolerance bound against the serial fold, or restrict block-tree
    `RowReduce` to order-independent reductions first. Recommend restrict first, tolerance later with its own note.
-4. **Patent rules 1-4** recorded as standing constraints in `PATENT-SWEEP.md` and `ROADMAP.md` section 5 once ruled.
+4. **Rules 1-4** recorded as standing constraints in `ROADMAP.md` section 5 once ruled.
 5. **Stages**: E1d-0 as one PR (transform plus `run_launch` differential on grids 1, 3, 7), E1d-1 as a second.
 
 ## Proof obligations if ruled

@@ -6,8 +6,8 @@
 //! `TileStore`, compared with a plain triple loop in `f64`. Shapes: WMMA `m16n16k16`, `m8n32k16`, `m32n8k16` over f16 and
 //! bf16 into f32 (PTX 9.7.16.1 Table 44, p. 510); WMMA f64 `m8n8k4`; Apple 8x8x8 over half, bfloat and float into float
 //! (MSL section 6.8). WMMA u8/s8, sub-byte, b1 and tf32 are not tile element types today (`kernel_check/tile.rs`) and are
-//! not built here. Layouts are row-major (`elements_per_row` = the row length); a transposed tile is not an option (patent
-//! hold, no `transpose`).
+//! not built here. Layouts are row-major (`elements_per_row` = the row length); a transposed tile is not an option (held,
+//! no `transpose`).
 
 use unpopped::exec::{AllocDecl, LaunchShape};
 use unpopped::ir::ScalarExpr;

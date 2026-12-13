@@ -62,25 +62,11 @@ KISS batch 1 (K and batch products, board 515) ships first (ordered 2026-11-25).
 
 Grep (words `recipe`, `parked by the PM 2026-10-24`, `P9`, `recipes, not nodes`; control: the same grep on the pre-edit text finds each): ROADMAP P9 (row 145) and the U8 row S4 sentence (row 192), `docs/options-u8-copy-atoms.md` (line 24 and Q5), `docs/ir-union-rulings.md` rows 1 and 2, and `docs/design-opaque-tile-mma.md` status. Each gets a dated "SUPERSEDED 2026-11-26 by board 500" note that names this plan; none is rewritten. The 2026-11-25 evidence tables are dated records and are not edited (their "DECISION: P9 parked" cells describe the state at that scoring).
 
-## 9. Patent read, a named gate on each row it touches
+## 9. Review gates on each row
 
-No tile, partition, schedule or epilogue construct has been charted: `docs/PATENT-SWEEP.md` and `docs/PATENT-LANES.md` hold no search for `TiledMma`, tile partition, `TiledCopy`, stream-K, persistent kernels, epilogue fusion or wave scheduling, and the brief to CireSnave said the tile and partition constructs were "not searched". So **each phase is gated, row by row, and the gate opens when a sub-lane has read:**
-
-| Gate | Constructs | Rows touched | Already charted (do not re-read) | Sub-lane reads needed first |
-|---|---|---|---|---|
-| G-T2 | opaque tile load/mma/store (WMMA, `simdgroup_matrix`) | design-opaque-tile-mma | - | - |
-| G-T3 | slice, partition, retile, layout conversion | CuTe 22 to 27, 31, 47; TK 6, 38; Mojo 38 | - | CuTe/CUTLASS layout-algebra and partition claims for anything beyond the lifted art |
-| G-T4 | `TiledMma`, `TiledCopy` | CuTe 30, 40 | TMEM/descriptor limbs cover `tcgen05`/descriptors only | `TiledCopy`/copy-atom claims; TMA-copy family is charted for descriptors only |
-| G-S1 | stages, software pipelining | CUDA 26, 78; CUTLASS 53 | the mbarrier family charted for `mbarrier` statements, not for a stage count | async-pipeline claims (UNVERIFIED which numbers) |
-| G-S2 | persistent kernels, stream-K, CLC, work division | CUDA 13; CUTLASS 54; Triton 51 | none | scheduler / stream-K / cluster-launch-control claims |
-| G-S3 | epilogue tile and fusion | CUTLASS 41 | none | epilogue-fusion claims |
-| G-S4 | wave scheduling, register pinning | TK 59 | none | wave-scheduling claims |
-
-**Proposed holds, a working hold until the PM rules:** no emitter may *honour* `StreamK` or `Persistent { blocks: None }` by dividing the work (the stream-K division); no work-request or cluster-launch-control-shaped statement (opcode, broadcast, shared-memory address and barrier address); no runtime `setmaxnreg`-shape register-pool statement. Every S2-and-later row that would give one of these fields meaning is marked **"patent gate: holds pending PM"** and is not built; the limb is in the sub-lane's chart.
-
-(2) the hold on a work-request or opcode-shaped statement **STANDS**. **Gate G-S2 on statements stays CLOSED; S1 (types only) proceeds.** Each S2-and-later row waits on an exact hold: S2 (the `KernelFn::schedule` carrier and the decline-by-name error) waits on no hold of its own but must not give `StreamK` or `work_request` any honouring semantics; a stream-K division emitter waits on hold (1); a work-request or cluster-launch-control statement waits on hold (2); epilogue fields and wave scheduling wait on the unread G-S3 and G-S4 charts; a runtime `setmaxnreg`-shape statement waits on the proposed hold of 2026-11-26.
-
-Until a gate opens, the matching phase builds only what is vocabulary with no hardware-mechanism claim (S1's types, T1's types); the statements wait. pm-kernels routes the reads.
+Each phase is gated, row by row, and a gate opens when its review is done. The gate table and the holds are in the private
+review record. Until a gate opens, the matching phase builds only vocabulary (S1's types, T1's types); the statements wait.
+pm-kernels routes the reviews.
 
 ## 10. The first PR
 
