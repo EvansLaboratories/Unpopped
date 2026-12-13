@@ -13,9 +13,46 @@ pub(super) fn apply(op: IntOp3, a: u32, b: u32, c: u32) -> u32 {
         IntOp3::PackSat { signed, bits } => {
             pack_sat(signed, u32::from(bits), [a as i32, b as i32], c)
         }
+        IntOp3::Bfe { signed } => bfe(signed, a, b & 0xff, c & 0xff),
+        IntOp3::Bfi => bfi(a, b, c & 0xff, c >> 8 & 0xff),
+        IntOp3::MadHi { signed } => mad_hi(signed, a, b, c),
         IntOp3::Dp4a { a_signed, b_signed } => dp4a((a, a_signed), (b, b_signed), c),
         IntOp3::Dpx(op, ty) => dpx(op, ty, [a, b, c]),
     }
+}
+
+/// The low `len` bits set.
+fn low_bits(len: u32) -> u32 {
+    if len >= 32 { u32::MAX } else { (1 << len) - 1 }
+}
+
+fn bfe(signed: bool, a: u32, pos: u32, len: u32) -> u32 {
+    // the field's bits that lie inside `a`, the first at bit 0
+    let inside = if pos < 32 { a >> pos } else { 0 };
+    let field = inside & low_bits(len.min(32 - pos.min(32)));
+    let negative = signed && len != 0 && a >> (pos + len - 1).min(31) & 1 != 0;
+    if negative {
+        field | !low_bits(len.min(32 - pos.min(32)))
+    } else {
+        field
+    }
+}
+
+fn bfi(a: u32, b: u32, pos: u32, len: u32) -> u32 {
+    if pos >= 32 {
+        return b;
+    }
+    let mask = low_bits(len) << pos;
+    b & !mask | a << pos & mask
+}
+
+fn mad_hi(signed: bool, a: u32, b: u32, c: u32) -> u32 {
+    let product = if signed {
+        (i64::from(a as i32) * i64::from(b as i32)) as u64
+    } else {
+        u64::from(a) * u64::from(b)
+    };
+    ((product >> 32) as u32).wrapping_add(c)
 }
 
 fn dp4a((a, a_signed): (u32, bool), (b, b_signed): (u32, bool), c: u32) -> u32 {

@@ -177,3 +177,46 @@ fn the_dpx_ops_read_words_and_halves_by_their_type() {
     assert_eq!(of(AddMax, S16x2, w), pair(-5, 0x7064));
     assert_eq!(of(AddMin, S16x2Relu, w), pair(0, 5));
 }
+
+#[test]
+fn bfe_extracts_a_field_and_fills_above_it() {
+    let a = 0x8000_F0F0;
+    let of = |signed, pos, len| eval(IntOp3::Bfe { signed }, [a, pos, len]);
+    assert_eq!(of(false, 4, 8), 0x0F);
+    assert_eq!(of(true, 4, 8), 0x0F);
+    // the field's top bit is set
+    assert_eq!(of(true, 12, 4), 0xFFFF_FFFF);
+    assert_eq!(of(false, 12, 4), 0xF);
+    // past bit 31: the fill is bit 31 of `a`, for a field that starts inside or beyond
+    assert_eq!(of(true, 28, 8), 0xFFFF_FFF8);
+    assert_eq!(of(false, 28, 8), 0x8);
+    assert_eq!(of(true, 40, 8), u32::MAX);
+    assert_eq!(of(false, 40, 8), 0);
+    assert_eq!(
+        (of(true, 4, 0), of(false, 0, 32), of(false, 0, 255)),
+        (0, a, a)
+    );
+    // only the low byte of the position and length is read
+    assert_eq!(of(false, 0x104, 0x108), 0x0F);
+}
+
+#[test]
+fn bfi_inserts_the_low_bits_of_a_into_b() {
+    let of = |a, b, pos: u32, len: u32| eval(IntOp3::Bfi, [a, b, pos | len << 8]);
+    assert_eq!(of(0xFFFF_FFAB, 0x1111_1111, 8, 8), 0x1111_AB11);
+    assert_eq!(of(0xFF, 0, 28, 8), 0xF000_0000);
+    assert_eq!(of(0xFF, 7, 32, 8), 7);
+    assert_eq!(of(0xFF, 7, 4, 0), 7);
+    assert_eq!(of(0xABCD_EF01, 0, 0, 32), 0xABCD_EF01);
+}
+
+#[test]
+fn mad_hi_adds_c_to_the_high_word_of_the_product() {
+    let of = |signed, a, b, c| eval(IntOp3::MadHi { signed }, [a, b, c]);
+    assert_eq!(of(false, u32::MAX, u32::MAX, 0), 0xFFFF_FFFE);
+    assert_eq!(of(true, u32::MAX, u32::MAX, 0), 0);
+    assert_eq!(of(true, u32::MAX, 2, 0), u32::MAX);
+    assert_eq!(of(false, u32::MAX, 2, 0), 1);
+    // the addition wraps
+    assert_eq!(of(false, 1 << 31, 4, u32::MAX), 1);
+}

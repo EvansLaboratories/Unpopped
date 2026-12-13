@@ -576,6 +576,21 @@ pub enum IntOp3 {
         /// The bytes of `b` are signed.
         b_signed: bool,
     },
+    /// `bfe.{u32,s32}`: the `c & 0xff` bits of `a` from bit `b & 0xff` up, extended to 32 bits. The fill is zero, or for
+    /// `signed` the field's top bit (bit 31 of `a` where the field runs past it); a length of 0 gives 0.
+    Bfe {
+        /// Sign-extend the field.
+        signed: bool,
+    },
+    /// `bfi.b32`: `b` with a low field of `a` inserted. Both of PTX's last operands are in `c`: the start bit in bits 0..8
+    /// and the length in bits 8..16, the bits above ignored. Bits past bit 31 are dropped, and a length of 0 gives `b`.
+    Bfi,
+    /// `mad.hi.{u32,s32}` without `.sat`: the high word of the 64-bit product `a * b`, plus `c`, wrapping. `c = 0` is
+    /// `mul.hi`.
+    MadHi {
+        /// The factors are signed.
+        signed: bool,
+    },
     /// A fused three-operand maximum or minimum (CUDA's DPX intrinsics, `__vimax3_s32` to `__viaddmin_s16x2_relu`),
     /// integers only. An emitter for a target without the instruction writes the same operations one at a time.
     Dpx(DpxOp, DpxType),
