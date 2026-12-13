@@ -172,13 +172,14 @@ impl Machine<'_> {
         Ok(out)
     }
 
-    /// The `rows` rows of 64 `F4E2M1` elements of the tile at `place`, a `U8` `Shared` allocation holding 32 bytes per row
-    /// with no padding (`.kind::mxf4`, `.kind::mxf4nvf4`: PTX ISA 9.5 9.7.18.10.4.6): element `k` of a row is nibble `k % 2`
+    /// The `rows` rows of `k` `F4E2M1` elements of the tile at `place`, a `U8` `Shared` allocation holding `k / 2` bytes
+    /// per row with no padding (`.kind::mxf4`, `.kind::mxf4nvf4`: PTX ISA 9.5 9.7.18.10.4.6): element `k` of a row is nibble `k % 2`
     /// (0 = low) of byte `k / 2`.
     fn tcgen05_tile_f4_packed(
         &mut self,
         place: &Place,
         rows: usize,
+        width: usize,
     ) -> Result<Vec<Vec<Val>>, KernelTrap> {
         let Place::Alloc { alloc, index } = place else {
             return Err(KernelTrap::Unsupported(
@@ -188,9 +189,9 @@ impl Machine<'_> {
         let first = self.wgmma_int(index)?;
         let mut out = Vec::with_capacity(rows);
         for r in 0..rows {
-            let mut row = Vec::with_capacity(64);
-            for k in 0..64usize {
-                let at_i = first + (r * 32 + k / 2) as i128;
+            let mut row = Vec::with_capacity(width);
+            for k in 0..width {
+                let at_i = first + (r * width / 2 + k / 2) as i128;
                 let at = ScalarExpr::ConstInt(at_i, ElementKind::I64);
                 let byte = self.alloc_load(*alloc, &at)?.f64() as u64;
                 self.require_proxy_fenced(*alloc, at_i as usize)?;
@@ -229,6 +230,9 @@ impl Machine<'_> {
 
     /// The scale factors of `count` rows of `A` (`is_a`) or columns of `B`: `count` vectors of `bs.vec` values, from the
     /// words laid out as [`Tcgen05BlockScale`] says. For `B` the four 32-lane partitions must hold the same bytes.
+    ///
+    /// The bytes `id .. id + vec` of a row are numbered across column groups: byte `p` is byte `p % 4` of the word of
+    /// group `p / 4`.
     fn tcgen05_scales(
         &mut self,
         bs: &Tcgen05BlockScale,
@@ -242,39 +246,56 @@ impl Machine<'_> {
         };
         self.require_tmem(alloc)?;
         let cols = self.tmem_columns(alloc);
-        let words = count.div_ceil(32);
+        // one column of 128 lanes, or one column per 32 rows (columns); the next group of bytes is `stride` columns on
+        let wide = is_a && bs.sfa_128_lane;
+        let words = if wide { 1 } else { count.div_ceil(32) };
+        let stride = match (is_a, wide) {
+            (true, true) => 1,
+            (true, false) => 4,
+            (false, _) if count > 128 => 8,
+            (false, _) => 4,
+        };
+        let (first, end) = (id as usize, (id + bs.vec) as usize);
+        let groups = end.div_ceil(4);
         let col0 = usize::try_from(self.wgmma_int(col_expr)?)
             .ok()
-            .filter(|c| c + words <= cols)
+            .filter(|c| c + (groups - 1) * stride + words <= cols)
             .ok_or(KernelTrap::AllocOutOfBounds { alloc })?;
-        let used_mask = (0..bs.vec).fold(0u32, |m, c| m | (0xFF << (8 * (id + c))));
-        let decode = |byte: u32| {
-            if bs.scale_ty == ElementKind::F8UE4M3 {
-                crate::cast_ref::decode_ue4m3(u128::from(byte))
-            } else {
-                crate::cast_ref::decode_e8m0(u128::from(byte))
-            }
+        let decode = |byte: u32| match bs.scale_ty {
+            ElementKind::F8UE4M3 => crate::cast_ref::decode_ue4m3(u128::from(byte)),
+            ElementKind::F8UE5M3 => crate::cast_ref::decode_ue5m3(u128::from(byte)),
+            _ => crate::cast_ref::decode_e8m0(u128::from(byte)),
         };
         let mut out = Vec::with_capacity(count);
         for i in 0..count {
-            let (lane, col) = (i % 32, col0 + i / 32);
-            let w = self.tmem_word(alloc, cols, lane, col)?;
-            if !is_a {
-                for part in 1..4 {
-                    if self.tmem_word(alloc, cols, 32 * part + lane, col)? & used_mask
-                        != w & used_mask
-                    {
-                        return Err(KernelTrap::TmemMisuse {
-                            what: "a block-scale factor of B that is not duplicated to all four 32-lane partitions",
-                        });
+            let (lane, col) = if wide {
+                (i, col0)
+            } else {
+                (i % 32, col0 + i / 32)
+            };
+            let mut row = Vec::with_capacity(bs.vec as usize);
+            for group in 0..groups {
+                let used = first.max(4 * group)..end.min(4 * group + 4);
+                if used.is_empty() {
+                    continue;
+                }
+                let at = col + group * stride;
+                let used_mask = used.clone().fold(0u32, |m, p| m | (0xFF << (8 * (p % 4))));
+                let w = self.tmem_word(alloc, cols, lane, at)?;
+                if !is_a {
+                    for part in 1..4 {
+                        if self.tmem_word(alloc, cols, 32 * part + lane, at)? & used_mask
+                            != w & used_mask
+                        {
+                            return Err(KernelTrap::TmemMisuse {
+                                what: "a block-scale factor of B that is not duplicated to all four 32-lane partitions",
+                            });
+                        }
                     }
                 }
+                row.extend(used.map(|p| decode((w >> (8 * (p % 4))) & 0xFF)));
             }
-            out.push(
-                (0..bs.vec)
-                    .map(|c| decode((w >> (8 * (id + c))) & 0xFF))
-                    .collect(),
-            );
+            out.push(row);
         }
         Ok(out)
     }
@@ -322,8 +343,8 @@ impl Machine<'_> {
             block_scale.as_ref().map(|s| s.kind),
             Some(Tcgen05ScaleKind::Mxf4 | Tcgen05ScaleKind::Mxf4Nvf4)
         );
-        let k = if packed {
-            64
+        let k = if let (true, Some(bs)) = (packed, block_scale) {
+            bs.k as usize
         } else if narrow {
             8
         } else if matches!(
@@ -336,14 +357,14 @@ impl Machine<'_> {
         };
         let fp4 = |t: &unpopped_vocab::ElementKind| *t == unpopped_vocab::ElementKind::F4E2M1;
         let a = if packed {
-            self.tcgen05_tile_f4_packed(a, *rows as usize)?
+            self.tcgen05_tile_f4_packed(a, *rows as usize, k)?
         } else if fp4(ab) {
             self.tcgen05_tile_f4(a, *rows as usize)?
         } else {
             self.tcgen05_tile(a, *rows as usize, a_layout, k)?
         };
         let b = if packed {
-            self.tcgen05_tile_f4_packed(b, n)?
+            self.tcgen05_tile_f4_packed(b, n, k)?
         } else if fp4(&bt) {
             self.tcgen05_tile_f4(b, n)?
         } else {
