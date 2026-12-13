@@ -678,6 +678,13 @@ fn check_sync_stmt(
                 });
             }
         }
+        Stmt::ClusterProxyFence { .. } => {
+            if !scope_ok(k, crate::exec::Scope::Cluster) {
+                return Err(KernelError::SyncUnsupported {
+                    what: "a ClusterProxyFence in a launch with no cluster dimensions",
+                });
+            }
+        }
         Stmt::Collective { .. } => collective::check_collective(k, st, sc, declared_here)?,
         Stmt::MaskedSync { members } => participants::check_masked_sync(k, members, sc)?,
         Stmt::MaskedCollective { .. } => {
@@ -703,6 +710,7 @@ fn check_sync_stmt(
         | Stmt::MmaRawDescriptor { .. }
         | Stmt::Tcgen05CommitMulticast { .. }
         | Stmt::Tcgen05Ld { .. }
+        | Stmt::Tcgen05St { .. }
         | Stmt::Tcgen05Alloc { .. }
         | Stmt::Tcgen05Dealloc { .. }
         | Stmt::Tcgen05RelinquishPermit => tcgen05::check_tcgen05(k, st, sc)?,
@@ -1129,6 +1137,7 @@ fn check_stmt(
         | Stmt::Tcgen05Commit { .. }
         | Stmt::Tcgen05CommitMulticast { .. }
         | Stmt::Tcgen05Ld { .. }
+        | Stmt::Tcgen05St { .. }
         | Stmt::Tcgen05Alloc { .. }
         | Stmt::Tcgen05Dealloc { .. }
         | Stmt::Tcgen05RelinquishPermit
@@ -1159,6 +1168,7 @@ fn check_stmt(
         | Stmt::ScatterTensor { .. }
         | Stmt::TensorMapReplace { .. }
         | Stmt::TensorMapFence { .. }
+        | Stmt::ClusterProxyFence { .. }
         | Stmt::TensorMapCopyFence { .. }
         | Stmt::CopyAsync { .. }
         | Stmt::AsyncCommit

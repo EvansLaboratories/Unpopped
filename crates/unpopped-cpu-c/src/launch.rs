@@ -173,6 +173,7 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
         Stmt::ScatterTensor { .. } => Some("a four-row tensor-map scatter (Stmt::ScatterTensor)"),
         Stmt::TensorMapReplace { .. } => Some("a tensor-map change (Stmt::TensorMapReplace)"),
         Stmt::TensorMapFence { .. } => Some("a tensor-map fence (Stmt::TensorMapFence)"),
+        Stmt::ClusterProxyFence { .. } => Some("a cluster proxy fence (Stmt::ClusterProxyFence)"),
         Stmt::TensorMapCopyFence { .. } => {
             Some("a tensor-map copy and fence (Stmt::TensorMapCopyFence)")
         }

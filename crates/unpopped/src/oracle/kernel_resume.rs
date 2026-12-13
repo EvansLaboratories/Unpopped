@@ -220,6 +220,7 @@ impl<'a> Machine<'a> {
             | Stmt::ScatterTensor { .. }
             | Stmt::TensorMapReplace { .. }
             | Stmt::TensorMapFence { .. }
+            | Stmt::ClusterProxyFence { .. }
             | Stmt::TensorMapCopyFence { .. }
             | Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05MmaPair { .. }
@@ -228,6 +229,7 @@ impl<'a> Machine<'a> {
             | Stmt::MmaRawDescriptor { .. }
             | Stmt::Tcgen05CommitMulticast { .. }
             | Stmt::Tcgen05Ld { .. }
+            | Stmt::Tcgen05St { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
             | Stmt::Tcgen05RelinquishPermit

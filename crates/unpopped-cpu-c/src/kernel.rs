@@ -428,6 +428,7 @@ impl Emitter<'_> {
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
+            | Stmt::Tcgen05St { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
             | Stmt::Tcgen05RelinquishPermit => {
@@ -506,6 +507,11 @@ impl Emitter<'_> {
             Stmt::TensorMapFence { .. } => {
                 return Err(refuse(
                     "a tensor-map fence (TensorMapFence) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::ClusterProxyFence { .. } => {
+                return Err(refuse(
+                    "a cluster proxy fence (ClusterProxyFence) is lowered by an NVIDIA emitter only",
                 ));
             }
             Stmt::TensorMapCopyFence { .. } => {

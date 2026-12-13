@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.125.0` — **BREAKING**: `Stmt::ClusterProxyFence`, one-directional proxy fences at cluster scope (CuTe 53)
+
+- `Stmt::ClusterProxyFence { acquire }` is the `fence.proxy.async::generic` release, or acquire, at cluster scope. It needs a launch with cluster dimensions.
+- NVIDIA emitters only: the interpreter and `unpopped-cpu-c` refuse it by name.
+
+- `Stmt::Tcgen05St { dst, col, count, src }` is `tcgen05.st.32x32b`: each thread writes `count` columns of its tensor-memory lane from its `Private` allocation, the reverse of `Tcgen05Ld`.
+- The interpreter runs it; `unpopped-cpu-c` declines it. No emitter here lowers it.
+
+---
+
 ## `0.124.4` — local references lift
 
 `unpopped-convert`: `T& r = x;`, `auto& e = a[i];` and `const T& c = v;` lift. Verified on the launch oracle (`tests/kernel_body_local_references.rs`).

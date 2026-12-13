@@ -585,6 +585,7 @@ impl Walk<'_> {
             | Stmt::ScheduleHint { .. }
             | Stmt::Fence { .. }
             | Stmt::ProxyFence { .. }
+            | Stmt::ClusterProxyFence { .. }
             // its mask names who takes part, so it may sit under thread-dependent control
             | Stmt::MaskedSync { .. }
             | Stmt::CopyAsync { .. }
@@ -611,6 +612,7 @@ impl Walk<'_> {
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05CommitMulticast { .. }
             | Stmt::Tcgen05Ld { .. }
+            | Stmt::Tcgen05St { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
             | Stmt::Tcgen05RelinquishPermit

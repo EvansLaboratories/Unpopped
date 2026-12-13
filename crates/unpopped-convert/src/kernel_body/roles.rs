@@ -42,6 +42,7 @@ fn writes(b: &Block, out: &mut BTreeSet<u32>) -> bool {
             | Stmt::GridDepWait
             | Stmt::GridDepLaunchDependents
             | Stmt::ProxyFence { .. }
+            | Stmt::ClusterProxyFence { .. }
             | Stmt::Return
             | Stmt::Break
             | Stmt::Continue => {}
