@@ -1,0 +1,1 @@
+- U19: `++`/`--` on a buffer or array element, `*p`, `p[i]`, a struct member, a vector lane or a scalar whose address is taken now lifts, as a statement and as a value (`unpopped_convert`).

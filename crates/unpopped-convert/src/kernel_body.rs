@@ -100,6 +100,7 @@ mod entry;
 mod expressions;
 mod globals;
 mod groups;
+mod increments;
 mod inline;
 mod lambdas;
 mod layouts;

@@ -306,6 +306,9 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return self.not_yet(n, "an increment of an unexpected shape");
         };
+        if self.step_element(n, out)?.is_some() {
+            return Ok(());
+        }
         let one = Self::lit_one_for(self.lookup(text(arg, self.src)));
         let Some(one) = one else {
             return self.not_yet(

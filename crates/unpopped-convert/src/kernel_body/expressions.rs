@@ -37,6 +37,11 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return self.not_yet(n, "an increment of an unexpected shape");
         };
+        let mut stepped = Vec::new();
+        if let Some((value, ty)) = self.step_element(n, &mut stepped)? {
+            self.hoisted.append(&mut stepped);
+            return Ok((ScalarExpr::Local(value), ty));
+        }
         let Some(Sym::Scalar(local, ty, _)) = self.lookup(text(arg, self.src)) else {
             return self.not_yet(
                 arg,
