@@ -41,7 +41,7 @@ pub(super) fn contraction_epilogue_admissible(e: &crate::ir::ScalarExpr, n_input
             contraction_epilogue_admissible(a, n_inputs)
                 && contraction_epilogue_admissible(b, n_inputs)
         }
-        E::Select(c, a, b) | E::Fma(c, a, b) => {
+        E::Select(c, a, b) | E::Fma(c, a, b) | E::IntOp3(_, c, a, b) => {
             contraction_epilogue_admissible(c, n_inputs)
                 && contraction_epilogue_admissible(a, n_inputs)
                 && contraction_epilogue_admissible(b, n_inputs)

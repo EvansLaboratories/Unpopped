@@ -3093,6 +3093,14 @@ pub enum CollectiveKind {
     /// **NVIDIA only:** only an NVIDIA emitter lowers it. The reference interpreter and every other emitter refuse it by
     /// name, with no emulation.
     MatchAll,
+    /// PTX `movmatrix.sync.aligned.m8n8.trans.b16` (CUDA `__movmatrix_sync`): transpose an 8 by 8 matrix of 16-bit
+    /// elements held across the 32 lanes of a warp. Lane `L` contributes a `U32` holding row `L / 4`, columns
+    /// `2 * (L % 4)` (low half) and `2 * (L % 4) + 1` (high half); it receives column `L / 4`, rows `2 * (L % 4)`
+    /// (low half) and `2 * (L % 4) + 1` (high half). A **Subgroup** operation of exactly 32 lanes: any other count is a
+    /// typed oracle trap. Source: PTX ISA 9.5, section 9.7.16.5.17 and its two fragment figures.
+    ///
+    /// **NVIDIA only:** of the emitters, only an NVIDIA one lowers it.
+    TransposeM8N8,
     /// Every lane receives the fold of the scope's values under `op`.
     Reduce(ReduceOp),
     /// Every lane receives the prefix fold up to itself (before itself when `exclusive`).

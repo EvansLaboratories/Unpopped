@@ -173,6 +173,8 @@ pub(super) fn arith_steps(e: &ScalarExpr) -> u32 {
         ScalarExpr::Select(c, a, b) => arith_steps(c) + arith_steps(a) + arith_steps(b),
         // A fused multiply-add rounds exactly once on the device.
         ScalarExpr::Fma(a, b, c) => 1 + arith_steps(a) + arith_steps(b) + arith_steps(c),
+        // exact: it adds no gap of its own
+        ScalarExpr::IntOp3(_, a, b, c) => arith_steps(a) + arith_steps(b) + arith_steps(c),
         // A conversion is computed exactly by the oracle (the same single rounding the
         // device performs), so it adds no gap of its own.
         ScalarExpr::Cast(x, _)
