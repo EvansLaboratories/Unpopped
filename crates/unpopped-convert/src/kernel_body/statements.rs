@@ -142,6 +142,9 @@ impl<'s, 't> Walker<'s, 't> {
         match lhs.kind() {
             "identifier" => self.assign_local(lhs, &op, rhs, out),
             "subscript_expression" | "pointer_expression" => {
+                if self.assign_pointer_element(lhs, &op, rhs, out)? {
+                    return Ok(());
+                }
                 if self.vector_store(lhs, &op, rhs, out)? {
                     return Ok(());
                 }

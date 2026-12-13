@@ -180,7 +180,12 @@ trigger if the interpreter grows such arrays (slice 3 and anything like it).
 * **`unpopped-cpu-c`** lowers to an array of native `T*` and to casts.
 * **Every other emitter declines both by name.** No (buffer id, offset) lowering of either is built, and section 1's
   form does not extend to them.
+* **C source** (`unpopped-convert`): `T* a[N];` (with an optional initialiser list), `a[i] = p;`, a pointer read back from
+  `a[i]`, `(uintptr_t)p` and `(T*)x` of a 64-bit integer lift to the forms above. The array and every pointer made from an
+  integer are `Generic`: C does not say the space, and nothing is inferred. It declines a pointer stored at another
+  pointee type or at an offset not known to be whole elements, a 32-bit integer on either side, arrays of more than one
+  dimension, and pointers to vectors, structs or sub-byte types.
 * **Not here:** a pointer array in `Shared` memory, arrays the host builds (section 12), pointer comparison, a generic
-  space with an inference pass, the source walker.
+  space with an inference pass.
 
 — lane: unpopped

@@ -98,7 +98,12 @@ pub(crate) fn c_type(t: &str) -> Result<E, String> {
         "long long" | "long long int" | "signed long long" | "signed long long int" | "int64_t" => {
             E::I64
         }
-        "unsigned long long" | "unsigned long long int" | "uint64_t" | "size_t" => E::U64,
+        "unsigned long long"
+        | "unsigned long long int"
+        | "uint64_t"
+        | "size_t"
+        | "uintptr_t"
+        | "std::uintptr_t" => E::U64,
         // a C `bool` is a byte holding 0 or 1 (an initialiser is normalised: any non-zero value is 1)
         "bool" => E::U8,
         "half" | "__half" => E::F16,

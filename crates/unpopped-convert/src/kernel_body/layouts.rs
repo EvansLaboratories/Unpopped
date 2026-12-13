@@ -140,6 +140,9 @@ impl<'s, 't> Walker<'s, 't> {
             PBase::Alloc(_) => {
                 return self.not_yet(n, "a struct layout over a local or shared array");
             }
+            PBase::Loaded(_) => {
+                return self.not_yet(n, "a struct layout over a pointer from a pointer array");
+            }
         };
         let sname = p.strukt.clone().unwrap_or_default();
         let (size, f, elem, lanes) = self.layout_field(n, &sname, field)?;
@@ -187,6 +190,12 @@ impl<'s, 't> Walker<'s, 't> {
             },
             PBase::Alloc(alloc) => Place::AllocRaw {
                 alloc,
+                byte_offset: off,
+                elem,
+            },
+            // `layout_field` declines this base; a buffer index no kernel has, so the checker refuses it too
+            PBase::Loaded(_) => Place::Raw {
+                buffer: u32::MAX,
                 byte_offset: off,
                 elem,
             },

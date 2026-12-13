@@ -442,7 +442,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// The name node and row-major extents of an array declarator `T name[M][K]`.
-    fn array_shape<'n>(&mut self, d: Node<'n>, what: &str) -> R<(Node<'n>, Vec<u32>)> {
+    pub(super) fn array_shape<'n>(&mut self, d: Node<'n>, what: &str) -> R<(Node<'n>, Vec<u32>)> {
         let (Some(id), Some(size)) = (
             d.child_by_field_name("declarator"),
             d.child_by_field_name("size"),
