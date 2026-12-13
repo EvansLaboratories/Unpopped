@@ -709,6 +709,7 @@ fn check_sync_stmt(
         | Stmt::MbarCompleteTx { .. }
         | Stmt::MbarExpectTx { .. }
         | Stmt::Tcgen05Commit { .. }
+        | Stmt::MbarInval { .. }
         | Stmt::MbarWait { .. } => mbar::check_mbar(k, st, sc)?,
         Stmt::MbarTestWait { result, .. } => {
             mbar::check_mbar(k, st, sc)?;
@@ -1136,6 +1137,7 @@ fn check_stmt(
         | Stmt::MbarExpectTx { .. }
         | Stmt::MbarTestWait { .. }
         | Stmt::MbarInitFence
+        | Stmt::MbarInval { .. }
         | Stmt::MbarWait { .. }
         | Stmt::MatrixStore { .. }
         | Stmt::TileLoad { .. }

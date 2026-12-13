@@ -67,7 +67,7 @@ fn four_warps_write_their_own_lanes() {
 #[test]
 fn a_fifth_warp_reaches_the_first_ones_lanes_and_races() {
     let r = run_launch_module(&kernel(160, 0, 1), 0, &mut []);
-    assert!(matches!(r, Err(KernelTrap::DataRace { .. })), "{r:?}");
+    assert!(matches!(r, Err(KernelTrap::DataRace)), "{r:?}");
 }
 
 #[test]

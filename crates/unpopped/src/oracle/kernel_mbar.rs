@@ -94,6 +94,11 @@ impl Machine<'_> {
                 result,
             } => return self.mbar_test_wait(bar, parity, *result),
             Stmt::MbarInitFence => {}
+            Stmt::MbarInval { bar } => {
+                let key = self.mbar_key(bar, AccessKind::Write, None)?;
+                self.mbar_state(key)?;
+                self.mbar_table().remove(&key);
+            }
             _ => unreachable!("mbar_stmt is called for an mbarrier statement"),
         }
         Ok(None)

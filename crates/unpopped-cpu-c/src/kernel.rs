@@ -383,6 +383,7 @@ impl Emitter<'_> {
             | Stmt::MbarExpectTx { .. }
             | Stmt::MbarTestWait { .. }
             | Stmt::MbarInitFence
+            | Stmt::MbarInval { .. }
             | Stmt::MbarWait { .. } => {
                 return Err(refuse(
                     "an mbarrier waits for another thread, and the serial C runs the threads of a block one after another",
