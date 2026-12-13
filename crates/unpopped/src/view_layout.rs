@@ -45,8 +45,8 @@ pub enum ViewLayoutError {
         /// The offending iteration axis.
         axis: u8,
     },
-    /// A `Reshape` whose producer rank differs from the iteration rank:
-    /// rank-change reshape has no address math yet (see `View`).
+    /// A `Reshape` whose producer rank differs from the iteration rank: the `View` carries no producer shape, so
+    /// [`view_to_layout`] has no address math for it. [`reshape_to_layout`] takes the shape.
     RankChangingReshape,
     /// The layout algebra declined the strides or extents (negative stride,
     /// non-positive extent, overflow).
@@ -132,6 +132,38 @@ pub fn view_to_layout(
         }
     };
     Ok(reversed_layout(iter_shape, &strides)?)
+}
+
+/// The layout of a reshape, of any rank change, over a producer that need not be contiguous: the producer of
+/// `producer_shape` and physical `producer_strides`, read over `iter_shape` in the same row-major element order. So
+/// `layout.call(i)` is the producer offset of the producer's `i`-th element, and `i` is also the row-major index of the
+/// iteration coordinate (module docs, axis order). The result has one top-level mode per iteration axis, and an axis that
+/// spans several producer axes is a nested tuple (with one iteration axis, the whole layout is that tuple). No [`View`]
+/// holds a nested mode, and [`layout_to_view`] reads each mode of a flat tuple as an iteration axis, so pass it a result
+/// only when `flat_modes().len()` equals the number of iteration axes.
+///
+/// [`ViewLayoutError::Layout`] with [`LayoutError::ProfileMismatch`] when the two shapes differ in element count, and
+/// with [`LayoutError::NotDivisible`] when the new axes do not align with the producer's (no layout says that reshape, or
+/// composition's sufficient condition does not prove it).
+pub fn reshape_to_layout(
+    producer_shape: &[i64],
+    producer_strides: &[i64],
+    iter_shape: &[i64],
+) -> Result<Layout, ViewLayoutError> {
+    let ranks = 1..=8;
+    if !ranks.contains(&producer_shape.len())
+        || !ranks.contains(&iter_shape.len())
+        || producer_strides.len() != producer_shape.len()
+    {
+        return Err(ViewLayoutError::RankMismatch);
+    }
+    let producer = reversed_layout(producer_shape, producer_strides)?;
+    let target = if let [n] = iter_shape {
+        IntTuple::from(*n)
+    } else {
+        IntTuple::ints(iter_shape.iter().rev().copied())
+    };
+    Ok(producer.retile(&target)?)
 }
 
 /// Modes in reverse axis order; a rank-1 layout is a bare mode.

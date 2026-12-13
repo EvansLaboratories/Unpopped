@@ -38,11 +38,13 @@ mod structural;
 mod swizzle;
 mod text;
 mod tile;
+mod tiled;
 mod variants;
 
 pub use dynamic::{Dim, DynLayout, DynTuple};
 pub use slice::SliceCrd;
 pub use swizzle::{ComposedLayout, Swizzle};
+pub use tiled::{TiledCopy, TiledMma};
 
 /// Deepest nesting an [`IntTuple`] may have inside a [`Layout`]. A bare integer
 /// has depth 0, `(a,b)` depth 1. Bounds recursion on untrusted input; real CuTe
