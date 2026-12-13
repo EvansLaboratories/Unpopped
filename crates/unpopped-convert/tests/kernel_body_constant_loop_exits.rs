@@ -21,7 +21,7 @@ fn run(body: &str) -> Result<i32, KernelLiftError> {
     let kernel = lift_kernel_in(
         &C,
         &format!(
-            "struct S {{ int n; int a[2]; }};\nvoid k(int* out, const float* in) {{ {body} }}"
+            "struct S {{ int n; int a[2]; }}; int first(int n) {{ for (int i = 1; i < 16; i *= 2) {{ if (i >= n) return i; }} return 99; }} void add(int* p) {{ for (int i = 0; i != 4; i++) {{ if (i == 2) return; p[0] += 1; }} p[0] += 100; }}\nvoid k(int* out, const float* in) {{ {body} }}"
         ),
         "k",
         &LiftContext::new(LaunchShape::new([1, 1, 1], [1, 1, 1])),
@@ -74,5 +74,13 @@ fn break_and_continue_stay_in_their_own_loop() {
             "int c = 0; for (int i = 1; i < 8; i *= 2) { switch (i) { case 2: c += 100; break; default: c += i; break; } } out[0] = c;",
             105,
         ),
+    ]);
+}
+
+#[test]
+fn a_return_from_a_constant_loop_in_a_called_function_lifts() {
+    check(&[
+        ("out[0] = first(3) * 1000 + first(100);", 4099),
+        ("out[0] = 0; add(out);", 2),
     ]);
 }
