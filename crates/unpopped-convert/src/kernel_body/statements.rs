@@ -347,6 +347,12 @@ impl<'s, 't> Walker<'s, 't> {
         if self.step_element(n, out)?.is_some() {
             return Ok(());
         }
+        // `p++` on a pointer local moves it by one element
+        if let Some(Sym::Pointer(p)) = self.lookup(text(arg, self.src)) {
+            let sign = if text(op, self.src) == "++" { "+" } else { "-" };
+            let one = (ScalarExpr::ConstInt(1, E::I32), E::I32);
+            return self.move_pointer_by(arg, &p, sign, one, out);
+        }
         let one = Self::lit_one_for(self.lookup(text(arg, self.src)));
         let Some(one) = one else {
             return self.not_yet(

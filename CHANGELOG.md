@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.126.3` — struct brace lists take array fields and leave fields out; `p++` moves a pointer
+
+`unpopped-convert`: a struct brace list may give an array field its own list and may leave trailing fields out (zero, as in C), and `++`/`--` moves a pointer local as a statement. Passing a struct field to a reference parameter still declines. Expected values are MSVC's (`tests/kernel_body_struct_values.rs`).
+
+---
+
 ## `0.126.2` — a `switch` that falls through lifts
 
 `unpopped-convert`: a `switch` whose groups fall through into later ones, or whose `default` is not last, lifts. A fall-through past an unbraced declaration still declines. Expected values are MSVC's (`tests/kernel_body_c_conversions.rs`).
