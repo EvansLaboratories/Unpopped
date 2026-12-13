@@ -15,6 +15,7 @@ use crate::exec::Scope;
 use crate::ir::ScalarExpr;
 use crate::kernel::{
     Block, CallArg, CollectiveKind, KernelFn, Module, Place, PrintPart, PtrBase, PtrExpr, Stmt,
+    TileShapeOp,
 };
 use crate::types::map_children;
 
@@ -541,6 +542,19 @@ impl<'a> Walk<'a> {
                 self.write_alloc(*d);
             }
             Stmt::TileFill { d, .. } => self.write_alloc(*d),
+            Stmt::TileShape { d, op } => {
+                match op {
+                    TileShapeOp::Slice { a, .. }
+                    | TileShapeOp::Flip { a, .. }
+                    | TileShapeOp::Reshape { a } => self.read_alloc(*a),
+                    TileShapeOp::Concat { a, b, .. } | TileShapeOp::Interleave { a, b, .. } => {
+                        self.read_alloc(*a);
+                        self.read_alloc(*b);
+                    }
+                    TileShapeOp::Arange { .. } => {}
+                }
+                self.write_alloc(*d);
+            }
             Stmt::TileConvert { d, a } => {
                 self.read_alloc(*a);
                 self.write_alloc(*d);

@@ -25,7 +25,7 @@
 use crate::exec::{ExecId, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ScalarExpr};
 use crate::kernel::{
-    BarrierKind, Block, CallArg, GridRegisterOp, KernelError, KernelFn, Place, Stmt,
+    BarrierKind, Block, CallArg, GridRegisterOp, KernelError, KernelFn, Place, Stmt, TileShapeOp,
 };
 use crate::kernel_extern::ExternSig;
 use crate::types::operands;
@@ -141,7 +141,13 @@ fn tile_operands(st: &Stmt) -> (u32, Vec<&ScalarExpr>) {
             ..
         } => (*a, moved(dst, elements_per_row, origin)),
         Stmt::TileFill { d, value } => (*d, vec![value]),
-        Stmt::TileMma { d, .. } | Stmt::TileConvert { d, .. } => (*d, Vec::new()),
+        Stmt::TileShape {
+            d,
+            op: TileShapeOp::Arange { start, step },
+        } => (*d, vec![start, step]),
+        Stmt::TileMma { d, .. } | Stmt::TileConvert { d, .. } | Stmt::TileShape { d, .. } => {
+            (*d, Vec::new())
+        }
         _ => unreachable!("tile_operands is called for a tile statement"),
     }
 }
@@ -652,6 +658,7 @@ impl Walk<'_> {
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }
             | Stmt::TileConvert { .. }
+            | Stmt::TileShape { .. }
             | Stmt::TileStore { .. } => {
                 if self.check && (div || *poisoned) {
                     return Err(KernelError::BarrierDivergent);

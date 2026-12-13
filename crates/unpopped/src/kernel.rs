@@ -1727,6 +1727,17 @@ pub enum Stmt {
         /// The tile read.
         a: u32,
     },
+    /// Write every element of the tile `d` from other tiles, or from a sequence, by their positions ([`TileShapeOp`]).
+    /// The sources are read whole before `d` is written, so `d` may be one of them, and every element of a source must
+    /// have been written. A source has `d`'s element type, TF32 marking, bit operation and kind of holder; the shapes
+    /// are the operation's. Like [`Stmt::TileConvert`] it names no layout: which lane holds which element is the target's
+    /// choice, and this statement is where the target moves them. Uniform control, like [`Stmt::TileLoad`].
+    TileShape {
+        /// The tile written.
+        d: u32,
+        /// Which elements go where.
+        op: TileShapeOp,
+    },
     /// Store the tile `a` to `dst`, the inverse of [`Stmt::TileLoad`]: element `(r, c)` goes to `dst + (origin[0] + r) *
     /// elements_per_row + origin[1] + c`. The subgroup's first lane performs the writes (one logged writer, as on hardware
     /// where one operation stores the tile); uniform control. Every element of the tile must have been written (by a load,
@@ -3151,6 +3162,60 @@ impl Stmt {
             scope: Scope::Device,
         }
     }
+}
+
+/// What a [`Stmt::TileShape`] computes. An `axis` is 0 for rows and 1 for columns; `a` and `b` are tiles (indices into
+/// [`KernelFn::allocs`]); `d[r][c]` is the element of row `r`, column `c` of the written tile.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TileShapeOp {
+    /// The block of `a` that starts at row `origin[0]`, column `origin[1]`: `d[r][c] = a[origin[0] + r][origin[1] + c]`.
+    /// The block, of `d`'s shape, lies inside `a`.
+    Slice {
+        /// The tile read.
+        a: u32,
+        /// The row and column of `a` the block starts at.
+        origin: [u32; 2],
+    },
+    /// `a` followed by `b` along `axis`; their other sides are `d`'s.
+    Concat {
+        /// The first part.
+        a: u32,
+        /// The second part.
+        b: u32,
+        /// 0 or 1.
+        axis: u8,
+    },
+    /// `a` and `b`, of one shape, taken alternately along `axis`: on axis 0, row `2i` of `d` is row `i` of `a` and row
+    /// `2i + 1` is row `i` of `b`; on axis 1 the same for columns.
+    Interleave {
+        /// The even positions.
+        a: u32,
+        /// The odd positions.
+        b: u32,
+        /// 0 or 1.
+        axis: u8,
+    },
+    /// `a`, of `d`'s shape, in reverse order along `axis`.
+    Flip {
+        /// The tile read.
+        a: u32,
+        /// 0 or 1.
+        axis: u8,
+    },
+    /// The elements of `a`, which has `d`'s element count, in row-major order.
+    Reshape {
+        /// The tile read.
+        a: u32,
+    },
+    /// `start + i * step` at row-major position `i`, wrapping at 32 bits. `d` is an `I32` tile, and `start` and `step`
+    /// are `I32` values.
+    Arange {
+        /// The element at position 0.
+        start: ScalarExpr,
+        /// The difference between two neighbouring positions.
+        step: ScalarExpr,
+    },
 }
 
 /// The combine of a [`Stmt::AtomicRmw`]. `Add`, `Max`, `Min`, `And`, `Or` and `Xor` are associative and
