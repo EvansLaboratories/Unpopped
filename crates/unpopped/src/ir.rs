@@ -568,6 +568,48 @@ pub enum IntOp3 {
         /// The width of each packed value.
         bits: u8,
     },
+    /// `dp4a.atype.btype`: `c` plus the four products of the corresponding bytes of `a` and `b` (byte 0 the lowest), each
+    /// byte sign- or zero-extended as its flag says, the sum wrapping at 32 bits.
+    Dp4a {
+        /// The bytes of `a` are signed.
+        a_signed: bool,
+        /// The bytes of `b` are signed.
+        b_signed: bool,
+    },
+    /// A fused three-operand maximum or minimum (CUDA's DPX intrinsics, `__vimax3_s32` to `__viaddmin_s16x2_relu`),
+    /// integers only. An emitter for a target without the instruction writes the same operations one at a time.
+    Dpx(DpxOp, DpxType),
+}
+
+/// What [`IntOp3::Dpx`] computes of its operands `(a, b, c)`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DpxOp {
+    /// `max(a, b, c)`.
+    Max3,
+    /// `min(a, b, c)`.
+    Min3,
+    /// `max(a + b, c)`, the sum wrapping at the lane width.
+    AddMax,
+    /// `min(a + b, c)`, the sum wrapping at the lane width.
+    AddMin,
+}
+
+/// How [`IntOp3::Dpx`] reads its words: one 32-bit lane or two 16-bit ones (each independent), signed or unsigned, and for
+/// the signed forms whether a negative result is replaced by zero (`relu`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DpxType {
+    /// `u32`.
+    U32,
+    /// `s32`.
+    S32,
+    /// `s32`, then `max(result, 0)`.
+    S32Relu,
+    /// Two `u16` lanes.
+    U16x2,
+    /// Two `s16` lanes.
+    S16x2,
+    /// Two `s16` lanes, each then `max(result, 0)`.
+    S16x2Relu,
 }
 
 /// How [`IntOp3::Prmt`] reads its selector `c`.

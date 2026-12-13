@@ -2,7 +2,7 @@
 //! **What a [`crate::ir::ScalarExpr::IntOp3`] computes** (PTX ISA 9.5: `lop3`, `prmt`, `shf`, `cvt.pack`), on the
 //! 32-bit patterns of its operands.
 
-use crate::ir::{IntOp3, PrmtMode};
+use crate::ir::{DpxOp, DpxType, IntOp3, PrmtMode};
 
 /// The result word of `op` over `a`, `b` and `c`.
 pub(super) fn apply(op: IntOp3, a: u32, b: u32, c: u32) -> u32 {
@@ -13,7 +13,57 @@ pub(super) fn apply(op: IntOp3, a: u32, b: u32, c: u32) -> u32 {
         IntOp3::PackSat { signed, bits } => {
             pack_sat(signed, u32::from(bits), [a as i32, b as i32], c)
         }
+        IntOp3::Dp4a { a_signed, b_signed } => dp4a((a, a_signed), (b, b_signed), c),
+        IntOp3::Dpx(op, ty) => dpx(op, ty, [a, b, c]),
     }
+}
+
+fn dp4a((a, a_signed): (u32, bool), (b, b_signed): (u32, bool), c: u32) -> u32 {
+    let byte = |x: u32, i: usize, signed: bool| {
+        let v = x.to_le_bytes()[i];
+        if signed {
+            i32::from(v as i8)
+        } else {
+            i32::from(v)
+        }
+    };
+    (0..4).fold(c, |d, i| {
+        d.wrapping_add((byte(a, i, a_signed) * byte(b, i, b_signed)) as u32)
+    })
+}
+
+fn dpx(op: DpxOp, ty: DpxType, words: [u32; 3]) -> u32 {
+    let (halves, signed, relu) = match ty {
+        DpxType::U32 => (false, false, false),
+        DpxType::S32 => (false, true, false),
+        DpxType::S32Relu => (false, true, true),
+        DpxType::U16x2 => (true, false, false),
+        DpxType::S16x2 => (true, true, false),
+        DpxType::S16x2Relu => (true, true, true),
+    };
+    let width = if halves { 16 } else { 32 };
+    let mask = u32::MAX >> (32 - width);
+    // a lane as the number it names
+    let read = |v: u32| {
+        if signed {
+            i64::from((v << (32 - width)) as i32 >> (32 - width))
+        } else {
+            i64::from(v & mask)
+        }
+    };
+    let lane = |at: u32| {
+        let [a, b, c] = words.map(|w| w >> at);
+        let (x, y, z) = (read(a), read(b), read(c));
+        let v = match op {
+            DpxOp::Max3 => x.max(y).max(z),
+            DpxOp::Min3 => x.min(y).min(z),
+            DpxOp::AddMax => read(a.wrapping_add(b)).max(z),
+            DpxOp::AddMin => read(a.wrapping_add(b)).min(z),
+        };
+        let v = if relu { v.max(0) } else { v };
+        (v as u32 & mask) << at
+    };
+    if halves { lane(0) | lane(16) } else { lane(0) }
 }
 
 /// The OR of the minterms `lut` names.
