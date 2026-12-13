@@ -80,6 +80,42 @@ pub(super) fn ambiguity<'t>(
 ) -> Option<(String, usize)> {
     let mut decls = Decls::new();
     collect(root, src, &mut decls);
+    let mut clash = None;
+    reach(&decls, kernel, src, &mut |name, found, n, template| {
+        let used = n.parent().is_some_and(|p| p.kind() == "using_declaration");
+        if clash.is_none()
+            && (collides(found, false, src) || ((template || used) && collides(found, true, src)))
+        {
+            clash = Some((name.to_string(), n.start_position().row + 1));
+        }
+    });
+    clash
+}
+
+/// The file-scope variable declarations `kernel` reaches whose names are declared once, in the order first reached.
+pub(super) fn reached_constants<'t>(root: Node<'t>, kernel: Node<'t>, src: &str) -> Vec<Node<'t>> {
+    let mut decls = Decls::new();
+    collect(root, src, &mut decls);
+    let mut out: Vec<Node<'t>> = Vec::new();
+    reach(&decls, kernel, src, &mut |_, found, _, _| {
+        if let [one] = found
+            && one.constant
+            && !out.contains(&one.node)
+        {
+            out.push(one.node);
+        }
+    });
+    out
+}
+
+/// Calls `visit` for every use, in `kernel` or in a declaration it reaches, of a namespace-scope name: the name, what declares
+/// it, the use, and whether the use is inside a template.
+fn reach<'t>(
+    decls: &Decls<'t>,
+    kernel: Node<'t>,
+    src: &str,
+    visit: &mut dyn FnMut(&str, &[Decl<'t>], Node<'t>, bool),
+) {
     let mut seen: HashSet<usize> = HashSet::new();
     let mut work = vec![kernel];
     while let Some(start) = work.pop() {
@@ -98,14 +134,10 @@ pub(super) fn ambiguity<'t>(
             let Some(found) = decls.get(name) else {
                 continue;
             };
-            let used = n.parent().is_some_and(|p| p.kind() == "using_declaration");
-            if collides(found, false, src) || ((template || used) && collides(found, true, src)) {
-                return Some((name.to_string(), n.start_position().row + 1));
-            }
+            visit(name, found, n, template);
             work.extend(found.iter().map(|d| d.node).filter(|d| seen.insert(d.id())));
         }
     }
-    None
 }
 
 /// Every namespace-scope declaration under `n`, by short name.
@@ -149,8 +181,7 @@ fn declares<'t>(n: Node<'t>, src: &str) -> Vec<Node<'t>> {
         "declaration" => {
             let mut c = n.walk();
             n.children_by_field_name("declarator", &mut c)
-                .filter_map(|d| d.child_by_field_name("declarator"))
-                .filter(|i| i.kind() == "identifier")
+                .filter_map(declared_name)
                 .collect()
         }
         _ => Vec::new(),

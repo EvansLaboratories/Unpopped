@@ -99,6 +99,7 @@ mod deduce;
 mod effects;
 mod entry;
 mod expressions;
+mod global_arrays;
 mod globals;
 mod groups;
 mod increments;
@@ -458,6 +459,8 @@ struct Walker<'s, 't> {
     traits: aliases::Traits,
     /// File-scope `constexpr`/`const` constants by name: the declared type text and the initialiser.
     consts: HashMap<String, (String, Node<'t>)>,
+    /// The file-scope constant arrays bound for this kernel: in scope in every function, under any local name.
+    globals: HashMap<String, Sym>,
     /// `const` integer locals whose initialiser is known at lift time (a launch extent or a constant), by local: what a constant
     /// loop may unroll over. Keyed by the local's id, so a shadowing name cannot pick up another's value.
     known: HashMap<u32, i128>,
@@ -508,6 +511,7 @@ impl<'s, 't> Walker<'s, 't> {
             type_aliases: HashMap::new(),
             traits: HashMap::new(),
             consts: HashMap::new(),
+            globals: HashMap::new(),
             known: HashMap::new(),
             aligned: HashMap::new(),
             allocs: Vec::new(),
@@ -553,7 +557,8 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     fn lookup(&self, name: &str) -> Option<Sym> {
-        self.scopes.iter().rev().find_map(|s| s.get(name).cloned())
+        let local = self.scopes.iter().rev().find_map(|s| s.get(name).cloned());
+        local.or_else(|| self.globals.get(name).cloned())
     }
 
     fn type_of(&self, ty: Option<Node<'_>>, at: Node<'_>) -> R<E> {

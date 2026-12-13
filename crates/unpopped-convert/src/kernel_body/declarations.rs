@@ -405,7 +405,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// One declarator of an array declaration; `kind` is its element type, memory space and vector lanes.
-    fn array_declarator(
+    pub(super) fn array_declarator(
         &mut self,
         d: Node<'_>,
         kind: (E, MemorySpace, u8),

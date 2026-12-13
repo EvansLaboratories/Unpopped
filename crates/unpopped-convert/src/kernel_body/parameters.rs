@@ -24,7 +24,7 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(raw)
     }
 
-    pub(super) fn function(&mut self, f: Node<'_>, name: &str) -> R<KernelFn> {
+    pub(super) fn function(&mut self, f: Node<'t>, name: &str) -> R<KernelFn> {
         let decl = f.child_by_field_name("declarator");
         let plist = decl.and_then(|d| d.child_by_field_name("parameters"));
         let (Some(plist), Some(body)) = (plist, f.child_by_field_name("body")) else {
@@ -48,6 +48,7 @@ impl<'s, 't> Walker<'s, 't> {
             let shape = self.launch.map_or([1, 1, 1], |l| l.block);
             prologue = self.bind_entry_semantics(m, plist, shape)?;
         }
+        self.bind_global_arrays(f, &mut prologue);
         let mut block = self.block_of(body)?;
         if !prologue.is_empty() {
             prologue.append(&mut block.0);
