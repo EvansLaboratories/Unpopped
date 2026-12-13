@@ -210,7 +210,7 @@ pub(super) fn define(
     let after = &rest[name.len()..];
     if after.starts_with('(') {
         unexpanded.push((name.clone(), format!("the function-like macro `{name}`")));
-        defs.remove(&name);
+        defs.insert(name, None);
         return Ok(());
     }
     let v = after.trim();
@@ -225,11 +225,11 @@ pub(super) fn define(
             name.clone(),
             format!("the macro `{name}` with the non-integer body `{v}`"),
         ));
-        defs.remove(&name);
+        defs.insert(name, None);
         return Ok(());
     };
     unexpanded.retain(|(n, _)| *n != name);
-    defs.insert(name, value);
+    defs.insert(name, Some(value));
     Ok(())
 }
 
@@ -268,7 +268,7 @@ pub(super) fn constant_body(body: &str, defs: &Defs) -> Option<i64> {
         }
         if !word.is_empty() {
             let starts_digit = word.chars().next().is_some_and(|d| d.is_ascii_digit());
-            if !starts_digit && !defs.contains_key(&word) {
+            if !starts_digit && !matches!(defs.get(&word), Some(Some(_))) {
                 return None;
             }
             word.clear();
