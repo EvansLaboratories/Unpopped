@@ -91,3 +91,43 @@ fn integer_conversions_follow_c() {
         ),
     ]);
 }
+
+#[test]
+fn a_switch_falls_through_as_in_c() {
+    check(&[
+        (
+            "int c = 0; switch (2) { case 1: c += 1; case 2: c += 2; case 3: c += 4; break; default: c += 8; } out[0] = c;",
+            6,
+        ),
+        (
+            "int c = 0; switch (1) { case 1: c += 1; case 2: c += 2; case 3: c += 4; break; default: c += 8; } out[0] = c;",
+            7,
+        ),
+        (
+            "int c = 0; switch (9) { case 1: c += 1; case 2: c += 2; case 3: c += 4; break; default: c += 8; } out[0] = c;",
+            8,
+        ),
+        (
+            "int k = 7; int c = 0; switch (k) { default: c += 1; case 1: c += 2; break; case 2: c += 4; } out[0] = c;",
+            3,
+        ),
+        (
+            "int k = 2; int c = 0; switch (k) { default: c += 1; case 1: c += 2; break; case 2: c += 4; } out[0] = c;",
+            4,
+        ),
+        (
+            "int k = 1; int c = 0; switch (k) { case 0: c = 1; break; default: c += 8; break; case 1: c += 16; case 2: c += 32; } out[0] = c;",
+            48,
+        ),
+        (
+            "int c = 0; for (int i = 0; i < 5; i++) { switch (i) { case 0: continue; case 1: c += 1; case 2: c += 10; continue; case 3: c += 100; default: c += 1000; } c += 10000; } out[0] = c;",
+            22121,
+        ),
+        (
+            "int c = 0; switch (0) { case 0: { int x = 5; c += x; } case 1: { int x = 7; c += x; } break; default: c = 1; } out[0] = c;",
+            12,
+        ),
+        ("int c = 0; switch (3) { case 3: c += 2; } out[0] = c;", 2),
+        ("int c = 0; switch (3) { default: c += 2; } out[0] = c;", 2),
+    ]);
+}
