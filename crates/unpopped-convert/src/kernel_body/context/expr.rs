@@ -8,6 +8,9 @@ pub(super) struct Expr<'a> {
     t: Vec<String>,
     i: usize,
     defs: &'a Defs,
+    /// A `u` literal was read, and a value went below zero: C would compare those as unsigned, which this evaluator does not.
+    unsigned: bool,
+    negative: bool,
 }
 
 impl<'a> Expr<'a> {
@@ -36,7 +39,13 @@ impl<'a> Expr<'a> {
                 }
             }
         }
-        Self { t, i: 0, defs }
+        Self {
+            t,
+            i: 0,
+            defs,
+            unsigned: false,
+            negative: false,
+        }
     }
 
     fn peek(&self) -> &str {
@@ -54,6 +63,11 @@ impl<'a> Expr<'a> {
     pub(super) fn value(&mut self) -> Result<i64, String> {
         let v = self.or()?;
         if self.i == self.t.len() {
+            if self.unsigned && self.negative {
+                return Err(
+                    "unsigned arithmetic below zero in a preprocessor condition".to_string()
+                );
+            }
             Ok(v)
         } else {
             Err(format!("the preprocessor condition `{}`", self.t.join(" ")))
@@ -70,26 +84,38 @@ impl<'a> Expr<'a> {
     }
 
     fn and(&mut self) -> Result<i64, String> {
-        let mut v = self.cmp()?;
+        let mut v = self.equality()?;
         while self.eat("&&") {
-            let r = self.cmp()?;
+            let r = self.equality()?;
             v = i64::from(v != 0 && r != 0);
         }
         Ok(v)
     }
 
-    fn cmp(&mut self) -> Result<i64, String> {
+    fn equality(&mut self) -> Result<i64, String> {
+        let mut v = self.relational()?;
+        loop {
+            let equal = match self.peek() {
+                "==" => true,
+                "!=" => false,
+                _ => return Ok(v),
+            };
+            self.i += 1;
+            let r = self.relational()?;
+            v = i64::from((v == r) == equal);
+        }
+    }
+
+    fn relational(&mut self) -> Result<i64, String> {
         let mut v = self.sum()?;
         loop {
             let op = self.peek().to_string();
-            if !matches!(op.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
+            if !matches!(op.as_str(), "<" | "<=" | ">" | ">=") {
                 return Ok(v);
             }
             self.i += 1;
             let r = self.sum()?;
             v = i64::from(match op.as_str() {
-                "==" => v == r,
-                "!=" => v != r,
                 "<" => v < r,
                 "<=" => v <= r,
                 ">" => v > r,
@@ -109,6 +135,7 @@ impl<'a> Expr<'a> {
                 v = v
                     .checked_sub(self.prod()?)
                     .ok_or("an overflow in a preprocessor expression")?;
+                self.negative |= v < 0;
             } else {
                 return Ok(v);
             }
@@ -140,6 +167,12 @@ impl<'a> Expr<'a> {
     }
 
     fn unary(&mut self) -> Result<i64, String> {
+        let v = self.operand()?;
+        self.negative |= v < 0;
+        Ok(v)
+    }
+
+    fn operand(&mut self) -> Result<i64, String> {
         if self.eat("!") {
             return Ok(i64::from(self.unary()? == 0));
         }
@@ -169,6 +202,7 @@ impl<'a> Expr<'a> {
             return Ok(i64::from(self.defs.contains_key(&name)));
         }
         if let Some(n) = decimal_or_octal(tok.trim_end_matches(['u', 'U', 'l', 'L'])) {
+            self.unsigned |= tok.contains(['u', 'U']);
             return Ok(n);
         }
         if tok

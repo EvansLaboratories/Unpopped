@@ -67,3 +67,40 @@ fn a_condition_that_needs_the_value_declines() {
         assert!(got.is_err(), "{prelude}: {got:?}");
     }
 }
+
+#[test]
+fn equality_binds_looser_than_a_relational_comparison() {
+    // the values are MSVC's: `1 == 2 < 3` is `1 == (2 < 3)`
+    for (condition, want) in [("1 == 2 < 3", 1), ("0 == 0 > 1", 1), ("2 > 1 != 1", 4)] {
+        let got = run("", &format!("#if {condition}\nc = 1;\n#endif"));
+        assert_eq!(got.expect("lifts"), want, "{condition}");
+    }
+}
+
+#[test]
+fn an_unsigned_condition_that_goes_below_zero_declines() {
+    for (prelude, condition) in [
+        ("", "-1 > 0u"),
+        ("", "0u - 1 > 0"),
+        ("#define M (-2)", "M > 0u"),
+    ] {
+        let got = run(prelude, &format!("#if {condition}\nc = 1;\n#endif"));
+        assert!(got.is_err(), "{prelude} / {condition}: {got:?}");
+    }
+    assert_eq!(run("", "#if 2u > 1\nc = 1;\n#endif").expect("lifts"), 1);
+}
+
+#[test]
+fn a_macro_computed_from_a_redefined_macro_is_not_stale() {
+    let prelude = "#define A 3\n#define B (A * 2)\n#define D (B + 1)";
+    assert_eq!(run(prelude, "c = B + D;").expect("lifts"), 13);
+    for body in [
+        "#undef A\n#define A 7\nc = B;",
+        "#undef A\nc = B;",
+        "#undef A\n#define A 7\nc = D;",
+        "#undef A\n#define A 7\n#if B == 6\nc = 1;\n#endif",
+    ] {
+        let got = run(prelude, body);
+        assert!(got.is_err(), "{body}: {got:?}");
+    }
+}
