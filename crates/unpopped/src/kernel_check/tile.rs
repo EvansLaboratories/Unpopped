@@ -6,7 +6,7 @@
 use super::{Scope, check_expr, check_place};
 use crate::exec::{AllocDecl, Extent, MemorySpace};
 use crate::ir::ScalarExpr;
-use crate::kernel::{BufferRole, KernelError, KernelFn, Place, Stmt};
+use crate::kernel::{BufferRole, KernelError, KernelFn, Place, Stmt, TileShapeOp};
 use crate::types::Ty;
 use unpopped_vocab::ElementKind::{
     self, B1, Bf16, F16, F32, F64, Fp8E4M3FN, Fp8E5M2, I4, I8, I32, U4, U8,
@@ -156,6 +156,7 @@ pub(super) fn check_tile(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Kern
         Stmt::TileFill { d, value } => check_tile_fill(k, sc, *d, value),
         Stmt::TileMma { d, a, b, c } => check_tile_mma(k, [*d, *a, *b, *c]),
         Stmt::TileConvert { d, a } => check_tile_convert(k, *d, *a),
+        Stmt::TileShape { d, op } => check_tile_shape(k, sc, *d, op),
         _ => unreachable!("check_tile is called for a tile statement"),
     }
 }
@@ -177,6 +178,113 @@ fn check_tile_convert(k: &KernelFn, d: u32, a: u32) -> Result<(), KernelError> {
         ));
     }
     Ok(())
+}
+
+/// A `TileShape`: the sources differ from `d` in nothing but their shapes, which are the operation's.
+fn check_tile_shape(k: &KernelFn, sc: &Scope, d: u32, op: &TileShapeOp) -> Result<(), KernelError> {
+    let (rows, cols, elem) = tile_of(k, d)?;
+    let to = [rows, cols];
+    let fits = match op {
+        TileShapeOp::Slice { a, origin } => {
+            let from = source(k, d, *a)?;
+            (0..2).all(|i| u64::from(origin[i]) + u64::from(to[i]) <= u64::from(from[i]))
+        }
+        TileShapeOp::Concat { a, b, axis } => {
+            let parts = [source(k, d, *a)?, source(k, d, *b)?];
+            concat_fits(to, parts, side(d, *axis)?)
+        }
+        TileShapeOp::Interleave { a, b, axis } => {
+            let parts = [source(k, d, *a)?, source(k, d, *b)?];
+            parts[0] == parts[1] && concat_fits(to, parts, side(d, *axis)?)
+        }
+        TileShapeOp::Flip { a, axis } => {
+            side(d, *axis)?;
+            source(k, d, *a)? == to
+        }
+        TileShapeOp::Reshape { a } => {
+            let from = source(k, d, *a)?;
+            u64::from(from[0]) * u64::from(from[1]) == u64::from(rows) * u64::from(cols)
+        }
+        TileShapeOp::Gather { a, index, axis } => {
+            check_gather_index(k, d, *index)?;
+            let other = 1 - side(d, *axis)?;
+            source(k, d, *a)?[other] == to[other]
+        }
+        TileShapeOp::Arange { start, step } => {
+            check_arange(k, sc, d, elem, [start, step])?;
+            true
+        }
+    };
+    if fits {
+        Ok(())
+    } else {
+        Err(refuse(
+            d,
+            "a TileShape whose tiles do not have the shapes the operation needs",
+        ))
+    }
+}
+
+/// Whether two parts of the given shapes, laid one after the other along `along`, make the shape `to`.
+fn concat_fits(to: [u32; 2], [x, y]: [[u32; 2]; 2], along: usize) -> bool {
+    let other = 1 - along;
+    x[other] == to[other]
+        && y[other] == to[other]
+        && u64::from(x[along]) + u64::from(y[along]) == u64::from(to[along])
+}
+
+/// The index tile of a gather into `d`: `I32`, of `d`'s shape and holder.
+fn check_gather_index(k: &KernelFn, d: u32, index: u32) -> Result<(), KernelError> {
+    let (rows, cols, elem) = tile_of(k, index)?;
+    let (to_rows, to_cols, _) = tile_of(k, d)?;
+    let same_holder = k.allocs[index as usize].space == k.allocs[d as usize].space;
+    if elem == I32 && (rows, cols) == (to_rows, to_cols) && same_holder {
+        Ok(())
+    } else {
+        Err(refuse(
+            d,
+            "a gather index that is not an I32 tile of the shape and holder of the tile written",
+        ))
+    }
+}
+
+fn check_arange(
+    k: &KernelFn,
+    sc: &Scope,
+    d: u32,
+    elem: ElementKind,
+    operands: [&ScalarExpr; 2],
+) -> Result<(), KernelError> {
+    if elem != I32 {
+        return Err(refuse(d, "an Arange into a tile that is not I32"));
+    }
+    for e in operands {
+        if check_expr(k, e, sc)? != Ty::Scalar(I32) {
+            return Err(refuse(d, "an Arange start or step that is not I32"));
+        }
+    }
+    Ok(())
+}
+
+/// The shape of the source `a` of a `TileShape` into `d`, which must agree with `d` in all but shape.
+fn source(k: &KernelFn, d: u32, a: u32) -> Result<[u32; 2], KernelError> {
+    let (rows, cols, elem) = tile_of(k, a)?;
+    let (dst, src) = (&k.allocs[d as usize], &k.allocs[a as usize]);
+    let marks = |t: Option<crate::exec::TileShape>| t.map(|t| (t.tf32, t.bit_op));
+    if elem != dst.elem || marks(src.tile) != marks(dst.tile) || src.space != dst.space {
+        return Err(refuse(
+            d,
+            "a TileShape source with another element type, TF32 marking, bit operation or holder",
+        ));
+    }
+    Ok([rows, cols])
+}
+
+fn side(d: u32, axis: u8) -> Result<usize, KernelError> {
+    match axis {
+        0 | 1 => Ok(usize::from(axis)),
+        _ => Err(refuse(d, "a TileShape axis that is not 0 or 1")),
+    }
 }
 
 /// A `TileFill`: the value has the tile's element type.

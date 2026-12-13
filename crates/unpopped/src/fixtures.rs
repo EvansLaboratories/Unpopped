@@ -29,7 +29,7 @@ use crate::kernel::{
     KernelFn, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major, MbarClusterOp,
     MbarClusterTarget, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart,
     PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody, Tcgen05CpShape,
-    TensorMapField, Unroll, check_kernel,
+    TensorMapField, TileShapeOp, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -161,6 +161,7 @@ variants! {
     TileMma { .. },
     TileFill { .. },
     TileConvert { .. },
+    TileShape { .. },
     TileStore { .. },
     BindlessLoad { .. },
     BindlessStore { .. },
@@ -1282,6 +1283,23 @@ fn tile_convert() -> KernelFn {
     )
 }
 
+/// `TileShape`: fill one tile and flip it into another.
+fn tile_shape_op() -> KernelFn {
+    tile_kernel(
+        "tile_shape",
+        vec![
+            Stmt::TileFill {
+                d: 2,
+                value: c(1.0),
+            },
+            Stmt::TileShape {
+                d: 0,
+                op: TileShapeOp::Flip { a: 2, axis: 0 },
+            },
+        ],
+    )
+}
+
 /// `TileStore`: write a 2 x 2 tile to a `Shared` array with a row stride of 4.
 fn tile_store() -> KernelFn {
     tile_kernel(
@@ -2144,6 +2162,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("TileMma", k(tile_mma())),
         ("TileFill", k(tile_fill())),
         ("TileConvert", k(tile_convert())),
+        ("TileShape", k(tile_shape_op())),
         ("TileStore", k(tile_store())),
         ("BindlessLoad", k(bindless_load())),
         ("BindlessStore", k(bindless_store())),
@@ -2462,7 +2481,7 @@ pub fn needs(name: &str) -> &'static str {
         "MaskedSync" | "MaskedCollective" => "warp launch",
         "Mma" => "warp launch, register fragments",
         "MatrixLoad" | "MatrixStore" => "warp launch, shared tile",
-        "TileLoad" | "TileMma" | "TileFill" | "TileConvert" | "TileStore" => {
+        "TileLoad" | "TileMma" | "TileFill" | "TileConvert" | "TileShape" | "TileStore" => {
             "launch, tile allocations"
         }
         "MbarInit" | "MbarArrive" | "MbarCompleteTx" | "MbarWait" | "MbarExpectTx"
@@ -2532,10 +2551,10 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
-        // U103 two more, U108 one, U52's whole-aggregate load one, and U104 two
+        // U103 two more, U108 one, U52's whole-aggregate load one, U104 two and `TileShape` one
         assert_eq!(
             ALL.len(),
-            106,
+            107,
             "the Stmt variants this list was written for"
         );
     }

@@ -15,7 +15,7 @@ use super::kernel_eval::{KernelTrap, Machine, wrap};
 use super::{Val, int_val, store_val};
 use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
-use crate::kernel::{Place, Stmt};
+use crate::kernel::{Place, Stmt, TileShapeOp};
 use crate::mma::BitOp;
 use crate::types::{self, Ty};
 use unpopped_vocab::ElementKind;
@@ -51,9 +51,90 @@ impl Machine<'_> {
                     self.tile_write(*d, i, v)?;
                 }
             }
+            Stmt::TileShape { d, op } => self.tile_reshape(*d, op)?,
             _ => unreachable!("exec_tile is called for a tile statement"),
         }
         Ok(())
+    }
+
+    /// `TileShape`: the sources are read whole, then `d` is written.
+    fn tile_reshape(&mut self, d: u32, op: &TileShapeOp) -> Result<(), KernelTrap> {
+        let to = self.tile_shape(d)?;
+        let out = match op {
+            TileShapeOp::Arange { start, step } => self.tile_arange(to, start, step)?,
+            TileShapeOp::Reshape { a } => self.private_all(*a)?,
+            TileShapeOp::Gather { a, index, axis } => self.tile_gather(*a, *index, *axis)?,
+            TileShapeOp::Slice { a, origin } => {
+                let from = self.tile_view(*a)?;
+                positions(to)
+                    .map(|(r, c)| from.at(origin[0] + r, origin[1] + c))
+                    .collect()
+            }
+            TileShapeOp::Flip { a, axis } => {
+                let from = self.tile_view(*a)?;
+                positions(to)
+                    .map(|(r, c)| match axis {
+                        0 => from.at(to.0 - 1 - r, c),
+                        _ => from.at(r, to.1 - 1 - c),
+                    })
+                    .collect()
+            }
+            TileShapeOp::Concat { a, b, axis } => {
+                let (x, y) = (self.tile_view(*a)?, self.tile_view(*b)?);
+                positions(to)
+                    .map(|at| concatenated(&x, &y, *axis, at))
+                    .collect()
+            }
+            TileShapeOp::Interleave { a, b, axis } => {
+                let (x, y) = (self.tile_view(*a)?, self.tile_view(*b)?);
+                positions(to)
+                    .map(|at| interleaved(&x, &y, *axis, at))
+                    .collect()
+            }
+        };
+        for (i, v) in out.into_iter().enumerate() {
+            self.tile_write(d, i, v)?;
+        }
+        Ok(())
+    }
+
+    /// The elements of `a` at the positions `index` holds, one per position of `index`.
+    fn tile_gather(&mut self, a: u32, index: u32, axis: u8) -> Result<Vec<Val>, KernelTrap> {
+        let from = self.tile_view(a)?;
+        let at = self.tile_view(index)?;
+        let limit = if axis == 0 { from.rows } else { from.cols };
+        positions((at.rows, at.cols))
+            .map(|(r, c)| {
+                let i = u32::try_from(at.at(r, c).i128())
+                    .ok()
+                    .filter(|i| *i < limit)
+                    .ok_or(KernelTrap::AllocOutOfBounds { alloc: a })?;
+                Ok(match axis {
+                    0 => from.at(i, c),
+                    _ => from.at(r, i),
+                })
+            })
+            .collect()
+    }
+
+    fn tile_arange(
+        &self,
+        (rows, cols): (u32, u32),
+        start: &ScalarExpr,
+        step: &ScalarExpr,
+    ) -> Result<Vec<Val>, KernelTrap> {
+        let (start, step) = (self.tile_int(start)?, self.tile_int(step)?);
+        let at = |i| wrap(ElementKind::I32, start + i128::from(i) * step);
+        Ok((0..rows * cols)
+            .map(|i| int_val(at(i), ElementKind::I32))
+            .collect())
+    }
+
+    /// Every element of the tile, readable by position.
+    fn tile_view(&mut self, tile: u32) -> Result<View, KernelTrap> {
+        let (rows, cols) = self.tile_shape(tile)?;
+        let values = self.private_all(tile)?;
+        Ok(View { rows, cols, values })
     }
 
     /// `TileLoad`: every element an ordinary logged load, on every lane.
@@ -262,6 +343,44 @@ impl Machine<'_> {
             self.tile_write(d, i, v)?;
         }
         Ok(())
+    }
+}
+
+/// The `(row, column)` positions of a tile of `shape`, row-major.
+fn positions((rows, cols): (u32, u32)) -> impl Iterator<Item = (u32, u32)> {
+    (0..rows).flat_map(move |r| (0..cols).map(move |c| (r, c)))
+}
+
+/// The values of one tile.
+struct View {
+    rows: u32,
+    cols: u32,
+    values: Vec<Val>,
+}
+
+impl View {
+    fn at(&self, r: u32, c: u32) -> Val {
+        self.values[(r * self.cols + c) as usize]
+    }
+}
+
+/// Element `(r, c)` of `x` followed by `y` along `axis`.
+fn concatenated(x: &View, y: &View, axis: u8, (r, c): (u32, u32)) -> Val {
+    match axis {
+        0 if r < x.rows => x.at(r, c),
+        0 => y.at(r - x.rows, c),
+        _ if c < x.cols => x.at(r, c),
+        _ => y.at(r, c - x.cols),
+    }
+}
+
+/// Element `(r, c)` of `x` and `y` taken alternately along `axis`.
+fn interleaved(x: &View, y: &View, axis: u8, (r, c): (u32, u32)) -> Val {
+    let along = if axis == 0 { r } else { c };
+    let from = if along % 2 == 0 { x } else { y };
+    match axis {
+        0 => from.at(r / 2, c),
+        _ => from.at(r, c / 2),
     }
 }
 

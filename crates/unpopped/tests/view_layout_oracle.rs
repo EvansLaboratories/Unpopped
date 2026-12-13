@@ -12,7 +12,7 @@
 use unpopped::ir::{OpDef, View, input};
 use unpopped::oracle::{TypedBuffer, evaluate};
 use unpopped::plan::build_plan;
-use unpopped::view_layout::{ViewLayoutError, layout_to_view, view_to_layout};
+use unpopped::view_layout::{ViewLayoutError, layout_to_view, reshape_to_layout, view_to_layout};
 use unpopped_vocab::layout_algebra::{IntTuple, Layout, LayoutError};
 use unpopped_vocab::{ArchSku, AxisMask, ElementKind, OpCategory, OperandDesc, structure_key};
 
@@ -378,4 +378,89 @@ fn a_layout_view_counts_as_address_affecting() {
     // Controls: the same predicate is false for the non-addressing variants.
     assert!(!view_is_addressing(&View::Identity));
     assert!(!view_is_addressing(&View::Reshape { producer_rank: 2 }));
+}
+
+/// Row-major strided offsets of every element of `shape`, in element order.
+fn offsets(shape: &[i64], strides: &[i64]) -> Vec<i64> {
+    shape.iter().zip(strides).fold(vec![0], |acc, (&n, &d)| {
+        acc.iter()
+            .flat_map(|&base| (0..n).map(move |c| base + c * d))
+            .collect()
+    })
+}
+
+/// Every factorisation of `n` into `rank` extents.
+fn shapes(n: i64, rank: usize) -> Vec<Vec<i64>> {
+    if rank == 1 {
+        return vec![vec![n]];
+    }
+    (1..=n)
+        .filter(|d| n % d == 0)
+        .flat_map(|d| {
+            shapes(n / d, rank - 1).into_iter().map(move |mut rest| {
+                rest.insert(0, d);
+                rest
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn every_accepted_reshape_reads_the_producer_elements_in_order() {
+    // Producers: padded rows, transposed, padded at two levels, broadcast.
+    let producers: [(&[i64], &[i64]); 5] = [
+        (&[4, 6], &[10, 1]),
+        (&[4, 6], &[1, 4]),
+        (&[2, 3, 4], &[40, 10, 2]),
+        (&[6, 4], &[0, 1]),
+        (&[24], &[3]),
+    ];
+    let (mut accepted, mut refused) = (0, 0);
+    for (shape, strides) in producers {
+        let want = offsets(shape, strides);
+        for target in (1..=4).flat_map(|r| shapes(24, r)) {
+            match reshape_to_layout(shape, strides, &target) {
+                Ok(l) => {
+                    accepted += 1;
+                    let got: Vec<i64> = (0..24).map(|i| l.call(i).expect("in range")).collect();
+                    assert_eq!(got, want, "{shape:?}:{strides:?} as {target:?}");
+                }
+                Err(e) => {
+                    refused += 1;
+                    assert!(matches!(e, ViewLayoutError::Layout(_)), "{e}");
+                }
+            }
+        }
+    }
+    assert!(accepted > 100 && refused > 0, "{accepted} {refused}");
+}
+
+#[test]
+fn a_rank_changing_reshape_of_a_padded_producer_splits_and_merges_axes() {
+    // 4 rows of 6 in a padded buffer (row stride 10), read as 2 x 2 x 6 (split) and as 4 x 3 x 2 (split the other).
+    let l = reshape_to_layout(&[4, 6], &[10, 1], &[2, 2, 6]).expect("split the rows");
+    assert_eq!(l.call(6 * 2 + 1).unwrap(), 21);
+    assert_eq!(
+        layout_to_view(&l, &[10, 1]),
+        Some(View::Layout {
+            shape: vec![2, 2, 6],
+            stride: vec![20, 10, 1]
+        })
+    );
+    // Merging the two padded axes has no flat layout, and no single stride says it.
+    let merged = reshape_to_layout(&[4, 6], &[10, 1], &[24]).expect("a nested mode");
+    assert_eq!(merged.call(6).unwrap(), 10);
+    assert_eq!(
+        merged.flat_modes(),
+        [(6, 1), (4, 10)],
+        "one axis, two modes"
+    );
+    assert_eq!(
+        reshape_to_layout(&[4, 6], &[10, 1], &[5, 5]),
+        Err(ViewLayoutError::Layout(LayoutError::ProfileMismatch))
+    );
+    assert_eq!(
+        reshape_to_layout(&[4, 6], &[10], &[24]),
+        Err(ViewLayoutError::RankMismatch)
+    );
 }
