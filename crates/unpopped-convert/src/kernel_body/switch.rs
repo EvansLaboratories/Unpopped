@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! `switch` as an `if` chain (ROADMAP U19 census slice: the nf4 codebook, 11 real instantiations). A `switch (e)` whose cases each
-//! end in `break`, `return` or `continue` (no fall-through into a later group of statements) and whose `default` comes last is
-//! rewritten, in the source text before the walk, to `{ auto __sw = (e); if (__sw == a || __sw == b) { ... } else if ... else { ... } }`:
-//! the selector is evaluated once, stacked labels (`case 1: case 2:`) share a body, the trailing `break` goes, and a `return` stays
-//! where the inlined-function machinery (`returns.rs`) reads it. A `break` that leaves the switch from anywhere but the end of its
-//! case, a fall-through and a `default` that is not last leave the `switch` in place, so it declines by name as before.
+//! `switch` as an `if` chain (ROADMAP U19 census slice: the nf4 codebook, 11 real instantiations). A `switch (e)` is rewritten, in
+//! the source text before the walk, to `{ auto __sw = (e); if (__sw == a || __sw == b) { ... } else if ... else { ... } }`: the
+//! selector is evaluated once, stacked labels (`case 1: case 2:`) share a body, the trailing `break` goes, and a `return` stays
+//! where the inlined-function machinery (`returns.rs`) reads it. A group that falls through also runs the following groups'
+//! statements, up to the one that ends in `break`, `return` or `continue`, and `default` becomes the last `else` wherever it was.
+//! A `break` that leaves the switch from anywhere but the end of its case, and a fall-through past a declaration that is not in
+//! braces of its own, leave the `switch` in place, so it declines by name.
 
 use super::{KernelLiftError, text};
 use tree_sitter::{Node, Tree};
@@ -18,6 +19,8 @@ struct Group<'t> {
     labels: Vec<Node<'t>>,
     is_default: bool,
     stmts: Vec<Node<'t>>,
+    /// The statements were written in braces, so what they declare ends with them.
+    braced: bool,
 }
 
 /// `src` with every rewritable `switch` replaced by its `if` chain.
@@ -117,8 +120,9 @@ fn collect_groups(body: Node<'_>) -> Option<Vec<Group<'_>>> {
             .filter(|s| Some(*s) != value && s.kind() != "comment")
             .collect();
         // `case K: { ...; break; }` is the block's own statements
+        let braced = matches!(stmts.as_slice(), [only] if only.kind() == "compound_statement");
         if let [only] = stmts.as_slice()
-            && only.kind() == "compound_statement"
+            && braced
         {
             let mut b = only.walk();
             stmts = only
@@ -137,6 +141,7 @@ fn collect_groups(body: Node<'_>) -> Option<Vec<Group<'_>>> {
             labels: std::mem::take(&mut pending),
             is_default: std::mem::take(&mut pending_default),
             stmts,
+            braced,
         });
     }
     if !pending.is_empty() || pending_default || groups.is_empty() {
@@ -145,58 +150,69 @@ fn collect_groups(body: Node<'_>) -> Option<Vec<Group<'_>>> {
     Some(groups)
 }
 
-/// Every `default` group is last and every other group ends the switch (or is last).
-fn check_groups(groups: &[Group<'_>]) -> Option<()> {
-    // the `default` group is the last, and every other group ends the switch
-    let last = groups.len() - 1;
-    for (i, g) in groups.iter().enumerate() {
-        if g.is_default && i != last {
-            return None;
-        }
-        let tail = g.stmts.last()?;
-        let ends = matches!(
-            tail.kind(),
+/// Whether the group's last statement leaves the switch, so nothing falls through it.
+fn terminates(g: &Group<'_>) -> bool {
+    g.stmts.last().is_some_and(|s| {
+        matches!(
+            s.kind(),
             "break_statement" | "return_statement" | "continue_statement"
-        );
-        if !ends && i != last {
+        )
+    })
+}
+
+/// No `break` leaves the switch from inside a case, and nothing falls through past an unbraced declaration.
+fn check_groups(groups: &[Group<'_>]) -> Option<()> {
+    for (i, g) in groups.iter().enumerate() {
+        if kept_stmts(g)?.iter().any(|s| leaves_switch(*s)) {
             return None;
         }
-        let kept = kept_stmts(g)?;
-        if kept.iter().any(|s| leaves_switch(*s)) {
+        // an unbraced declaration's name is in scope in the later cases, which the chain does not express
+        let later_case = i + 1 < groups.len();
+        if later_case && !g.braced && g.stmts.iter().any(|s| s.kind() == "declaration") {
             return None;
         }
     }
     Some(())
 }
 
-/// The `if`/`else if` chain over a selector temporary that replaces the switch.
+/// What the labels of group `i` run: its statements, then those it falls through into.
+fn body_of(groups: &[Group<'_>], i: usize, src: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for g in &groups[i..] {
+        let kept: Vec<&str> = kept_stmts(g)?.iter().map(|s| text(*s, src)).collect();
+        parts.push(kept.join("\n"));
+        if terminates(g) {
+            break;
+        }
+    }
+    Some(match parts.as_slice() {
+        [one] => one.clone(),
+        many => many.iter().map(|p| format!("{{ {p} }}")).collect(),
+    })
+}
+
+/// The `if`/`else if` chain over a selector temporary that replaces the switch; the `default` group is the final `else`.
 fn emit_chain(sw: Node<'_>, cond: Node<'_>, groups: &[Group<'_>], src: &str) -> Option<String> {
     let sel = format!("__sw{}", sw.start_byte());
     let mut out = format!("{{ auto {sel} = ({}); ", text(cond, src));
     let mut first = true;
-    for g in groups {
-        let kept = kept_stmts(g)?;
-        let body: Vec<&str> = kept.iter().map(|s| text(*s, src)).collect();
-        if g.is_default {
-            if first {
-                out.push_str(&format!("{{ {} }} ", body.join("\n")));
-            } else {
-                out.push_str(&format!("else {{ {} }} ", body.join("\n")));
-            }
-        } else {
-            let cond = g
-                .labels
-                .iter()
-                .map(|l| format!("{sel} == ({})", text(*l, src)))
-                .collect::<Vec<_>>()
-                .join(" || ");
-            out.push_str(&format!(
-                "{}if ({cond}) {{ {} }} ",
-                if first { "" } else { "else " },
-                body.join("\n")
-            ));
-        }
+    for (i, g) in groups.iter().enumerate().filter(|(_, g)| !g.is_default) {
+        let cond = g
+            .labels
+            .iter()
+            .map(|l| format!("{sel} == ({})", text(*l, src)))
+            .collect::<Vec<_>>()
+            .join(" || ");
+        out.push_str(&format!(
+            "{}if ({cond}) {{ {} }} ",
+            if first { "" } else { "else " },
+            body_of(groups, i, src)?
+        ));
         first = false;
+    }
+    if let Some(i) = groups.iter().position(|g| g.is_default) {
+        let other = if first { "" } else { "else " };
+        out.push_str(&format!("{other}{{ {} }} ", body_of(groups, i, src)?));
     }
     out.push('}');
     Some(out)
