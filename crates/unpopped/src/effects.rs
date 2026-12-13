@@ -74,7 +74,7 @@ struct Walk<'a> {
 /// is **not** included: use [`module_effects`] for that.
 #[must_use]
 pub fn effects(k: &KernelFn) -> KernelEffects {
-    walk(k).out
+    walk(&k.resolve_aggregates()).out
 }
 
 /// The effects of function `entry` of `m`, with everything it calls or launches, in `entry`'s own
@@ -82,7 +82,9 @@ pub fn effects(k: &KernelFn) -> KernelEffects {
 /// are left out (no one else can name them). `None` when `entry` is not in the module.
 #[must_use]
 pub fn module_effects(m: &Module, entry: u32) -> Option<KernelEffects> {
-    let walks: Vec<Walk> = m.fns.iter().map(walk).collect();
+    // view elements become the allocation elements they are before anything is collected
+    let resolved: Vec<_> = m.fns.iter().map(KernelFn::resolve_aggregates).collect();
+    let walks: Vec<Walk> = resolved.iter().map(|f| walk(f)).collect();
     let mut all: Vec<KernelEffects> = walks.iter().map(|w| w.out.clone()).collect();
     for e in &mut all {
         for decl in e.externs.clone() {
@@ -255,6 +257,9 @@ impl<'a> Walk<'a> {
             | Place::AllocRaw { alloc, .. }
             | Place::ClusterPeer { alloc, .. } => vec![Storage::Alloc(*alloc)],
             Place::Ptr { local, .. } => bases(&self.pointers, *local),
+            // a view element is rewritten into its allocation element before this walk; one that was not is refused by
+            // `check_kernel`
+            Place::View { .. } => Vec::new(),
         }
     }
 

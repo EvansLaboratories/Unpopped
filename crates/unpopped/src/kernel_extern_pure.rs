@@ -66,7 +66,7 @@ macro_rules! address_exprs {
                 Place::Peer { device, coords, .. } => {
                     std::iter::once(device).chain(coords).collect()
                 }
-                Place::Alloc { index, .. } => vec![index],
+                Place::Alloc { index, .. } | Place::View { index, .. } => vec![index],
                 Place::Raw { byte_offset, .. } | Place::AllocRaw { byte_offset, .. } => {
                     vec![byte_offset]
                 }

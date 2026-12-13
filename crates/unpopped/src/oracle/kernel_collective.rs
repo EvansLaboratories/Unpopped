@@ -19,9 +19,10 @@
 //! either side of it still race unless a barrier orders them.
 
 use super::kernel_eval::{KernelTrap, Machine, wrap};
+use super::plan_eval::sort_key_cmp;
 use super::{Val, int_val};
 use crate::ir::ReduceOp;
-use crate::ir::ScalarExpr;
+use crate::ir::{ScalarExpr, SortOrder};
 use crate::kernel::{CollectiveKind, ShuffleMode, VoteKind};
 use crate::types;
 use crate::types::Ty;
@@ -37,6 +38,8 @@ pub(super) enum Plan {
     Scan(ReduceOp, bool),
     Broadcast,
     TransposeM8N8,
+    /// A stable comparison sort of the values.
+    Sort(SortOrder),
     /// The left fold under the module function with this index.
     ReduceWith(u32),
     /// The inclusive prefix fold under the module function with this index.
@@ -75,6 +78,7 @@ pub(super) fn results(
         Plan::Vote(kind) => vote(kind, lanes)?,
         Plan::MatchAny => match_any(lanes)?,
         Plan::TransposeM8N8 => transpose_m8n8(lanes)?,
+        Plan::Sort(order) => sorted(order, ty, lanes),
         Plan::Reduce(op) => {
             let all = fold(op, ty, lanes.iter().map(|l| l.value))?;
             vec![all; lanes.len()]
@@ -116,6 +120,24 @@ fn truthy(v: Val, ty: ElementKind) -> bool {
     } else {
         v.f64() != 0.0
     }
+}
+
+/// [`CollectiveKind::Sort`]: the lanes' values in `order`; `sort_by` is stable, so equal keys keep lane order.
+fn sorted(order: SortOrder, ty: ElementKind, lanes: &[Contribution]) -> Vec<Val> {
+    let mut out: Vec<Val> = lanes.iter().map(|l| l.value).collect();
+    let integer = types::int_range(ty).is_some();
+    out.sort_by(|a, b| {
+        let c = if integer {
+            a.i128().cmp(&b.i128())
+        } else {
+            sort_key_cmp(a.f64(), b.f64())
+        };
+        match order {
+            SortOrder::Asc => c,
+            SortOrder::Desc => c.reverse(),
+        }
+    });
+    out
 }
 
 /// [`CollectiveKind::TransposeM8N8`]: element `(row, col)` starts in lane `4 * row + col / 2`, half `col % 2`.
@@ -402,6 +424,7 @@ impl Machine<'_> {
             CollectiveKind::Vote(v) => (Plan::Vote(*v), 0),
             CollectiveKind::MatchAny => (Plan::MatchAny, 0),
             CollectiveKind::TransposeM8N8 => (Plan::TransposeM8N8, 0),
+            CollectiveKind::Sort { order } => (Plan::Sort(*order), 0),
             CollectiveKind::Reduce(op) => (Plan::Reduce(*op), 0),
             CollectiveKind::Scan { op, exclusive } => (Plan::Scan(*op, *exclusive), 0),
             CollectiveKind::ReduceWith { combine } => (Plan::ReduceWith(*combine), 0),
