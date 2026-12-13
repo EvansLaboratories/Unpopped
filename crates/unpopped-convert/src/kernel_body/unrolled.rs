@@ -245,11 +245,20 @@ impl<'s, 't> Walker<'s, 't> {
                 return self.not_yet(n, "a loop variable outside the 64-bit range");
             };
             self.flush(out);
+            // the IR has no integer leaf narrower than `int`: such a value is an `int` converted to the counter's type
+            let c = i128::from(c);
+            let init = if super::pointer::byte_size(ty).is_some_and(|s| s < 4) {
+                self.convert(
+                    ScalarExpr::ConstInt(c, ElementKind::I32),
+                    ElementKind::I32,
+                    ty,
+                    n,
+                )?
+            } else {
+                ScalarExpr::ConstInt(c, ty)
+            };
             let local = self.new_local(ty);
-            out.push(Stmt::Let {
-                local,
-                init: ScalarExpr::ConstInt(i128::from(c), ty),
-            });
+            out.push(Stmt::Let { local, init });
             self.scopes.push(HashMap::new());
             self.scopes
                 .last_mut()

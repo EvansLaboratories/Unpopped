@@ -2,6 +2,7 @@
 //! Statements: blocks, assignments, `if`/`while`/counted `for`, `#pragma unroll` (ROADMAP U19).
 
 use super::globals::fold_with;
+use super::pointer::byte_size;
 use super::*;
 
 /// A value and its element type.
@@ -312,6 +313,10 @@ impl<'s, 't> Walker<'s, 't> {
                 "an increment of something that is not an integer local",
             );
         };
+        if matches!(self.lookup(text(arg, self.src)), Some(Sym::Scalar(l, ..)) if self.bools.locals.contains(&l))
+        {
+            return self.not_yet(arg, "an increment of a `bool`");
+        }
         let sign = if text(op, self.src) == "++" { "+" } else { "-" };
         self.assign_local_value(arg, sign, one, out)
     }
@@ -321,7 +326,13 @@ impl<'s, 't> Walker<'s, 't> {
             Some(Sym::Scalar(_, t, _) | Sym::VecAlloc(_, t, 1) | Sym::Element(_, t))
                 if int_range(t).is_some() =>
             {
-                Some((ScalarExpr::ConstInt(1, t), t))
+                // C adds `int` 1 to a narrower operand, and the IR has no narrow integer leaf
+                let one = if byte_size(t).is_some_and(|s| s < 4) {
+                    E::I32
+                } else {
+                    t
+                };
+                Some((ScalarExpr::ConstInt(1, one), one))
             }
             _ => None,
         }
