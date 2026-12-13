@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.125.2` — an assignment evaluates its right side first
+
+`unpopped-convert`: an assignment to a buffer or array element whose sides write something (`a[i++] = i`) now evaluates the right side before the target, as C++17 does (`tests/kernel_body_assignment_order.rs`, expected values from MSVC). A member of such a target declines.
+
+`unpopped-convert`: a `return` inside a constant `for` of a called function failed `check_kernel`, because the loop was unrolled. Such a loop now lifts as a loop (`tests/kernel_body_constant_loop_exits.rs`).
+
+---
+
 ## `0.125.1` — a parenthesised assignment or increment lifts as a statement
 
 `unpopped-convert`: `(x = 5);` and `(x++);` lift as statements (`tests/kernel_body_assign_comma_values.rs`).
