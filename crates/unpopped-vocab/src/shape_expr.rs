@@ -100,6 +100,50 @@ pub enum DimExpr {
     Div(Box<DimExpr>, Box<DimExpr>),
 }
 
+/// **Helpers that build an operation out of the six nodes above** (no node, wire tag or key of their own, so an encoding
+/// holds the expansion). An operand that appears twice in an expansion is encoded twice. Extents are non-negative: the
+/// results below are stated for that range, and [`eval_dim`]'s arithmetic saturates outside it.
+impl DimExpr {
+    /// The ceiling of `a / b`, `a` over `b` rounded toward positive infinity. A zero `b`, and `i64::MIN / -1`, decline as
+    /// [`DimExpr::Div`] does.
+    #[must_use]
+    pub fn ceil_div(a: DimExpr, b: DimExpr) -> DimExpr {
+        // floor(a / b), plus one where there is a remainder: floor(-r / b) is -1 then and 0 otherwise
+        let r = DimExpr::floor_mod(a.clone(), b.clone());
+        let minus_r = DimExpr::Sub(Box::new(DimExpr::Const(0)), Box::new(r));
+        DimExpr::Sub(
+            Box::new(DimExpr::Div(Box::new(a), Box::new(b.clone()))),
+            Box::new(DimExpr::Div(Box::new(minus_r), Box::new(b))),
+        )
+    }
+
+    /// The remainder of floor division, `a - floor(a / b) * b`: zero or of the sign of `b`. A zero `b`, and
+    /// `i64::MIN / -1`, decline as [`DimExpr::Div`] does.
+    #[must_use]
+    pub fn floor_mod(a: DimExpr, b: DimExpr) -> DimExpr {
+        let quotient = DimExpr::Div(Box::new(a.clone()), Box::new(b.clone()));
+        DimExpr::Sub(
+            Box::new(a),
+            Box::new(DimExpr::Mul(Box::new(quotient), Box::new(b))),
+        )
+    }
+
+    /// The smaller of `a` and `b`, for non-negative `a` and `b` other than the pair `(i64::MAX, 0)`.
+    #[must_use]
+    pub fn min(a: DimExpr, b: DimExpr) -> DimExpr {
+        // floor((a - b) / i64::MAX) is -1 where a < b and 0 otherwise
+        let difference = DimExpr::Sub(Box::new(a), Box::new(b.clone()));
+        let below = DimExpr::Div(
+            Box::new(difference.clone()),
+            Box::new(DimExpr::Const(i64::MAX)),
+        );
+        DimExpr::Sub(
+            Box::new(b),
+            Box::new(DimExpr::Mul(Box::new(difference), Box::new(below))),
+        )
+    }
+}
+
 /// A whole-shape expression (§6.20-0002 `ShapeExpr`).
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum ShapeExpr {
