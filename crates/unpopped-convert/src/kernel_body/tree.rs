@@ -66,7 +66,7 @@ pub(crate) fn find_volatile<'t>(
     None
 }
 
-/// The file-scope `constexpr` and `const` constants (namespace members included) with an initialiser, by name.
+/// The file-scope `constexpr` and `const` constants (namespace members included) with an initialiser, by qualified name.
 pub(crate) fn collect_consts<'t>(root: Node<'t>, src: &str) -> HashMap<String, (String, Node<'t>)> {
     let mut out = HashMap::new();
     let mut stack = vec![root];
@@ -93,7 +93,9 @@ pub(crate) fn collect_consts<'t>(root: Node<'t>, src: &str) -> HashMap<String, (
                         .child_by_field_name("declarator")
                         .filter(|i| i.kind() == "identifier");
                     if let (Some(id), Some(v)) = (id, d.child_by_field_name("value")) {
-                        out.insert(text(id, src).to_string(), (ty.clone(), v));
+                        let mut full = super::namespaces::path(n, src);
+                        full.push(text(id, src));
+                        out.insert(full.join("::"), (ty.clone(), v));
                     }
                 }
             }

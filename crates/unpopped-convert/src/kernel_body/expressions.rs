@@ -106,7 +106,10 @@ impl<'s, 't> Walker<'s, 't> {
             }
             "call_expression" => self.call_expr(n),
             "sizeof_expression" => self.sizeof_expr(n),
-            "qualified_identifier" => self.qualified_value(n),
+            "qualified_identifier" => match self.global_const(text(n, self.src), n)? {
+                Some(v) => Ok(v),
+                None => self.qualified_value(n),
+            },
             other => self.not_yet(n, format!("a `{other}` expression")),
         }
     }

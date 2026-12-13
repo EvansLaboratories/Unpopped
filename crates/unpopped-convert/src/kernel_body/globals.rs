@@ -17,7 +17,13 @@ use unpopped_vocab::ElementKind as E;
 impl<'s, 't> Walker<'s, 't> {
     /// The value of the file-scope constant `name`, if there is one.
     pub(super) fn global_const(&mut self, name: &str, at: Node<'_>) -> R<Option<(ScalarExpr, E)>> {
-        let Some((tyname, init)) = self.consts.get(name).cloned() else {
+        let Ok(key) = super::namespaces::resolve(&self.consts, name, at, self.src) else {
+            return self.not_yet(
+                at,
+                format!("`{name}`, which is declared in more than one namespace"),
+            );
+        };
+        let Some((tyname, init)) = key.and_then(|k| self.consts.get(k)).cloned() else {
             return Ok(None);
         };
         let to = match self.ctype(&tyname) {
