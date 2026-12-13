@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **`Stmt::AtomicRmw` `Add` and `Exchange` on `F16` and `Bf16`** (ROADMAP U12b): the checker admits them (and no
-//! `Max`/`Min`), and the launch interpreter rounds each add once to the element, so `2048 + 1` stays `2048` in `F16`
+//! **`Stmt::AtomicRmw` `Add` and `Exchange` on `F16` and `Bf16`** (ROADMAP U12b): the checker admits them (and
+//! `Max`/`Min`, but no bitwise op), and the launch interpreter rounds each add once to the element, so `2048 + 1` stays `2048` in `F16`
 //! (a tie at spacing 2 goes to the even mantissa) and twelve such adds leave 2048.
 
 use unpopped::exec::{LaunchShape, Scope};
@@ -97,11 +97,19 @@ fn twelve_exact_adds_sum_and_an_exchange_takes_the_operand() {
 }
 
 #[test]
-fn max_and_min_on_a_16_bit_float_are_still_refused() {
-    for t in [ElementKind::F16, ElementKind::Bf16] {
-        for op in [AtomicOp::Max, AtomicOp::Min, AtomicOp::And] {
-            assert!(check_kernel(&kernel(t, op)).is_err(), "{t:?} {op:?}");
-        }
+fn max_and_min_on_a_16_bit_float_compare_values_and_keep_a_nan() {
+    // operand against start: 1.0 beats 0, 0.5 is below 1.0, and a NaN operand is kept with its payload
+    let f16 = ElementKind::F16;
+    assert_eq!(run(f16, AtomicOp::Max, 0x3C00, 0), 0x3C00);
+    assert_eq!(run(f16, AtomicOp::Min, 0x3800, 0x3C00), 0x3800);
+    assert_eq!(run(f16, AtomicOp::Max, 0x7E55, 0x3C00), 0x7E55);
+    // -1.0 is below +1.0 although its pattern is the larger integer
+    assert_eq!(
+        run(ElementKind::Bf16, AtomicOp::Max, 0xBF80, 0x3F80),
+        0x3F80
+    );
+    for t in [f16, ElementKind::Bf16] {
+        assert!(check_kernel(&kernel(t, AtomicOp::And)).is_err(), "{t:?}");
     }
 }
 
