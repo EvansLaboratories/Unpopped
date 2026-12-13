@@ -90,6 +90,7 @@ pub mod kernel_invoke;
 pub mod kernel_lift;
 mod kernel_module;
 mod kernel_uniform;
+pub mod kernel_view;
 pub mod kisc;
 pub mod launch_cases;
 pub mod lift;

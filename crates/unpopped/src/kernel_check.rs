@@ -1388,6 +1388,7 @@ fn check_load_elem(k: &KernelFn, place: &Place, sc: &Scope) -> Result<ElementKin
             Place::Alloc { alloc, .. }
             | Place::AllocRaw { alloc, .. }
             | Place::ClusterPeer { alloc, .. } => KernelError::BadPlace { buffer: *alloc },
+            Place::View { view, .. } => KernelError::BadPlace { buffer: *view },
             Place::Ptr { local, .. } => KernelError::Pointer {
                 local: *local,
                 why: "a Load through a pointer that may name a write-only base",
@@ -1511,6 +1512,7 @@ fn check_store(
             Place::Alloc { alloc, .. }
             | Place::AllocRaw { alloc, .. }
             | Place::ClusterPeer { alloc, .. } => KernelError::WriteToConstant { alloc: *alloc },
+            Place::View { view, .. } => KernelError::BadPlace { buffer: *view },
             Place::Ptr { local, .. } => KernelError::Pointer {
                 local: *local,
                 why: "a Store through a pointer that may name a read-only base",
@@ -2042,6 +2044,11 @@ fn check_place_raw_ok(
                 });
             }
             (buffer, coords, None)
+        }
+        Place::View { .. } => {
+            return Err(KernelError::TypeMismatch {
+                what: "a View place is an element of a declared view, in a Load or a Store only",
+            });
         }
         Place::Alloc { alloc, index } => return check_alloc_place(k, *alloc, index, sc),
         Place::Ptr { local, offset } => return pointer::check_ptr_place(k, *local, offset, sc),

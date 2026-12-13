@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **A tile value as a non-owning view** (`docs/design-tile-values-views.md`; union rows CuTe 17 and 22 to 25,
+//! ThunderKittens 6): [`ViewDecl`] names a sub-tile of an allocation by a static layout and a run-time origin, and
+//! [`Place::View`] is an element of it. [`KernelFn::resolve_aggregates`](crate::kernel::KernelFn::resolve_aggregates)
+//! rewrites a view element into the [`Place::Alloc`] element it names before a kernel is checked, run or lowered.
+//!
+//! A `slice`, a `local_tile` or a partition of the layout algebra
+//! ([`unpopped_vocab::layout_algebra`]) gives the layout and a static offset; the algebra refuses there a tiling that does
+//! not divide the shape. A coordinate known only at run time goes into the origin.
+
+use serde::{Deserialize, Serialize};
+use unpopped_vocab::ElementKind::I32;
+use unpopped_vocab::layout_algebra::Layout;
+
+use crate::ir::ScalarExpr;
+use crate::kernel::{Block, Place, Stmt};
+
+/// A sub-tile of an allocation: element `i` of the view is element `origin + layout(i)` of allocation `alloc`, counted as
+/// that allocation's own logical index is. `origin` and every index into the view are `I32`. An index past the layout's
+/// size is not a trap of its own: it is trapped where the element it names is outside the allocation.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ViewDecl {
+    /// Name, for diagnostics.
+    pub name: String,
+    /// The allocation viewed: an index into [`KernelFn::allocs`](crate::kernel::KernelFn::allocs).
+    pub alloc: u32,
+    /// The view's index to the offset from `origin`.
+    #[serde(with = "layout_text")]
+    pub layout: Layout,
+    /// The allocation element the view starts at.
+    pub origin: ScalarExpr,
+}
+
+impl ViewDecl {
+    /// A view of allocation `alloc` through `layout`, starting at `origin`.
+    #[must_use]
+    pub fn new(name: impl Into<String>, alloc: u32, layout: Layout, origin: ScalarExpr) -> Self {
+        Self {
+            name: name.into(),
+            alloc,
+            layout,
+            origin,
+        }
+    }
+
+    /// The allocation element that element `index` of the view is; `None` when a stride or an extent of the layout is
+    /// outside `I32`.
+    #[must_use]
+    pub fn element(&self, index: &ScalarExpr) -> Option<ScalarExpr> {
+        let int = |v: i64| {
+            i32::try_from(v)
+                .ok()
+                .map(|v| ScalarExpr::ConstInt(v.into(), I32))
+        };
+        let shape = self.layout.shape().leaves();
+        let stride = self.layout.stride().leaves();
+        let mut out = match &self.origin {
+            ScalarExpr::ConstInt(0, _) => None,
+            origin => Some(origin.clone()),
+        };
+        // the view's index is colex over the leaf modes: `crd_i = (index / product of the earlier extents) % extent_i`
+        let mut below = 1_i64;
+        for (i, (&extent, &step)) in shape.iter().zip(&stride).enumerate() {
+            if extent != 1 && step != 0 {
+                let mut term = index.clone();
+                if below != 1 {
+                    term = ScalarExpr::Div(Box::new(term), Box::new(int(below)?));
+                }
+                // the outermost mode keeps what is left, so an index past the view is not wrapped back into it
+                if i + 1 != shape.len() {
+                    // the remainder, from the quotient that divides integers
+                    let extent = int(extent)?;
+                    let quotient =
+                        ScalarExpr::Div(Box::new(term.clone()), Box::new(extent.clone()));
+                    let whole = ScalarExpr::Mul(Box::new(quotient), Box::new(extent));
+                    term = ScalarExpr::Sub(Box::new(term), Box::new(whole));
+                }
+                if step != 1 {
+                    term = ScalarExpr::Mul(Box::new(term), Box::new(int(step)?));
+                }
+                out = Some(match out {
+                    Some(sum) => ScalarExpr::Add(Box::new(sum), Box::new(term)),
+                    None => term,
+                });
+            }
+            below = below.checked_mul(extent)?;
+        }
+        out.or_else(|| int(0))
+    }
+}
+
+/// The canonical text of a [`Layout`] in a document.
+mod layout_text {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use unpopped_vocab::layout_algebra::Layout;
+
+    pub(super) fn serialize<S: Serializer>(v: &Layout, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(v)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Layout, D::Error> {
+        String::deserialize(d)?
+            .parse()
+            .map_err(|e| serde::de::Error::custom(format!("a view layout: {e:?}")))
+    }
+}
+
+/// Rewrite every `Load` and `Store` of a view element in `b`, at any depth, into the element of its allocation; whether
+/// any was. A view element anywhere else, or of a view that does not exist, is left for `check_kernel` to refuse.
+pub(crate) fn resolve(b: &mut Block, views: &[ViewDecl]) -> bool {
+    let mut changed = false;
+    for st in &mut b.0 {
+        match st {
+            Stmt::Load { place, .. } | Stmt::Store { place, .. } => {
+                if let Place::View { view, index } = place {
+                    let found = views.get(*view as usize);
+                    if let Some((v, element)) = found.and_then(|v| Some((v, v.element(index)?))) {
+                        *place = Place::Alloc {
+                            alloc: v.alloc,
+                            index: element,
+                        };
+                        changed = true;
+                    }
+                }
+            }
+            Stmt::If { then, els, .. } => {
+                changed |= resolve(then, views);
+                changed |= resolve(els, views);
+            }
+            Stmt::For { body, .. } | Stmt::While { body, .. } => changed |= resolve(body, views),
+            _ => {}
+        }
+    }
+    changed
+}
