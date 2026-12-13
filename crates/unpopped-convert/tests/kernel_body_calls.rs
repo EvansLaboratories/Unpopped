@@ -164,6 +164,19 @@ fn every_thread_of_a_block_adds_into_one_counter() {
 }
 
 #[test]
+fn a_float_atomic_max_or_min_declines() {
+    for name in ["atomicMax", "atomicMin"] {
+        let src = format!("void k(float* c) {{ {name}(&c[0], 1.0f); }}");
+        match one_thread(&src) {
+            Err(KernelLiftError::NotYetLifted { construct, .. }) => {
+                assert!(construct.contains("floating-point"), "{construct}");
+            }
+            other => panic!("`{name}` on floats: {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn atomics_that_are_not_a_plain_address_decline() {
     for (call, needle) in [
         ("atomicSub(&c[0], 3)", "`atomicSub`"),

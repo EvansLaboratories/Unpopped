@@ -6,7 +6,7 @@
 use unpopped::exec::{ExecId, LaunchShape};
 use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::{
-    AtomicOp, BufferRole, KernelError, KernelFn, Param, Place, Stmt, check_kernel,
+    AtomicOp, BufferRole, KernelError, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
@@ -171,7 +171,7 @@ fn the_checker_admits_only_the_v1_form() {
 }
 
 #[test]
-fn a_float_add_is_admitted_for_f32_and_f64_only_and_max_min_are_not() {
+fn a_float_add_max_and_min_are_admitted_and_the_bitwise_ops_are_not() {
     for elem in [ElementKind::F32, ElementKind::F64] {
         let check = |op| {
             let body = vec![Stmt::AtomicRmw {
@@ -188,8 +188,9 @@ fn a_float_add_is_admitted_for_f32_and_f64_only_and_max_min_are_not() {
             check_kernel(&k)
         };
         assert_eq!(check(AtomicOp::Add), Ok(()), "{elem:?} Add");
-        assert!(check(AtomicOp::Max).is_err(), "{elem:?} Max");
-        assert!(check(AtomicOp::Min).is_err(), "{elem:?} Min");
+        assert_eq!(check(AtomicOp::Max), Ok(()), "{elem:?} Max");
+        assert_eq!(check(AtomicOp::Min), Ok(()), "{elem:?} Min");
+        assert!(check(AtomicOp::Or).is_err(), "{elem:?} Or");
     }
 }
 
@@ -212,5 +213,65 @@ fn a_float_add_takes_a_computed_operand_and_rounds_it_to_the_element() {
         };
         let got = b.to_f64_vec()[0];
         assert!((got - 12.0 * 0.3).abs() < 1e-5, "{elem:?}: {got}");
+    }
+}
+
+/// The element left by one thread's `op` of `value` into a cell holding `start`, as `F32` bits.
+fn float_extremum(op: AtomicOp, start: f32, value: f32) -> u32 {
+    let params = vec![
+        Param::buffer("c", ElementKind::F32, BufferRole::ReadWrite, Some(1)),
+        Param::buffer("v", ElementKind::F32, BufferRole::Read, Some(1)),
+    ];
+    let load = Stmt::Load {
+        local: 0,
+        place: Place::Logical {
+            buffer: 1,
+            coords: vec![ScalarExpr::ConstInt(0, ElementKind::U32)],
+        },
+    };
+    let step = Stmt::AtomicRmw {
+        op,
+        place: cell(),
+        value: ScalarExpr::Local(0),
+        old: None,
+        order: unpopped::kernel::MemoryOrder::Relaxed,
+        scope: unpopped::exec::Scope::Device,
+    };
+    let body = vec![load, step];
+    let locals = vec![LocalDecl::scalar(ElementKind::F32)];
+    let mut k = KernelFn::new(
+        "f",
+        ElementKind::F32,
+        params,
+        locals,
+        unpopped::kernel::Block(body),
+    );
+    k.launch = Some(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    let mut args = [start, value].map(|x| KernelArg::Buffer(TypedBuffer::from_f32(&[1], &[x])));
+    run_launch(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(b) = &args[0] else {
+        unreachable!("a buffer")
+    };
+    u32::from_le_bytes(b.bytes[..4].try_into().unwrap())
+}
+
+#[test]
+fn a_float_max_and_min_keep_a_nan_and_keep_the_old_zero_on_a_tie() {
+    let (nan_a, nan_b) = (f32::from_bits(0x7FC0_0001), f32::from_bits(0x7FC0_0002));
+    for (op, start, value, want) in [
+        (AtomicOp::Max, 1.0, 2.0, 2.0),
+        (AtomicOp::Max, 2.0, 1.0, 2.0),
+        (AtomicOp::Min, 1.0, 2.0, 1.0),
+        (AtomicOp::Min, 2.0, 1.0, 1.0),
+        (AtomicOp::Max, -0.0, 0.0, -0.0),
+        (AtomicOp::Max, 0.0, -0.0, 0.0),
+        (AtomicOp::Min, 0.0, -0.0, 0.0),
+        (AtomicOp::Max, nan_a, 5.0, nan_a),
+        (AtomicOp::Max, 5.0, nan_b, nan_b),
+        (AtomicOp::Min, 5.0, nan_b, nan_b),
+        (AtomicOp::Min, nan_a, nan_b, nan_a),
+    ] {
+        let got = float_extremum(op, start, value);
+        assert_eq!(got, f32::to_bits(want), "{op:?} {start} {value}");
     }
 }
