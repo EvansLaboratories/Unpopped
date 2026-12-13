@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Census wall: `switch`** (the nf4 codebook, a `switch (idx & 0xF) { case 0: return ..; ... default: return ..; }` in an inlined
-//! function: 11 real instantiations). A `switch` whose cases each end in `break`/`return`/`continue` and whose `default` is last is
+//! function: 11 real instantiations). A `switch` whose cases each end in `break`/`return`/`continue`, or fall into the next, is
 //! rewritten to an `if` chain before the walk: the selector held in one local, stacked labels sharing a body, the trailing `break` dropped. A
 //! fall-through, a `break` from the middle of a case, and a `default` that is not last still decline by name. Oracle runs against
 //! Rust references.
@@ -96,16 +96,12 @@ fn a_continue_in_a_case_reaches_the_enclosing_loop() {
 
 #[test]
 fn what_is_not_a_clean_switch_still_declines_by_name() {
-    // fall-through into the next group
-    declines(
-        "void k(float* out, int n) { float x = 0.0f; switch (n) { case 0: x = 1.0f; case 1: x = 2.0f; break; } out[0] = x; }",
-    );
     // a `break` from the middle of a case
     declines(
         "void k(float* out, int n) { float x = 0.0f; switch (n) { case 0: if (n > 3) { break; } x = 1.0f; break; default: x = 2.0f; } out[0] = x; }",
     );
-    // a `default` that is not last
+    // a fall-through past a declaration whose name the later case uses
     declines(
-        "void k(float* out, int n) { float x = 0.0f; switch (n) { default: x = 2.0f; break; case 0: x = 1.0f; break; } out[0] = x; }",
+        "void k(float* out, int n) { float x = 0.0f; switch (n) { case 0: int y; y = 1; x = y; break; case 1: y = 2; x = y; break; } out[0] = x; }",
     );
 }

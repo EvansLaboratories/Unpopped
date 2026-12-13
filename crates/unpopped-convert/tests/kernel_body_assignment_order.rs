@@ -98,3 +98,11 @@ fn the_right_side_is_evaluated_first() {
 fn a_member_of_a_target_with_a_side_effect_declines() {
     declines(&["int2 d[4]; int i = 0; d[i++].x = i; out[0] = i;"]);
 }
+
+#[test]
+fn a_shift_evaluates_its_left_operand_first() {
+    check(&[
+        ("int i = 1; int y = i << i++; out[0] = y * 10 + i;", 22),
+        ("int i = 8; int y = i >> (i = 1); out[0] = y * 10 + i;", 41),
+    ]);
+}
