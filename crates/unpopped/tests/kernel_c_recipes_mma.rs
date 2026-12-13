@@ -15,7 +15,7 @@ use unpopped::exec::{AllocDecl, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{BarrierKind, Block, KernelError, KernelFn, LocalDecl, Stmt, check_kernel};
 use unpopped_vocab::ElementKind::{self, U32};
-use unpopped_vocab::layout_algebra::{IntTuple, Layout};
+use unpopped_vocab::layout_algebra::{IntTuple, Layout, TiledMma};
 
 // ---- CuTe 26 and 31: partition_A/B/C and a GEMM over the partitions ----------------------------------------------------
 
@@ -61,9 +61,34 @@ fn part_idx(p: &(Layout, Layout), t: ScalarExpr, v: i64, base: i64) -> ScalarExp
     add(u(base), add(lay_expr(&p.0, t), lay_expr(&p.1, u(v))))
 }
 
-fn partition_dump(fault: bool) -> KernelFn {
-    let m = mma_parts();
+/// The same three partitions taken from a `TiledMma` bound to the operands: the thread layout is over the whole thread
+/// index. `fault` binds `B` through `A`'s thread-value layout (the mutant).
+fn tiled_parts(fault: bool) -> (Mma, ScalarExpr, ScalarExpr) {
+    let tv_a = lay("((2,2),(2,4)):((1,0),(2,4))");
+    let tv_b = if fault {
+        tv_a.clone()
+    } else {
+        lay("((2,2),(2,4)):((0,1),(2,4))")
+    };
+    let tv_c = lay("((2,2),(2,2)):((1,4),(2,8))");
+    let tiled = TiledMma::new([4, 4, 4], tv_a, tv_b, tv_c).expect("a tiled MMA");
+    let a = lay("(4,4):(1,4)");
+    let split = |bound: Layout| (bound.modes()[0].clone(), bound.modes()[1].clone());
+    let m = Mma {
+        pa: split(tiled.bind_a(&a).expect("A binds")),
+        pb: split(tiled.bind_b(&a).expect("B binds")),
+        pc: split(tiled.bind_c(&a).expect("C binds")),
+    };
+    (m, tid(), tid())
+}
+
+/// The hand-built partitions, driven by `(tm, tn)`.
+fn hand_parts(fault: bool) -> (Mma, ScalarExpr, ScalarExpr) {
     let (tm, tn) = thread_mn(fault);
+    (mma_parts(), tm, tn)
+}
+
+fn partition_dump((m, tm, tn): (Mma, ScalarExpr, ScalarExpr)) -> KernelFn {
     let mut mid = Vec::new();
     for q in 0..8i64 {
         mid.push(Stmt::Load {
@@ -96,17 +121,27 @@ fn cute_26_partition_a_b_c_per_thread_shares() {
             a.chain(b)
         })
         .collect();
-    assert_eq!(run(&partition_dump(false), 32, 64, vec![]), want);
+    assert_eq!(
+        run(&partition_dump(hand_parts(false)), 32, 64, vec![]),
+        want
+    );
+    assert_eq!(
+        run(&partition_dump(tiled_parts(false)), 32, 64, vec![]),
+        want
+    );
     assert_ne!(
-        run(&partition_dump(true), 32, 64, vec![]),
+        run(&partition_dump(tiled_parts(true)), 32, 64, vec![]),
+        want,
+        "mutant: B bound like A"
+    );
+    assert_ne!(
+        run(&partition_dump(hand_parts(true)), 32, 64, vec![]),
         want,
         "mutant: B uses tm"
     );
 }
 
-fn gemm(fault: bool) -> KernelFn {
-    let m = mma_parts();
-    let (tm, tn) = thread_mn(fault);
+fn gemm((m, tm, tn): (Mma, ScalarExpr, ScalarExpr)) -> KernelFn {
     let mut mid = Vec::new();
     for i in 0..2i64 {
         for k in 0..4i64 {
@@ -148,9 +183,15 @@ fn cute_31_gemm_over_the_partitions() {
             })
         })
         .collect();
-    assert_eq!(run(&gemm(false), 32, 16, vec![]), want);
+    assert_eq!(run(&gemm(hand_parts(false)), 32, 16, vec![]), want);
+    assert_eq!(run(&gemm(tiled_parts(false)), 32, 16, vec![]), want);
     assert_ne!(
-        run(&gemm(true), 32, 16, vec![]),
+        run(&gemm(tiled_parts(true)), 32, 16, vec![]),
+        want,
+        "mutant: B bound like A"
+    );
+    assert_ne!(
+        run(&gemm(hand_parts(true)), 32, 16, vec![]),
         want,
         "mutant: B partition by tm"
     );
