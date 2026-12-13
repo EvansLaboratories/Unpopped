@@ -7,7 +7,7 @@
 
 use super::int_range;
 use super::pointer::byte_size;
-use super::{Lit, R, Walker, parse_literal, text};
+use super::{Fixed, Lit, R, Sym, Walker, parse_literal, text};
 use std::collections::HashMap;
 use tree_sitter::Node;
 use unpopped::exec::{AllocDecl, Extent, MemorySpace};
@@ -135,7 +135,10 @@ impl<'s, 't> Walker<'s, 't> {
         let Some(name) = operand else {
             return self.not_yet(n, "a `sizeof` of an unexpected shape");
         };
-        let size = if let Some(base) = name.strip_suffix('*') {
+        // a variable hides a type of the same name, so the symbols are asked first
+        let size = if let Some(s) = self.sizeof_value(&name) {
+            s
+        } else if let Some(base) = name.strip_suffix('*') {
             let _ = base;
             8
         } else {
@@ -153,6 +156,42 @@ impl<'s, 't> Walker<'s, 't> {
             }
         };
         Ok((ScalarExpr::ConstInt(i128::from(size), E::U64), E::U64))
+    }
+
+    /// `sizeof` of an operand that names a value (C does not evaluate it), only where the C size is certain: a scalar or vector
+    /// local, a whole array, a fully indexed array element, or the element behind a pointer (`*p`, `p[i]`). `None` for
+    /// anything else: a pointer's own name may stand for an array of vectors, and an expression's C type is not the walker's
+    /// (`a < b` is `bool` in C++ and `int` here).
+    fn sizeof_value(&self, operand: &str) -> Option<i64> {
+        let (deref, rest) = match operand.strip_prefix('*') {
+            Some(r) => (true, r.trim_start()),
+            None => (false, operand),
+        };
+        let (name, subscripts) = split_subscripts(rest)?;
+        let subscripts = subscripts + usize::from(deref);
+        match self.lookup(name)? {
+            Sym::Scalar(local, t, fixed) if subscripts == 0 && fixed != Fixed::Counter => {
+                let boolean = self.bools.locals.contains(&local);
+                if boolean { Some(1) } else { byte_size(t) }
+            }
+            Sym::Vector(_, t, lanes) if subscripts == 0 => Some(byte_size(t)? * i64::from(lanes)),
+            Sym::Alloc(alloc, t) => {
+                let rank = self.alloc_dims.get(&alloc).map_or(1, Vec::len);
+                let Extent::Static(count) = self.allocs.get(alloc as usize)?.extent else {
+                    return None;
+                };
+                if subscripts == 0 {
+                    Some(byte_size(t)? * i64::from(count))
+                } else {
+                    (subscripts == rank).then(|| byte_size(t)).flatten()
+                }
+            }
+            Sym::Buffer(_, t) if subscripts == 1 => byte_size(t),
+            Sym::Pointer(p) if subscripts == 1 && p.strukt.is_none() => {
+                Some(byte_size(p.pointee)? * i64::from(p.lanes))
+            }
+            _ => None,
+        }
     }
 
     /// The element count of a local or shared array: a constant integer expression (a literal, a file-scope constant, `sizeof`,
@@ -351,5 +390,32 @@ fn is_truth(e: &ScalarExpr) -> bool {
         ScalarExpr::Binary(op, ..) => op.is_cmp(),
         ScalarExpr::Select(_, a, b) => bit(a) && bit(b),
         _ => false,
+    }
+}
+
+/// `name` or `name[..][..]` as the name and the number of subscripts; `None` for any other text.
+fn split_subscripts(text: &str) -> Option<(&str, usize)> {
+    let end = text
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(text.len());
+    let (name, mut rest) = text.split_at(end);
+    let mut count = 0;
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return (!name.is_empty()).then_some((name, count));
+        }
+        let mut depth = 0usize;
+        let close = rest.strip_prefix('[')?.char_indices().find_map(|(i, c)| {
+            match c {
+                '[' => depth += 1,
+                ']' if depth == 0 => return Some(i + 2),
+                ']' => depth -= 1,
+                _ => {}
+            }
+            None
+        })?;
+        rest = &rest[close..];
+        count += 1;
     }
 }
