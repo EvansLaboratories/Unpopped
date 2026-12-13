@@ -277,3 +277,130 @@ fn a_store_through_a_bool_pointer_and_a_bool_template_expression_give_one() {
         assert_eq!(run("", body, 5), Ok(5.0), "{body}");
     }
 }
+
+/// (route, declarations before the kernel, body): a name whose type is deduced, or comes from a template argument, as `bool`.
+const DEDUCED_ROUTES: &[(&str, &str, &str)] = &[
+    (
+        "auto from literal",
+        "",
+        "auto b = false; b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from comparison",
+        "",
+        "auto b = n < 0; b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from not",
+        "",
+        "auto b = !n; b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from logical",
+        "",
+        "auto b = n && 0; b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from bool local",
+        "",
+        "bool a = false; auto b = a; b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from element",
+        "",
+        "bool a[1] = {false}; auto b = a[0]; b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from deref",
+        "",
+        "bool a[1] = {false}; bool* p = a; auto b = *p; b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from pointer index",
+        "",
+        "bool a[1] = {false}; bool* p = a; auto b = p[0]; b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from field",
+        "struct S { bool f; };",
+        "S s; s.f = false; auto b = s.f; b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from field element",
+        "struct S { bool a[2]; };",
+        "S s; auto b = s.a[1]; b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from call",
+        "bool f(int x) { return x; }",
+        "auto b = f(n); b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from cast",
+        "",
+        "auto b = static_cast<bool>(n); b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from C cast",
+        "",
+        "auto b = (bool)0; b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from functional cast",
+        "",
+        "auto b = bool(n); b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from ternary",
+        "",
+        "auto b = n ? false : true; b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto from global",
+        "constexpr bool K = false;",
+        "auto b = K; b = n; out[0] = (float)b;",
+    ),
+    (
+        "auto then pointer",
+        "",
+        "auto b = false; bool* p = &b; *p = n; out[0] = (float)b;",
+    ),
+    (
+        "auto parameter of helper",
+        "bool f(bool x) { auto y = x; y = 256; return y; } ",
+        "out[0] = (float)f(n);",
+    ),
+    (
+        "template explicit",
+        "template <class T> float f(T x) { x = 256; return (float)x; }",
+        "out[0] = f<bool>(n);",
+    ),
+    (
+        "template local",
+        "template <class T> float f(int v) { T x = v; return (float)x; }",
+        "out[0] = f<bool>(n);",
+    ),
+];
+
+#[test]
+fn a_name_deduced_as_bool_holds_one() {
+    let wrong: Vec<String> = DEDUCED_ROUTES
+        .iter()
+        .filter_map(|(route, head, body)| match run(head, body, 256) {
+            Ok(1.0) => None,
+            got => Some(format!("{route}: want 1, got {got:?}")),
+        })
+        .collect();
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    // control: an initialiser of any other type keeps that type
+    for body in [
+        "auto x = n; out[0] = (float)x;",
+        "auto x = n + 0; out[0] = (float)x;",
+        "bool a = true; auto x = a + 255; out[0] = (float)x;",
+        "auto x = n ? 256 : 0; out[0] = (float)x;",
+        "bool a = true; auto x = a ? 256 : n; out[0] = (float)x;",
+        "bool f = false; bool* q = &f; int c[2] = {256, 0}; int* p = c; auto x = p[*q]; out[0] = (float)x;",
+    ] {
+        assert_eq!(run("", body, 256), Ok(256.0), "{body}");
+    }
+}

@@ -177,6 +177,15 @@ fn members_read_through_a_pointer_use_the_callers_stride_and_offsets() {
 }
 
 #[test]
+fn a_field_read_after_a_store_through_a_bool_pointer_keeps_its_own_type() {
+    let src = format!(
+        "{BLOCK}void k(float* out, const void* vx) {{ const block_q* x = (const block_q*)vx; bool f = false; \
+         bool* p = &f; *p = true; auto v = x[0].qs[3]; v = 9; out[0] = (float)v; }}"
+    );
+    assert_eq!(read(&src, q6())[0], 9.0);
+}
+
+#[test]
 fn a_layout_that_is_consistent_but_wrong_gives_a_wrong_result() {
     // the caller's numbers decide the bytes read: `qs` stated at byte 4 of an 8-byte struct reads other bytes, and the stride 8
     // puts block 1 at byte 8
