@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.129.2` — arrays sized by their initialiser; `sizeof` in loop bounds
+
+`unpopped-convert`: a one-dimensional `T a[] = {..}` lifts, in a function or at file scope, and a loop bound may use `sizeof`, as in `sizeof(a) / sizeof(a[0])`. Expected values are MSVC's (`tests/kernel_body_unsized_arrays.rs`).
+
+---
+
 ## `0.129.1` — constant arrays at file scope lift
 
 `unpopped-convert`: a `const` or `constexpr` array at file or namespace scope, with an initialiser list and an explicit size, is readable in the kernel and in its functions. Expected values are MSVC's (`tests/kernel_body_global_arrays.rs`).
