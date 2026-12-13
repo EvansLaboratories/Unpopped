@@ -36,15 +36,8 @@ fn tv(threads: i64, values: i64, thread_stride: i64, step: i64) -> Layout {
     .expect("a thread-value layout")
 }
 
-#[test]
-fn each_thread_moves_its_partition() {
-    // the source holds a thread's two values 4 apart, the destination holds them side by side
-    let copy = TiledCopy::exact(8, tv(4, 2, 1, 4), tv(4, 2, 2, 1)).expect("an exact fit");
-    let row = Layout::col_major(IntTuple::ints([8])).expect("a layout");
-    let (src, first) = copy.partition_s(&row, 0).expect("thread 0");
-    assert_eq!(first, 0);
-    let (dst, _) = copy.partition_d(&row, 0).expect("thread 0");
-
+/// Fill `src` with 0..8, move each thread's partition to `dst` through views 0 and 1, and store `dst` out.
+fn body() -> Vec<Stmt> {
     let at = |alloc, index| Place::Alloc { alloc, index };
     let view = |view, index| Place::View { view, index };
     let mut body = Vec::new();
@@ -81,6 +74,19 @@ fn each_thread_moves_its_partition() {
             value: ScalarExpr::Local(2 + i as u32),
         });
     }
+    body
+}
+
+#[test]
+fn each_thread_moves_its_partition() {
+    // the source holds a thread's two values 4 apart, the destination holds them side by side
+    let copy = TiledCopy::exact(8, tv(4, 2, 1, 4), tv(4, 2, 2, 1)).expect("an exact fit");
+    let row = Layout::col_major(IntTuple::ints([8])).expect("a layout");
+    let (src, first) = copy.partition_s(&row, 0).expect("thread 0");
+    assert_eq!(first, 0);
+    let (dst, _) = copy.partition_d(&row, 0).expect("thread 0");
+
+    let body = body();
     let shared = |name| AllocDecl::new(name, MemorySpace::Shared, I32, Extent::Static(8));
     let mut k = KernelFn::new(
         "partition_copy",
