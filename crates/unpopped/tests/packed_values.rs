@@ -141,12 +141,12 @@ fn infer_refuses_a_packed_result() {
 }
 
 #[test]
-fn operators_with_no_packed_form_refuse_a_packed_operand() {
+fn a_qualified_packed_operand_is_refused() {
     let p = pack(vec![input(0).0, input(1).0]);
-    let e = ScalarExpr::Div(Box::new(p.clone()), Box::new(p));
+    let e = ScalarExpr::Qualified(Box::new(p), unpopped::ir::Numerics::default());
     assert!(matches!(
         infer_ty(&e, F32),
-        Err(TypeError::PackedOperand { node: "Div" })
+        Err(TypeError::PackedOperand { node: "Qualified" })
     ));
 }
 
@@ -273,23 +273,14 @@ fn a_packed_operand_beside_a_scalar_or_a_different_width_is_refused() {
 }
 
 #[test]
-fn operators_with_no_packed_form_still_decline() {
+fn division_unary_and_every_binary_operator_are_lane_wise() {
     let a = p2(input(0).0, input(1).0);
-    for (node, e) in [
-        ("Div", ScalarExpr::Div(bx(a.clone()), bx(a.clone()))),
-        (
-            "Unary",
-            ScalarExpr::Unary(unpopped::ir::UnaryOp::Neg, bx(a.clone())),
-        ),
-        (
-            "Binary",
-            ScalarExpr::Binary(BinaryOp::Pow, bx(a.clone()), bx(a.clone())),
-        ),
+    for e in [
+        ScalarExpr::Div(bx(a.clone()), bx(a.clone())),
+        ScalarExpr::Unary(unpopped::ir::UnaryOp::Neg, bx(a.clone())),
+        ScalarExpr::Binary(BinaryOp::Pow, bx(a.clone()), bx(a.clone())),
     ] {
-        assert!(
-            matches!(infer_ty(&e, F32), Err(TypeError::PackedOperand { node: n }) if n == node),
-            "{node}"
-        );
+        assert_eq!(infer_ty(&e, F32), Ok(Ty::Packed(F32, 2)), "{e:?}");
     }
 }
 
@@ -373,7 +364,11 @@ fn extract_through_an_operator_is_that_lane_of_the_operands() {
     assert_eq!(infer_ty(&extract(sum, 1), F32), Ok(Ty::Scalar(F32)));
     // Out-of-range and non-lane-wise are errors, not panics.
     assert!(lane_of(&a, 2).is_err());
-    assert!(lane_of(&ScalarExpr::Div(bx(a.clone()), bx(a)), 0).is_err());
+    let quotient = ScalarExpr::Div(bx(a.clone()), bx(a));
+    assert_eq!(
+        lane_of(&quotient, 0),
+        Ok(ScalarExpr::Div(bx(input(0).0), bx(input(0).0)))
+    );
 }
 
 #[test]
