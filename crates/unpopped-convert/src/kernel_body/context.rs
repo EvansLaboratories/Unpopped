@@ -23,7 +23,8 @@ pub use lift_context::LiftContext;
 pub(super) use macros::{blank_pointer_shared, literal_expression};
 pub use struct_layout::{FieldLayout, StructLayout};
 
-type Defs = HashMap<String, i64>;
+/// Every macro now defined, with its integer value; `None` for one whose body the pass cannot evaluate (it is still `defined`).
+type Defs = HashMap<String, Option<i64>>;
 
 /// One `#if` level: whether its current branch is taken, whether any branch was, and whether the enclosing code is active.
 struct Frame {
@@ -90,7 +91,10 @@ pub(super) fn preprocess(
 ) -> Result<Preprocessed, String> {
     let mut pass = Pass {
         includes,
-        defs: predefined.iter().cloned().collect(),
+        defs: predefined
+            .iter()
+            .map(|(n, v)| (n.clone(), Some(*v)))
+            .collect(),
         unexpanded: Vec::new(),
         missing: Vec::new(),
         once: Vec::new(),
@@ -156,7 +160,7 @@ impl Pass<'_> {
             self.quals.push(name.clone());
         }
         let now = if d.starts_with("define") && !body.is_empty() {
-            self.defs.get(&name).copied()
+            self.defs.get(&name).copied().flatten()
         } else {
             None
         };
@@ -206,7 +210,7 @@ impl Pass<'_> {
             return false;
         }
         self.unexpanded.retain(|(n, _)| *n != name);
-        self.defs.remove(&name);
+        self.defs.insert(name.clone(), None);
         self.functions.insert(name, (params, body));
         true
     }
