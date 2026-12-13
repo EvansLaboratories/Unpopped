@@ -492,6 +492,7 @@ impl<'a> Machine<'a> {
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }
             | Stmt::TileConvert { .. }
+            | Stmt::TileShape { .. }
             | Stmt::TileStore { .. } => self.exec_tile(st)?,
             Stmt::Tcgen05MmaPair { .. } => {
                 return Err(KernelTrap::Unsupported(PAIR_REFUSAL));
