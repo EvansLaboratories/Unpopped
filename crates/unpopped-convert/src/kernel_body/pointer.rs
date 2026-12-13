@@ -467,6 +467,13 @@ impl<'s, 't> Walker<'s, 't> {
         rhs: Node<'_>,
         out: &mut Vec<Stmt>,
     ) -> R<()> {
+        self.movable(lhs, p, op)?;
+        let by = self.expr(rhs)?;
+        self.move_pointer_by(lhs, p, op, by, out)
+    }
+
+    /// The offset local and element size of a pointer that `op` can move; declines otherwise.
+    fn movable(&self, lhs: Node<'_>, p: &PtrVal, op: &str) -> R<(u32, i64)> {
         let name = text(lhs, self.src);
         let (ScalarExpr::Local(local), true) = (&p.off, matches!(op, "+" | "-")) else {
             return self.not_yet(
@@ -480,23 +487,32 @@ impl<'s, 't> Walker<'s, 't> {
                 format!("moving the pointer `{name}`, whose pointee has no whole-byte size"),
             );
         };
-        let (r, rt) = self.expr(rhs)?;
-        let n = self.convert(r, rt, E::I64, rhs)?;
+        Ok((*local, size))
+    }
+
+    /// [`Self::move_pointer`] with the number of elements already evaluated (`p++` moves by one).
+    pub(super) fn move_pointer_by(
+        &mut self,
+        lhs: Node<'_>,
+        p: &PtrVal,
+        op: &str,
+        (r, rt): (ScalarExpr, E),
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let (local, size) = self.movable(lhs, p, op)?;
+        let n = self.convert(r, rt, E::I64, lhs)?;
         let delta = ScalarExpr::Mul(
             Box::new(n),
             Box::new(ScalarExpr::ConstInt(i128::from(size), E::I64)),
         );
-        let cur = Box::new(ScalarExpr::Local(*local));
+        let cur = Box::new(ScalarExpr::Local(local));
         let value = if op == "+" {
             ScalarExpr::Add(cur, Box::new(delta))
         } else {
             ScalarExpr::Sub(cur, Box::new(delta))
         };
         self.flush(out);
-        out.push(Stmt::Assign {
-            local: *local,
-            value,
-        });
+        out.push(Stmt::Assign { local, value });
         Ok(())
     }
 
