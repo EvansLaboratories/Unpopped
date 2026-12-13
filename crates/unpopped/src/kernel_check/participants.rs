@@ -76,6 +76,7 @@ pub(super) fn check_masked_collective(
         | CollectiveKind::MatchAny
         | CollectiveKind::MatchAll
         | CollectiveKind::TransposeM8N8
+        | CollectiveKind::Sort { .. }
         | CollectiveKind::ReduceWith { .. }
         | CollectiveKind::ScanWith { .. } => {
             return Err(refuse(

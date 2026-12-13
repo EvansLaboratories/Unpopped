@@ -3130,6 +3130,15 @@ pub enum CollectiveKind {
     ///
     /// **NVIDIA only:** of the emitters, only an NVIDIA one lowers it.
     TransposeM8N8,
+    /// **A comparison sort of one value per thread** (union row CUDA 35, a block sort): the thread of rank `i` in the scope
+    /// receives the `i`-th value in `order`. A float NaN compares greater than every other value, `-0.0` equals `0.0`, and
+    /// equal keys keep lane order (the sort is stable). A `Block` or `Subgroup` collective.
+    ///
+    /// **NVIDIA only:** of the emitters, only an NVIDIA one lowers it, as a merge sort.
+    Sort {
+        /// Ascending or descending.
+        order: crate::ir::SortOrder,
+    },
     /// Every lane receives the fold of the scope's values under `op`.
     Reduce(ReduceOp),
     /// Every lane receives the prefix fold up to itself (before itself when `exclusive`).

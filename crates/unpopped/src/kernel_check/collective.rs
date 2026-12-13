@@ -84,6 +84,7 @@ pub(super) fn check_collective(
             }
             ElementKind::U32
         }
+        CollectiveKind::Sort { .. } => t,
         CollectiveKind::TransposeM8N8 => {
             if !matches!(scope, ExecScope::Subgroup) || t != ElementKind::U32 {
                 return Err(refuse(
