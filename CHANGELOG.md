@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.120.1` — tools, `tools/gate-locked.sh` runs two gates at once, never two in one worktree
+
+The local gate lock has two slots (`C:/cb/gate.lock` and `C:/cb/gate.lock.2`; `GATE_SLOTS`, default 2), so a second worktree no longer waits behind a gate of about an hour. Two gates never run in one worktree, the queue order is unchanged, and `--status` prints every holder. Slot 1 keeps the old path, so worktrees with an older copy of the script still take part, in slot 1 only. To make that safe, `cpu_end_to_end.rs` now writes its generated C and programs under the build's `CARGO_TARGET_TMPDIR` instead of the shared `%TEMP%/unpopped-e2e`, where two runs could overwrite each other's files. `GATE_SLOTS=1` restores one gate at a time. Verified by `tools/test-gate.sh`, including a mutant without the same-worktree test. CI requirements are unchanged; no crate source changed.
+
+---
+
 ## `0.120.0` — **BREAKING**: block-scaled `tcgen05.mma` at `K = 96` and `K = 128`, and the 128-lane scale A layout (U7)
 
 `Tcgen05BlockScale` gains `k` (32 for `.kind::mxf8f6f4`; 64, 96 or 128 for `.kind::mxf4` and `.kind::mxf4nvf4`) and
