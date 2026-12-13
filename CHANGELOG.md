@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.122.3` — conversions to `bool` follow C on further routes
+
+- `unpopped-convert`: conversions to `bool` in stores through a `bool*` and in `bool` template arguments follow C.
+
+- `unpopped-convert`: template argument types and explicit specialisation selection follow C++; an argument the walker
+  cannot evaluate beside a specialisation declines.
+
+---
+
 ## `0.122.2` — a tensor-memory cell as a memory operand of `Stmt::ExternCall`
 
 A `Place::Alloc` of a `MemorySpace::Tensor` allocation can now be a memory operand of an extern call (ROADMAP U105,
