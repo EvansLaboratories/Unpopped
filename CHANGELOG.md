@@ -15,6 +15,13 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.123.1` — fix: unary `+` promotes a narrow integer in the source walker
+
+`unpopped-convert`: `+a` of a `char`-sized or `short`-sized integer is an `int`, as in C, so `auto b = +a;` no longer keeps the
+narrow type. Test: `kernel_body_auto_locals.rs`.
+
+---
+
 ## `0.123.0` — **BREAKING**: `ElementKind::{I2, U2}`, the KISS `i2` and `u2` tokens (union row CUTLASS 81)
 
 `ElementKind` gains two variants, with the `S2`/`U2` storage newtypes (KISS-CLASSIFY-6.1-0023: four per byte, element 0 in
