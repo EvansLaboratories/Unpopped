@@ -210,7 +210,7 @@ fn reduces(op: AtomicOp, elem: ElementKind) -> bool {
         AtomicOp::Add | AtomicOp::Max | AtomicOp::Min => true,
         AtomicOp::And | AtomicOp::Or | AtomicOp::Xor => types::int_range(elem).is_some(),
         AtomicOp::Inc | AtomicOp::Dec => elem == ElementKind::U32,
-        AtomicOp::Exchange => false,
+        AtomicOp::Exchange | AtomicOp::AddFtz => false,
     }
 }
 

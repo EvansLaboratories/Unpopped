@@ -568,6 +568,48 @@ pub enum IntOp3 {
         /// The width of each packed value.
         bits: u8,
     },
+    /// `dp4a.atype.btype`: `c` plus the four products of the corresponding bytes of `a` and `b` (byte 0 the lowest), each
+    /// byte sign- or zero-extended as its flag says, the sum wrapping at 32 bits.
+    Dp4a {
+        /// The bytes of `a` are signed.
+        a_signed: bool,
+        /// The bytes of `b` are signed.
+        b_signed: bool,
+    },
+    /// A fused three-operand maximum or minimum (CUDA's DPX intrinsics, `__vimax3_s32` to `__viaddmin_s16x2_relu`),
+    /// integers only. An emitter for a target without the instruction writes the same operations one at a time.
+    Dpx(DpxOp, DpxType),
+}
+
+/// What [`IntOp3::Dpx`] computes of its operands `(a, b, c)`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DpxOp {
+    /// `max(a, b, c)`.
+    Max3,
+    /// `min(a, b, c)`.
+    Min3,
+    /// `max(a + b, c)`, the sum wrapping at the lane width.
+    AddMax,
+    /// `min(a + b, c)`, the sum wrapping at the lane width.
+    AddMin,
+}
+
+/// How [`IntOp3::Dpx`] reads its words: one 32-bit lane or two 16-bit ones (each independent), signed or unsigned, and for
+/// the signed forms whether a negative result is replaced by zero (`relu`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DpxType {
+    /// `u32`.
+    U32,
+    /// `s32`.
+    S32,
+    /// `s32`, then `max(result, 0)`.
+    S32Relu,
+    /// Two `u16` lanes.
+    U16x2,
+    /// Two `s16` lanes.
+    S16x2,
+    /// Two `s16` lanes, each then `max(result, 0)`.
+    S16x2Relu,
 }
 
 /// How [`IntOp3::Prmt`] reads its selector `c`.
@@ -2825,6 +2867,33 @@ pub enum View {
         /// Element strides, one per iteration axis; each `>= 0`.
         stride: Vec<i64>,
     },
+    /// A [`View::Layout`] whose axes are hierarchical (a nested layout): each iteration axis is a list of `(extent,
+    /// stride)` modes, fastest first, and its extent is their product. The coordinate of an axis is split into one digit
+    /// per mode (mixed radix, the first mode the fastest), and the element read is the sum of every digit times its mode's
+    /// stride. Like `Layout` it carries extents, takes no broadcast mask and counts as address-affecting.
+    Nested {
+        /// Per iteration axis, in iteration order, its non-empty list of modes; each extent `>= 1`, each stride `>= 0`.
+        axes: Vec<Vec<(i64, i64)>>,
+    },
+}
+
+impl View {
+    /// The extent of each iteration axis a view that carries extents declares ([`View::Layout`], [`View::Nested`]);
+    /// `None` for the others, and for a `Nested` whose product overflows.
+    #[must_use]
+    pub fn declared_extents(&self) -> Option<Vec<i64>> {
+        match self {
+            View::Layout { shape, .. } => Some(shape.clone()),
+            View::Nested { axes } => axes
+                .iter()
+                .map(|modes| modes.iter().try_fold(1i64, |n, &(e, _)| n.checked_mul(e)))
+                .collect(),
+            View::Identity
+            | View::Permute { .. }
+            | View::Broadcast { .. }
+            | View::Reshape { .. } => None,
+        }
+    }
 }
 
 impl View {
@@ -2845,6 +2914,13 @@ impl View {
                     && stride.len() == rank as usize
                     && shape.iter().all(|&s| s >= 1)
                     && stride.iter().all(|&d| d >= 0)
+            }
+            View::Nested { axes } => {
+                axes.len() == rank as usize
+                    && axes.iter().all(|modes| {
+                        !modes.is_empty() && modes.iter().all(|&(e, s)| e >= 1 && s >= 0)
+                    })
+                    && self.declared_extents().is_some()
             }
         }
     }

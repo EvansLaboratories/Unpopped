@@ -17,7 +17,7 @@ fn global_reduction(op: AtomicOp, t: ElementKind) -> bool {
         AtomicOp::Min | AtomicOp::Max => matches!(t, U32 | I32 | U64 | I64 | F16 | Bf16),
         AtomicOp::Inc | AtomicOp::Dec => t == U32,
         AtomicOp::And | AtomicOp::Or | AtomicOp::Xor => matches!(t, U32 | I32 | U64 | I64),
-        AtomicOp::Exchange => false,
+        AtomicOp::Exchange | AtomicOp::AddFtz => false,
     }
 }
 
@@ -28,7 +28,7 @@ pub(super) fn cluster_reduction(op: AtomicOp, t: ElementKind) -> bool {
         AtomicOp::Min | AtomicOp::Max => matches!(t, U32 | I32),
         AtomicOp::Inc | AtomicOp::Dec => t == U32,
         AtomicOp::And | AtomicOp::Or | AtomicOp::Xor => matches!(t, U32 | I32),
-        AtomicOp::Exchange => false,
+        AtomicOp::Exchange | AtomicOp::AddFtz => false,
     }
 }
 

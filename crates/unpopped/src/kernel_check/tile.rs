@@ -156,6 +156,7 @@ pub(super) fn check_tile(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Kern
         Stmt::TileFill { d, value } => check_tile_fill(k, sc, *d, value),
         Stmt::TileMma { d, a, b, c } => check_tile_mma(k, [*d, *a, *b, *c]),
         Stmt::TileConvert { d, a } => check_tile_convert(k, *d, *a),
+        Stmt::TileAxpby { d, x, alpha, beta } => check_tile_axpby(k, sc, [*d, *x], [alpha, beta]),
         Stmt::TileShape { d, op } => check_tile_shape(k, sc, *d, op),
         _ => unreachable!("check_tile is called for a tile statement"),
     }
@@ -176,6 +177,38 @@ fn check_tile_convert(k: &KernelFn, d: u32, a: u32) -> Result<(), KernelError> {
             d,
             "a TileConvert whose tiles have different holders",
         ));
+    }
+    Ok(())
+}
+
+/// A `TileAxpby`: two tiles of one kind and a float element type, and two factors of that type.
+fn check_tile_axpby(
+    k: &KernelFn,
+    sc: &Scope,
+    [d, x]: [u32; 2],
+    factors: [&ScalarExpr; 2],
+) -> Result<(), KernelError> {
+    let (to, from) = (tile_of(k, d)?, tile_of(k, x)?);
+    let (dst, src) = (&k.allocs[d as usize], &k.allocs[x as usize]);
+    if to != from || dst.tile != src.tile || dst.space != src.space {
+        return Err(refuse(
+            d,
+            "a TileAxpby between tiles of different shapes, element types or holders",
+        ));
+    }
+    if !matches!(to.2, F32 | F64 | F16 | Bf16) {
+        return Err(refuse(
+            d,
+            "a TileAxpby of a tile that is not f32, f64, f16 or bf16",
+        ));
+    }
+    for e in factors {
+        if check_expr(k, e, sc)? != Ty::Scalar(to.2) {
+            return Err(refuse(
+                d,
+                "a TileAxpby factor whose type is not the tiles' element type",
+            ));
+        }
     }
     Ok(())
 }

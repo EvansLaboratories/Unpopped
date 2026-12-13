@@ -562,6 +562,11 @@ impl<'a> Walk<'a> {
                 }
                 self.write_alloc(*d);
             }
+            Stmt::TileAxpby { d, x, .. } => {
+                self.read_alloc(*x);
+                self.read_alloc(*d);
+                self.write_alloc(*d);
+            }
             Stmt::TileConvert { d, a } => {
                 self.read_alloc(*a);
                 self.write_alloc(*d);

@@ -17,6 +17,8 @@ pub(super) enum ViewRead<'a> {
     Direct,
     Perm(&'a [u8]),
     Strides(&'a [i64]),
+    /// Per axis, `(extent, stride)` modes, fastest first (`View::Nested`).
+    Nested(&'a [Vec<(i64, i64)>]),
 }
 
 /// The read mode of input operand `k`. Mirrors the emitter's `input_perm` from
@@ -25,6 +27,7 @@ pub(super) fn input_read<'a>(plan: &'a KernelPlan<'_>, k: usize) -> ViewRead<'a>
     match plan.views.get(k) {
         Some(View::Permute { perm }) => ViewRead::Perm(perm.as_slice()),
         Some(View::Layout { stride, .. }) => ViewRead::Strides(stride.as_slice()),
+        Some(View::Nested { axes }) => ViewRead::Nested(axes.as_slice()),
         _ => ViewRead::Direct,
     }
 }
@@ -60,10 +63,22 @@ pub(super) fn read_strided(
     let rank = od.rank as usize;
     let mut off = tb.base_offset;
     for (d, &c) in coords.iter().enumerate().take(rank) {
-        off += c * match read {
-            ViewRead::Direct => od.strides[d],
-            ViewRead::Perm(p) => od.strides[p[d] as usize],
-            ViewRead::Strides(s) => s[d],
+        off += match read {
+            ViewRead::Direct => c * od.strides[d],
+            ViewRead::Perm(p) => c * od.strides[p[d] as usize],
+            ViewRead::Strides(s) => c * s[d],
+            // each mode takes its digit of `c`, the first mode the fastest
+            ViewRead::Nested(axes) => {
+                let mut rest = c;
+                axes[d]
+                    .iter()
+                    .map(|&(extent, stride)| {
+                        let digit = rest % extent;
+                        rest /= extent;
+                        digit * stride
+                    })
+                    .sum()
+            }
         };
     }
     assert!(
@@ -154,12 +169,12 @@ pub(super) fn alloc_output(
 /// structure key abstracts extents away, so this is where a mismatch is caught.
 pub(super) fn assert_layout_view_extents(plan: &KernelPlan<'_>, operands: &[OperandDesc]) {
     for (k, v) in plan.views.iter().enumerate() {
-        if let View::Layout { shape, .. } = v {
+        if let Some(shape) = v.declared_extents() {
             let out = &operands[plan.views.len()];
             assert_eq!(
                 shape.as_slice(),
                 &out.shape[..out.rank as usize],
-                "oracle: input {k} Layout view extents differ from the iteration extents"
+                "oracle: input {k} view extents differ from the iteration extents"
             );
         }
     }
