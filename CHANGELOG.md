@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.124.3` — a fallback cluster shape and a dependent-launch opt-in on `LaunchShape`
+
+`LaunchShape::fallback_cluster` and `LaunchShape::dependent_launch` (union row CuTe 62), with the builders
+`with_fallback_cluster` and `with_dependent_launch`. The checker holds a fallback shape to the cluster it stands in for
+and to the grid. NVIDIA launch settings: the interpreter runs the preferred cluster and does not read the opt-in, and
+`unpopped-cpu-c` declines both by name.
+
+---
+
 ## `0.124.2` — assignment and the comma operator lift as values
 
 `unpopped-convert`: assignment to a named scalar as a value (`while ((x = a[i++]) != 0)`) and the comma operator (`i++, j--`, also as a `for` update) lift. Verified on the launch oracle (`tests/kernel_body_assign_comma_values.rs`).
