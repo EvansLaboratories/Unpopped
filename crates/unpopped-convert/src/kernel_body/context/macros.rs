@@ -392,3 +392,46 @@ pub(super) fn strip_body_comments(s: &str) -> String {
     }
     out.trim().to_string()
 }
+
+/// The body of `#define name <floating literal>` (with a sign, or in parentheses), else `None`.
+pub(super) fn float_body(d: &str, name: &str) -> Option<String> {
+    let rest = d.strip_prefix("define")?.trim_start().strip_prefix(name)?;
+    if rest.starts_with('(') {
+        return None;
+    }
+    let body = strip_body_comments(rest);
+    let body = body.trim();
+    let mut inner = body;
+    while let Some(i) = inner.strip_prefix('(').and_then(|i| i.strip_suffix(')')) {
+        inner = i.trim();
+    }
+    let literal = inner.strip_prefix('-').unwrap_or(inner).trim_start();
+    matches!(
+        crate::kernel_body::parse_literal(literal),
+        Some(crate::kernel_body::Lit::Float(..))
+    )
+    .then(|| body.to_string())
+}
+
+/// `line` with each whole word naming a floating-literal macro replaced by its body, spaced so no tokens join. A line with a
+/// string or character literal is left as it is (the name then declines at its use).
+pub(super) fn expand_floats(line: &str, floats: &HashMap<String, String>) -> String {
+    if floats.is_empty() || line.contains(['"', '\'']) {
+        return line.to_string();
+    }
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(start) = rest.find(is_word) {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest.find(|c: char| !is_word(c)).unwrap_or(rest.len());
+        match floats.get(&rest[..end]) {
+            Some(body) => out.push_str(&format!(" {body} ")),
+            None => out.push_str(&rest[..end]),
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}

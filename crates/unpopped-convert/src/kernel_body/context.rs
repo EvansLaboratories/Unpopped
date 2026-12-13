@@ -11,7 +11,8 @@
 
 use crate::KernelLiftError;
 use macros::{
-    blank, blank_words, expand_calls, handle, is_qualifier, join_directive, strip_body_comments,
+    blank, blank_words, expand_calls, expand_floats, float_body, handle, is_qualifier,
+    join_directive, strip_body_comments,
 };
 use std::collections::HashMap;
 
@@ -78,6 +79,8 @@ struct Pass<'a> {
     history: HashMap<String, Option<i64>>,
     /// For each macro, the constant-expression macros whose value was computed from it.
     dependents: HashMap<String, Vec<String>>,
+    /// Object-like macros whose body is one floating literal: each use is replaced by it.
+    floats: HashMap<String, String>,
     /// Function-like macros with a plain body (parameters, text): each call whose arguments sit on one line is replaced by the body.
     functions: HashMap<String, (Vec<String>, String)>,
 }
@@ -109,6 +112,7 @@ pub(super) fn preprocess(
             .collect(),
         functions: HashMap::new(),
         dependents: HashMap::new(),
+        floats: HashMap::new(),
     };
     pass.run(None, src, &mut Vec::new())?;
     Ok(Preprocessed {
@@ -148,6 +152,16 @@ impl Pass<'_> {
     fn emit(&mut self, line: &str, origin: (&Option<String>, usize)) {
         self.out.push_str(line);
         self.origins.push((origin.0.clone(), origin.1));
+    }
+
+    /// Take up (or drop) `name` as a floating-literal macro after its `define`/`undef`. Such a macro is expanded here, so it
+    /// is no longer one the walker must decline.
+    fn note_float(&mut self, d: &str, name: &str) {
+        self.floats.remove(name);
+        if let Some(body) = float_body(d, name) {
+            self.unexpanded.retain(|(n, _)| n != name);
+            self.floats.insert(name.to_string(), body);
+        }
     }
 
     /// Remember which macros `name`'s integer value was computed from.
@@ -314,6 +328,7 @@ impl Pass<'_> {
                 self.invalidate_dependents(&name);
             }
             self.note_dependencies(d, &name);
+            self.note_float(d, &name);
         }
         if keep && physical.len() == 1 {
             self.emit(line, at);
@@ -342,7 +357,7 @@ impl Pass<'_> {
             if !body.trim_start().starts_with('#') {
                 self.emit(
                     &if active {
-                        expand_calls(line, &self.functions)
+                        expand_floats(&expand_calls(line, &self.functions), &self.floats)
                     } else {
                         blank(line)
                     },
