@@ -3,7 +3,7 @@
 //! hand from the PTX ISA 9.5 definitions.
 
 use unpopped::exec::LaunchShape;
-use unpopped::ir::{IntOp3, PrmtMode, ScalarExpr};
+use unpopped::ir::{DpxOp, DpxType, IntOp3, PrmtMode, ScalarExpr};
 use unpopped::kernel::{Block, BufferRole, KernelFn, Param, Place, Stmt, check_kernel};
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
@@ -141,4 +141,39 @@ fn the_checker_takes_32_bit_integers_only_and_the_listed_widths() {
         word(),
     );
     assert!(refused(unsigned), "cvt.pack converts signed integers");
+}
+
+#[test]
+fn dp4a_adds_four_byte_products_to_c_by_each_operands_signedness() {
+    // bytes of a: 1, 2, 3, 0xFF; bytes of b: 10, 20, 30, 2
+    let (a, b) = (0xFF03_0201, 0x021E_140A);
+    let of = |a_signed, b_signed, c| eval(IntOp3::Dp4a { a_signed, b_signed }, [a, b, c]);
+    assert_eq!(of(false, false, 5), 5 + 10 + 40 + 90 + 510);
+    assert_eq!(of(true, false, 5), 5 + 10 + 40 + 90 - 2);
+    // the sum wraps
+    assert_eq!(of(false, false, u32::MAX), 649);
+}
+
+#[test]
+fn the_dpx_ops_read_words_and_halves_by_their_type() {
+    let of = |op, ty, w: [i32; 3]| eval(IntOp3::Dpx(op, ty), w.map(|v| v as u32)) as i32;
+    use DpxOp::{AddMax, AddMin, Max3, Min3};
+    use DpxType::{S16x2, S16x2Relu, S32, S32Relu, U16x2, U32 as Word};
+    assert_eq!(of(Max3, S32, [-5, -9, -7]), -5);
+    assert_eq!(of(Max3, Word, [-5, 9, 7]), -5);
+    assert_eq!(of(Min3, S32, [-5, -9, -7]), -9);
+    assert_eq!(of(Min3, S32Relu, [-5, -9, -7]), 0);
+    assert_eq!(of(AddMax, S32, [3, 4, 5]), 7);
+    assert_eq!(of(AddMin, S32, [3, 4, 5]), 5);
+    // the sum wraps before the comparison
+    assert_eq!(of(AddMax, S32, [i32::MAX, 1, 0]), 0);
+    assert_eq!(of(AddMin, S32Relu, [-3, 1, 9]), 0);
+    // halves are independent: (high, low)
+    let pair = |hi: i16, lo: i16| ((u32::from(hi as u16) << 16) | u32::from(lo as u16)) as i32;
+    let w = [pair(-2, 100), pair(-3, 0x7000), pair(-9, 5)];
+    assert_eq!(of(Max3, S16x2, w), pair(-2, 0x7000));
+    assert_eq!(of(Max3, U16x2, w), pair(-2, 0x7000));
+    assert_eq!(of(Min3, U16x2, w), pair(-9, 5));
+    assert_eq!(of(AddMax, S16x2, w), pair(-5, 0x7064));
+    assert_eq!(of(AddMin, S16x2Relu, w), pair(0, 5));
 }

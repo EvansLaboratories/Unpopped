@@ -29,7 +29,7 @@ pub(super) fn access_tag(a: &Access) -> &'static str {
 pub fn view_is_addressing(v: &View) -> bool {
     matches!(
         v,
-        View::Permute { .. } | View::Broadcast { .. } | View::Layout { .. }
+        View::Permute { .. } | View::Broadcast { .. } | View::Layout { .. } | View::Nested { .. }
     )
 }
 
@@ -156,6 +156,23 @@ pub(super) fn assert_valid_views(op: &OpDef, key: &StructureKey) {
                     shape.len() == usize::from(rank),
                     "OpDef '{name}': input {i} Layout view has {} extents for iteration rank {rank}",
                     shape.len()
+                );
+            }
+            View::Nested { axes } => {
+                assert!(
+                    matches!(op.access, Access::Elementwise),
+                    "OpDef '{name}': input {i} Nested view is admitted only on Access::Elementwise in v1 (its extents are the iteration extents, which a {}-class op does not have)",
+                    access_tag(&op.access)
+                );
+                assert!(
+                    o.bcast.is_empty(),
+                    "OpDef '{name}': input {i} has a Nested view AND a broadcast mask ({:#04x}): the view's strides are the truth for this input (write a broadcast as a stride 0 in the view instead)",
+                    o.bcast.0
+                );
+                assert!(
+                    axes.len() == usize::from(rank),
+                    "OpDef '{name}': input {i} Nested view has {} axes for iteration rank {rank}",
+                    axes.len()
                 );
             }
             View::Reshape { producer_rank } => {

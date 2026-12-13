@@ -44,7 +44,7 @@ use std::ops::Range;
 
 use super::Val;
 use super::kernel_collective::{Contribution, TupleContribution, results, tuple_results};
-use super::kernel_eval::{KernelArg, KernelTrap, Machine, STEP_LIMIT};
+use super::kernel_eval::{KernelArg, KernelTrap, Machine, STEP_LIMIT, check_restrict_bindings};
 use super::kernel_launch_grid::{LaunchArg, Launched, MAX_LAUNCHES};
 use super::kernel_matrix::{
     MatrixContribution, PendingStore, StoreContribution, assemble, distribute,
@@ -316,6 +316,7 @@ pub(super) fn launch_logged(
     let (sched, log) = io;
     let (subgroup, limit, lenient) = options;
     let (launch, np) = launch_of(k, args.len())?;
+    check_restrict_bindings(k, args)?;
     // a `dyn_layout` is bound here, from the first device's arguments, to the static layout the rest of the run uses
     let bound;
     let k = if k.allocs.iter().any(|a| a.dyn_layout.is_some()) {

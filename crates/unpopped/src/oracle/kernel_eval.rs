@@ -175,7 +175,22 @@ pub fn run_kernel(k: &KernelFn, args: &mut [KernelArg]) -> Result<(), KernelTrap
     if args.len() != k.params.len() {
         return Err(KernelTrap::ArgMismatch("one argument per parameter"));
     }
+    check_restrict_bindings(k, args)?;
     Machine::new(k, args, None).run_body()
+}
+
+/// Refuse arguments that reach the storage of a `restrict` parameter of `k` by a second binding (a pointer array naming it).
+/// This is the whole check of [`KernelFn::restrict_params`]: it reads the bindings, not the accesses.
+pub(super) fn check_restrict_bindings(k: &KernelFn, args: &[KernelArg]) -> Result<(), KernelTrap> {
+    for a in args {
+        let KernelArg::PtrArray(pointers) = a else {
+            continue;
+        };
+        if let Some(&(param, _)) = pointers.iter().find(|(p, _)| k.restrict_params.contains(p)) {
+            return Err(KernelTrap::RestrictAliased { param });
+        }
+    }
+    Ok(())
 }
 
 impl<'a> Machine<'a> {
@@ -493,6 +508,7 @@ impl<'a> Machine<'a> {
             | Stmt::TileMma { .. }
             | Stmt::TileFill { .. }
             | Stmt::TileConvert { .. }
+            | Stmt::TileAxpby { .. }
             | Stmt::TileShape { .. }
             | Stmt::TileStore { .. } => self.exec_tile(st)?,
             Stmt::Tcgen05MmaPair { .. } => {
@@ -1929,6 +1945,9 @@ impl<'a> Machine<'a> {
             reduced: &panic_reduced,
             coord: &coord,
         };
+        if self.k.fast_math {
+            return eval(&fast_math_reading(e, dtype), &ev);
+        }
         eval(e, &ev)
     }
 
@@ -2381,7 +2400,7 @@ fn wide_atomic_bits(
         AtomicOp::And => old & new,
         AtomicOp::Or => old | new,
         AtomicOp::Xor => old ^ new,
-        AtomicOp::Exchange | AtomicOp::Inc | AtomicOp::Dec => {
+        AtomicOp::Exchange | AtomicOp::Inc | AtomicOp::Dec | AtomicOp::AddFtz => {
             return Err(KernelTrap::Unsupported(
                 "a 128-bit atomic other than the listed ones",
             ));
@@ -2421,6 +2440,17 @@ pub(super) fn atomic_apply(
             let sum = f32::from_bits(old as u32) + f32::from_bits(new as u32);
             Ok(Val::Raw(u128::from(sum.to_bits()), t))
         }
+        (ElementKind::F32, AtomicOp::AddFtz) => {
+            let flush = |v: f32| {
+                if v.is_subnormal() {
+                    0.0f32.copysign(v)
+                } else {
+                    v
+                }
+            };
+            let of = |b: u128| flush(f32::from_bits(b as u32));
+            Ok(Val::Raw(u128::from(flush(of(old) + of(new)).to_bits()), t))
+        }
         (ElementKind::F64, AtomicOp::Add) => {
             let sum = f64::from_bits(old as u64) + f64::from_bits(new as u64);
             Ok(Val::Raw(u128::from(sum.to_bits()), t))
@@ -2440,6 +2470,9 @@ pub(super) fn atomic_apply(
                     AtomicOp::Or => a | b,
                     AtomicOp::Xor => a ^ b,
                     AtomicOp::Exchange => b,
+                    AtomicOp::AddFtz => {
+                        return Err(KernelTrap::Unsupported("an AddFtz of integers"));
+                    }
                     AtomicOp::Inc => {
                         if a >= b {
                             0
@@ -2635,4 +2668,29 @@ fn lane_width(elem: ElementKind) -> Option<u32> {
     } else {
         types::lane_bits(elem)
     }
+}
+
+/// `e` as a [`KernelFn::fast_math`](crate::kernel::KernelFn::fast_math) function reads it: each qualifiable operation on `f32`
+/// operands, without a `Qualified` of its own, gets `ftz`, and `approx` where the operation takes it. `dtype` types the leaves.
+fn fast_math_reading(e: &ScalarExpr, dtype: ElementKind) -> ScalarExpr {
+    // a node that already states its qualifiers keeps them: only what is under it is read again
+    if let ScalarExpr::Qualified(x, n) = e {
+        let inner = map_children(x, &mut |c| Ok::<_, ()>(fast_math_reading(c, dtype)))
+            .unwrap_or_else(|()| unreachable!("the reading never fails"));
+        return ScalarExpr::Qualified(Box::new(inner), *n);
+    }
+    let node = map_children(e, &mut |c| Ok::<_, ()>(fast_math_reading(c, dtype)))
+        .unwrap_or_else(|()| unreachable!("the reading never fails"));
+    let Some((op, _)) = crate::ir::QualOp::of(&node) else {
+        return node;
+    };
+    if types::infer_ty_in(&node, dtype, &[]) != Ok(Ty::Scalar(ElementKind::F32)) {
+        return node;
+    }
+    let n = crate::ir::Numerics {
+        ftz: true,
+        approx: op.takes_approx(),
+        ..Default::default()
+    };
+    ScalarExpr::Qualified(Box::new(node), n)
 }

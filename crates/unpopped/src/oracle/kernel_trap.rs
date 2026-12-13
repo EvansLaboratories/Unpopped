@@ -13,6 +13,14 @@ pub enum KernelTrap {
     Malformed(KernelError),
     /// The arguments do not match the parameters.
     ArgMismatch(&'static str),
+    /// A launch bound the storage of a `restrict` parameter ([`KernelFn::restrict_params`]) a second time: a pointer array
+    /// names it. Raised before any thread runs.
+    ///
+    /// [`KernelFn::restrict_params`]: crate::kernel::KernelFn::restrict_params
+    RestrictAliased {
+        /// The `restrict` parameter.
+        param: u32,
+    },
     /// A `For` with `step == 0`.
     ZeroStep,
     /// A call would give a function more activations than its `max_depth` (ROADMAP U49).

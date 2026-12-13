@@ -162,6 +162,7 @@ variants! {
     TileMma { .. },
     TileFill { .. },
     TileConvert { .. },
+    TileAxpby { .. },
     TileShape { .. },
     TileStore { .. },
     BindlessLoad { .. },
@@ -1293,6 +1294,29 @@ fn tile_convert() -> KernelFn {
     )
 }
 
+/// `TileAxpby`: fill two tiles and add one, scaled, to the other.
+fn tile_axpby() -> KernelFn {
+    tile_kernel(
+        "tile_axpby",
+        vec![
+            Stmt::TileFill {
+                d: 0,
+                value: c(1.0),
+            },
+            Stmt::TileFill {
+                d: 2,
+                value: c(2.0),
+            },
+            Stmt::TileAxpby {
+                d: 0,
+                x: 2,
+                alpha: c(3.0),
+                beta: c(0.5),
+            },
+        ],
+    )
+}
+
 /// `TileShape`: fill one tile and flip it into another.
 fn tile_shape_op() -> KernelFn {
     tile_kernel(
@@ -2207,6 +2231,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("TileMma", k(tile_mma())),
         ("TileFill", k(tile_fill())),
         ("TileConvert", k(tile_convert())),
+        ("TileAxpby", k(tile_axpby())),
         ("TileShape", k(tile_shape_op())),
         ("TileStore", k(tile_store())),
         ("BindlessLoad", k(bindless_load())),
@@ -2529,9 +2554,8 @@ pub fn needs(name: &str) -> &'static str {
         "MaskedSync" | "MaskedCollective" => "warp launch",
         "Mma" => "warp launch, register fragments",
         "MatrixLoad" | "MatrixStore" => "warp launch, shared tile",
-        "TileLoad" | "TileMma" | "TileFill" | "TileConvert" | "TileShape" | "TileStore" => {
-            "launch, tile allocations"
-        }
+        "TileLoad" | "TileMma" | "TileFill" | "TileConvert" | "TileShape" | "TileStore"
+        | "TileAxpby" => "launch, tile allocations",
         "MbarInit" | "MbarArrive" | "MbarCompleteTx" | "MbarWait" | "MbarExpectTx"
         | "MbarTestWait" | "MbarInitFence" | "MbarInval" | "AsyncCopyArrive" => "launch, mbarrier",
         "CopyAsync" | "CopyBulkStore" | "CopyBulkReduce" => "launch, shared tile",
@@ -2601,10 +2625,10 @@ mod tests {
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
         // U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
-        // `ClusterProxyFence` and `Tcgen05St` one each
+        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one
         assert_eq!(
             ALL.len(),
-            110,
+            111,
             "the Stmt variants this list was written for"
         );
     }

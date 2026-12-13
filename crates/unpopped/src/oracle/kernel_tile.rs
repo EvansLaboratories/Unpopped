@@ -46,6 +46,15 @@ impl Machine<'_> {
                 }
             }
             Stmt::TileMma { d, a, b, c } => self.tile_mma([*d, *a, *b, *c])?,
+            Stmt::TileAxpby { d, x, alpha, beta } => {
+                let (alpha, beta) = (self.eval_expr(alpha)?.f64(), self.eval_expr(beta)?.f64());
+                let elem = self.alloc_k.allocs[*d as usize].elem;
+                let (xs, ys) = (self.private_all(*x)?, self.private_all(*d)?);
+                for (i, (x, y)) in xs.into_iter().zip(ys).enumerate() {
+                    let v = alpha * x.f64() + beta * y.f64();
+                    self.tile_write(*d, i, Val::Float(super::round_to_compute(v, elem)))?;
+                }
+            }
             Stmt::TileConvert { d, a } => {
                 for (i, v) in self.private_all(*a)?.into_iter().enumerate() {
                     self.tile_write(*d, i, v)?;

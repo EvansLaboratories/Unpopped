@@ -12,7 +12,9 @@
 use unpopped::ir::{OpDef, View, input};
 use unpopped::oracle::{TypedBuffer, evaluate};
 use unpopped::plan::build_plan;
-use unpopped::view_layout::{ViewLayoutError, layout_to_view, reshape_to_layout, view_to_layout};
+use unpopped::view_layout::{
+    ViewLayoutError, layout_to_nested_view, layout_to_view, reshape_to_layout, view_to_layout,
+};
 use unpopped_vocab::layout_algebra::{IntTuple, Layout, LayoutError};
 use unpopped_vocab::{ArchSku, AxisMask, ElementKind, OpCategory, OperandDesc, structure_key};
 
@@ -462,5 +464,64 @@ fn a_rank_changing_reshape_of_a_padded_producer_splits_and_merges_axes() {
     assert_eq!(
         reshape_to_layout(&[4, 6], &[10], &[24]),
         Err(ViewLayoutError::RankMismatch)
+    );
+}
+
+#[test]
+fn a_nested_view_reads_each_axis_by_its_mixed_radix_digits() {
+    // axis 0: extent 2, stride 1; axis 1: 2 x 3, the fast mode at stride 8 and the slow one at stride 2
+    let view = View::Nested {
+        axes: vec![vec![(2, 1)], vec![(2, 8), (3, 2)]],
+    };
+    check(&view, &[2, 6], &[6, 1], 14);
+    let got = oracle_copy(&view, &[2, 6], &[6, 1], &iota(14));
+    // element (1, 3): 1*1 + (3 % 2)*8 + (3 / 2)*2 = 11, and data[i] = i + 1
+    assert_eq!(got[6 + 3], 12.0);
+}
+
+#[test]
+fn a_reshape_with_a_nested_axis_becomes_a_nested_view() {
+    // merging the two padded axes of a 4 x 6 producer, which no flat view says
+    let layout = reshape_to_layout(&[4, 6], &[10, 1], &[24]).expect("a nested mode");
+    let view = layout_to_nested_view(&layout, &[24]).expect("one axis of two modes");
+    assert_eq!(
+        view,
+        View::Nested {
+            axes: vec![vec![(6, 1), (4, 10)]]
+        }
+    );
+    check(&view, &[24], &[1], 36);
+    // axes of one mode each are the flat view
+    let flat = layout_to_nested_view(&layout, &[4, 6]).expect("splits at the axis boundary");
+    assert_eq!(
+        flat,
+        View::Layout {
+            shape: vec![4, 6],
+            stride: vec![10, 1]
+        }
+    );
+    // modes that do not split at the boundaries, and a product that is not the layout's
+    assert_eq!(layout_to_nested_view(&layout, &[8, 3]), None);
+    assert_eq!(layout_to_nested_view(&layout, &[12]), None);
+}
+
+#[test]
+fn a_nested_view_is_validated_and_addressing() {
+    use unpopped::plan::view_is_addressing;
+    let nested = |axes| View::Nested { axes };
+    let v = nested(vec![vec![(2, 1), (3, 4)]]);
+    assert!(v.is_valid(1) && view_is_addressing(&v));
+    assert_eq!(v.declared_extents(), Some(vec![6]));
+    for bad in [
+        vec![vec![]],
+        vec![vec![(0, 1)]],
+        vec![vec![(2, -1)]],
+        vec![vec![(i64::MAX, 1), (2, 1)]],
+    ] {
+        assert!(!nested(bad.clone()).is_valid(1), "{bad:?}");
+    }
+    assert_eq!(
+        view_to_layout(&v, &[5], &[1]),
+        Err(ViewLayoutError::ExtentMismatch)
     );
 }

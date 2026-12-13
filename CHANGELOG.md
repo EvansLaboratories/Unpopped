@@ -15,6 +15,22 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.127.0` — **BREAKING**: `IntOp3::Dp4a` and `IntOp3::Dpx` (CUDA 88)
+
+- `AtomicOp::AddFtz` is `atom.add.f32` without `.noftz`: subnormal inputs and results are same-signed zeros, on an `F32` buffer element. The interpreter runs it; cpu_c declines it by name.
+
+- `IntOp3::Dp4a` is `dp4a`, a four-byte dot product with accumulate. `IntOp3::Dpx(DpxOp, DpxType)` is the integer three-operand maximum and minimum of CUDA's DPX intrinsics, with the `relu` and two-halves forms. The interpreter runs them; cpu_c declines them by name.
+
+- `KernelFn::fast_math` (`with_fast_math`) reads a function's qualifiable `f32` operations as `ftz`, and `approx` where the operation takes it; a node with its own `Qualified` keeps it. The interpreter runs it; cpu_c declines it by name.
+
+- `View::Nested` reads each iteration axis through a list of `(extent, stride)` modes, fastest first. `view_layout::layout_to_nested_view` makes one (or a `View::Layout`) from a layout and the iteration extents. The interpreter and `view_to_layout` read it; a lift declines it. `View::declared_extents` gives the extents a view carries.
+
+- `KernelFn::restrict_params` (`with_restrict`) declares that a buffer parameter's storage is reached through that parameter only. The interpreter refuses a launch whose pointer array names a listed parameter (`KernelTrap::RestrictAliased`); it does not check accesses. New reasons `KernelError::BadRestrict` and `KernelTrap::RestrictAliased`.
+
+- `Stmt::TileAxpby` adds a scaled tile to a scaled tile, at `f32`, `f64`, `f16` or `bf16`, both tiles read at every element. The interpreter runs it; cpu_c declines it with the other tile statements. A tile fill is `Stmt::TileFill`, already present.
+
+---
+
 ## `0.126.3` — struct brace lists take array fields and leave fields out; `p++` moves a pointer
 
 `unpopped-convert`: a struct brace list may give an array field its own list and may leave trailing fields out (zero, as in C), and `++`/`--` moves a pointer local as a statement. Passing a struct field to a reference parameter still declines. Expected values are MSVC's (`tests/kernel_body_struct_values.rs`).
