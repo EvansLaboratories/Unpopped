@@ -175,7 +175,22 @@ pub fn run_kernel(k: &KernelFn, args: &mut [KernelArg]) -> Result<(), KernelTrap
     if args.len() != k.params.len() {
         return Err(KernelTrap::ArgMismatch("one argument per parameter"));
     }
+    check_restrict_bindings(k, args)?;
     Machine::new(k, args, None).run_body()
+}
+
+/// Refuse arguments that reach the storage of a `restrict` parameter of `k` by a second binding (a pointer array naming it).
+/// This is the whole check of [`KernelFn::restrict_params`]: it reads the bindings, not the accesses.
+pub(super) fn check_restrict_bindings(k: &KernelFn, args: &[KernelArg]) -> Result<(), KernelTrap> {
+    for a in args {
+        let KernelArg::PtrArray(pointers) = a else {
+            continue;
+        };
+        if let Some(&(param, _)) = pointers.iter().find(|(p, _)| k.restrict_params.contains(p)) {
+            return Err(KernelTrap::RestrictAliased { param });
+        }
+    }
+    Ok(())
 }
 
 impl<'a> Machine<'a> {

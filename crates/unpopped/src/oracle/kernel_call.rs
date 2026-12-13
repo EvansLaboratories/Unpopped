@@ -5,7 +5,7 @@
 //! the callee goes through the same argument storage as the caller's (a buffer passed by alias *is* the
 //! caller's buffer). Unlaunched entries only; a launched module is the resumable evaluator's (slice M4).
 
-use super::kernel_eval::{ALLOC_BIND, KernelArg, KernelTrap, Machine};
+use super::kernel_eval::{ALLOC_BIND, KernelArg, KernelTrap, Machine, check_restrict_bindings};
 use super::kernel_resume::{Frame, extern_reference};
 use crate::ir::ScalarExpr;
 use crate::kernel::{CallArg, KernelFn, Module, ParamKind, check_module};
@@ -29,6 +29,7 @@ pub fn run_module(m: &Module, entry: u32, args: &mut [KernelArg]) -> Result<(), 
     if args.len() != k.params.len() {
         return Err(KernelTrap::ArgMismatch("one argument per parameter"));
     }
+    check_restrict_bindings(k, args)?;
     Machine::new(k, args, None).with_module(m, entry).run_body()
 }
 

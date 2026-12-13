@@ -122,6 +122,7 @@ pub(crate) fn check_kernel_with(
     }
     check_allocs(k)?;
     check_spec_consts(k)?;
+    check_restrict(k)?;
     check_groups(k)?;
     check_block(k, &k.body, &mut sc)?;
     let barrier_callees: Vec<bool> = sc.callees.iter().map(|c| c.barrier).collect();
@@ -570,6 +571,19 @@ fn check_spec_consts(k: &KernelFn) -> Result<(), KernelError> {
         };
         if !ok {
             return Err(KernelError::BadSpecConst { index });
+        }
+    }
+    Ok(())
+}
+
+fn check_restrict(k: &KernelFn) -> Result<(), KernelError> {
+    for (i, p) in k.restrict_params.iter().enumerate() {
+        let is_buffer = matches!(
+            k.params.get(*p as usize).map(|p| &p.kind),
+            Some(ParamKind::Buffer { .. })
+        );
+        if !is_buffer || k.restrict_params[..i].contains(p) {
+            return Err(KernelError::BadRestrict { index: i as u32 });
         }
     }
     Ok(())

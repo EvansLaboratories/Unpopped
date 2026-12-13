@@ -3359,6 +3359,15 @@ pub struct KernelFn {
     /// keeps its text and its revision hash.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fast_math: bool,
+    /// The buffer parameters declared **`restrict`** (ROADMAP U55; CUDA `__restrict__`): the storage a listed parameter is
+    /// bound to is reached through that parameter only. The fact is checked where the binding is made: the interpreter
+    /// refuses a launch whose pointer array names a listed parameter ([`KernelTrap::RestrictAliased`]). Accesses are not
+    /// checked, and a callee's list is not checked against what a `Call` passes. An emitter may ignore the fact, which only
+    /// permits more. An empty list is not serialized.
+    ///
+    /// [`KernelTrap::RestrictAliased`]: crate::oracle::kernel_eval::KernelTrap::RestrictAliased
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restrict_params: Vec<u32>,
     /// Sets of scalar locals that together form a struct, an optional or a tagged enum value (ROADMAP U52, PM Q7 ruled A,
     /// `docs/options-u52-aggregate-locals.md`, shape A2). Vocabulary only: each member is still an ordinary scalar local, so
     /// the oracle and every expression see scalars; the group says what an emitter may reassemble and what [`CallArg::Group`]
@@ -3563,6 +3572,7 @@ impl KernelFn {
             schedule: None,
             spec_consts: Vec::new(),
             fast_math: false,
+            restrict_params: Vec::new(),
             groups: Vec::new(),
             max_depth: None,
             program_model: ProgramModel::ThreadSpmd,
@@ -3601,6 +3611,13 @@ impl KernelFn {
     #[must_use]
     pub fn with_fast_math(mut self) -> Self {
         self.fast_math = true;
+        self
+    }
+
+    /// The same function with buffer parameter `param` declared `restrict` (see [`KernelFn::restrict_params`]).
+    #[must_use]
+    pub fn with_restrict(mut self, param: u32) -> Self {
+        self.restrict_params.push(param);
         self
     }
 
@@ -3950,6 +3967,11 @@ pub enum KernelError {
     /// kind (an integer default for a floating parameter, a float for an integer, or an integer outside the type's range).
     BadSpecConst {
         /// The index into [`KernelFn::spec_consts`].
+        index: u32,
+    },
+    /// An entry of [`KernelFn::restrict_params`] that names no buffer parameter, or names one twice.
+    BadRestrict {
+        /// The index into [`KernelFn::restrict_params`].
         index: u32,
     },
     /// A `Store` to a `Constant` allocation.
