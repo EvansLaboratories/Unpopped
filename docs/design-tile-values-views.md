@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Tile values as views: slice, `local_tile` and exact-fit partitions (CuTe 17, 22 to 25, 31; ThunderKittens 1, 3, 6, 39; Mojo 38, 39; Triton 2)
 
-Status: **design only**. Nothing here is built. It narrows step T3 of `docs/design-tile-and-schedule-plan.md` to what those rows share.
+Status: **built** as described under "What changed" (pm-kernels chose this design, 2026-12-13). It narrows step T3 of `docs/design-tile-and-schedule-plan.md` to what those rows share.
 
 ## What is already there
 
@@ -9,11 +9,11 @@ Status: **design only**. Nothing here is built. It narrows step T3 of `docs/desi
 - The layout algebra (`unpopped_vocab::layout_algebra`) has `slice`, `local_tile`, `local_partition`, `retile`, `TiledMma` and `TiledCopy`.
 - A kernel can use all of them today only by writing the index arithmetic out (`tests/kernel_c_recipes.rs`).
 
-## What is missing
+## What was missing
 
-The IR cannot say "this is a sub-tile of that one", so a front end lowers the partition itself and an emitter cannot see it.
+The IR could not say "this is a sub-tile of that one", so a front end lowered the partition itself and an emitter could not see it.
 
-## Proposal
+## The design
 
 One non-owning declaration and one place.
 
@@ -26,15 +26,13 @@ One non-owning declaration and one place.
 
 A constructor that tiles or partitions refuses, when the view is built, a shape the tile does not divide exactly (the layout algebra's `NotDivisible`). No statement carries a bounds guard, and no thread is left idle by one. Partial tiles and transposed forms are out of scope.
 
-`origin` is checked like any index: an element outside the allocation traps in the interpreter.
+For a partition copy `TiledCopy::exact` refuses a thread-value layout that leaves an element of the tile out or holds one twice.
 
-## What changes
+`origin` is checked like any index: an element outside the allocation traps in the interpreter. An index past the view's size is not a trap of its own.
 
-- `Place` gains a variant, and `KernelFn` a field skipped when empty: **breaking** for emitters that match `Place`.
-- The interpreter resolves a view to its allocation element. `unpopped-cpu-c` spells the same arithmetic or declines by name.
-- No value type, no multi-result statement and no matrix multiply over views is added.
+## What changed
 
-## Open choices
-
-1. Whether `layout` may also be a `DynLayout`. Proposed: not in the first slice.
-2. Whether `PartitionCopy` (CuTe 27) is a statement over two views or stays a loop over `Place::View`. Proposed: a loop, since a view already states the partition.
+- `Place` gained `View` and `KernelFn` a `views` field skipped when empty. Both types are `non_exhaustive`, so this is additive.
+- A view element in a `Load` or a `Store` is rewritten into its allocation element by `KernelFn::resolve_aggregates`, which the checker, the interpreter and `unpopped-cpu-c` already call. Anywhere else it is refused.
+- No value type, no multi-result statement and no matrix multiply over views was added.
+- `layout` is a static `Layout`, not a `DynLayout`. `PartitionCopy` (CuTe 27) is a loop over `Place::View`, not a statement.
