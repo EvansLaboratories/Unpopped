@@ -226,7 +226,7 @@ run_same_worktree "$HERE/gate-locked.sh"
 check "one worktree never runs two gates, although a slot is free" "[ \"$(startof "$T/q.out")\" -ge \"$(endof "$T/p.out")\" ]"
 check "the waiter is told why" "grep -q 'this worktree already runs a gate' '$T/q.out'"
 echo "== MUTATION 4: the same-worktree test removed; the same assertion must fail"
-sed 's/ && busy="\$opid"$//' "$HERE/gate-locked.sh" > "$T/gl-mut4.sh"
+sed 's/ && busy="[^"]*"$//' "$HERE/gate-locked.sh" > "$T/gl-mut4.sh"
 if cmp -s "$HERE/gate-locked.sh" "$T/gl-mut4.sh"; then bad "mutation 4 applied"; else ok "mutation 4 applied"; fi
 run_same_worktree "$T/gl-mut4.sh"
 check "the no-same-worktree-test mutant is CAUGHT (the two overlapped)" "[ \"$(startof "$T/q.out")\" -lt \"$(endof "$T/p.out")\" ]"
