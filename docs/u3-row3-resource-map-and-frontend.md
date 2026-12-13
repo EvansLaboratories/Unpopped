@@ -138,7 +138,7 @@ orders the row 3 and row 4 numbers at the gate (one minor bump, 0.33.0).
 6. `tests/neutral_core_names_no_cuda_grammar.rs` still passes (the map names no language).
 7. Declared resource maps
    and a layout-rule input are passive data plus name resolution; no variant selection and no address
-   spaces, so hits 19 and 20 stay row 4's. The note goes in `PATENT-SWEEP.md` with the code PR.
+   spaces, so hits 19 and 20 stay row 4's. The note goes in the private review record with the code PR.
 
 ## 6. PM rulings (2026-10-29), recorded
 

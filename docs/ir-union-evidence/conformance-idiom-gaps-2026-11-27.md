@@ -6,7 +6,7 @@
 
 **Provenance.** Each row cites the URL and the version or date of a PUBLIC doc or example. The rows are written in the agents' and this lane's own words; no text is copied from a third-party source beyond identifiers (statement, function and attribute names). The one quotation in this file is CireSnave's, above.
 
-**Holds.** Rows marked **HELD** touch a standing patent hold (`HANDOFF` rule 4 / `docs/PATENT-SWEEP.md`): they are listed as facts about the language and are NOT candidates while the hold stands. Texture-shaped rows are listed as facts only.
+**Holds.** Rows marked **HELD** touch a standing patent hold (`HANDOFF` rule 4 / the private review record): they are listed as facts about the language and are NOT candidates while the hold stands. Texture-shaped rows are listed as facts only.
 
 ## Rows (language, idiom, source, version or date read, what it does, IR gap, status)
 
@@ -37,7 +37,7 @@
 | 23 | TileLang | `T.Pipelined(n, num_stages, stage/order)` | https://tilelang.com/programming_guides/control_flow.html | 0.1.16, no date | Software-pipelined loop overlapping copy and compute | `Pipelin` 0 (`AsyncCommit`/`AsyncWait` exist) | GREP-RERUN (page read by an agent only) |
 | 24 | TileLang | `T.Persistent(domain, wave_size, index, group_size)` | same | 0.1.16 | Persistent-CTA tile-scheduling loop | `Persistent` 0. **HELD** (persistent scheduling); the grid-stride loop shape is covered by `kernel_parallel_grid_stride_agrees.rs` | UNVERIFIED (page read by an agent only; the lane did not re-read it or re-run the grep) |
 | 25 | TileLang | `T.set_max_nreg`, `T.annotate_producer_reg_dealloc`, `T.annotate_consumer_reg_alloc` | https://tilelang.com/programming_guides/instructions.html | 0.1.16 | Per-role register-limit rebalancing | `nreg` 0. **HELD** (setmaxnreg) | GREP-RERUN (page read by an agent only) |
-| 26 | TileLang | `T.syncthreads_count/_and/_or` | same | 0.1.16 | Block barrier that also returns a predicate count, AND or OR | `syncthreads_count` 0; `Barrier` returns no value. A barrier with a reduction is a PATENT-SWEEP #442 re-read trigger: ask before building | GREP-RERUN (page read by an agent only) |
+| 26 | TileLang | `T.syncthreads_count/_and/_or` | same | 0.1.16 | Block barrier that also returns a predicate count, AND or OR | `syncthreads_count` 0; `Barrier` returns no value. A barrier with a reduction is a the review record #442 re-read trigger: ask before building | GREP-RERUN (page read by an agent only) |
 | 27 | TileLang | `T.match_any_sync`, `T.match_all_sync`, `T.activemask` | same | 0.1.16 | Warp value matching and the active-lane mask | `Match\|ActiveMask` 0 (`Ballot` exists) | GREP-RERUN (page read by an agent only) |
 | 28 | TileLang | `T.dp4a` | same | 0.1.16 | 4-way int8 dot product with accumulate | `dp4a\|Dot4` 0 | GREP-RERUN (page read by an agent only) |
 | 29 | TileLang | `T.sync_grid` (cooperative launch) | same | 0.1.16 | Grid-wide barrier | `grid.sync\|GridSync\|cooperative` 0 (`GridDepWait` is a different mechanism) | UNVERIFIED (page read by an agent only; the lane did not re-read it or re-run the grep) |

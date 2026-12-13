@@ -51,7 +51,7 @@ fn writes(b: &Block, out: &mut BTreeSet<u32>) -> bool {
     known
 }
 
-/// Struct stores stay parked (`docs/PATENT-SWEEP.md`, U38d): a kernel that reads a buffer through a caller-stated struct layout
+/// Struct stores stay parked (U38d): a kernel that reads a buffer through a caller-stated struct layout
 /// must not write that buffer by **any** route (a field subscripted, a pointer decayed from a field, a helper, a `memcpy`). A
 /// statement the scan does not know refuses too.
 pub(super) fn refuse_layout_writes(

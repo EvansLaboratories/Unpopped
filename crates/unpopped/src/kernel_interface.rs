@@ -720,11 +720,11 @@ fn common_subgroup(
     Ok(SubgroupSize::new(min, max))
 }
 
-/// **The U23 patent guard, as a compile-time check** (`docs/PATENT-SWEEP.md`, U23 section; PM 2026-11-17). `Param`,
+/// **The U23 guard, as a compile-time check** (PM 2026-11-17). `Param`,
 /// `ParamKind` and `ParamsBlock` carry a layout and no storage decision: no thread-set, memory-kind or copy-count annotation, and no
 /// choice of where data lives by which threads read it. Each type is
 /// destructured with every field named and no `..`, and `ParamKind` is matched with no wildcard, so adding a field or a
-/// variant stops this module compiling. The fix is a person reading that section first, not editing this test.
+/// variant stops this module compiling. The fix is asking the PM first, not editing this test.
 #[cfg(test)]
 mod layout_only_guard {
     use super::*;

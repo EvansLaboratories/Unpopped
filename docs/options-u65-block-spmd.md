@@ -26,8 +26,8 @@ No emitter changes in A or B (the output is an ordinary `KernelFn`); every emitt
 
 A now (it needs no read: a field), B **after the patent read**, as a sub-lane's first slice: layout assignment for one blocked layout, element-wise ops, masked load and store, and an axis `sum` with a stated tree order, differential-tested; `dot` and layout conversion declined by name. Do not build B before the read. **PM ruling on patents batch 4 (2026-11-29): the design note now; code only after a SECOND independent read of the block-level-program-model class.
 
-## Patent
+## Review
 
-The read is routed (pm-kernels, the patents batch). The row's view: a thread-loop serialisation of a block-level model describes no hardware mechanism, and nothing is charted yet. **No read exists for this row; this note builds nothing.**
+A review is routed (pm-kernels). **No review exists for this row; this note builds nothing.**
 
 — lane: unpopped-leaves

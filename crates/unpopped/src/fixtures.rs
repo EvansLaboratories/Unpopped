@@ -2017,7 +2017,7 @@ fn call_tuple() -> Fixture {
     }
 }
 
-/// `LaunchGrid`: start a grid of a module function. Needs a module; only a CUDA target spells it (see the patent note on
+/// `LaunchGrid`: start a grid of a module function. Needs a module; only a CUDA target spells it (see the note on
 /// the statement).
 fn launch_grid() -> Fixture {
     let child = kernel(

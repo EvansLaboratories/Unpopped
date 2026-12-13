@@ -38,8 +38,9 @@ the fallback is **C restricted to what a loop-attached hint can say** (not these
 **Breaking** (a new `Stmt` variant): it **shipped in 0.66.0 (#546)**, the breaking release it was batched with; U49 (device-side launch, BREAKING) is held and would need the next one. Pre-1.0 a breaking change moves the second number; the version is the PM's. Red-first tests: a kernel with a hint
 runs on the oracle to the same bytes as without it (both options of the mask); `check_kernel` refuses `size == 0`; cpu-c lowers the kernel and its C agrees with the oracle; a mutant that makes the oracle trap on the hint, and one that makes cpu-c emit a barrier for it, are caught. The migration note goes into `docs/emitter-migration-b1.md` with the same "ignore it is correct" line.
 
-## Patent
+## Review
 
-The carrier is a statement with no semantics and no hardware; but the hint's *lowering* names an AMD-specific scheduling intrinsic, and the AMD ISA and patents are the patent lane's to read (this lane does not open AMD documentation). Before any emitter lowers a hint, the patents lane reads the relevant AMD scheduling claims; the IR carrier itself needs none beyond that note.
+The carrier is a statement with no semantics and no hardware. Before any emitter lowers a hint, the hint's lowering is reviewed
+(this lane does not open AMD documentation); the IR carrier itself needs nothing beyond that note.
 
 — lane: unpopped-leaves

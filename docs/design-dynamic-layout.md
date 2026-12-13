@@ -76,14 +76,14 @@ caller binds first and gets T1b's `NotDivisible` refusal on a non-dividing tile.
   and gets `(5,6):(8,1)`, and a bind with `lda = 3` (not injective) is refused by name.
 - **Mutants to carry:** `bind` substituting the wrong parameter (swap `m` and `n`); skipping the launch-time injectivity run.
 
-## 7. Patent
+## 7. Review
 
 This adds a layout type and a launch-time check and **no statement**.
 
 ## 8. Addendum 2026-11-28: a swizzle on a `DynLayout` (a row now, at pm-kernels' [TASK] `next-rows`)
 
 Section 4 refused a swizzle on a `DynLayout` "until a row needs it". That reading lets the consumer decide whether the row exists; the row exists.
-Design only in this section; the build follows pm-kernels' go on the patent grep (below).
+Design only in this section; the build follows pm-kernels' go on the review grep (below).
 
 **The rule that was static becomes a launch-time check.** For a static `Layout`, `check_alloc_layout` requires the swizzle's period (in
 elements, `1 << (base + |shift| + bits)` of the element-form swizzle) to **divide the extent**, so a swizzled offset cannot leave it. With a
@@ -112,7 +112,7 @@ refused by name as a `dyn_layout` already is. The serial C does not place memory
 **Mutants to carry:** the divisibility test dropped (an extent of 48 must trap); the swizzle applied in bytes instead of elements; the
 `align_bytes` rule dropped.
 
-**Patent.** The static XOR `Swizzle` already ships (published prior art, CuTe). A swizzle on a `DynLayout`
+**Conditions.** A swizzle on a `DynLayout`
 adds a type and a launch-time divisibility check: no hardware, no asynchronous transfer, no statement. **Conditions, kept true in the code:**
 (1) the swizzle stays XOR-bit data (`Swizzle { bits, base, shift }`): no lookup-table (8x8) encoding of the pattern, no tensor-map or descriptor object, no
 cache of maps; (2) no emitted statement performs a swizzled copy or transfer: it is an offset function only (an XOR on the element offset). If a design
@@ -134,7 +134,7 @@ Sections 3 and 4 and T1 put a layout on a `Shared` allocation only ("the other s
 
 **Aliasing and lifetime.** A `Private` layout aliases nothing across threads by construction (separate storage) and nothing within a thread (injective); it lives and dies with the thread's run; nothing is carried between threads or blocks. A `Global` layout of a buffer is not introduced.
 
-**Patent.** The same conditions as section 8: XOR-bit data only (and this row **refuses** the swizzle on `Private`), no lookup-table encoding, no tensor-map or descriptor object, no cache of maps, no emitted statement that copies or transfers: an offset function only. No hardware and no statement is added. If a design needs any of those, stop and ask pm-kernels.
+**Conditions.** The same as section 8: XOR-bit data only (and this row **refuses** the swizzle on `Private`), no lookup-table encoding, no tensor-map or descriptor object, no cache of maps, no emitted statement that copies or transfers: an offset function only. No hardware and no statement is added. If a design needs any of those, stop and ask pm-kernels.
 
 ## 10. Addendum 2026-11-28: a layout (static or dynamic) on an allocation that is passed to a callee (pm-kernels' [TASK] `next-rows`, item 4)
 
@@ -169,7 +169,7 @@ passing the bare pointer would **bypass the layout silently**. Today `dyn_layout
 array (they address the storage, not the layout; unchanged); a callee parameter of rank other than 1 bound to an allocation (`alloc_fits`, unchanged).
 
 **Additive.** cpu-c only (the ABI of the generated C is internal to it); no `Stmt`, `ScalarExpr`, `ElementKind`, `ParamKind` or `CallArg` change; the oracle needs none.
-**Patent.** The same conditions as section 8: the layout parameters are a small struct of
+**Conditions.** The same as section 8: the layout parameters are a small struct of
 integers and XOR-bit constants passed to an offset function: **no lookup table, no tensor-map or tensor-descriptor object of the hardware kind, no cache of maps, no emitted copy or transfer**.
 If a design needs any of those, stop and ask pm-kernels. (They are named layout parameters, not a descriptor: a C struct of layout integers, **not** a tensor descriptor or TMA map, per pm-kernels' naming note.)
 
