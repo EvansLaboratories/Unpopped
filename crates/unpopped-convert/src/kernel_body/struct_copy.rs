@@ -29,6 +29,9 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(Sym::Pointer(p));
         }
         if self.is_struct(&f.ty) && f.array.is_none() {
+            if e.kind() == "initializer_list" {
+                return Ok(Sym::Struct(self.struct_init(&f.ty, path, e, out)?));
+            }
             let from = self.struct_value(e, &f.ty)?;
             return Ok(Sym::Struct(self.clone_struct(&from, path, e, out)?));
         }

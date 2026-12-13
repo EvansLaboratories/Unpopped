@@ -621,9 +621,12 @@ impl<'s, 't> Walker<'s, 't> {
         arg: Node<'_>,
         out: &mut Vec<Stmt>,
     ) -> R<(String, Sym)> {
-        let target = (arg.kind() == "identifier")
-            .then(|| self.lookup(text(arg, self.src)))
-            .flatten();
+        // a scalar struct field is a local of its own, so it binds like a name
+        let target = match arg.kind() {
+            "identifier" => self.lookup(text(arg, self.src)),
+            "field_expression" => self.resolve_member(arg)?,
+            _ => None,
+        };
         match target {
             Some(Sym::Scalar(l, at, Fixed::No)) if at == t => {
                 Ok((pname, Sym::Scalar(l, t, Fixed::No)))

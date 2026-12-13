@@ -24,6 +24,10 @@ fn run(body: &str) -> Result<i32, KernelLiftError> {
             "struct P {{ int x; int y; int a[3]; void bump() {{ x += 1; a[x % 3] += 5; }} int sum() const {{ return x + y + a[0] + a[1] + a[2]; }} }}; \
              void byv(P p) {{ p.x += 100; p.a[0] += 100; }} \
              void byr(P& p) {{ p.x += 100; p.a[0] += 100; }} \
+             struct W {{ P p; int k; }}; \
+             void two(P& p, int& v) {{ p.x = 9; v += p.x; }} \
+             void both(int& a, int& b) {{ a += 1; b += 10; }} \
+             int byval(int x) {{ x += 5; return x; }} \
              \nvoid k(int* out, const float* in) {{ {body} }}"
         ),
         "k",
@@ -74,6 +78,39 @@ fn a_struct_value_behaves_as_in_c() {
         (
             "int a[3] = {1, 2, 3}; int* e = a + 1; e[1] += 10; ++e; out[0] = a[2] * 10 + *e;",
             143,
+        ),
+    ]);
+}
+
+#[test]
+fn a_struct_field_binds_to_a_reference_as_in_c() {
+    check(&[
+        ("P p = {1, 2, {3, 4, 5}}; two(p, p.x); out[0] = p.x;", 18),
+        (
+            "P p = {1, 2, {3, 4, 5}}; both(p.x, p.y); out[0] = p.x * 100 + p.y;",
+            212,
+        ),
+        ("P p = {1, 2, {3, 4, 5}}; both(p.x, p.x); out[0] = p.x;", 12),
+        (
+            "P p = {1, 2, {3, 4, 5}}; P q = p; both(p.x, q.x); out[0] = p.x * 100 + q.x;",
+            211,
+        ),
+        (
+            "P p = {1, 2, {3, 4, 5}}; both(p.a[0], p.a[1]); out[0] = p.a[0] * 100 + p.a[1];",
+            414,
+        ),
+        (
+            "W w = {{1, 2, {3}}, 7}; both(w.p.x, w.k); out[0] = w.p.x * 100 + w.k;",
+            217,
+        ),
+        (
+            "P p = {1, 2}; int& r = p.x; r += 5; out[0] = p.x * 10 + r;",
+            66,
+        ),
+        ("P p = {1, 2}; const int& r = p.x; p.x = 8; out[0] = r;", 8),
+        (
+            "P p = {1, 2}; int s = byval(p.x); out[0] = s * 10 + p.x;",
+            61,
         ),
     ]);
 }
