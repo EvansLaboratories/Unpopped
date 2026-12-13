@@ -15,6 +15,35 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.124.4` — local references lift
+
+`unpopped-convert`: `T& r = x;`, `auto& e = a[i];` and `const T& c = v;` lift. Verified on the launch oracle (`tests/kernel_body_local_references.rs`).
+
+`unpopped-convert`: a function template called without `<...>` deduces its type from a `T` or `T&` argument that is a name or a literal of type `int`, `unsigned`, `float` or `double`. Anything computed, `bool` or narrower still declines. Verified on the launch oracle (`tests/kernel_body_scalar_deduction.rs`).
+
+`unpopped-convert`: a source function written `auto f(...) -> T` with a scalar or `void` `T` lifts. Verified on the launch oracle (`tests/kernel_body_trailing_return.rs`).
+
+---
+
+## `0.124.3` — a fallback cluster shape and a dependent-launch opt-in on `LaunchShape`
+
+`LaunchShape::fallback_cluster` and `LaunchShape::dependent_launch` (union row CuTe 62), with the builders
+`with_fallback_cluster` and `with_dependent_launch`. The checker holds a fallback shape to the cluster it stands in for
+and to the grid. NVIDIA launch settings: the interpreter runs the preferred cluster and does not read the opt-in, and
+`unpopped-cpu-c` declines both by name.
+
+---
+
+## `0.124.2` — assignment and the comma operator lift as values
+
+`unpopped-convert`: assignment to a named scalar as a value (`while ((x = a[i++]) != 0)`) and the comma operator (`i++, j--`, also as a `for` update) lift. Verified on the launch oracle (`tests/kernel_body_assign_comma_values.rs`).
+
+`unpopped-convert`: the C-family walker lifts `++` and `--` on a buffer or array element, `*p`, a struct member, a vector lane and a scalar whose address is taken, as a statement and as a value. Verified on the launch oracle (`tests/kernel_body_element_increment.rs`).
+
+`unpopped-convert` fix: a `for` whose bound or step the body changed through a lambda, a struct method or a namespaced function lifted as a `For`, which reads the bound once, and so ran more passes than C. The lowered body is now checked and such a loop declines (`tests/kernel_body_loop_hidden_writes.rs`).
+
+---
+
 ## `0.124.1` — narrow increments, narrow loop counters and `sizeof` of a value lift
 
 `unpopped-convert`: the C-family walker lifts `++`/`--` on integers narrower than `int`, `for` loops with a narrow counter, and `sizeof` of a local, an array, an array element or a pointed-to element. These declined before. Verified on the launch oracle (`tests/kernel_body_narrow_increment_sizeof.rs`).

@@ -252,35 +252,29 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// Whether the function or lambda is declared to return `bool`.
     fn returns_bool(&self, func: Node<'_>) -> bool {
-        let ty = if func.kind() == "lambda_expression" {
-            func.child_by_field_name("declarator")
-                .and_then(|d| {
-                    d.named_children(&mut d.walk())
-                        .find(|k| k.kind() == "trailing_return_type")
-                })
-                .and_then(|t| t.named_child(0))
-                .and_then(|td| td.child_by_field_name("type"))
+        let ty = if func.kind() == "lambda_expression" || trailing_type(func).is_some() {
+            trailing_type(func)
         } else {
             func.child_by_field_name("type")
         };
         ty.is_some_and(|t| self.is_bool_name(text(t, self.src)))
     }
 
-    /// `void` is `None`; otherwise the element type.
+    /// `void` is `None`; otherwise the element type. A trailing `-> T` is the type; `-> T*` and `-> T&` decline.
     fn return_type(&self, func: Node<'_>) -> R<Option<E>> {
-        if func.kind() == "lambda_expression" {
-            let ty = func
-                .child_by_field_name("declarator")
-                .and_then(|d| {
-                    d.named_children(&mut d.walk())
-                        .find(|k| k.kind() == "trailing_return_type")
-                })
-                .and_then(|t| t.named_child(0))
-                .and_then(|td| td.child_by_field_name("type"));
-            return match ty {
-                Some(t) if text(t, self.src) != "void" => self.type_of(Some(t), func).map(Some),
-                _ => Ok(None),
+        if let Some(t) = trailing_type(func) {
+            if t.parent()
+                .is_some_and(|d| d.child_by_field_name("declarator").is_some())
+            {
+                return self.not_yet(func, "a trailing return type that is not a plain type");
+            }
+            return match text(t, self.src) {
+                "void" => Ok(None),
+                _ => self.type_of(Some(t), func).map(Some),
             };
+        }
+        if func.kind() == "lambda_expression" {
+            return Ok(None);
         }
         let conv = func
             .child_by_field_name("declarator")
@@ -737,4 +731,13 @@ pub(super) fn returns_value(body: Node<'_>) -> bool {
     }
     let mut c = body.walk();
     body.named_children(&mut c).any(returns_value)
+}
+
+/// The type written after `->` on a function or lambda.
+fn trailing_type(func: Node<'_>) -> Option<Node<'_>> {
+    let d = func.child_by_field_name("declarator")?;
+    d.named_children(&mut d.walk())
+        .find(|k| k.kind() == "trailing_return_type")?
+        .named_child(0)?
+        .child_by_field_name("type")
 }

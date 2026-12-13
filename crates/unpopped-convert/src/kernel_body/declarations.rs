@@ -75,6 +75,9 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = self.lambda_declaration(n) {
             return r;
         }
+        if let Some(r) = self.reference_declaration(n, out) {
+            return r;
+        }
         // `auto x = e;`: the type of `e` (a scalar; a pointer, array or aggregate initialiser still declines)
         if tname.as_deref() == Some("auto") && !declares_pointer(n) && !declares_array(n) {
             if is_shared(n, self.src) {

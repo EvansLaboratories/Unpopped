@@ -96,6 +96,7 @@ impl<'s, 't> Walker<'s, 't> {
             "assignment_expression" => self.assignment(e, out),
             "update_expression" => self.update(e, out),
             "call_expression" => self.call_statement(e, out),
+            "comma_expression" => self.effect(e, out),
             "gnu_asm_expression" => self.asm_statement(e, out),
             // `cg::thread_block_tile<32> w = cg::tiled_partition<32>(b);` parses as a comparison chain
             "binary_expression" => match self.tile_declaration(n) {
@@ -306,6 +307,9 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return self.not_yet(n, "an increment of an unexpected shape");
         };
+        if self.step_element(n, out)?.is_some() {
+            return Ok(());
+        }
         let one = Self::lit_one_for(self.lookup(text(arg, self.src)));
         let Some(one) = one else {
             return self.not_yet(

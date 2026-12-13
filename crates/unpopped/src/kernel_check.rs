@@ -25,7 +25,7 @@ mod wgmma;
 
 use unpopped_vocab::ElementKind;
 
-use crate::exec::{Extent, GridDim, MemorySpace, Scope as ExecScope};
+use crate::exec::{Extent, GridDim, LaunchShape, MemorySpace, Scope as ExecScope};
 use crate::ir::{BinaryOp, ScalarExpr};
 use crate::kernel::{
     AccessMark, AtomicOp, BarrierKind, Block, BufferRole, CallArg, GroupField, GroupKind,
@@ -154,7 +154,7 @@ fn check_launch(k: &KernelFn) -> Result<(), KernelError> {
     let cluster_ok = l
         .cluster
         .is_none_or(|c| (0..3).all(|a| c[a] >= 1 && l.grid[a] % c[a] == 0));
-    if l.block.contains(&0) || l.grid.contains(&0) || !sg_ok || !cluster_ok {
+    if l.block.contains(&0) || l.grid.contains(&0) || !sg_ok || !cluster_ok || !fallback_ok(l) {
         return Err(KernelError::BadLaunch);
     }
     if let Some(dims) = &l.grid_dims {
@@ -179,6 +179,17 @@ fn check_launch(k: &KernelFn) -> Result<(), KernelError> {
         }
     }
     Ok(())
+}
+
+/// A fallback cluster shape is smaller than the cluster it stands in for, on some axis and on none larger, and tiles the
+/// grid like it.
+fn fallback_ok(l: &LaunchShape) -> bool {
+    let Some(f) = l.fallback_cluster else {
+        return true;
+    };
+    l.cluster.is_some_and(|c| {
+        f != c && (0..3).all(|a| f[a] >= 1 && f[a] <= c[a] && l.grid[a] % f[a] == 0)
+    })
 }
 
 /// Bind scalar parameter local `local` (of type `ty`) in `sc`: it must exist, be declared once and carry that type.
