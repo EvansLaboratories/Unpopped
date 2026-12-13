@@ -31,6 +31,8 @@ pub(super) enum PBase {
 pub(super) struct PtrVal {
     pub(super) base: PBase,
     pub(super) pointee: E,
+    /// The pointee type is `bool` (held as `pointee` `U8`), so a store through it writes `!= 0` (`bools.rs`).
+    pub(super) boolean: bool,
     /// `1` for a scalar pointee; `2` or `4` when the pointee is a CUDA vector type (`int4`): then `pointee` is the lane type.
     pub(super) lanes: u8,
     /// Bytes from the start of the base; an `I64` expression.
@@ -136,6 +138,7 @@ impl<'s, 't> Walker<'s, 't> {
                     Some(Sym::Alloc(i, e)) => Some(PtrVal {
                         base: PBase::Alloc(i),
                         pointee: e,
+                        boolean: self.bools.allocs.contains(&i),
                         lanes: 1,
                         off: ScalarExpr::ConstInt(0, E::I64),
                         strukt: None,
@@ -159,6 +162,7 @@ impl<'s, 't> Walker<'s, 't> {
             Sym::Buffer(i, e) => Some(PtrVal {
                 base: PBase::Buffer(i),
                 pointee: e,
+                boolean: self.bools.buffers.contains(&i),
                 lanes: 1,
                 off: zero,
                 strukt: None,
@@ -166,6 +170,7 @@ impl<'s, 't> Walker<'s, 't> {
             Sym::Alloc(i, e) => Some(PtrVal {
                 base: PBase::Alloc(i),
                 pointee: e,
+                boolean: self.bools.allocs.contains(&i),
                 lanes: 1,
                 off: zero,
                 strukt: None,
@@ -198,12 +203,14 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let Some(mut p) = self.ptr_expr(*a)? else {
             if let Ok(elem) = self.ctype(tname)
-                && let Some(p) = self.integer_to_pointer(*a, elem)?
+                && let Some(mut p) = self.integer_to_pointer(*a, elem)?
             {
+                p.boolean = self.is_bool_name(tname);
                 return Ok(Some(p));
             }
             return self.not_yet(n, "a `reinterpret_cast` of something that is not a pointer");
         };
+        p.boolean = self.is_bool_name(tname);
         if let Some((elem, lanes)) = super::vector_type(tname) {
             (p.pointee, p.lanes, p.strukt) = (elem, lanes, None);
         } else if let Some(sname) = self.layout_name(tname) {
@@ -242,6 +249,7 @@ impl<'s, 't> Walker<'s, 't> {
                 .collect::<Vec<_>>()
                 .join(" ")
         });
+        p.boolean = tname.as_deref().is_some_and(|t| self.is_bool_name(t));
         if let Some(sname) = tname.as_deref().and_then(|t| self.layout_name(t)) {
             (p.pointee, p.lanes, p.strukt) = (E::U8, 1, Some(sname));
         } else if let Some((elem, lanes)) = tname.as_deref().and_then(super::vector_type) {
@@ -261,8 +269,11 @@ impl<'s, 't> Walker<'s, 't> {
         v: Node<'_>,
     ) -> R<Option<PtrVal>> {
         let elem = self.type_of(ty.child_by_field_name("type"), ty)?;
+        let boolean = ty
+            .child_by_field_name("type")
+            .is_some_and(|t| self.is_bool_name(text(t, self.src)));
         match self.integer_to_pointer(v, elem)? {
-            Some(p) => Ok(Some(p)),
+            Some(p) => Ok(Some(PtrVal { boolean, ..p })),
             None => self.not_yet(
                 n,
                 "a cast to a pointer type of something that is not a pointer or a 64-bit integer",
@@ -313,6 +324,7 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(Some(PtrVal {
             base: PBase::Alloc(alloc),
             pointee: elem,
+            boolean: self.bools.allocs.contains(&alloc),
             lanes: 1,
             off,
             strukt: None,
@@ -352,6 +364,8 @@ impl<'s, 't> Walker<'s, 't> {
             },
             PBase::Loaded(local) => self.loaded_place(local, p, &off, at)?,
         };
+        // set last: a pointer read inside `index` must not decide for this place
+        self.bools.through_pointer = p.boolean;
         Ok((place, p.pointee))
     }
 

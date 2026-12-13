@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.122.3` — conversions to `bool` follow C on further routes
+
+- `unpopped-convert`: conversions to `bool` in stores through a `bool*` and in `bool` template arguments follow C.
+
+- `unpopped-convert`: template argument types and explicit specialisation selection follow C++; an argument the walker
+  cannot evaluate beside a specialisation declines.
+
+---
+
 ## `0.122.2` — a tensor-memory cell as a memory operand of `Stmt::ExternCall`
 
 A `Place::Alloc` of a `MemorySpace::Tensor` allocation can now be a memory operand of an extern call (ROADMAP U105,
@@ -1636,11 +1645,11 @@ expressible (one accumulator type per atom). Tests: `tests/mma_atoms_f8_pairs.rs
 
 ---
 
-## `0.66.28` — additive: 1-bit `TileMma`, statement only; lowering held on a patent read (ROADMAP U75)
+## `0.66.28` — additive: 1-bit `TileMma`, statement only; lowering held (ROADMAP U75)
 
 `TileShape` gains `bit_op: Option<BitOp>`, made with `AllocDecl::b1_tile`: `B1` operand tiles whose `TileMma` combines
-bits with `and` or `xor` and counts the set bits into an `S32` sum with `C`. Statement only; lowering is held on a patent
-read: no emitter spells it, there is no `Popc` statement and no per-field count. A `B1` tile cannot be stored. The tile patent text on `Stmt::TileLoad` applies.
+bits with `and` or `xor` and counts the set bits into an `S32` sum with `C`. Statement only; lowering is held:
+no emitter spells it, there is no `Popc` statement and no per-field count. A `B1` tile cannot be stored. The tile patent text on `Stmt::TileLoad` applies.
 Tests: `tests/kernel_tile_b1.rs`.
 
 ---

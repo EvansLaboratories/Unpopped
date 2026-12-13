@@ -158,6 +158,7 @@ impl<'s, 't> Walker<'s, 't> {
                 Sym::Pointer(pointer::PtrVal {
                     base: pointer::PBase::Buffer(u32::try_from(index).unwrap_or(u32::MAX)),
                     pointee: elem,
+                    boolean: false,
                     lanes,
                     off: ScalarExpr::ConstInt(0, E::I64),
                     strukt: None,

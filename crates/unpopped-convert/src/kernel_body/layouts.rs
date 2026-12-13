@@ -297,6 +297,7 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(Some(PtrVal {
             base: p.base,
             pointee: elem,
+            boolean: false,
             lanes,
             off,
             strukt: None,
