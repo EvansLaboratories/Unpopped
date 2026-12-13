@@ -2172,3 +2172,46 @@ AI-assisted, **NOT legal advice**. Google Patents `/patent/US9058192B2/en`, HTTP
 — lane: unpopped-patents-1
 
 **G-T2 addendum, 2026-12-04 (`unpopped-patents-1`; nothing above is edited, no earlier verdict is changed): US12314717B2 claim 25, the element-size limb only, against the `ue4m3` block-scaled `Stmt::Mma` atom (Unpopped#611 at a43710a1).** Task: pm-kernels. Findings, not advice; no attorney. Claim 25 re-fetched from Google Patents this day (machine-converted): "the first M×K matrix having data elements of a first size, the second K×N matrix having data elements of the first size, and the third M×N matrix having data elements of a second size four times the first size". **Atom:** `nvidia.mma.sync.m16n8k64.mxf4nvf4.e2m1.ue4m3x16.f32` (`crates/unpopped/src/mma_blockscaled.rs`, `nvidia_m16n8k64_mxf4nvf4_f32(F8UE4M3, 16)`): A and B are `F4E2M1` (`types::elem_bits` 4), the accumulator `F32` (32), a ratio of **8**. The `F8UE4M3` operands (8 bits) are the two **scale** matrices, `M x K/16` and `K/16 x N`, not the claim's `M x K` first or `K x N` second matrix. **Verdict, this atom against claim 25: outside as read**, limb "a second size four times the first size". **Different from the shipped s8 atom** (`m16n8k32.s8.s32`, 8 into 32, ratio 4), whose `needs more` stands. **Not decided here:** a reading that takes the "first size" from the scale element (32/8 = 4) or from a scaled intermediate would have to treat something other than the stored `M x K` and `K x N` elements as their data elements; equivalents are not assessed. **Scope:** this atom only. The `mxf8f6f4` block-scaled atoms (`ue8m0` scales) are not charted by this line; their 8-bit input pairings have the 4x ratio. **Seen, not run:** #611 lets a `Private` `F8UE4M3` allocation pass `check_declared_dtypes`, which is the scale fragment this atom needs; `tests/mma_atoms_blockscaled.rs` still says `F8UE4M3` is declined as a fragment element. Every other claim and limb: unchanged from the records above. — lane: unpopped-patents-1
+
+## U104 pointer arrays, U101 cache priority and TileGather reads, 2026-12-12 (`unpopped-patents-1`)
+
+AI-assisted, **NOT legal advice**, no attorney; findings only, nothing here is a clearance. No earlier verdict is edited. Claims: `tools/patent-claims.py` (Google Patents machine text; owner and status are Google's). Independent claims, plus dependent claims only where named. Specifications and file histories were not read unless said.
+
+### US8997066B2 (Microsoft) claims 1, 13, 18 against the U104 pointer-array shape
+
+Compiler method (not hardware behaviour). Charted at `origin/main` 96869ca3 as a design shape, before U104 was built: a per-thread local array of typed pointers with nothing else in it; the interpreter holds (base, offset) per element and replaces no instructions; `cpu-c` uses native pointers.
+
+| Lowering | Verdict | Note |
+|---|---|---|
+| interpreter | **outside as read** | it generates no replacement instructions and gathers no variables into emulation arrays. Its (base, offset) is close to the claims' pair of variables: a person should construe that limb, and the verdict does not rest on it |
+| `cpu-c` | **outside as read** | native pointers; no emulation arrays or variable pair |
+
+Claim 21 and the HLSL/Slang/WGSL (buffer id, offset) lowering are not covered here; board 554 B accepts claim 21 only. **U104 has merged since (70c8d126, #738); the code as built was not re-read against this.** Re-read also for: a pre-execution pass that rewrites kernel instructions, a base-id-and-offset lowering, or pointer arrays in shared memory.
+
+### U101 L2 eviction priority on tensor-map copy and prefetch (NVIDIA-only; refused by name elsewhere)
+
+Charted at `origin/main` eb126505. One web search.
+
+| Document (owner) | What it claims | Verdict |
+|---|---|---|
+| US12645455B2 (NVIDIA) cl 1/10/16 | hardware, instruction execution | a `PrefetchTensor` lowering already meets the claim words; the priority adds nothing (board 599 D) |
+| US9952977B2 (NVIDIA) cl 1/16 | hardware behaviour | **needs more** for the lowering (board 624 A: cache hints NVIDIA-only) |
+| US8868838B1 (NVIDIA) cl 1/14/21 | cache hardware behaviour | **outside as read** for IR, checker and refusals; **needs more** for code run on NVIDIA |
+| US8060700B1 (NVIDIA) cl 1/8/15 | cache hardware | **outside as read** |
+| US12436897B2 (NVIDIA) cl 1/8/15 | a method that chooses a policy | **outside as read** while the caller states the priority |
+| US12124383B2 (Intel) cl 1/10/16 | GPU hardware | **outside as read** for what Unpopped ships; **needs more** for NVIDIA hardware running the hint |
+| US12182035B2 (Intel) cl 1/9/16 | GPU cache controller | **outside as read** for what Unpopped ships; **needs more** for NVIDIA hardware running the hint; broad, and it also reads on the shipped U102 L1 eviction priority (shipped code stays, board 540-B) |
+
+Board 630 A accepted these with the feature NVIDIA-only. That is a risk decision, not a reading. Re-read for: a pass or planner that picks the priority itself, a non-NVIDIA lowering, or continuations of 17/862,739 or 17/428,529.
+
+### TileGather (value gather between opaque static-shape tiles, by an index tile)
+
+Charted at `origin/main` aa3661bc as a statement design: IR, checker and CPU oracle only; no memory address, copy engine, sync object or emitter. Eight web searches.
+
+**The statement as specified: outside as read** against the independent claims of US12112167B2, US20220197974A1 (publication), US20200210188A1 (abandoned) and US10180838B2 (Intel); US11321092B1 (Habana); US12481500B2 (NVIDIA); US12277494B2, US11972348B2, US12079724B2 and US12783886B2 (Apple); and US9836691B1, US20210173646A1, US20180204117A1, US10223334B1 and US20230102279A1. US11550736B1, US9753889B2 and US11003606B2 stand from the earlier gather read (claims not re-read).
+
+**A program, not the statement: needs more** against the method claim 8 of US12079724B2 and of US12783886B2 (Apple; the claim recites no circuit): an indexed fetch followed by a convolution. TileGather does not create this; the shipped indexed gather with a windowed contraction can express it too.
+
+The ground of the NVIDIA-only restriction on bulk tensor-map copies (board 625) does not apply to TileGather. No patent claiming a compiler-IR gather over a tile value surfaced; that class is **NOT CLEARED, unread**. Re-read at any emitter lowering, and for a two-source form, a mask or skip value in the index, or a source in external memory.
+
+— lane: unpopped-patents-1
