@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.126.0` — **BREAKING**: complex element lanes in kernels; unsupported complex nodes are refused (ThunderKittens 8)
+
+- In a kernel body `BitcastPacked(z, F32, 2)` reads a `Complex64` as its `(re, im)` lanes (`F64` for `Complex128`), and `Bitcast` of a two-lane `Pack` builds one, so real part, imaginary part, conjugate and negation can be written.
+- `check_kernel` now refuses a `Unary`, `Binary`, `Fma` or `Qualified` node with a complex operand, and a `Select` with a complex condition, with the new `TypeError::ComplexOperation`. The interpreter has no result for any of them.
+
+- `ScalarExpr::IntOp3(IntOp3, a, b, c)` is a three-operand operation on 32-bit integers: `Lop3(lut)`, `Prmt(PrmtMode)`, `FunnelShift { left, clamp }` and `PackSat { signed, bits }`, each as PTX ISA 9.5 defines it. Kernel bodies only.
+- The interpreter runs it. Every emitter here declines it by name; `DeclinedOp::IntOp3` is the new reason.
+
+- `CollectiveKind::TransposeM8N8` transposes an 8 by 8 matrix of 16-bit elements held across a 32-lane warp, each lane's two elements packed in a `U32` (PTX `movmatrix.sync.aligned.m8n8.trans.b16`). The interpreter runs it; cpu_c declines it by name. The layouts follow the PTX ISA's two fragment figures.
+
+---
+
 ## `0.125.2` — an assignment evaluates its right side first
 
 `unpopped-convert`: an assignment to a buffer or array element whose sides write something (`a[i++] = i`) now evaluates the right side before the target, as C++17 does (`tests/kernel_body_assignment_order.rs`, expected values from MSVC). A member of such a target declines.
