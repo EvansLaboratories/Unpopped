@@ -5,6 +5,9 @@ use super::globals::fold_with;
 use super::pointer::byte_size;
 use super::*;
 
+/// A place in memory and the type of the element there.
+type Slot = (Place, E);
+
 /// A value and its element type.
 type Typed = (ScalarExpr, E);
 
@@ -141,11 +144,22 @@ impl<'s, 't> Walker<'s, 't> {
             }
             None => rhs,
         };
+        // these resolve the target before the right side, so a target that writes something (`d[i++].x = i`) declines
+        if matches!(lhs.kind(), "field_expression") && self.may_write(lhs) {
+            return self.not_yet(
+                lhs,
+                "an assignment to a member of a target with a side effect",
+            );
+        }
         match lhs.kind() {
             "identifier" => self.assign_local(lhs, &op, rhs, out),
             "subscript_expression" | "pointer_expression" => {
                 if self.assign_pointer_element(lhs, &op, rhs, out)? {
                     return Ok(());
+                }
+                if self.may_write(lhs) && self.vector_target(lhs)?.is_some() {
+                    return self
+                        .not_yet(lhs, "a vector stored through a target with a side effect");
                 }
                 if self.vector_store(lhs, &op, rhs, out)? {
                     return Ok(());
@@ -239,6 +253,17 @@ impl<'s, 't> Walker<'s, 't> {
         rhs: Node<'_>,
         out: &mut Vec<Stmt>,
     ) -> R<()> {
+        // C++17 evaluates the right side first. That only shows when a side writes something, and then its value is taken now
+        if self.may_write(lhs) || self.may_write(rhs) {
+            let (r, rt) = self.expr(rhs)?;
+            let value = self.new_local(rt);
+            self.hoisted.push(Stmt::Let {
+                local: value,
+                init: r,
+            });
+            let target = self.element_place(lhs)?;
+            return self.store_value(target, lhs, op, (ScalarExpr::Local(value), rt), out);
+        }
         let target = self.element_place(lhs)?;
         self.assign_place(target, lhs, op, rhs, out)
     }
@@ -252,11 +277,23 @@ impl<'s, 't> Walker<'s, 't> {
         rhs: Node<'_>,
         out: &mut Vec<Stmt>,
     ) -> R<()> {
-        // before `rhs`, which may go through pointers of its own
+        let value = self.expr(rhs)?;
+        self.store_value((place, elem), lhs, op, value, out)
+    }
+
+    /// [`Self::assign_place`] with the right side already evaluated.
+    fn store_value(
+        &mut self,
+        target: Slot,
+        lhs: Node<'_>,
+        op: &str,
+        value: Typed,
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let ((place, elem), (r, rt)) = (target, value);
         let boolean = self.is_bool_place(&place);
-        let (r, rt) = self.expr(rhs)?;
         let value = if op.is_empty() {
-            self.convert_c(r, (rt, elem), boolean, rhs)?
+            self.convert_c(r, (rt, elem), boolean, lhs)?
         } else {
             let local = self.new_local(elem);
             self.hoisted.push(Stmt::Load {

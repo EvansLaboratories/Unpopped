@@ -38,6 +38,23 @@ impl<'s, 't> Walker<'s, 't> {
         Ok((ScalarExpr::Local(copy), ty))
     }
 
+    /// Whether evaluating `n` may write something: an assignment, an increment, or a call that can (a function or lambda of
+    /// the source, a method, an atomic).
+    pub(super) fn may_write(&self, n: Node<'_>) -> bool {
+        let own = match n.kind() {
+            "assignment_expression" | "update_expression" => true,
+            "call_expression" => n.child_by_field_name("function").is_none_or(|f| {
+                let name = text(f, self.src);
+                matches!(f.kind(), "field_expression" | "template_function")
+                    || name.starts_with("atomic")
+                    || self.functions.contains_key(name)
+            }),
+            _ => false,
+        };
+        let mut c = n.walk();
+        own || n.children(&mut c).any(|k| self.may_write(k))
+    }
+
     /// `a, b` as a value: `a` for its effect, then `b`.
     pub(super) fn comma_value(&mut self, n: Node<'_>) -> R<(ScalarExpr, E)> {
         let (Some(left), Some(right)) = (
