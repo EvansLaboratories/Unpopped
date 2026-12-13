@@ -37,6 +37,11 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return self.not_yet(n, "an increment of an unexpected shape");
         };
+        let mut stepped = Vec::new();
+        if let Some((value, ty)) = self.step_element(n, &mut stepped)? {
+            self.hoisted.append(&mut stepped);
+            return Ok((ScalarExpr::Local(value), ty));
+        }
         let Some(Sym::Scalar(local, ty, _)) = self.lookup(text(arg, self.src)) else {
             return self.not_yet(
                 arg,
@@ -85,6 +90,8 @@ impl<'s, 't> Walker<'s, 't> {
             "conditional_expression" => self.conditional(n),
             "cast_expression" => self.cast_node(n),
             "update_expression" => self.update_value(n),
+            "assignment_expression" => self.assignment_value(n),
+            "comma_expression" => self.comma_value(n),
             "subscript_expression" | "pointer_expression" => {
                 if let Some(r) = self.layout_member(n)? {
                     return Ok(r);
