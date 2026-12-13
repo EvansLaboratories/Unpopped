@@ -86,6 +86,13 @@ pub(crate) fn admit_launch(k: &KernelFn) -> Result<(), LowerError> {
             info.threads()
         )));
     }
+    if k.launch
+        .is_some_and(|l| l.fallback_cluster.is_some() || l.dependent_launch)
+    {
+        return Err(refuse(
+            "a launch with a fallback cluster shape or a dependent-launch opt-in is lowered by an NVIDIA emitter only",
+        ));
+    }
     // asked before the allocations, so the kernel is declined by the statement's name and not by its tensor memory
     if let Some(what) = nvidia_only_statement(&k.body.0) {
         return Err(refuse(format!(
