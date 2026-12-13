@@ -110,6 +110,7 @@ mod loops;
 mod loops_support;
 mod memcpy;
 mod methods;
+mod namespaces;
 mod parameters;
 mod places;
 mod pointer;
@@ -267,6 +268,24 @@ fn index_declarations<'s, 't>(w: &mut Walker<'s, 't>, root: Node<'t>, src: &'s s
     }
 }
 
+/// Declines a kernel that reaches a name two namespaces declare. Run on the source as written: the rewrite passes move and
+/// rename template instances, which would hide which namespace they came from.
+fn refuse_namespace_clash(fe: &Frontend, name: &str, src: &str) -> Result<(), KernelLiftError> {
+    let Some(tree) = (fe.parse)(src) else {
+        return Ok(()); // the walk reports the syntax error
+    };
+    let root = tree.root_node();
+    let clash =
+        find_function(root, src, name).and_then(|func| namespaces::ambiguity(root, func, src));
+    match clash {
+        Some((name, line)) => Err(KernelLiftError::NotYetLifted {
+            construct: format!("`{name}`, which is declared in more than one namespace"),
+            line,
+        }),
+        None => Ok(()),
+    }
+}
+
 fn lift_preprocessed(
     fe: &Frontend,
     name: &str,
@@ -276,6 +295,7 @@ fn lift_preprocessed(
     let text = context::blank_pointer_shared(&pre.text);
     let src = text.as_str();
     let unexpanded = pre.unexpanded.clone();
+    refuse_namespace_clash(fe, name, src)?;
     let expanded = expand_kernel_source(fe, name, ctx, src)?;
     let src = expanded.as_str();
     let tree = (fe.parse)(src).ok_or(KernelLiftError::SyntaxError { line: 0 })?;

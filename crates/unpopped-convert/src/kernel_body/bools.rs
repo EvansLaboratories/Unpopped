@@ -83,10 +83,13 @@ impl<'s, 't> Walker<'s, 't> {
             "cast_expression" => v
                 .child_by_field_name("type")
                 .is_some_and(|t| self.is_bool_name(text(t, self.src))),
-            "identifier" if self.lookup(text(v, self.src)).is_none() => self
-                .consts
-                .get(text(v, self.src))
-                .is_some_and(|(t, _)| self.is_bool_name(t)),
+            "identifier" if self.lookup(text(v, self.src)).is_none() => {
+                super::namespaces::resolve(&self.consts, text(v, self.src), v, self.src)
+                    .ok()
+                    .flatten()
+                    .and_then(|k| self.consts.get(k))
+                    .is_some_and(|(t, _)| self.is_bool_name(t))
+            }
             "identifier" => matches!(
                 self.lookup(text(v, self.src)),
                 Some(Sym::Scalar(l, ..)) if self.bools.locals.contains(&l)
