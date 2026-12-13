@@ -172,6 +172,17 @@ pub struct LaunchShape {
     /// scalar arguments. `None` (the default): `grid` is the grid.
     #[serde(default)]
     pub grid_dims: Option<[GridDim; 3]>,
+    /// The cluster shape the launch may fall back to when clusters of [`cluster`](Self::cluster) blocks cannot be
+    /// scheduled (CUDA's minimum cluster dimensions; CuTe DSL `fallback_cluster`). No axis exceeds `cluster`'s, the grid
+    /// is a multiple of it and it is not `cluster` itself. The interpreter always runs `cluster`, so a kernel must be
+    /// right for either shape; `unpopped-cpu-c` refuses a launch that names one.
+    #[serde(default)]
+    pub fallback_cluster: Option<[u32; 3]>,
+    /// The launch opts in to programmatic dependent launch: it may start before the grid it depends on has finished, and
+    /// orders itself with [`Stmt::GridDepWait`](crate::kernel::Stmt::GridDepWait). A host-side launch attribute: the
+    /// interpreter does not read it; `unpopped-cpu-c` refuses a launch that sets it.
+    #[serde(default)]
+    pub dependent_launch: bool,
 }
 
 /// One extent of a launch grid that is not a number fixed in the kernel (ROADMAP U22).
@@ -236,7 +247,23 @@ impl LaunchShape {
             cluster: None,
             devices: 1,
             grid_dims: None,
+            fallback_cluster: None,
+            dependent_launch: false,
         }
+    }
+
+    /// The same launch allowed to fall back to clusters of `dims` blocks (see [`LaunchShape::fallback_cluster`]).
+    #[must_use]
+    pub const fn with_fallback_cluster(mut self, dims: [u32; 3]) -> Self {
+        self.fallback_cluster = Some(dims);
+        self
+    }
+
+    /// The same launch opted in to programmatic dependent launch (see [`LaunchShape::dependent_launch`]).
+    #[must_use]
+    pub const fn with_dependent_launch(mut self) -> Self {
+        self.dependent_launch = true;
+        self
     }
 
     /// The same launch with a grid derived from scalar parameters (ROADMAP U22). `grid` becomes `[1, 1, 1]` and is not
