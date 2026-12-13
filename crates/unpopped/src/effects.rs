@@ -547,7 +547,9 @@ impl<'a> Walk<'a> {
                     TileShapeOp::Slice { a, .. }
                     | TileShapeOp::Flip { a, .. }
                     | TileShapeOp::Reshape { a } => self.read_alloc(*a),
-                    TileShapeOp::Concat { a, b, .. } | TileShapeOp::Interleave { a, b, .. } => {
+                    TileShapeOp::Concat { a, b, .. }
+                    | TileShapeOp::Interleave { a, b, .. }
+                    | TileShapeOp::Gather { a, index: b, .. } => {
                         self.read_alloc(*a);
                         self.read_alloc(*b);
                     }

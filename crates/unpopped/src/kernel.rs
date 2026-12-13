@@ -3208,6 +3208,17 @@ pub enum TileShapeOp {
         /// The tile read.
         a: u32,
     },
+    /// Elements of `a` picked along `axis` by the positions in the tile `index`: on axis 1, `d[r][c] = a[r][index[r][c]]`,
+    /// and on axis 0, `d[r][c] = a[index[r][c]][c]`. `index` is an `I32` tile of `d`'s shape and holder, and `a` has `d`'s
+    /// length on the other axis. A position outside `a` traps (`KernelTrap::AllocOutOfBounds`).
+    Gather {
+        /// The tile read.
+        a: u32,
+        /// The tile of positions.
+        index: u32,
+        /// 0 or 1.
+        axis: u8,
+    },
     /// `start + i * step` at row-major position `i`, wrapping at 32 bits. `d` is an `I32` tile, and `start` and `step`
     /// are `I32` values.
     Arange {

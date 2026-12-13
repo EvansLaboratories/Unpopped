@@ -205,6 +205,11 @@ fn check_tile_shape(k: &KernelFn, sc: &Scope, d: u32, op: &TileShapeOp) -> Resul
             let from = source(k, d, *a)?;
             u64::from(from[0]) * u64::from(from[1]) == u64::from(rows) * u64::from(cols)
         }
+        TileShapeOp::Gather { a, index, axis } => {
+            check_gather_index(k, d, *index)?;
+            let other = 1 - side(d, *axis)?;
+            source(k, d, *a)?[other] == to[other]
+        }
         TileShapeOp::Arange { start, step } => {
             check_arange(k, sc, d, elem, [start, step])?;
             true
@@ -226,6 +231,21 @@ fn concat_fits(to: [u32; 2], [x, y]: [[u32; 2]; 2], along: usize) -> bool {
     x[other] == to[other]
         && y[other] == to[other]
         && u64::from(x[along]) + u64::from(y[along]) == u64::from(to[along])
+}
+
+/// The index tile of a gather into `d`: `I32`, of `d`'s shape and holder.
+fn check_gather_index(k: &KernelFn, d: u32, index: u32) -> Result<(), KernelError> {
+    let (rows, cols, elem) = tile_of(k, index)?;
+    let (to_rows, to_cols, _) = tile_of(k, d)?;
+    let same_holder = k.allocs[index as usize].space == k.allocs[d as usize].space;
+    if elem == I32 && (rows, cols) == (to_rows, to_cols) && same_holder {
+        Ok(())
+    } else {
+        Err(refuse(
+            d,
+            "a gather index that is not an I32 tile of the shape and holder of the tile written",
+        ))
+    }
 }
 
 fn check_arange(

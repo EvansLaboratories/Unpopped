@@ -7,7 +7,7 @@ use unpopped::kernel::{
     Block, BufferRole, KernelError, KernelFn, Param, Place, Stmt, TileShapeOp, check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
-use unpopped::oracle::kernel_eval::KernelArg;
+use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
 use unpopped::oracle::kernel_launch::run_launch;
 use unpopped_vocab::ElementKind::{self, I32};
 
@@ -59,9 +59,16 @@ fn kernel(shape: (u32, u32), op: TileShapeOp) -> KernelFn {
 fn run(shape: (u32, u32), op: TileShapeOp) -> Vec<i32> {
     let k = kernel(shape, op);
     assert_eq!(check_kernel(&k), Ok(()));
+    let mut args = buffers(shape);
+    run_launch(&k, &mut args).expect("runs");
+    read(&args[1])
+}
+
+/// The source `0..16` and a zeroed output of the elements of `shape`.
+fn buffers(shape: (u32, u32)) -> Vec<KernelArg> {
     let len = i64::from(shape.0 * shape.1);
     let input: Vec<u8> = (0..16_i32).flat_map(i32::to_le_bytes).collect();
-    let mut args = vec![
+    vec![
         KernelArg::Buffer(TypedBuffer::new(I32, vec![16], vec![1], input)),
         KernelArg::Buffer(TypedBuffer::new(
             I32,
@@ -69,9 +76,11 @@ fn run(shape: (u32, u32), op: TileShapeOp) -> Vec<i32> {
             vec![1],
             vec![0; len as usize * 4],
         )),
-    ];
-    run_launch(&k, &mut args).expect("runs");
-    let KernelArg::Buffer(b) = &args[1] else {
+    ]
+}
+
+fn read(out: &KernelArg) -> Vec<i32> {
+    let KernelArg::Buffer(b) = out else {
         unreachable!("a buffer")
     };
     let four = |c: &[u8]| i32::from_le_bytes(c.try_into().unwrap());
@@ -205,4 +214,69 @@ fn shapes_types_and_axes_are_checked() {
     let mut floats = kernel((2, 4), TileShapeOp::Reshape { a: 0 });
     floats.allocs[2] = tile(2, 4, ElementKind::F32);
     assert!(check_kernel(&floats).is_err(), "another element type");
+}
+
+/// Tile 0 is `0..8` as 2 x 4; tile 3, of `shape`, holds `positions`; gather along `axis` into tile 2.
+fn gather(shape: (u32, u32), positions: ScalarExpr, step: i128, axis: u8) -> KernelFn {
+    let op = TileShapeOp::Gather {
+        a: 0,
+        index: 3,
+        axis,
+    };
+    let mut k = kernel(shape, op);
+    k.allocs.push(tile(shape.0, shape.1, I32));
+    let fill = Stmt::TileShape {
+        d: 3,
+        op: TileShapeOp::Arange {
+            start: positions,
+            step: int(step),
+        },
+    };
+    k.body.0.insert(2, fill);
+    k
+}
+
+fn gathered(shape: (u32, u32), start: i128, step: i128, axis: u8) -> Result<Vec<i32>, KernelTrap> {
+    let k = gather(shape, int(start), step, axis);
+    assert_eq!(check_kernel(&k), Ok(()));
+    let mut args = buffers(shape);
+    run_launch(&k, &mut args)?;
+    Ok(read(&args[1]))
+}
+
+#[test]
+fn a_gather_picks_along_either_axis() {
+    // positions 3, 2, 1, 0 in the only row: each row of the source is picked in reverse
+    assert_eq!(
+        gathered((1, 4), 3, -1, 0).ok(),
+        None,
+        "a position past two rows"
+    );
+    assert_eq!(gathered((2, 2), 3, -1, 1), Ok(vec![3, 2, 5, 4]));
+    assert_eq!(gathered((1, 4), 1, 0, 0), Ok(vec![4, 5, 6, 7]));
+}
+
+#[test]
+fn a_gather_position_outside_the_source_traps() {
+    for start in [-1, 4] {
+        let got = gathered((2, 2), start, 0, 1);
+        assert_eq!(
+            got,
+            Err(KernelTrap::AllocOutOfBounds { alloc: 0 }),
+            "{start}"
+        );
+    }
+}
+
+#[test]
+fn a_gather_index_and_shapes_are_checked() {
+    let refused = |k: KernelFn| {
+        let r = check_kernel(&k);
+        assert!(matches!(r, Err(KernelError::Tile { .. })), "{r:?}");
+    };
+    refused(gather((2, 2), int(0), 0, 2));
+    refused(gather((3, 2), int(0), 0, 1));
+    let mut other = gather((2, 2), int(0), 0, 1);
+    other.allocs[3] = tile(2, 3, I32);
+    refused(other);
 }

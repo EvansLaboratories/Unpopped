@@ -63,6 +63,7 @@ impl Machine<'_> {
         let out = match op {
             TileShapeOp::Arange { start, step } => self.tile_arange(to, start, step)?,
             TileShapeOp::Reshape { a } => self.private_all(*a)?,
+            TileShapeOp::Gather { a, index, axis } => self.tile_gather(*a, *index, *axis)?,
             TileShapeOp::Slice { a, origin } => {
                 let from = self.tile_view(*a)?;
                 positions(to)
@@ -95,6 +96,25 @@ impl Machine<'_> {
             self.tile_write(d, i, v)?;
         }
         Ok(())
+    }
+
+    /// The elements of `a` at the positions `index` holds, one per position of `index`.
+    fn tile_gather(&mut self, a: u32, index: u32, axis: u8) -> Result<Vec<Val>, KernelTrap> {
+        let from = self.tile_view(a)?;
+        let at = self.tile_view(index)?;
+        let limit = if axis == 0 { from.rows } else { from.cols };
+        positions((at.rows, at.cols))
+            .map(|(r, c)| {
+                let i = u32::try_from(at.at(r, c).i128())
+                    .ok()
+                    .filter(|i| *i < limit)
+                    .ok_or(KernelTrap::AllocOutOfBounds { alloc: a })?;
+                Ok(match axis {
+                    0 => from.at(i, c),
+                    _ => from.at(r, i),
+                })
+            })
+            .collect()
     }
 
     fn tile_arange(
