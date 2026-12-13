@@ -153,7 +153,9 @@ pub(crate) fn check_coord_admissibility(op: &OpDef, key: &StructureKey) -> Resul
                 walk(a, op_name, dtype, rank, elementwise)?;
                 walk(b, op_name, dtype, rank, elementwise)
             }
-            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
+            ScalarExpr::Select(c, a, b)
+            | ScalarExpr::Fma(c, a, b)
+            | ScalarExpr::IntOp3(_, c, a, b) => {
                 walk(c, op_name, dtype, rank, elementwise)?;
                 walk(a, op_name, dtype, rank, elementwise)?;
                 walk(b, op_name, dtype, rank, elementwise)
@@ -343,7 +345,9 @@ pub(crate) fn check_typed_admissibility_for(
                 walk(a, compute, false)?;
                 walk(b, compute, false)
             }
-            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
+            ScalarExpr::Select(c, a, b)
+            | ScalarExpr::Fma(c, a, b)
+            | ScalarExpr::IntOp3(_, c, a, b) => {
                 walk(c, compute, false)?;
                 walk(a, compute, false)?;
                 walk(b, compute, false)

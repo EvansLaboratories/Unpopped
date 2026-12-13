@@ -1256,7 +1256,9 @@ pub fn params_used(e: &ScalarExpr) -> Vec<u8> {
                 rec(a, out);
                 rec(b, out);
             }
-            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
+            ScalarExpr::Select(c, a, b)
+            | ScalarExpr::Fma(c, a, b)
+            | ScalarExpr::IntOp3(_, c, a, b) => {
                 rec(c, out);
                 rec(a, out);
                 rec(b, out);
@@ -1346,9 +1348,9 @@ pub fn assert_no_int_div_or_const(
             "c-family lowering: Fma at an integer dtype ({dtype:?}) — a fused multiply-add \
              rounds once and has no integer meaning; the plan gate rejects this"
         ),
-        ScalarExpr::IntOp3(..) => panic!(
-            "c-family lowering: IntOp3 is a kernel-layer node; the plan gate rejects it"
-        ),
+        ScalarExpr::IntOp3(..) => {
+            panic!("c-family lowering: IntOp3 is a kernel-layer node; the plan gate rejects it")
+        }
         ScalarExpr::Cast(_, _) | ScalarExpr::Bitcast(_, _) => panic!(
             "c-family lowering: Cast/Bitcast at an integer compute dtype ({dtype:?}) — \
              typed expressions are float-compute only in v1; the plan gate rejects this"

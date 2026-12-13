@@ -1020,7 +1020,9 @@ pub(crate) fn operands(e: &ScalarExpr) -> Vec<&ScalarExpr> {
         | ScalarExpr::Qualified(x, _)
         | ScalarExpr::Extract(x, _)
         | ScalarExpr::BitcastPacked(x, ..) => vec![x],
-        ScalarExpr::Fma(a, b, c) | ScalarExpr::Select(a, b, c) | ScalarExpr::IntOp3(_, a, b, c) => vec![a, b, c],
+        ScalarExpr::Fma(a, b, c) | ScalarExpr::Select(a, b, c) | ScalarExpr::IntOp3(_, a, b, c) => {
+            vec![a, b, c]
+        }
         ScalarExpr::Field(x, _) => vec![x],
         ScalarExpr::Pack(xs)
         | ScalarExpr::Aggregate(xs)

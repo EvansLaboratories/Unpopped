@@ -152,7 +152,9 @@ fn children(e: &ScalarExpr) -> Vec<&ScalarExpr> {
         | ScalarExpr::Extract(x, _)
         | ScalarExpr::Field(x, _)
         | ScalarExpr::BitcastPacked(x, ..) => vec![x],
-        ScalarExpr::Fma(a, b, c) | ScalarExpr::Select(a, b, c) | ScalarExpr::IntOp3(_, a, b, c) => vec![a, b, c],
+        ScalarExpr::Fma(a, b, c) | ScalarExpr::Select(a, b, c) | ScalarExpr::IntOp3(_, a, b, c) => {
+            vec![a, b, c]
+        }
         ScalarExpr::Pack(xs)
         | ScalarExpr::Aggregate(xs)
         | ScalarExpr::ExternPure { args: xs, .. } => xs.iter().collect(),

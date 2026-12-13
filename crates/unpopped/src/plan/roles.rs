@@ -236,7 +236,9 @@ pub(super) fn assert_valid_multi_output(op: &OpDef, key: &StructureKey) {
                 check_body(a, n_inputs, name);
                 check_body(b, n_inputs, name);
             }
-            ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
+            ScalarExpr::Select(c, a, b)
+            | ScalarExpr::Fma(c, a, b)
+            | ScalarExpr::IntOp3(_, c, a, b) => {
                 check_body(c, n_inputs, name);
                 check_body(a, n_inputs, name);
                 check_body(b, n_inputs, name);

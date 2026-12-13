@@ -508,12 +508,7 @@ pub enum ScalarExpr {
     Fma(Box<ScalarExpr>, Box<ScalarExpr>, Box<ScalarExpr>),
     /// A three-operand operation on 32-bit integers ([`IntOp3`]), operands `(a, b, c)` as PTX orders them. Every
     /// operand is `U32` or `I32` and the node is `U32`. Kernel bodies only: a plan body is refused.
-    IntOp3(
-        IntOp3,
-        Box<ScalarExpr>,
-        Box<ScalarExpr>,
-        Box<ScalarExpr>,
-    ),
+    IntOp3(IntOp3, Box<ScalarExpr>, Box<ScalarExpr>, Box<ScalarExpr>),
     /// Convert the VALUE of the operand to another type, with explicit rounding and
     /// saturation ([`CastSpec`]). The node's type is `spec.to`; see
     /// `docs/ir-typed-expressions.md` for the typing rules and the legality table.
