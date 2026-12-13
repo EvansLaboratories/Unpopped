@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.124.1` — narrow increments, narrow loop counters and `sizeof` of a value lift
+
+`unpopped-convert`: the C-family walker lifts `++`/`--` on integers narrower than `int`, `for` loops with a narrow counter, and `sizeof` of a local, an array, an array element or a pointed-to element. These declined before. Verified on the launch oracle (`tests/kernel_body_narrow_increment_sizeof.rs`).
+
+---
+
 ## `0.124.0` — **BREAKING**: `Stmt::MbarInval`, invalidating an `mbarrier`
 
 `Stmt::MbarInval` (union row Triton 57, `mbarrier.inval`) invalidates the barrier at a place, so its element can be used
