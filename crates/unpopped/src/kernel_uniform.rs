@@ -612,6 +612,7 @@ impl Walk<'_> {
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05CommitMulticast { .. }
             | Stmt::Tcgen05Ld { .. }
+            | Stmt::Tcgen05St { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
             | Stmt::Tcgen05RelinquishPermit

@@ -556,6 +556,7 @@ impl<'a> Machine<'a> {
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
+            | Stmt::Tcgen05St { .. }
             | Stmt::Tcgen05Shift { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
@@ -868,6 +869,12 @@ impl<'a> Machine<'a> {
                 count,
                 dst,
             } => self.tcgen05_ld(*src, col, *count, *dst)?,
+            Stmt::Tcgen05St {
+                dst,
+                col,
+                count,
+                src,
+            } => self.tcgen05_st(*dst, col, *count, *src)?,
             Stmt::AsyncCommit => self.async_commit()?,
             Stmt::AsyncWait { pending } => self.async_wait(*pending)?,
             Stmt::CopyBulkStore { dst, src, elems } => self.copy_bulk_store(dst, src, *elems)?,

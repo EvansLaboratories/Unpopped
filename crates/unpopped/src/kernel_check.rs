@@ -699,6 +699,7 @@ fn check_sync_stmt(
         | Stmt::MmaRawDescriptor { .. }
         | Stmt::Tcgen05CommitMulticast { .. }
         | Stmt::Tcgen05Ld { .. }
+        | Stmt::Tcgen05St { .. }
         | Stmt::Tcgen05Alloc { .. }
         | Stmt::Tcgen05Dealloc { .. }
         | Stmt::Tcgen05RelinquishPermit => tcgen05::check_tcgen05(k, st, sc)?,
@@ -1124,6 +1125,7 @@ fn check_stmt(
         | Stmt::Tcgen05Commit { .. }
         | Stmt::Tcgen05CommitMulticast { .. }
         | Stmt::Tcgen05Ld { .. }
+        | Stmt::Tcgen05St { .. }
         | Stmt::Tcgen05Alloc { .. }
         | Stmt::Tcgen05Dealloc { .. }
         | Stmt::Tcgen05RelinquishPermit

@@ -461,6 +461,29 @@ impl Machine<'_> {
         Ok(())
     }
 
+    /// Run a `Tcgen05St`: `count` elements of `src` into this thread's lane, from column `col`.
+    pub(super) fn tcgen05_st(
+        &mut self,
+        dst: u32,
+        col: &ScalarExpr,
+        count: u32,
+        src: u32,
+    ) -> Result<(), KernelTrap> {
+        let t = self.exec_val(ExecId::ThreadIdx(0))? as usize;
+        self.require_tmem(dst)?;
+        let lane = 32 * ((t / 32) % 4) + t % 32;
+        let cols = self.tmem_columns(dst);
+        let col0 = usize::try_from(self.wgmma_int(col)?)
+            .ok()
+            .filter(|c| c + count as usize <= cols)
+            .ok_or(KernelTrap::AllocOutOfBounds { alloc: dst })?;
+        for j in 0..count as usize {
+            let v = self.alloc_load(src, &cell(j))?;
+            self.alloc_store(dst, &cell(lane * cols + col0 + j), v)?;
+        }
+        Ok(())
+    }
+
     /// Run a `Tcgen05Ld`: this thread's lane, `count` columns from `col`, into `dst`.
     pub(super) fn tcgen05_ld(
         &mut self,

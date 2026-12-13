@@ -8,7 +8,7 @@ use unpopped::oracle::kernel_launch::run_launch_module;
 use unpopped_vocab::ElementKind::U32;
 
 fn kernel(acquire: bool, cluster: bool) -> KernelFn {
-    let mut launch = LaunchShape::new([2, 1, 1], [32, 1, 1]);
+    let mut launch = LaunchShape::new([32, 1, 1], [2, 1, 1]);
     if cluster {
         launch = launch.with_cluster([2, 1, 1]);
     }

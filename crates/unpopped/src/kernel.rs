@@ -2268,6 +2268,22 @@ pub enum Stmt {
         /// The `Private` allocation receiving them (at least `count` elements of the tensor element type).
         dst: u32,
     },
+    /// `tcgen05.st.32x32b` (union rows CuTe 46, Triton 59, CUTLASS 67): each thread writes elements `0..count` of its
+    /// `Private` allocation `src` into `count` consecutive columns from `col` of its tensor-memory lane, the lane
+    /// [`Stmt::Tcgen05Ld`] reads. Two warps of one block that reach the same lane race. `tcgen05.wait::st` and the
+    /// other shapes are not modelled.
+    ///
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
+    Tcgen05St {
+        /// The `Tensor` allocation written.
+        dst: u32,
+        /// The first column. An integer expression.
+        col: ScalarExpr,
+        /// How many columns: a power of two, 1 to 128.
+        count: u32,
+        /// The `Private` allocation holding them (at least `count` elements of the tensor element type).
+        src: u32,
+    },
     /// An asynchronous copy of `elems` contiguous elements from the global buffer place `src` to the `Shared`
     /// allocation place `dst`, issued by one thread (`cp.async`; ROADMAP U8 S1, `docs/options-u8-copy-atoms.md`). It
     /// lands only when a later [`Stmt::AsyncWait`] covers its group: `elems` times the element size is 4, 8 or 16

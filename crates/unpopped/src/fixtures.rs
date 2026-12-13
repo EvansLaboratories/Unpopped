@@ -185,6 +185,7 @@ variants! {
     Tcgen05Dealloc { .. },
     Tcgen05RelinquishPermit,
     Tcgen05Ld { .. },
+    Tcgen05St { .. },
     CopyAsync { .. },
     CopyBulk { .. },
     CopyBulkMulticast { .. },
@@ -1556,6 +1557,25 @@ fn tcgen05_ld() -> KernelFn {
     ])
 }
 
+/// `Tcgen05St`: `tcgen05.st.32x32b` of 8 columns, from a `Private` fragment.
+fn tcgen05_st() -> KernelFn {
+    f32_kernel(
+        "tcgen05_st",
+        &[],
+        vec![Stmt::Tcgen05St {
+            dst: 0,
+            col: u(0),
+            count: 8,
+            src: 1,
+        }],
+    )
+    .with_launch(warpgroup())
+    .with_allocs(vec![
+        alloc("tmem", MemorySpace::Tensor, F32, 128 * 8),
+        alloc("frag", MemorySpace::Private, F32, 8),
+    ])
+}
+
 /// `Tcgen05Shift`: `tcgen05.shift.down.cta_group::1` on the first 32 lanes, issued by thread 0.
 fn tcgen05_shift() -> KernelFn {
     f32_kernel(
@@ -2202,6 +2222,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Tcgen05Dealloc", k(tcgen05_dealloc())),
         ("Tcgen05RelinquishPermit", k(tcgen05_relinquish_permit())),
         ("Tcgen05Ld", k(tcgen05_ld())),
+        ("Tcgen05St", k(tcgen05_st())),
         ("CopyAsync", k(copy_async())),
         ("CopyBulk", k(copy_bulk())),
         ("CopyBulkMulticast", k(copy_bulk_multicast())),
@@ -2526,7 +2547,7 @@ pub fn needs(name: &str) -> &'static str {
         "MmaRawDescriptor" => "warpgroup launch, shared operands, tensor memory",
         "Tcgen05Commit" => "warpgroup launch, mbarrier",
         "Tcgen05CommitMulticast" => "warpgroup launch, two-block cluster, mbarrier",
-        "Tcgen05Ld" => "warpgroup launch, tensor memory",
+        "Tcgen05Ld" | "Tcgen05St" => "warpgroup launch, tensor memory",
         "Tcgen05Alloc" | "Tcgen05Dealloc" => "warpgroup launch, tensor memory",
         "Tcgen05RelinquishPermit" => "warpgroup launch",
         "CollectiveTuple" | "Call" | "CallTuple" | "LaunchGrid" | "ExternCall" => "module",
@@ -2570,10 +2591,10 @@ mod tests {
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
         // U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
-        // `ClusterProxyFence` one
+        // `ClusterProxyFence` and `Tcgen05St` one each
         assert_eq!(
             ALL.len(),
-            108,
+            109,
             "the Stmt variants this list was written for"
         );
     }
