@@ -457,6 +457,7 @@ impl<'a> Machine<'a> {
             | Stmt::Sample { .. }
             | Stmt::BindlessLoad { .. }
             | Stmt::BindlessStore { .. }
+            | Stmt::LaneShuffle { .. }
             | Stmt::Assign { .. }
             | Stmt::Store { .. }
             | Stmt::MaskedStore { .. }
@@ -729,6 +730,20 @@ impl<'a> Machine<'a> {
             } => {
                 let v = self.sample(*buffer, coords, *filter, *address)?;
                 self.locals[*local as usize] = Some(Val::Float(f64::from(v)));
+            }
+            Stmt::LaneShuffle {
+                values,
+                lanes,
+                results,
+            } => {
+                let read = values
+                    .iter()
+                    .map(|v| self.eval_expr(v))
+                    .collect::<Result<Vec<_>, _>>()?;
+                for (&i, &local) in lanes.iter().zip(results) {
+                    let v = read[usize::from(i)];
+                    self.locals[local as usize] = Some(self.settle(local, v));
+                }
             }
             Stmt::Assign { local, value } => {
                 let v = self.eval_value(*local, value)?;

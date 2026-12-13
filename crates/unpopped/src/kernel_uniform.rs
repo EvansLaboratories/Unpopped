@@ -543,6 +543,7 @@ impl Walk<'_> {
             | Stmt::MaskedLoad { .. }
             | Stmt::Sample { .. }
             | Stmt::BindlessLoad { .. }
+            | Stmt::LaneShuffle { .. }
             | Stmt::Assign { .. }
             | Stmt::AtomicRmw { .. }
             | Stmt::AtomicCas { .. }
@@ -696,6 +697,17 @@ impl Walk<'_> {
         match st {
             Stmt::Let { local, init } => {
                 self.mark_by(*local, self.expr(init), self.expr_lane(init));
+            }
+            Stmt::LaneShuffle {
+                values,
+                lanes,
+                results,
+            } => {
+                for (&i, &local) in lanes.iter().zip(results) {
+                    if let Some(value) = values.get(usize::from(i)) {
+                        self.mark_by(local, self.expr(value), self.expr_lane(value));
+                    }
+                }
             }
             Stmt::Load { local, place } => {
                 self.mark_by(
@@ -1000,7 +1012,8 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
                 op: GridRegisterOp::Take { granted },
                 ..
             } => one(*granted, defs),
-            Stmt::CollectiveTuple { results, .. }
+            Stmt::LaneShuffle { results, .. }
+            | Stmt::CollectiveTuple { results, .. }
             | Stmt::CallTuple { results, .. }
             | Stmt::ExternCall { results, .. } => results.iter().for_each(|r| one(*r, defs)),
             Stmt::Call { result, .. } => result.as_slice().iter().for_each(|r| one(*r, defs)),

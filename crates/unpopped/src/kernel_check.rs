@@ -816,6 +816,37 @@ fn check_sync_stmt(
     Ok(())
 }
 
+/// A `LaneShuffle`: values of one scalar type, each index in range, one result local per index.
+fn check_lane_shuffle(
+    k: &KernelFn,
+    (values, lanes, results): (&[ScalarExpr], &[u8], &[u32]),
+    sc: &mut Scope,
+    declared_here: &mut Vec<usize>,
+) -> Result<(), KernelError> {
+    let refuse = |what| Err(KernelError::TypeMismatch { what });
+    if lanes.is_empty() || lanes.len() != results.len() {
+        return refuse("a LaneShuffle takes one result local per lane index, at least one");
+    }
+    if lanes.iter().any(|&i| usize::from(i) >= values.len()) {
+        return refuse("a LaneShuffle lane index past the last value");
+    }
+    let mut ty = None;
+    for value in values {
+        let t = check_expr(k, value, sc)?;
+        if !matches!(t, Ty::Scalar(_)) || ty.replace(t).is_some_and(|first| first != t) {
+            return refuse("the values of a LaneShuffle are scalars of one type");
+        }
+    }
+    // values is not empty: an index is in range of it
+    let Some(ty) = ty else {
+        return refuse("a LaneShuffle lane index past the last value");
+    };
+    for &result in results {
+        declare(k, result, ty, sc, declared_here)?;
+    }
+    Ok(())
+}
+
 /// Whether `scope` is `Warpgroup` in a launch made of whole warpgroups: 32-lane subgroups and a block `[x, 1, 1]` with `x` a
 /// multiple of 128. A `Full` `Barrier` and a `Shuffle` or `Broadcast` collective ask this: a fence, an atomic and an extern
 /// call admit no `Warpgroup` scope.
@@ -1041,6 +1072,11 @@ fn check_stmt(
             declare(k, *local, ty, sc, declared_here)?;
         }
         Stmt::Load { local, place } => check_load(k, *local, place, sc, declared_here)?,
+        Stmt::LaneShuffle {
+            values,
+            lanes,
+            results,
+        } => check_lane_shuffle(k, (values, lanes, results), sc, declared_here)?,
         Stmt::MulticastLoadReduce { .. } => check_multicast_load_reduce(k, st, sc, declared_here)?,
         Stmt::Assign { local, value } => check_assign(k, *local, value, sc)?,
         // a well-formed one was rewritten away by `resolve_aggregates` before this walk

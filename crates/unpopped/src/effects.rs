@@ -360,6 +360,9 @@ impl<'a> Walk<'a> {
                 self.pure_calls(tiles);
                 self.pure_calls(iters_per_tile);
             }
+            Stmt::LaneShuffle { values, .. } => {
+                values.iter().for_each(|v| self.pure_calls(v));
+            }
             Stmt::LetGroup { value, .. } | Stmt::AssignGroup { value, .. } => {
                 self.pure_calls(value);
             }

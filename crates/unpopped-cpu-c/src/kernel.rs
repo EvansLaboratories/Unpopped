@@ -368,6 +368,11 @@ impl Emitter<'_> {
                     "a LaunchGrid is CUDA only and is not spelled for other targets (see Stmt::LaunchGrid)",
                 ));
             }
+            Stmt::LaneShuffle { .. } => {
+                return Err(refuse(
+                    "a LaneShuffle (a vector lane shuffle or rotate) is not spelled by this emitter",
+                ));
+            }
             Stmt::Mma { .. } => return Err(refuse("a Stmt::Mma is block-level only")),
             Stmt::TileLoad { .. }
             | Stmt::TileMma { .. }

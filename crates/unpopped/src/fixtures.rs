@@ -146,6 +146,7 @@ variants! {
     MaskedSync { .. },
     MaskedCollective { .. },
     CollectiveTuple { .. },
+    LaneShuffle { .. },
     Mma { .. },
     MatrixLoad { .. },
     MbarInit { .. },
@@ -1006,6 +1007,25 @@ fn masked_collective() -> KernelFn {
         ],
     )
     .with_launch(warp())
+}
+
+/// `LaneShuffle`: one thread swaps two values.
+fn lane_shuffle() -> KernelFn {
+    f32_kernel(
+        "lane_shuffle",
+        &[F32, F32],
+        vec![
+            Stmt::LaneShuffle {
+                values: vec![c(1.0), c(2.0)],
+                lanes: vec![1, 0],
+                results: vec![0, 1],
+            },
+            Stmt::Store {
+                place: buf0(),
+                value: l(0),
+            },
+        ],
+    )
 }
 
 /// `CollectiveTuple`: a block reduce of a `(F32, F32)` state with a module function. Needs a module.
@@ -2215,6 +2235,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("MaskedSync", k(masked_sync())),
         ("MaskedCollective", k(masked_collective())),
         ("CollectiveTuple", collective_tuple()),
+        ("LaneShuffle", k(lane_shuffle())),
         ("Mma", k(mma())),
         ("MatrixLoad", k(matrix_load())),
         ("MbarInit", k(mbar_init())),
@@ -2625,10 +2646,10 @@ mod tests {
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
         // U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
-        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one
+        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one
         assert_eq!(
             ALL.len(),
-            111,
+            112,
             "the Stmt variants this list was written for"
         );
     }

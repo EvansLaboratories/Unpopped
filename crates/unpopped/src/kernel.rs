@@ -1503,6 +1503,20 @@ pub enum Stmt {
         /// The group that takes part.
         scope: Scope,
     },
+    /// **One thread reorders the lanes of a vector** (union row Mojo 53: `shuffle`, `interleave`, `rotate_bits_in_elt`'s
+    /// lane forms): `results[i]` receives `values[lanes[i]]`. `values` share one scalar type and `lanes` is a constant
+    /// list, so two vectors are shuffled by listing both and a rotation by `k` is `lanes[i] = (i + k) % n`. Every value is
+    /// read before any result is written. It is not a collective: no other thread takes part.
+    ///
+    /// **The CPU C emitter refuses it by name**; the reference interpreter runs it.
+    LaneShuffle {
+        /// The source lanes.
+        values: Vec<ScalarExpr>,
+        /// For each result, the index of its source in `values`.
+        lanes: Vec<u8>,
+        /// The locals that receive the lanes, one per entry of `lanes`, declared by this statement.
+        results: Vec<u32>,
+    },
     /// A warp-level matrix multiply-accumulate (ROADMAP U7 S2): every lane of `atom`'s scope contributes its
     /// fragments and receives its share of `D = A.B + C`. The fragments are the `Private` arrays `a`, `b`, `c` and
     /// `d` (indices into [`KernelFn::allocs`]; `d` may be `c`), each `atom.values(..)` elements of the atom's type. A

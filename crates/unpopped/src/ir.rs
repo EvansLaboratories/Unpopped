@@ -542,6 +542,21 @@ pub enum ScalarExpr {
     },
 }
 
+impl ScalarExpr {
+    /// The lanes `0..lanes` of the packed value `vector` folded left to right by `combine` in one thread (union row
+    /// Mojo 54, `reduce_add`, `reduce_max`, ...): `combine(combine(lane 0, lane 1), lane 2)` and so on. Built of
+    /// [`Self::Extract`], so it adds no node and `vector` is written once per lane. `lanes` of 0 or 1 is lane 0.
+    #[must_use]
+    pub fn fold_lanes(
+        vector: &ScalarExpr,
+        lanes: u8,
+        combine: impl Fn(ScalarExpr, ScalarExpr) -> ScalarExpr,
+    ) -> ScalarExpr {
+        let lane = |i| ScalarExpr::Extract(Box::new(vector.clone()), i);
+        (1..lanes).fold(lane(0), |acc, i| combine(acc, lane(i)))
+    }
+}
+
 /// The operation of a [`ScalarExpr::IntOp3`], as PTX ISA 9.5 defines it.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum IntOp3 {
