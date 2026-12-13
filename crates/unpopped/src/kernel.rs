@@ -1503,6 +1503,20 @@ pub enum Stmt {
         /// The group that takes part.
         scope: Scope,
     },
+    /// **One thread reorders the lanes of a vector** (union row Mojo 53: `shuffle`, `interleave`, `rotate_bits_in_elt`'s
+    /// lane forms): `results[i]` receives `values[lanes[i]]`. `values` share one scalar type and `lanes` is a constant
+    /// list, so two vectors are shuffled by listing both and a rotation by `k` is `lanes[i] = (i + k) % n`. Every value is
+    /// read before any result is written. It is not a collective: no other thread takes part.
+    ///
+    /// **The CPU C emitter refuses it by name**; the reference interpreter runs it.
+    LaneShuffle {
+        /// The source lanes.
+        values: Vec<ScalarExpr>,
+        /// For each result, the index of its source in `values`.
+        lanes: Vec<u8>,
+        /// The locals that receive the lanes, one per entry of `lanes`, declared by this statement.
+        results: Vec<u32>,
+    },
     /// A warp-level matrix multiply-accumulate (ROADMAP U7 S2): every lane of `atom`'s scope contributes its
     /// fragments and receives its share of `D = A.B + C`. The fragments are the `Private` arrays `a`, `b`, `c` and
     /// `d` (indices into [`KernelFn::allocs`]; `d` may be `c`), each `atom.values(..)` elements of the atom's type. A
@@ -3388,6 +3402,10 @@ pub struct KernelFn {
     /// [`KernelTrap::RestrictAliased`]: crate::oracle::kernel_eval::KernelTrap::RestrictAliased
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restrict_params: Vec<u32>,
+    /// The function asks not to be inlined at its calls (CUDA `__noinline__`, ROADMAP U55). A hint about code generation:
+    /// it changes no result, and a target that cannot say it may ignore it. `false` is not serialized.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_inline: bool,
     /// Sets of scalar locals that together form a struct, an optional or a tagged enum value (ROADMAP U52, PM Q7 ruled A,
     /// `docs/options-u52-aggregate-locals.md`, shape A2). Vocabulary only: each member is still an ordinary scalar local, so
     /// the oracle and every expression see scalars; the group says what an emitter may reassemble and what [`CallArg::Group`]
@@ -3593,6 +3611,7 @@ impl KernelFn {
             spec_consts: Vec::new(),
             fast_math: false,
             restrict_params: Vec::new(),
+            no_inline: false,
             groups: Vec::new(),
             max_depth: None,
             program_model: ProgramModel::ThreadSpmd,
@@ -3638,6 +3657,13 @@ impl KernelFn {
     #[must_use]
     pub fn with_restrict(mut self, param: u32) -> Self {
         self.restrict_params.push(param);
+        self
+    }
+
+    /// The same function asking not to be inlined (see [`KernelFn::no_inline`]).
+    #[must_use]
+    pub fn with_no_inline(mut self) -> Self {
+        self.no_inline = true;
         self
     }
 

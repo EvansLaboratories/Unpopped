@@ -15,6 +15,22 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.128.0` — **BREAKING**: `IntOp3::Bfe`, `Bfi` and `MadHi`, bit fields and the high product (CuTe 61)
+
+- `IntOp3::Bfe { signed }` is `bfe`, `IntOp3::Bfi` is `bfi.b32` with the start and length packed in `c`, and `IntOp3::MadHi { signed }` is `mad.hi` (`mul.hi` with `c = 0`), all on 32-bit words. The interpreter runs them; cpu_c declines them by name.
+
+- `DimExpr::ceil_div`, `DimExpr::floor_mod` and `DimExpr::min` build those operations from the existing `Sub`, `Mul` and `Div` nodes; no node, wire tag or key is added. A zero divisor and `i64::MIN / -1` decline as `Div` does.
+
+- `ScalarExpr::fold_lanes(vector, lanes, combine)` folds `Extract(vector, i)` left to right, for a vector sum, maximum and the like. It builds existing nodes only.
+
+- New `Stmt::LaneShuffle { values, lanes, results }`: `results[i]` receives `values[lanes[i]]`, so shuffle, interleave and rotate are constant index lists. The interpreter runs it; cpu_c declines it by name. Exhaustive matches on `Stmt` need the arm.
+
+- `KernelFn::no_inline` (`with_no_inline`) records that a function asks not to be inlined. It changes no result, and a target may ignore it.
+
+- A `Collective` of `Shuffle` or `Broadcast` may name `Scope::Warpgroup` in a launch of whole warpgroups; lanes are numbered over the 128 threads. The interpreter runs it; cpu_c declines it by name.
+
+---
+
 ## `0.127.2` — `defined` and `#ifdef` see every macro
 
 `unpopped-convert`: `defined(M)`, `#ifdef M` and `#ifndef M` now count a macro whatever its body (function-like, or not an integer), as C does. An `#if` that needs the value of such a macro declines.
