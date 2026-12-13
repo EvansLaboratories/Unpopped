@@ -289,6 +289,14 @@ fn forms_the_lift_does_not_cover_decline_with_a_reason() {
         .clone()
         .with_views(vec![View::Permute { perm: vec![1, 0] }]);
     assert!(lift_elementwise_opdef(&perm, ElementKind::F32, 2).is_ok());
+    // Buffer strides are one per axis, so a hierarchical axis has no binding.
+    let nested = base.clone().with_views(vec![View::Nested {
+        axes: vec![vec![(2, 1), (2, 4)]],
+    }]);
+    assert_eq!(
+        lift_elementwise_opdef(&nested, ElementKind::F32, 1),
+        Err(LiftDecline::UnsupportedForm("a nested view"))
+    );
     // A permutation that is not one of the iteration rank is malformed.
     let bad = base
         .clone()

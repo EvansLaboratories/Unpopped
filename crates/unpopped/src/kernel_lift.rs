@@ -90,6 +90,10 @@ pub enum LiftDecline {
 /// one `I32` extent scalar per axis, readable as locals `0..rank`. Locals `rank..2*rank` are the
 /// loop counters; locals `2*rank..` are the loaded inputs.
 ///
+/// A `Permute` view is in the kernel. A `Layout`, `Broadcast` or `Reshape` view is a **binding contract**: the caller binds
+/// that input's buffer with the view's extents and strides, and the kernel reads it as the identity. A `Nested` view has
+/// no such binding and is declined.
+///
 /// # Errors
 ///
 /// A [`LiftDecline`].
@@ -387,15 +391,10 @@ fn check_plain_with(
         {
             return Err(LiftDecline::UnsupportedForm("an ill-formed view"));
         }
-        // A lifted place is addressed by logical coordinates, which say neither a view's own strides nor a change of rank.
-        if op.views.iter().any(|v| match v {
-            View::Layout { .. } | View::Nested { .. } => true,
-            View::Reshape { producer_rank } => *producer_rank != rank,
-            View::Identity | View::Permute { .. } | View::Broadcast { .. } => false,
-        }) {
-            return Err(LiftDecline::UnsupportedForm(
-                "a strided layout or rank-changing reshape view",
-            ));
+        // A `Layout`, `Broadcast` or `Reshape` view is a binding contract: the caller binds the view's extents and strides.
+        // Buffer strides are one per axis, so they cannot say a hierarchical axis.
+        if op.views.iter().any(|v| matches!(v, View::Nested { .. })) {
+            return Err(LiftDecline::UnsupportedForm("a nested view"));
         }
     }
     if op.dtypes.iter().any(|d| *d != dtype) {
