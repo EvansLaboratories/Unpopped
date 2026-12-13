@@ -16,8 +16,8 @@ use unpopped_vocab::{AxisMask, ElementKind};
 
 use crate::exec::{ExecId, LaunchShape};
 use crate::ir::{
-    Access, AccumSpec, BinaryOp, CastSpec, ContractionAxes, OpDef, ReduceOp, RoundMode, Saturation,
-    ScalarExpr, View, WriteIndex,
+    Access, AccumSpec, AxisRole, BinaryOp, CastSpec, ContractionAxes, OpDef, ReduceOp, RoundMode,
+    Saturation, ScalarExpr, View, WriteIndex,
 };
 use crate::kernel::{Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt};
 use crate::types::{int_range, map_children};
@@ -1195,7 +1195,7 @@ fn nan_arm(rop: ReduceOp, int: bool, (acc, val): (u32, u32), keep_going: Stmt) -
 // ---------------------------------------------------------------------------------------------
 // Contraction
 
-/// Lift a float `Access::Contraction`, plain `[M,K]x[K,N]` or batched `[B,M,K]x[B,K,N]`, computed
+/// Lift a float `Access::Contraction`, plain `[M,K]x[K,N]` or batched `[B,M,K]x[B,K,N]` with each operand's axes in any order its roles state, computed
 /// at `dtype` (`F32` or `F64`). The identity epilogue (`Reduced(0)`) is byte-exact; a fused
 /// epilogue lifts in tolerance mode, with `Reduced(0)` bound to the K-sum rounded once to the
 /// compute dtype (`docs/ir-kernel-layer.md` 7.1). The epilogue may read only the fused per-column
@@ -1240,7 +1240,11 @@ pub fn lift_contraction_opdef_with(
     extra: ContractionExtra,
 ) -> Result<KernelFn, LiftDecline> {
     let (batched, epilogue) = check_contraction(op, dtype)?;
+    let Access::Contraction { axes, .. } = &op.access else {
+        return Err(LiftDecline::NotContraction);
+    };
     let sh = ContractionShape::new(
+        axes.clone(),
         dtype,
         batched,
         op.n_inputs.saturating_sub(2),
@@ -1304,8 +1308,17 @@ fn check_contraction(
         }
         Some(epilogue)
     };
-    let batched = *axes == ContractionAxes::batched_matmul();
-    if !batched && *axes != ContractionAxes::matmul() {
+    // each operand's roles in any order (its major-ness): the loads place every counter by its role
+    let batched = axes.lhs.contains(&AxisRole::Batch);
+    let canonical = if batched {
+        ContractionAxes::batched_matmul()
+    } else {
+        ContractionAxes::matmul()
+    };
+    let permutes = |got: &[AxisRole], want: &[AxisRole]| {
+        got.len() == want.len() && want.iter().all(|role| got.contains(role))
+    };
+    if !permutes(&axes.lhs, &canonical.lhs) || !permutes(&axes.rhs, &canonical.rhs) {
         return Err(LiftDecline::UnsupportedForm(
             "a contraction other than matmul",
         ));
@@ -1326,6 +1339,8 @@ fn check_contraction(
 /// Local ids of a lifted contraction: extents `0..axes` in the order `[B,] M, N, K`, counters
 /// `axes..2*axes`, then the two loaded factors and the accumulator.
 struct ContractionShape {
+    /// Each factor's axis roles, in its own axis order.
+    roles: ContractionAxes,
     dtype: ElementKind,
     batched: bool,
     /// Loop-axis count: 3 plain (M, N, K), 4 batched (B, M, N, K).
@@ -1345,10 +1360,17 @@ struct ContractionShape {
 }
 
 impl ContractionShape {
-    fn new(dtype: ElementKind, batched: bool, biases: u8, full_c: bool) -> Self {
+    fn new(
+        roles: ContractionAxes,
+        dtype: ElementKind,
+        batched: bool,
+        biases: u8,
+        full_c: bool,
+    ) -> Self {
         let axes = if batched { 4 } else { 3 };
         let off = u32::from(batched);
         Self {
+            roles,
             dtype,
             batched,
             axes,
@@ -1397,25 +1419,22 @@ impl ContractionShape {
     }
 
     fn lhs_coords(&self) -> Vec<ScalarExpr> {
-        let mut c: Vec<ScalarExpr> = if self.batched {
-            vec![self.counter(0)]
-        } else {
-            vec![]
-        };
-        c.push(self.counter(self.m));
-        c.push(self.counter(self.k));
-        c
+        self.coords(&self.roles.lhs)
     }
 
     fn rhs_coords(&self) -> Vec<ScalarExpr> {
-        let mut c: Vec<ScalarExpr> = if self.batched {
-            vec![self.counter(0)]
-        } else {
-            vec![]
+        self.coords(&self.roles.rhs)
+    }
+
+    /// The counter of each role, in the operand's axis order.
+    fn coords(&self, roles: &[AxisRole]) -> Vec<ScalarExpr> {
+        let of = |role: &AxisRole| match role {
+            AxisRole::Batch => self.counter(0),
+            AxisRole::FreeM => self.counter(self.m),
+            AxisRole::FreeN => self.counter(self.n),
+            AxisRole::ContractedK => self.counter(self.k),
         };
-        c.push(self.counter(self.k));
-        c.push(self.counter(self.n));
-        c
+        roles.iter().map(of).collect()
     }
 
     fn out_coords(&self) -> Vec<ScalarExpr> {
