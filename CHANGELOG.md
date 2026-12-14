@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.129.6` — `++` and `--` on floating targets
+
+`unpopped-convert`: `++` and `--` step a `float` or `double` local, element or lane. Expected values are MSVC's (`tests/kernel_body_float_increment.rs`).
+
+`unpopped-convert`: `fmaf(a, b, c)` and `fma(a, b, c)` lift to the IR's fused multiply-add. Expected values are MSVC's (`tests/kernel_body_fma_calls.rs`).
+
+`unpopped-convert`: a `for` that is not a counted loop may have an assignment, several names or nothing as its initializer, and may leave out its condition or update; a `do` body may `continue`. Expected values are MSVC's (`tests/kernel_body_general_loops.rs`).
+
+---
+
 ## `0.129.5` — documentation
 
 Re-score of the READY and LANE rows of the 2026-12-07 union census: 75 built, 36 partial, 24 open (`docs/ir-union-evidence/rescore-2026-12-13.md`).

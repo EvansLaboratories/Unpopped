@@ -271,6 +271,7 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok((ScalarExpr::Local(local), elem));
         }
         match args.len() {
+            3 if matches!(name, "fma" | "fmaf") => self.fused_multiply_add(n, name, &args),
             1 if self.unary_op(name).is_some() => self.math_unary(n, name, args[0]),
             2 if self.binary_op(name).is_some() => self.math_binary(n, name, args[0], args[1]),
             _ => self.not_yet(
