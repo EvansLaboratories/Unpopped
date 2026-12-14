@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.2` — feature facts for the CUDA targets
+
+`unpopped`: `capset::cuda_target_features` gives the features Baracuda declares for `cuda:sm61` to `cuda:sm100a`, as declared capability facts (ROADMAP U111).
+
+---
+
 ## `0.131.1` — template types deduced from every element type
 
 `unpopped-convert`: a template's type parameter is deduced from 8-, 16- and 64-bit integers and the half types too (`tests/kernel_body_template_element_types.rs`).
