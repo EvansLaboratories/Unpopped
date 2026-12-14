@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.129.4` — floating-literal macros lift
+
+`unpopped-convert`: `#define EPS 1e-6f` (also signed or parenthesised) is replaced where it is used, as the C preprocessor does. Expected values are MSVC's (`tests/kernel_body_float_macros.rs`).
+
+---
+
 ## `0.129.3` — added
 
 `layout_algebra::BasisLayout`: strides that are basis elements, so an index maps to a coordinate; the identity layout, scaling, slicing and composition. (CuTe 13 and 44)
