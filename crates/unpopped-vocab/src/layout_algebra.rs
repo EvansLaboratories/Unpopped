@@ -31,7 +31,9 @@
 
 use std::fmt;
 
+mod basis;
 mod dynamic;
+mod named;
 mod ordered;
 mod slice;
 mod structural;
@@ -41,6 +43,7 @@ mod tile;
 mod tiled;
 mod variants;
 
+pub use basis::BasisLayout;
 pub use dynamic::{Dim, DynLayout, DynTuple};
 pub use slice::SliceCrd;
 pub use swizzle::{ComposedLayout, Swizzle};
