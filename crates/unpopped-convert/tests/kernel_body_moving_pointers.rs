@@ -78,3 +78,19 @@ fn any_other_assignment_to_a_pointer_local_declines() {
         );
     }
 }
+
+#[test]
+fn a_shared_byte_array_cast_to_a_complex_pointer() {
+    // both cast spellings, at the same bytes: the second element written through one is read through the other
+    for cast in [
+        "reinterpret_cast<cuFloatComplex*>(raw)",
+        "(cuFloatComplex*)raw",
+    ] {
+        let src = format!(
+            "void k(float* out, const float* in) {{ extern __shared__ unsigned char raw[]; cuFloatComplex* u = {cast}; \
+             u[1] = make_cuFloatComplex(in[0], in[1]); out[0] = u[1].x; out[1] = u[1].y; }}"
+        );
+        let k = lift(&src, 1, 16).unwrap();
+        assert_eq!(run(&k, &[3.0, -4.0], 2), vec![3.0, -4.0], "{cast}");
+    }
+}
