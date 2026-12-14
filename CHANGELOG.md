@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.9` — fix in store lowering
+
+- `unpopped-convert`: corrected the lowering of some stores written through a pointer expression. `const_cast` pointer targets and loads now lift, as the `static_cast` and `reinterpret_cast` forms do (U19).
+
+---
+
 ## `0.131.8` — a GEMM epilogue that writes scale factors (test)
 
 Union row CUTLASS 23: `kernel_gemm_sfd.rs` is a kernel-layer GEMM whose epilogue stores each vector of four outputs as
