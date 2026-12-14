@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.4` — stores through a named cast
+
+`unpopped-convert`: `static_cast`, `reinterpret_cast` and `const_cast` in a store target are not taken for calls with side effects, so `*reinterpret_cast<float4*>(p) = v` lifts (`tests/kernel_body_cast_store_targets.rs`).
+
+---
+
 ## `0.131.3` — `decltype(S::f())` as a type
 
 `unpopped-convert`: `decltype(S::f())` of a static member function with no argument is its return type (`tests/kernel_body_decltype_return.rs`).
