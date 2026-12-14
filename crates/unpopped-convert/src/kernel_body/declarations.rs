@@ -192,6 +192,20 @@ impl<'s, 't> Walker<'s, 't> {
                 .insert(text(id, self.src).to_string(), Sym::Pointer(p));
             return Ok(());
         }
+        if let Some(v) = value
+            && matches!(declared, Some(E::U64 | E::I64))
+            && !self.assigned.contains(text(id, self.src))
+            && let Some(mut p) = self.word_address(v)
+        {
+            // an address kept symbolic: its offset is fixed now
+            self.flush(out);
+            p.off = self.pin_offset(p.off, out);
+            self.scopes
+                .last_mut()
+                .expect("a scope is open")
+                .insert(text(id, self.src).to_string(), Sym::Address(p));
+            return Ok(());
+        }
         let (ty, e, boolean) = self.scalar_initialiser(n, d, declared, value)?;
         self.bind_scalar(n, id, value, (ty, boolean), e, out)
     }

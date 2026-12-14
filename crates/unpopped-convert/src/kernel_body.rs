@@ -132,6 +132,7 @@ mod tree;
 mod unrolled;
 mod vecmem;
 mod vectors;
+mod word_address;
 use scalars::{
     Lit, c_type, collect_assigned, declares_array, declares_pointer, has_const, int_rank,
     is_unsigned, lane_of, parse_literal, promote, vector_type,
@@ -333,6 +334,7 @@ fn lift_preprocessed(
         && ctx.struct_layouts.is_empty();
     w.struct_layouts = ctx.struct_layouts.iter().cloned().collect();
     w.null_buffers = ctx.null_buffers.iter().cloned().collect();
+    w.buffer_alignments = ctx.buffer_alignments.iter().cloned().collect();
     w.consts = collect_consts(root, src);
     w.type_aliases = aliases::collect_aliases(root, src);
     w.seed_complex_aliases();
@@ -362,6 +364,8 @@ enum Sym {
     Pointer(pointer::PtrVal),
     /// An array of pointers (`T* a[N]`, ROADMAP U104): its array local and the pointee type.
     PtrArray(u32, E),
+    /// A pointer's address held in a 64-bit integer (ROADMAP U115): only `word_address.rs` reads it.
+    Address(pointer::PtrVal),
     /// A buffer parameter: its index in `KernelFn::params`, element type and whether the source made it `const`.
     Buffer(u32, E),
     /// A local of a CUDA vector type (`float4`, `int2`, ...), **scalarized**: one scalar local per lane (the first `lanes` of
@@ -436,6 +440,8 @@ struct Walker<'s, 't> {
     source_constants_only: bool,
     /// Buffer parameters the caller declared null.
     null_buffers: HashSet<String>,
+    /// The alignment in bytes the caller states for a buffer parameter (ROADMAP U115).
+    buffer_alignments: HashMap<String, u32>,
     /// Macros the preprocessor could not expand, with why: a use declines naming the macro (`Walker::unexpanded_or`).
     unexpanded: context::Unexpanded,
     /// Object-like integer macros with one value (`#define QR4_0 2`), read where a name is used in code.
@@ -503,6 +509,7 @@ impl<'s, 't> Walker<'s, 't> {
             dyn_shared: 0,
             source_constants_only: false,
             null_buffers: HashSet::new(),
+            buffer_alignments: HashMap::new(),
             unexpanded: Vec::new(),
             macros: HashMap::new(),
             struct_layouts: HashMap::new(),

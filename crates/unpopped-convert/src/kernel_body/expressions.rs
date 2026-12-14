@@ -125,6 +125,10 @@ impl<'s, 't> Walker<'s, 't> {
                 Ok((ScalarExpr::Local(local), t))
             }
             Some(Sym::Struct(i)) => self.struct_as_value(&i, n),
+            Some(Sym::Address(_)) => self.not_yet(
+                n,
+                format!("the address `{name}` used other than as `{name} & ~uintptr_t(3)` or `{name} & 2`"),
+            ),
             Some(Sym::Buffer(..) | Sym::Alloc(..) | Sym::Pointer(..) | Sym::ParamArray(..) | Sym::PtrArray(..)) => {
                 self.not_yet(n, format!("the array or pointer `{name}` used as a value"))
             }
@@ -214,6 +218,9 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let op = text(op, self.src);
         if let Some(r) = self.parenthesised_type_sign(n, l, op, r) {
+            return r;
+        }
+        if let Some(r) = self.word_half_bit(l, op, r) {
             return r;
         }
         if let Some(r) = self.null_comparison(l, r, op) {
