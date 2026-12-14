@@ -93,10 +93,12 @@ impl<'s, 't> Walker<'s, 't> {
             indices.push(one);
             cur = arg;
         }
-        let Some(Sym::Alloc(alloc, elem)) = (cur.kind() == "identifier")
-            .then(|| self.lookup(text(cur, self.src)))
-            .flatten()
-        else {
+        let base = match cur.kind() {
+            "identifier" => self.lookup(text(cur, self.src)),
+            "field_expression" => self.resolve_member(cur)?,
+            _ => None,
+        };
+        let Some(Sym::Alloc(alloc, elem)) = base else {
             return Ok(None);
         };
         let Some(dims) = self.alloc_dims.get(&alloc).cloned() else {

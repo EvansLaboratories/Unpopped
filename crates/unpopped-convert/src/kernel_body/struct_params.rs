@@ -66,6 +66,7 @@ impl<'s, 't> Walker<'s, 't> {
                 Sym::Scalar(local, e, Fixed::Param)
             } else if let (Ok(e), Some(size), None, false) =
                 (self.ctype(&f.ty), &f.array, &f.unsupported, f.pointer)
+                && f.more.is_empty()
             {
                 self.param_array(&path, e, size, at, flat)?
             } else {
