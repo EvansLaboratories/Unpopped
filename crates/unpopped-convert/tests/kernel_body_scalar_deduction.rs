@@ -64,6 +64,9 @@ fn a_type_is_deduced_from_a_name_or_a_literal() {
         ("out[0] = size_of(1.0f) * 10 + size_of(1u);", 44),
         ("int y = 2; out[0] = add(y, 3);", 5),
         ("int y = 2; bump(y); out[0] = y;", 4),
+        ("short s = 1; out[0] = inc(s);", 2),
+        // the return converts back to `short`, which wraps as MSVC does
+        ("short s = 32767; out[0] = inc(s);", -32768),
     ]);
 }
 
@@ -71,7 +74,6 @@ fn a_type_is_deduced_from_a_name_or_a_literal() {
 fn a_type_that_is_not_certain_declines() {
     declines(&[
         "bool b = true; out[0] = inc(b);",
-        "short s = 1; out[0] = inc(s);",
         "int y = 2; out[0] = inc(y + 1);",
     ]);
 }

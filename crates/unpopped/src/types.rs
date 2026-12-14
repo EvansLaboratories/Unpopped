@@ -70,7 +70,7 @@ pub enum TypeError {
         /// The type of the operand.
         ty: ElementKind,
     },
-    /// A `Pack` with a lane count other than 2, 3, 4, 8 or 16, a `BitcastPacked` with one other than 2, 4, 8 or 16, or an 8- or 16-lane one wider than 128 bits.
+    /// A `Pack` with a lane count other than 2, 3, 4, 8 or 16, or a `BitcastPacked` with one other than 2, 4, 8 or 16.
     BadLanes {
         /// The number of children given (saturated at 255).
         lanes: u8,
@@ -140,7 +140,7 @@ pub enum TypeError {
 pub enum Ty {
     /// One value of this element type.
     Scalar(ElementKind),
-    /// `lanes` values of this element type, `lanes` in `{2, 3, 4, 8, 16}` (8 and 16 within 128 bits).
+    /// `lanes` values of this element type, `lanes` in `{2, 3, 4, 8, 16}`.
     Packed(ElementKind, u8),
 }
 
@@ -781,19 +781,7 @@ fn infer_ty_mode(
     }
 }
 
-/// ROADMAP U15: 8 and 16 lanes are packed values only while they fit one 128-bit register (`uint4`-style): 8 lanes of
-/// at most 16 bits, 16 lanes of 8 bits. 2 and 4 lanes keep the earlier rule (any typed lane). An element with no bit
-/// width (a lane type outside the typed set) is left to the existing operand rules.
-fn check_packed_width(elem: ElementKind, lanes: u8) -> Result<(), TypeError> {
-    match typed_bits(elem) {
-        Some(bits) if lanes > 4 && bits * u32::from(lanes) > 128 => {
-            Err(TypeError::BadLanes { lanes })
-        }
-        _ => Ok(()),
-    }
-}
-
-/// The type of a `Pack`: 2, 3, 4, 8 or 16 scalar children of one type (8 and 16 only within 128 bits).
+/// The type of a `Pack`: 2, 3, 4, 8 or 16 scalar children of one type.
 fn pack_ty(
     xs: &[ScalarExpr],
     compute: ElementKind,
@@ -815,7 +803,6 @@ fn pack_ty(
             });
         }
     }
-    check_packed_width(first, lanes)?;
     Ok(Ty::Packed(first, lanes))
 }
 
@@ -831,7 +818,6 @@ fn bitcast_packed_ty(
     if !matches!(lanes, 2 | 4 | 8 | 16) {
         return Err(TypeError::BadLanes { lanes });
     }
-    check_packed_width(elem, lanes)?;
     let from = child("BitcastPacked", x, compute, locals, mode)?;
     check_packed_bitcast(elem, lanes, from)?;
     Ok(Ty::Packed(elem, lanes))

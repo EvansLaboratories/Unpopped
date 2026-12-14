@@ -15,6 +15,22 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.1` — template types deduced from every element type
+
+`unpopped-convert`: a template's type parameter is deduced from 8-, 16- and 64-bit integers and the half types too (`tests/kernel_body_template_element_types.rs`).
+
+`unpopped-convert`: `memcpy(&x, &y, sizeof(y))` of two scalar locals of one size lifts as a bit reinterpretation (`tests/kernel_body_memcpy_locals.rs`).
+
+---
+
+## `0.131.0` — **BREAKING**: packed values wider than 128 bits
+
+`docs/design-pointer-group.md` proposes the rest of the pointer group (comparison, pointer call parameters and results, a pointer in a by-value struct, pointer arrays in `Shared`, a cluster-shared space). Nothing is built.
+
+`Pack` and `BitcastPacked` of 8 or 16 lanes are admitted at any typed lane (`float32x16`, 512 bits), and the interpreter computes, loads and stores every wide packed value. An emitter whose language has no type of that shape must refuse it by name or write the lanes separately. A bitcast or an atomic still takes at most one 128-bit word. (Mojo 52)
+
+---
+
 ## `0.130.2` — two-dimensional struct fields, and row arithmetic declines
 
 `unpopped-convert`: a struct field `T name[N][M]` lifts. Arithmetic on the name of a multi-dimensional array, which C steps by whole rows, now declines; it had stepped by one element (`tests/kernel_body_nd_arrays_stepping.rs`).

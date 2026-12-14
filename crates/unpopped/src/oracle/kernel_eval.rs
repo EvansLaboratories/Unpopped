@@ -33,6 +33,7 @@ use super::expr_eval::val_to_num;
 use super::kernel_f128::scalar_float;
 use super::kernel_mem::{AccessKind, ThreadCtx};
 use super::kernel_print::Printed;
+use super::kernel_raw::le_word;
 pub use super::kernel_trap::KernelTrap;
 use super::wide_ops::{
     as_wide, wide_add, wide_binary, wide_cast, wide_compare, wide_div, wide_mul, wide_sub,
@@ -130,10 +131,32 @@ pub(super) enum Flow {
     Return,
 }
 
+/// The per-lane words of the wide packed values a thread has made, each distinct value held once.
+#[derive(Default)]
+pub(super) struct WideTable {
+    words: Vec<std::sync::Arc<[u128]>>,
+    index: std::collections::HashMap<std::sync::Arc<[u128]>, u32>,
+}
+
+impl WideTable {
+    fn intern(&mut self, words: &[u128]) -> u32 {
+        if let Some(&at) = self.index.get(words) {
+            return at;
+        }
+        let at = self.words.len() as u32;
+        let words: std::sync::Arc<[u128]> = words.into();
+        self.words.push(words.clone());
+        self.index.insert(words, at);
+        at
+    }
+}
+
 pub(super) struct Machine<'a> {
     pub(super) k: &'a KernelFn,
     pub(super) local_tys: Vec<Ty>,
     pub(super) locals: Vec<Option<Val>>,
+    /// The per-lane words of the packed values wider than 128 bits, each distinct value once ([`Val::Lanes`]).
+    pub(super) wide: WideTable,
     /// The frame's pointer arrays, kept apart from `locals`.
     pub(super) ptr_arrays: super::kernel_ptr::PtrArrays,
     pub(super) args: &'a mut [KernelArg],
@@ -203,6 +226,7 @@ impl<'a> Machine<'a> {
             k,
             local_tys: k.locals.iter().map(|d| d.ty()).collect(),
             locals: vec![None; k.locals.len()],
+            wide: WideTable::default(),
             ptr_arrays: super::kernel_ptr::frame_arrays(k),
             args,
             module: None,
@@ -2049,21 +2073,71 @@ impl<'a> Machine<'a> {
 
     /// `value` for local `local`: a packed local takes the lanes of a packed expression as one word of bits (lane 0 least
     /// significant, the layout of `BitcastPacked`), every other local the expression's value.
-    fn eval_value(&self, local: u32, value: &ScalarExpr) -> Result<Val, KernelTrap> {
+    fn eval_value(&mut self, local: u32, value: &ScalarExpr) -> Result<Val, KernelTrap> {
         let Ty::Packed(elem, lanes) = self.local_tys[local as usize] else {
             return self.eval_expr(value);
         };
-        Ok(Val::Raw(self.packed_word(value, (elem, lanes))?, elem))
+        let words = self.packed_lanes(value, (elem, lanes))?;
+        self.packed_val(&words[..usize::from(lanes)], elem)
     }
 
-    /// The lanes of the packed expression `value` as one word of bits, lane 0 least significant.
+    /// The packed value of `words`, one per lane: one word of bits where it fits 128, an entry of the wide table otherwise.
+    fn packed_val(&mut self, words: &[u128], elem: ElementKind) -> Result<Val, KernelTrap> {
+        let width = lane_width(elem)?;
+        if width as usize * words.len() <= 128 {
+            let bits = words
+                .iter()
+                .enumerate()
+                .fold(0, |acc, (i, w)| acc | w << (i as u32 * width));
+            return Ok(Val::Raw(bits, elem));
+        }
+        Ok(Val::Lanes(self.wide.intern(words)))
+    }
+
+    /// [`Self::packed_val`] of the little-endian bytes of `lanes` elements.
+    fn packed_of_bytes(
+        &mut self,
+        bytes: &[u8],
+        (elem, lanes): (ElementKind, u8),
+    ) -> Result<Val, KernelTrap> {
+        if bytes.len() <= 16 {
+            return Ok(Val::Raw(le_word(bytes), elem));
+        }
+        let words: Vec<u128> = bytes
+            .chunks(bytes.len() / usize::from(lanes))
+            .map(le_word)
+            .collect();
+        self.packed_val(&words, elem)
+    }
+
+    /// The lanes of the packed expression `value` as one word of bits, lane 0 least significant; refused when they are
+    /// wider than that (an atomic and a bitcast take only such a word).
     fn packed_word(
         &self,
         value: &ScalarExpr,
         (elem, lanes): (ElementKind, u8),
     ) -> Result<u128, KernelTrap> {
-        let width = word_width(elem, lanes)?;
-        let mut bits = 0u128;
+        let width = lane_width(elem)?;
+        if width * u32::from(lanes) > 128 {
+            return Err(KernelTrap::Unsupported(
+                "a packed value wider than 128 bits as one word",
+            ));
+        }
+        let words = self.packed_lanes(value, (elem, lanes))?;
+        Ok(words[..usize::from(lanes)]
+            .iter()
+            .enumerate()
+            .fold(0, |acc, (i, w)| acc | w << (i as u32 * width)))
+    }
+
+    /// The bits of each lane of the packed expression `value`.
+    fn packed_lanes(
+        &self,
+        value: &ScalarExpr,
+        (elem, lanes): (ElementKind, u8),
+    ) -> Result<[u128; 16], KernelTrap> {
+        let width = lane_width(elem)?;
+        let mut words = [0u128; 16];
         for i in 0..lanes {
             let raw = match self.packed_value_lane(value, i)? {
                 Val::Raw(b, dt) if dt == elem => b,
@@ -2074,9 +2148,9 @@ impl<'a> Machine<'a> {
                     ));
                 }
             };
-            bits |= (raw & ((1u128 << width) - 1)) << (u32::from(i) * width);
+            words[usize::from(i)] = raw & (u128::MAX >> (128 - width));
         }
-        Ok(bits)
+        Ok(words)
     }
 
     /// The raw bits of `v` as an element of type `elem`.
@@ -2096,35 +2170,41 @@ impl<'a> Machine<'a> {
         place: &Place,
         (elem, lanes): (ElementKind, u8),
     ) -> Result<Val, KernelTrap> {
-        // before the raw paths, which take only the lanes
-        word_width(elem, lanes)?;
         if let Place::Ptr { local, offset } = place {
             let at = self.ptr_place(*local, offset, false)?;
             return self.load_packed(&at, (elem, lanes));
         }
         if let Some(at) = self.bound_raw(place) {
-            return self.alloc_raw_load_packed(&at, lanes);
+            let bytes = self.alloc_raw_load_packed(&at, lanes)?;
+            return self.packed_of_bytes(&bytes, (elem, lanes));
         }
         match place {
-            Place::Raw { .. } => return self.raw_load_packed(place, lanes),
-            Place::AllocRaw { .. } => return self.alloc_raw_load_packed(place, lanes),
+            Place::Raw { .. } => {
+                let bytes = self.raw_load_packed(place, lanes)?;
+                return self.packed_of_bytes(&bytes, (elem, lanes));
+            }
+            Place::AllocRaw { .. } => {
+                let bytes = self.alloc_raw_load_packed(place, lanes)?;
+                return self.packed_of_bytes(&bytes, (elem, lanes));
+            }
             _ => {}
         }
-        let width = word_width(elem, lanes)?;
+        let width = lane_width(elem)?;
         let n = usize::from(lanes);
-        let mut bits = 0u128;
+        let mask = u128::MAX >> (128 - width);
+        let mut words = [0u128; 16];
         if let Some((alloc, index)) = self.element_of_alloc(place) {
             self.require_flat(alloc)?;
             let at = self.alloc_index(alloc, index)?;
             if at % n != 0 {
                 return Err(KernelTrap::UnalignedVectorAccess { lanes });
             }
-            for j in 0..n {
+            for (j, word) in words[..n].iter_mut().enumerate() {
                 let i = ScalarExpr::ConstInt((at + j) as i128, ElementKind::I64);
                 let raw = Self::element_bits(self.alloc_load(alloc, &i)?, elem)?;
-                bits |= (raw & ((1u128 << width) - 1)) << (j as u32 * width);
+                *word = raw & mask;
             }
-            return Ok(Val::Raw(bits, elem));
+            return self.packed_val(&words[..n], elem);
         }
         let (b, off) = self.offset(place)?;
         if off % n != 0 {
@@ -2142,15 +2222,14 @@ impl<'a> Machine<'a> {
         if off + n > count {
             return Err(KernelTrap::OutOfBounds { buffer: b as u32 });
         }
-        for j in 0..n {
+        for (j, word) in words[..n].iter_mut().enumerate() {
             self.note_global(b, off + j, AccessKind::Read)?;
             let KernelArg::Buffer(tb) = &self.args[b] else {
                 unreachable!("offset() returned a buffer");
             };
-            bits |=
-                (read_elem(&tb.bytes, off + j, dt) & ((1u128 << width) - 1)) << (j as u32 * width);
+            *word = read_elem(&tb.bytes, off + j, dt) & mask;
         }
-        Ok(Val::Raw(bits, elem))
+        self.packed_val(&words[..n], elem)
     }
 
     /// The allocation element `place` names: an `Alloc`, or an element of a buffer parameter bound to one.
@@ -2172,20 +2251,19 @@ impl<'a> Machine<'a> {
             let at = self.ptr_place(*local, offset, true)?;
             return self.store_packed(&at, value, (elem, lanes));
         }
-        let width = word_width(elem, lanes)?;
-        let bits = self.packed_word(value, (elem, lanes))?;
+        let words = self.packed_lanes(value, (elem, lanes))?;
         let n = usize::from(lanes);
-        let lane = |j: usize| (bits >> (j as u32 * width)) & ((1u128 << width) - 1);
+        let bytes = packed_bytes(&words[..n], lane_width(elem)?);
         if let Some(at) = self.bound_raw(place) {
-            return self.alloc_raw_store_packed(&at, lanes, bits);
+            return self.alloc_raw_store_packed(&at, lanes, &bytes);
         }
         match place {
-            Place::Raw { .. } => return self.raw_store_packed(place, lanes, bits),
-            Place::AllocRaw { .. } => return self.alloc_raw_store_packed(place, lanes, bits),
+            Place::Raw { .. } => return self.raw_store_packed(place, lanes, &bytes),
+            Place::AllocRaw { .. } => return self.alloc_raw_store_packed(place, lanes, &bytes),
             _ => {}
         }
         if let Some(bound) = self.element_of_alloc(place) {
-            return self.store_packed_alloc(bound, (elem, lanes), bits);
+            return self.store_packed_alloc(bound, (elem, lanes), &words[..n]);
         }
         let (b, off) = self.offset(place)?;
         if off % n != 0 {
@@ -2203,12 +2281,12 @@ impl<'a> Machine<'a> {
         if off + n > count {
             return Err(KernelTrap::OutOfBounds { buffer: b as u32 });
         }
-        for j in 0..n {
+        for (j, &word) in words[..n].iter().enumerate() {
             self.note_global_write(b, off + j, AccessKind::Write, false)?;
             let KernelArg::Buffer(tb) = &mut self.args[b] else {
                 unreachable!("offset() returned a buffer");
             };
-            store_val(Val::Raw(lane(j), elem), dt, &mut tb.bytes, off + j);
+            store_val(Val::Raw(word, elem), dt, &mut tb.bytes, off + j);
         }
         Ok(())
     }
@@ -2218,9 +2296,8 @@ impl<'a> Machine<'a> {
         &mut self,
         (alloc, index): (u32, &ScalarExpr),
         (elem, lanes): (ElementKind, u8),
-        bits: u128,
+        words: &[u128],
     ) -> Result<(), KernelTrap> {
-        let width = word_width(elem, lanes)?;
         let n = usize::from(lanes);
         self.require_flat(alloc)?;
         let at = self.alloc_index(alloc, index)?;
@@ -2236,11 +2313,10 @@ impl<'a> Machine<'a> {
         if at + n > len {
             return Err(KernelTrap::AllocOutOfBounds { alloc });
         }
-        for j in 0..n {
+        for (j, &word) in words.iter().take(n).enumerate() {
             self.require_not_in_flight(alloc, at + j)?;
             let i = ScalarExpr::ConstInt((at + j) as i128, ElementKind::I64);
-            let lane = (bits >> (j as u32 * width)) & ((1u128 << width) - 1);
-            self.alloc_store(alloc, &i, Val::Raw(lane, elem))?;
+            self.alloc_store(alloc, &i, Val::Raw(word, elem))?;
         }
         Ok(())
     }
@@ -2259,8 +2335,7 @@ impl<'a> Machine<'a> {
                 if i >= *lanes {
                     return Err(KernelTrap::Unsupported("a lane outside a packed value"));
                 }
-                let width = lane_width(*elem)
-                    .ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
+                let width = lane_width(*elem)?;
                 let Ty::Scalar(from) = types::infer_ty_in(y, self.k.compute, &self.local_tys)
                     .map_err(|_| KernelTrap::Unsupported("ill-typed packed operand"))?
                 else {
@@ -2325,14 +2400,13 @@ impl<'a> Machine<'a> {
         if lane >= lanes {
             return Err(KernelTrap::Unsupported("a lane outside a packed local"));
         }
-        let width = word_width(elem, lanes)?;
-        let Val::Raw(bits, _) = self.local_val(p) else {
-            return Err(KernelTrap::Unsupported("a packed local that holds no bits"));
+        let width = lane_width(elem)?;
+        let bits = match self.local_val(p) {
+            Val::Raw(bits, _) => (bits >> (u32::from(lane) * width)) & (u128::MAX >> (128 - width)),
+            Val::Lanes(index) => self.wide.words[index as usize][usize::from(lane)],
+            _ => return Err(KernelTrap::Unsupported("a packed local that holds no bits")),
         };
-        Ok(Val::Raw(
-            (bits >> (u32::from(lane) * width)) & ((1u128 << width) - 1),
-            elem,
-        ))
+        Ok(Val::Raw(bits, elem))
     }
 
     fn rewrite(&self, e: &ScalarExpr, slots: &mut Vec<u32>) -> Result<ScalarExpr, KernelTrap> {
@@ -2676,25 +2750,28 @@ pub(super) fn int_bit_op(op: UnaryOp, t: ElementKind, v: i128) -> i128 {
 }
 
 /// The bits one lane of a packed value takes: [`types::lane_bits`], and 4 for `F4E2M1`.
-fn lane_width(elem: ElementKind) -> Option<u32> {
-    if elem == ElementKind::F4E2M1 {
+/// The width of one lane of a packed value; an untyped lane and one wider than a word are refused.
+fn lane_width(elem: ElementKind) -> Result<u32, KernelTrap> {
+    let width = if elem == ElementKind::F4E2M1 {
         Some(4)
     } else {
         types::lane_bits(elem)
-    }
+    };
+    width
+        .filter(|w| (1..=128).contains(w))
+        .ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))
 }
 
-/// The width of one lane of a packed value held as one word: the interpreter's word is 128 bits, and a wider packed value
-/// (four `F64` lanes) is refused by name.
-fn word_width(elem: ElementKind, lanes: u8) -> Result<u32, KernelTrap> {
-    let width =
-        lane_width(elem).ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
-    if width * u32::from(lanes) > 128 {
-        return Err(KernelTrap::Unsupported(
-            "a packed value wider than 128 bits",
-        ));
+/// The bytes a vector store writes: the lanes packed from bit 0, lane 0 first.
+fn packed_bytes(words: &[u128], width: u32) -> Vec<u8> {
+    let mut out = vec![0u8; (words.len() * width as usize).div_ceil(8).max(16)];
+    for (i, w) in words.iter().enumerate() {
+        for bit in 0..width as usize {
+            let to = i * width as usize + bit;
+            out[to / 8] |= (((w >> bit) & 1) as u8) << (to % 8);
+        }
     }
-    Ok(width)
+    out
 }
 
 /// `e` as a [`KernelFn::fast_math`](crate::kernel::KernelFn::fast_math) function reads it: each qualifiable operation on `f32`

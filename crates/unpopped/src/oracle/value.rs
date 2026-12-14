@@ -34,6 +34,8 @@ pub(super) enum Val {
     /// A value of a wide integer dtype (`I128`, `U128`, `I256`, `U256`) as its canonical 256-bit pattern (ROADMAP E2): the
     /// dtype says how to read it. Never produced for a narrower dtype, so every existing path is unchanged.
     Wide(crate::wide_int::W256, ElementKind),
+    /// A packed local wider than 128 bits: an index into the machine's table of per-lane words.
+    Lanes(u32),
 }
 
 /// Decode a raw integer storage pattern to a signed wide integer (S8 sign-,
@@ -174,6 +176,9 @@ impl Val {
     /// Project into the float compute domain.
     pub(super) fn f64(self) -> f64 {
         match self {
+            Val::Lanes(_) => {
+                panic!("oracle: a wide packed local used as a scalar (check_kernel refuses it)")
+            }
             Val::Ptr(..) => panic!("oracle: a pointer used as a value (check_kernel refuses it)"),
             Val::Float(f) => f,
             Val::Int(i) => i as f64,
@@ -200,6 +205,9 @@ impl Val {
     /// which is why [`Val::f64`] refuses instead.
     pub(super) fn complex(self) -> (f64, f64) {
         match self {
+            Val::Lanes(_) => {
+                panic!("oracle: a wide packed local used as a scalar (check_kernel refuses it)")
+            }
             Val::Ptr(..) => panic!("oracle: a pointer used as a value (check_kernel refuses it)"),
             Val::Complex(re, im) => (re, im),
             Val::Float(f) => (f, 0.0),
@@ -216,6 +224,9 @@ impl Val {
     /// Project into the wide-integer compute domain.
     pub(super) fn i128(self) -> i128 {
         match self {
+            Val::Lanes(_) => {
+                panic!("oracle: a wide packed local used as a scalar (check_kernel refuses it)")
+            }
             Val::Ptr(..) => panic!("oracle: a pointer used as a value (check_kernel refuses it)"),
             Val::Int(i) => i,
             Val::Raw(b, dt) => raw_to_i128(b, dt),
