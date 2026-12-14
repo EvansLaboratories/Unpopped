@@ -21,7 +21,7 @@
 
 use crate::artifact::FeatureToken;
 use crate::backend::DtypeSupport;
-use unpopped_vocab::ElementKind;
+use unpopped_vocab::{ElementKind, TargetId};
 
 /// Denormal handling of a device for one float type.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -188,4 +188,36 @@ impl CapabilitySet {
             _ => DtypeSupport::NotExpressible,
         }
     }
+}
+
+/// The feature facts Baracuda declares for a `cuda:` target its emitter builds for, each a [`CapKey::Feature`] that is
+/// `true` with source [`CapSource::Declared`] (ROADMAP U111; the list is Baracuda's
+/// `docs/unpopped-ask-cuda-target-capabilities.md`). A feature not listed is unknown, not absent, and an `a` target's
+/// features are not inherited by a later one. `None` for any other token.
+#[must_use]
+pub fn cuda_target_features(target: TargetId) -> Option<CapabilitySet> {
+    const SM80: &[&str] = &["dp4a", "cp-async", "mbarrier", "mma-sync"];
+    const SM90: &[&str] = &["tensormap-copy"];
+    const SM100: &[&str] = &["tile-gather4", "tensormap-swizzle-atomicity"];
+    let groups: &[&[&str]] = match target.as_str().as_str() {
+        "cuda:sm61" => &[&["dp4a"]],
+        "cuda:sm80" | "cuda:sm89" => &[SM80],
+        "cuda:sm90" => &[SM80, SM90],
+        "cuda:sm90a" => &[SM80, SM90, &["wgmma"]],
+        "cuda:sm100" => &[SM80, SM90, SM100],
+        "cuda:sm100a" => &[SM80, SM90, SM100, &["tile-scatter4", "tcgen05"]],
+        _ => return None,
+    };
+    let entries = groups
+        .iter()
+        .flat_map(|g| g.iter())
+        .map(|name| {
+            Capability::new(
+                CapKey::Feature(FeatureToken((*name).to_string())),
+                CapValue::Bool(true),
+                CapSource::Declared,
+            )
+        })
+        .collect();
+    Some(CapabilitySet { entries })
 }
