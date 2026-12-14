@@ -80,7 +80,7 @@ impl<'s, 't> Walker<'s, 't> {
                 v.child_by_field_name(arm)
                     .is_some_and(|a| self.deduces_bool(a, None))
             }),
-            "cast_expression" => v
+            "cast_expression" | "compound_literal_expression" => v
                 .child_by_field_name("type")
                 .is_some_and(|t| self.is_bool_name(text(t, self.src))),
             "identifier" if self.lookup(text(v, self.src)).is_none() => {
