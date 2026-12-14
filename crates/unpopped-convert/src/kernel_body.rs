@@ -131,6 +131,7 @@ mod templates;
 mod tree;
 mod unrolled;
 mod vecmem;
+mod vector_values;
 mod vectors;
 mod word_address;
 use scalars::{
