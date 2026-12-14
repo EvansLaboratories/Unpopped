@@ -188,7 +188,20 @@ pub(crate) fn instance_of(
         return Some(n.clone());
     }
     let (decl, params) = params_of(def, src).ok().flatten()?;
-    let subs = bind_explicit(&params, given)?;
+    // trailing `typename`s with no argument and no default are left for the call to deduce: the instance stays a template
+    // over them
+    let written = params.len()
+        - params
+            .iter()
+            .skip(given.len())
+            .rev()
+            .take_while(|p| p.is_type && p.default.is_none())
+            .count();
+    let (bound, deduced) = params.split_at(written);
+    if !deduced.is_empty() && names_in_template_arguments(def, src, deduced) {
+        return None;
+    }
+    let subs = bind_explicit(bound, given)?;
     let id = def
         .child_by_field_name("declarator")?
         .child_by_field_name("declarator")?;
@@ -199,9 +212,35 @@ pub(crate) fn instance_of(
         id.end_byte() - def.start_byte(),
     );
     inst.text.push('\n');
+    if !deduced.is_empty() {
+        let list: Vec<String> = deduced
+            .iter()
+            .map(|p| format!("typename {}", p.name))
+            .collect();
+        inst.text
+            .push_str(&format!("template <{}>\n", list.join(", ")));
+    }
     inst.text.push_str(&substitute(&body[..a], &subs));
     inst.text.push_str(&name);
     inst.text.push_str(&substitute(&body[b..], &subs));
     inst.by_key.insert(key, name.clone());
     Some(name)
+}
+
+/// Whether `def` writes one of `params` inside a `<...>` list (`g<T>(x)`): substituting the other parameters would leave that
+/// call to be instantiated with the bare name.
+fn names_in_template_arguments(def: Node<'_>, src: &str, params: &[TParam]) -> bool {
+    let mut stack = vec![def];
+    while let Some(n) = stack.pop() {
+        if n.kind() == "template_argument_list"
+            && text(n, src)
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .any(|w| params.iter().any(|p| p.name == w))
+        {
+            return true;
+        }
+        let mut c = n.walk();
+        stack.extend(n.children(&mut c));
+    }
+    false
 }

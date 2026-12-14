@@ -94,7 +94,9 @@ else
     [ "${PIPESTATUS[0]}" = 0 ] || red cpu-c
   done
 fi
-echo "== fmt"; for c in crates/*; do (cd "$c" && cargo fmt --check >/dev/null 2>&1 && echo "fmt ok $c" || { echo "fmt DIRTY $c"; exit 1; }) || red fmt; done
+# rustfmt directly, in batches of relative paths: `cargo fmt` passes every file of a crate at once by absolute path, and a long
+# worktree path then overflows the Windows command line (os error 206), which read as dirty. The edition is the workspace's.
+echo "== fmt"; for c in crates/*; do (cd "$c" && git ls-files -z -co --exclude-standard '*.rs' | xargs -0 -r -n 40 rustfmt --edition 2024 --check >/dev/null 2>&1 && echo "fmt ok $c" || { echo "fmt DIRTY $c"; exit 1; }) || red fmt; done
 # CI runs clippy with `-D warnings`, so a warning is red here too.
 echo "== clippy"; cargo clippy --workspace --all-targets -j 2 2>&1 | grep -cE "^(warning|error)"
 st=("${PIPESTATUS[@]}"); { [ "${st[0]}" = 0 ] && [ "${st[1]}" = 1 ]; } || red clippy

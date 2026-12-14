@@ -212,7 +212,7 @@ impl<'s, 't> Walker<'s, 't> {
             return self.not_yet(n, "a `reinterpret_cast` of something that is not a pointer");
         };
         p.boolean = self.is_bool_name(tname);
-        if let Some((elem, lanes)) = super::vector_type(tname) {
+        if let Some((elem, lanes)) = super::vector_type(&self.resolve_alias_text(tname)) {
             (p.pointee, p.lanes, p.strukt) = (elem, lanes, None);
         } else if let Some(sname) = self.layout_name(tname) {
             (p.pointee, p.lanes, p.strukt) = (E::U8, 1, Some(sname));
@@ -253,7 +253,10 @@ impl<'s, 't> Walker<'s, 't> {
         p.boolean = tname.as_deref().is_some_and(|t| self.is_bool_name(t));
         if let Some(sname) = tname.as_deref().and_then(|t| self.layout_name(t)) {
             (p.pointee, p.lanes, p.strukt) = (E::U8, 1, Some(sname));
-        } else if let Some((elem, lanes)) = tname.as_deref().and_then(super::vector_type) {
+        } else if let Some((elem, lanes)) = tname
+            .as_deref()
+            .and_then(|t| super::vector_type(&self.resolve_alias_text(t)))
+        {
             (p.pointee, p.lanes, p.strukt) = (elem, lanes, None);
         } else {
             p.pointee = self.type_of(ty.child_by_field_name("type"), ty)?;

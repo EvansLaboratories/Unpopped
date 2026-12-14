@@ -15,6 +15,20 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.10` — gate script fix
+
+- `tools/gate.sh`: the format check runs `rustfmt` in batches of relative paths, so a long worktree path no longer fails it (Windows command-line limit).
+
+- `unpopped-convert`: a helper called with leading template arguments written and trailing `typename`s left to deduction (`dequantize_block<QK, QR, dequantize_q5_0>(vx, y, k)`) lifts. It still declines when the helper has an explicit specialisation, or names a deduced type inside `<...>` (U19).
+
+- **Fixed in 0.131.9, affects `unpopped-convert` 0.57.0 through 0.131.8:** a scalar store through a pointer expression that writes its index, `*(p + i++)`, `*&p[i++]` or `(p + i++)[k]`, with `=` or `+=`, ran the increment more than once, so the value was stored at the wrong element and the index ended too high. Loads and atomics were not affected. Re-lift any kernel that used these forms (U19).
+
+- `unpopped-convert`: an unnamed kernel parameter (`double* /*unused*/`, `int`) keeps its place in the argument list instead of declining the kernel (U19).
+
+- `unpopped-convert`: `reinterpret_cast<cuFloatComplex*>(p)` and `(cuDoubleComplex*)p`, and casts to any other alias of a vector type, lift like the cast to the vector type itself (U19).
+
+---
+
 ## `0.131.9` — fix in store lowering
 
 - `unpopped-convert`: corrected the lowering of some stores written through a pointer expression. `const_cast` pointer targets and loads now lift, as the `static_cast` and `reinterpret_cast` forms do (U19).

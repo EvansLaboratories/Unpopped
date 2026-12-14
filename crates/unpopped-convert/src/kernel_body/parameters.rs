@@ -109,24 +109,46 @@ impl<'s, 't> Walker<'s, 't> {
                     d = x.child_by_field_name("declarator");
                 }
                 "identifier" => {
-                    let is_const = has_const(p, self.src);
-                    if is_void && !ptr {
-                        return self.not_yet(x, "a parameter of type `void`");
-                    }
-                    let shape = match (ptr, vector) {
-                        (true, Some((lane, lanes))) => PShape::VecBuffer(lane, lanes, is_const),
-                        (false, Some(_)) => {
-                            return self.not_yet(x, "a parameter of a vector type passed by value");
-                        }
-                        (true, None) => PShape::Buffer(ty, is_const),
-                        (false, None) => PShape::Scalar(ty),
-                    };
+                    let shape = self.parameter_shape(p, x, ptr, (is_void, vector, ty))?;
                     return Ok((text(x, self.src).to_string(), shape));
+                }
+                // `double* /*unused*/`: a pointer with no name
+                "abstract_pointer_declarator"
+                    if !ptr && x.child_by_field_name("declarator").is_none() =>
+                {
+                    ptr = true;
+                    d = None;
                 }
                 other => return self.not_yet(x, format!("a `{other}` parameter declarator")),
             }
         }
-        self.not_yet(p, "an unnamed parameter")
+        // a parameter with no name still takes its place in the argument list; no statement can read it, and the name given to
+        // it here is its position in the source, so it is one of a kind
+        let shape = self.parameter_shape(p, p, ptr, (is_void, vector, ty))?;
+        Ok((format!("unnamed_param_{}", p.start_byte()), shape))
+    }
+
+    /// The shape of the non-struct parameter `p` (`ptr`: it is a pointer); a refusal is reported at `at`.
+    fn parameter_shape(
+        &self,
+        p: Node<'_>,
+        at: Node<'_>,
+        ptr: bool,
+        element: (bool, Option<(E, u8)>, E),
+    ) -> R<PShape> {
+        let (is_void, vector, ty) = element;
+        let is_const = has_const(p, self.src);
+        if is_void && !ptr {
+            return self.not_yet(at, "a parameter of type `void`");
+        }
+        Ok(match (ptr, vector) {
+            (true, Some((lane, lanes))) => PShape::VecBuffer(lane, lanes, is_const),
+            (false, Some(_)) => {
+                return self.not_yet(at, "a parameter of a vector type passed by value");
+            }
+            (true, None) => PShape::Buffer(ty, is_const),
+            (false, None) => PShape::Scalar(ty),
+        })
     }
 
     pub(super) fn bind_param(
