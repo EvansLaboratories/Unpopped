@@ -95,10 +95,10 @@ fn a_macro_the_pass_cannot_expand_declines_at_its_use_and_an_unused_one_does_not
     );
     not_yet(
         lift(
-            "#define SCALE 2.5f\nvoid k(float* out) { out[0] = SCALE; }",
+            "#define SCALE 2.5f * 2\nvoid k(float* out) { out[0] = SCALE; }",
             &ctx(),
         ),
-        "the macro `SCALE` with the non-integer body `2.5f`",
+        "the macro `SCALE` with the non-integer body `2.5f * 2`",
     );
     assert!(
         lift(
