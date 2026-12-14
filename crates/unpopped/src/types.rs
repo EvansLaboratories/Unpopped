@@ -70,7 +70,7 @@ pub enum TypeError {
         /// The type of the operand.
         ty: ElementKind,
     },
-    /// A `Pack` with a lane count other than 2, 3, 4, 8 or 16, a `BitcastPacked` with one other than 2, 4, 8 or 16.
+    /// A `Pack` with a lane count other than 2, 3, 4, 8 or 16, or a `BitcastPacked` with one other than 2, 4, 8 or 16.
     BadLanes {
         /// The number of children given (saturated at 255).
         lanes: u8,
