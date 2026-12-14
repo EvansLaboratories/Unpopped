@@ -1,6 +1,6 @@
 # Design note: a 32-bit atomic over 16-bit elements, as C source writes it (ROADMAP U115)
 
-Status: **proposed; no code.** Waiting on a ruling from pm-kernels; nothing is built until then. Base: `72180b63`.
+Status: **option A built**; `LiftContext::with_buffer_alignment`. Base: `72180b63`.
 
 ## The source shape
 

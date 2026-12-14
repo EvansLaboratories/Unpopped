@@ -17,6 +17,9 @@ pub struct LiftContext {
     /// Buffer parameters that are **null** in this lift (an optional buffer the launch does not bind): a null check on one is false.
     /// Every other buffer is non-null.
     pub null_buffers: Vec<String>,
+    /// Buffer parameters and the alignment in bytes the CALLER states for each (ROADMAP U115). It is the caller's claim: the
+    /// launcher must pass a pointer that keeps it, and nothing in the lifted kernel checks it.
+    pub buffer_alignments: Vec<(String, u32)>,
     /// Template **type** arguments of the kernel (`T` is `float`), by parameter name (ROADMAP U19 census slice 1).
     pub type_args: Vec<(String, String)>,
     /// Template **non-type** arguments of the kernel (`N` is `128`, `kCausal` is `1`), by parameter name.
@@ -37,6 +40,7 @@ impl LiftContext {
             dynamic_shared_bytes: 0,
             defines: Vec::new(),
             null_buffers: Vec::new(),
+            buffer_alignments: Vec::new(),
             type_args: Vec::new(),
             const_args: Vec::new(),
             includes: Vec::new(),
@@ -51,6 +55,7 @@ impl LiftContext {
             dynamic_shared_bytes: 0,
             defines: Vec::new(),
             null_buffers: Vec::new(),
+            buffer_alignments: Vec::new(),
             type_args: Vec::new(),
             const_args: Vec::new(),
             includes: Vec::new(),
@@ -69,6 +74,15 @@ impl LiftContext {
     #[must_use]
     pub fn with_null_buffer(mut self, name: impl Into<String>) -> Self {
         self.null_buffers.push(name.into());
+        self
+    }
+
+    /// With the buffer parameter `name` passed at an address that is a multiple of `bytes`. A source that rounds an element's
+    /// address down to its 32-bit word lifts only with a multiple of 4 here; otherwise the lifted kernel would not be the
+    /// source's when the buffer starts in the middle of a word.
+    #[must_use]
+    pub fn with_buffer_alignment(mut self, name: impl Into<String>, bytes: u32) -> Self {
+        self.buffer_alignments.push((name.into(), bytes));
         self
     }
 

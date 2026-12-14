@@ -156,7 +156,7 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
-    fn pointer_named(&self, name: &str) -> Option<PtrVal> {
+    pub(super) fn pointer_named(&self, name: &str) -> Option<PtrVal> {
         let zero = ScalarExpr::ConstInt(0, E::I64);
         match self.lookup(name)? {
             Sym::Buffer(i, e) => Some(PtrVal {
@@ -201,7 +201,7 @@ impl<'s, 't> Walker<'s, 't> {
         let [a] = args.as_slice() else {
             return Ok(None);
         };
-        let Some(mut p) = self.ptr_expr(*a)? else {
+        let Some(mut p) = self.ptr_expr(*a)?.or_else(|| self.word_aligned_down(*a)) else {
             if let Ok(elem) = self.ctype(tname)
                 && let Some(mut p) = self.integer_to_pointer(*a, elem)?
             {
@@ -240,7 +240,7 @@ impl<'s, 't> Walker<'s, 't> {
         if !is_ptr {
             return Ok(None);
         }
-        let Some(mut p) = self.ptr_expr(v)? else {
+        let Some(mut p) = self.ptr_expr(v)?.or_else(|| self.word_aligned_down(v)) else {
             return self.cast_integer_to_pointer(n, ty, v);
         };
         let tname = ty.child_by_field_name("type").map(|t| {
