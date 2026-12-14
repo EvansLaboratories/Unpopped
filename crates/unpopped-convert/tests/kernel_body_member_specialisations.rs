@@ -84,7 +84,7 @@ fn a_definition_matches_a_use_whichever_spelling_of_the_integer_type_each_writes
              template <typename F> void k(float* out) {{ using Acc = decltype(F::init()); Acc a = F::init(); out[0] = a; }}"
         );
         let ctx = LiftContext::new(LaunchShape::new([1, 1, 1], [1, 1, 1]))
-            .with_type("F", &format!("R<{used}>"));
+            .with_type("F", format!("R<{used}>"));
         let k = lift_kernel_in(&C, &src, "k", &ctx)
             .unwrap_or_else(|e| panic!("{spec} used as {used}: {e:?}"));
         let mut args = vec![KernelArg::Buffer(TypedBuffer::from_f32(&[1], &[0.0]))];
