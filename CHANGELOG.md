@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.129.7` — half bit casts and two-byte memcpy
+
+`unpopped-convert`: `__ushort_as_half`, `__half_as_ushort` and the `short` and `bfloat16` forms lift, and `memcpy` into a two-byte scalar lifts (`tests/kernel_body_half_bits.rs`).
+
+`unpopped-convert`: a call to a name with both a function template and plain overloads lifts: an exact plain overload first, else the template, whose type is also deduced from an array element (`tests/kernel_body_template_overloads.rs`).
+
+---
+
 ## `0.129.6` — `++` and `--` on floating targets
 
 `unpopped-convert`: `++` and `--` step a `float` or `double` local, element or lane. Expected values are MSVC's (`tests/kernel_body_float_increment.rs`).
