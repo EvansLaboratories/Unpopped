@@ -50,7 +50,7 @@ impl<'s, 't> Walker<'s, 't> {
             "alias_declaration" | "type_definition" => self.alias_statement(n),
             "static_assert_declaration" => self.static_assert(n),
             // nvcuda only wraps namespaces (`wmma`): naming it changes no lookup this walker does
-            "using_declaration" if self.is_using_nvcuda(n) => Ok(()),
+            "using_declaration" if self.is_using_nvcuda(n) || self.is_plain_using(n) => Ok(()),
             "expression_statement" => self.expression_statement(n, out),
             "if_statement" => self.if_statement(n, out),
             "while_statement" | "for_statement" | "do_statement" => {
@@ -85,6 +85,55 @@ impl<'s, 't> Walker<'s, 't> {
     fn is_using_nvcuda(&self, n: Node<'_>) -> bool {
         let words: Vec<&str> = self.src[n.byte_range()].split_whitespace().collect();
         matches!(words.as_slice(), ["using", "namespace", "nvcuda;"])
+    }
+
+    /// `using a::b::X;` naming something this source declares at exactly that path, which changes no lookup this walker does: a
+    /// name it reaches is found under its one declaration, and a name declared twice declines. One that names something the
+    /// source does not declare could redirect a built-in name, and a constant `X` with more than one declaration would be found
+    /// by the plain lookup under the nearer one, so both decline.
+    fn is_plain_using(&self, n: Node<'_>) -> bool {
+        let written = &self.src[n.byte_range()];
+        let Some(path) = written
+            .strip_prefix("using")
+            .and_then(|w| w.strip_suffix(';'))
+            .map(|w| w.trim().trim_start_matches("::"))
+        else {
+            return false;
+        };
+        let Some((_, name)) = path.rsplit_once("::") else {
+            return false;
+        };
+        let inner = format!("::{name}");
+        let constants = self
+            .consts
+            .keys()
+            .filter(|k| *k == name || k.ends_with(&inner))
+            .count();
+        constants <= 1 && (self.consts.contains_key(path) || self.defines_at(path, name))
+    }
+
+    /// Whether a function or struct called `name` is defined in the source at the qualified `path`.
+    fn defines_at(&self, path: &str, name: &str) -> bool {
+        let mut stack: Vec<Node<'_>> = self.root.into_iter().collect();
+        while let Some(n) = stack.pop() {
+            let id = match n.kind() {
+                "function_definition" => n
+                    .child_by_field_name("declarator")
+                    .and_then(|d| d.child_by_field_name("declarator")),
+                "struct_specifier" | "class_specifier" => n.child_by_field_name("name"),
+                _ => None,
+            };
+            if id.is_some_and(|i| text(i, self.src) == name) {
+                let mut full = super::namespaces::path(n, self.src);
+                full.push(name);
+                if full.join("::") == path {
+                    return true;
+                }
+            }
+            let mut c = n.walk();
+            stack.extend(n.children(&mut c));
+        }
+        false
     }
 
     pub(super) fn flush(&mut self, out: &mut Vec<Stmt>) {

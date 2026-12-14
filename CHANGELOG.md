@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.130.1` — `using a::b::X;` in a body
+
+`unpopped-convert`: a `using` declaration in a body lifts when the source declares what it names (`tests/kernel_body_using_declarations.rs`).
+
+---
+
 ## `0.130.0` — **BREAKING**: `Stmt::LoadLanes` and `Stmt::StoreLanes`, masked and strided lane accesses
 
 The scale lanes of the block-scaled `mma.sync` atoms are checked against the PTX ISA selection figures, a second source, and pinned by a test. (CUDA 62)
