@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.130.2` — two-dimensional struct fields, and row arithmetic declines
+
+`unpopped-convert`: a struct field `T name[N][M]` lifts. Arithmetic on the name of a multi-dimensional array, which C steps by whole rows, now declines; it had stepped by one element (`tests/kernel_body_nd_arrays_stepping.rs`).
+
+---
+
 ## `0.130.1` — `using a::b::X;` in a body
 
 `unpopped-convert`: a `using` declaration in a body lifts when the source declares what it names (`tests/kernel_body_using_declarations.rs`).
