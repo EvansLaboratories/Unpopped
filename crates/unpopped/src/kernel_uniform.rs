@@ -582,6 +582,8 @@ impl Walk<'_> {
             | Stmt::AssignGroup { .. }
             | Stmt::StoreAggregate { .. }
             | Stmt::LoadGroup { .. }
+            | Stmt::LoadLanes { .. }
+            | Stmt::StoreLanes { .. }
             | Stmt::Print { .. }
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }

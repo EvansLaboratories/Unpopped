@@ -106,6 +106,7 @@ macro_rules! address_exprs {
                     out
                 }
                 Stmt::StorePtr { index, .. } => vec![index],
+                Stmt::LoadLanes { stride, .. } | Stmt::StoreLanes { stride, .. } => vec![stride],
                 Stmt::StoreAggregate { byte_offset, .. } | Stmt::LoadGroup { byte_offset, .. } => {
                     vec![byte_offset]
                 }

@@ -393,7 +393,9 @@ impl<'a> Machine<'a> {
             Stmt::LetGroup { .. }
             | Stmt::AssignGroup { .. }
             | Stmt::StoreAggregate { .. }
-            | Stmt::LoadGroup { .. } => {
+            | Stmt::LoadGroup { .. }
+            | Stmt::LoadLanes { .. }
+            | Stmt::StoreLanes { .. } => {
                 return Err(KernelTrap::Unsupported("an unresolved aggregate statement"));
             }
             Stmt::Barrier {

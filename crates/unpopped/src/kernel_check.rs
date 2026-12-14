@@ -1095,6 +1095,11 @@ fn check_stmt(
                 why: "no such group, or not one member per local of it, and at least one",
             });
         }
+        Stmt::LoadLanes { .. } | Stmt::StoreLanes { .. } => {
+            return Err(KernelError::LaneAccess {
+                why: "packed locals with the same lanes (a fill of the loaded type, given with a mask), and a buffer, allocation or view element",
+            });
+        }
         Stmt::Store { place, value } => check_store(k, place, value, sc)?,
         Stmt::MarkedLoad { local, place, mark } => {
             marked_place(k, place, *mark)?;

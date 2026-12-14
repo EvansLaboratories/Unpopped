@@ -497,7 +497,9 @@ impl<'a> Machine<'a> {
             Stmt::LetGroup { .. }
             | Stmt::AssignGroup { .. }
             | Stmt::StoreAggregate { .. }
-            | Stmt::LoadGroup { .. } => {
+            | Stmt::LoadGroup { .. }
+            | Stmt::LoadLanes { .. }
+            | Stmt::StoreLanes { .. } => {
                 return Err(KernelTrap::Unsupported("an unresolved aggregate statement"));
             }
             Stmt::Mma { .. } => return Err(KernelTrap::Unsupported("Mma")),
@@ -2060,8 +2062,7 @@ impl<'a> Machine<'a> {
         value: &ScalarExpr,
         (elem, lanes): (ElementKind, u8),
     ) -> Result<u128, KernelTrap> {
-        let width =
-            lane_width(elem).ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
+        let width = word_width(elem, lanes)?;
         let mut bits = 0u128;
         for i in 0..lanes {
             let raw = match self.packed_value_lane(value, i)? {
@@ -2095,6 +2096,8 @@ impl<'a> Machine<'a> {
         place: &Place,
         (elem, lanes): (ElementKind, u8),
     ) -> Result<Val, KernelTrap> {
+        // before the raw paths, which take only the lanes
+        word_width(elem, lanes)?;
         if let Place::Ptr { local, offset } = place {
             let at = self.ptr_place(*local, offset, false)?;
             return self.load_packed(&at, (elem, lanes));
@@ -2107,8 +2110,7 @@ impl<'a> Machine<'a> {
             Place::AllocRaw { .. } => return self.alloc_raw_load_packed(place, lanes),
             _ => {}
         }
-        let width =
-            lane_width(elem).ok_or(KernelTrap::Unsupported("a packed local of an untyped lane"))?;
+        let width = word_width(elem, lanes)?;
         let n = usize::from(lanes);
         let mut bits = 0u128;
         if let Some((alloc, index)) = self.element_of_alloc(place) {
@@ -2170,8 +2172,7 @@ impl<'a> Machine<'a> {
             let at = self.ptr_place(*local, offset, true)?;
             return self.store_packed(&at, value, (elem, lanes));
         }
-        let width =
-            lane_width(elem).ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
+        let width = word_width(elem, lanes)?;
         let bits = self.packed_word(value, (elem, lanes))?;
         let n = usize::from(lanes);
         let lane = |j: usize| (bits >> (j as u32 * width)) & ((1u128 << width) - 1);
@@ -2219,8 +2220,7 @@ impl<'a> Machine<'a> {
         (elem, lanes): (ElementKind, u8),
         bits: u128,
     ) -> Result<(), KernelTrap> {
-        let width =
-            lane_width(elem).ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
+        let width = word_width(elem, lanes)?;
         let n = usize::from(lanes);
         self.require_flat(alloc)?;
         let at = self.alloc_index(alloc, index)?;
@@ -2325,8 +2325,7 @@ impl<'a> Machine<'a> {
         if lane >= lanes {
             return Err(KernelTrap::Unsupported("a lane outside a packed local"));
         }
-        let width =
-            lane_width(elem).ok_or(KernelTrap::Unsupported("a packed local of an untyped lane"))?;
+        let width = word_width(elem, lanes)?;
         let Val::Raw(bits, _) = self.local_val(p) else {
             return Err(KernelTrap::Unsupported("a packed local that holds no bits"));
         };
@@ -2683,6 +2682,19 @@ fn lane_width(elem: ElementKind) -> Option<u32> {
     } else {
         types::lane_bits(elem)
     }
+}
+
+/// The width of one lane of a packed value held as one word: the interpreter's word is 128 bits, and a wider packed value
+/// (four `F64` lanes) is refused by name.
+fn word_width(elem: ElementKind, lanes: u8) -> Result<u32, KernelTrap> {
+    let width =
+        lane_width(elem).ok_or(KernelTrap::Unsupported("a packed value of an untyped lane"))?;
+    if width * u32::from(lanes) > 128 {
+        return Err(KernelTrap::Unsupported(
+            "a packed value wider than 128 bits",
+        ));
+    }
+    Ok(width)
 }
 
 /// `e` as a [`KernelFn::fast_math`](crate::kernel::KernelFn::fast_math) function reads it: each qualifiable operation on `f32`
