@@ -69,3 +69,29 @@ fn a_class_with_no_matching_member_specialisation_keeps_a_prototype_only_and_dec
         other => panic!("expected a decline, got {other:?}"),
     }
 }
+
+#[test]
+fn a_definition_matches_a_use_whichever_spelling_of_the_integer_type_each_writes() {
+    // the census wall: `template <> uint8_t MaxR<uint8_t>::init()` was not found, so the fold declined
+    for (spec, ret, used) in [
+        ("uint8_t", "uint8_t", "uint8_t"),
+        ("int64_t", "int64_t", "int64_t"),
+        ("uint32_t", "uint32_t", "unsigned"),
+        ("unsigned", "unsigned", "uint32_t"),
+    ] {
+        let src = format!(
+            "template <typename T> struct R {{ static T init(); }}; template <> {ret} R<{spec}>::init() {{ return 9; }} \
+             template <typename F> void k(float* out) {{ using Acc = decltype(F::init()); Acc a = F::init(); out[0] = a; }}"
+        );
+        let ctx = LiftContext::new(LaunchShape::new([1, 1, 1], [1, 1, 1]))
+            .with_type("F", format!("R<{used}>"));
+        let k = lift_kernel_in(&C, &src, "k", &ctx)
+            .unwrap_or_else(|e| panic!("{spec} used as {used}: {e:?}"));
+        let mut args = vec![KernelArg::Buffer(TypedBuffer::from_f32(&[1], &[0.0]))];
+        run_launch(&k, &mut args).expect("runs");
+        let KernelArg::Buffer(o) = &args[0] else {
+            panic!("a buffer")
+        };
+        assert_eq!(o.to_f64_vec()[0], 9.0, "{spec} used as {used}");
+    }
+}

@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.6` — convert: conversion intrinsics to half and bfloat16 (U19)
+
+`__double2half`, `__double2bfloat16` and `__{int,uint,ll,ull}2{half,bfloat16}_{rn,rz,rd,ru}` lift to one cast that rounds once from the source value. Tested with inputs where rounding through `float` first gives a different result.
+
+A member defined outside its class template for one type, such as `template <> uint8_t MaxR<uint8_t>::init()`, was matched to a use of the class only when both wrote the type the same way as the matcher does internally. With `uint8_t`, `int64_t`, `uint32_t` and the like it was not found, and `decltype(F::init())` or the call declined. Both sides now use one spelling. Tested by running the lifted kernel for four spelling pairs; the test fails without the change.
+
+---
+
 ## `0.131.5` — feat: a 16-bit element's address rounded down to its word, in C source (U115)
 
 `uintptr_t a = reinterpret_cast<uintptr_t>(p);` followed by `(unsigned int*)(a & ~uintptr_t(3))` and `a & 2` now lifts to
