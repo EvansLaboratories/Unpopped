@@ -5,9 +5,17 @@
 //! function C++ calls, so it declines.
 
 use super::{R, Sym, Walker, text};
+use std::collections::HashMap;
 use tree_sitter::Node;
+use unpopped::kernel::Stmt;
+use unpopped_vocab::ElementKind as E;
 
 /// The parameters of a function definition, comments left out (none when it has no parameter list).
+/// The template declaration that makes `def` a function template, if one does.
+fn template_of(def: Node<'_>) -> Option<Node<'_>> {
+    def.parent().filter(|p| p.kind() == "template_declaration")
+}
+
 fn formals_of(def: Node<'_>) -> Vec<Node<'_>> {
     let Some(plist) = super::inline::callee_params(def) else {
         return Vec::new();
@@ -108,7 +116,9 @@ impl<'s, 't> Walker<'s, 't> {
                 };
                 s
             } else if is_value_param(*p)
-                && let Some(s) = self.certain_spelling(a)
+                && let Some(s) = self
+                    .certain_spelling(a)
+                    .or_else(|| self.element_spelling(a))
             {
                 s
             } else {
@@ -120,6 +130,23 @@ impl<'s, 't> Walker<'s, 't> {
             spelled = Some(s);
         }
         Ok(spelled)
+    }
+
+    /// The C++ type of an argument that reads one element (`x[i]`): exactly the element's type. `None` when reading it could
+    /// change anything, or for a `bool`.
+    fn element_spelling(&mut self, a: Node<'_>) -> Option<&'static str> {
+        if a.kind() != "subscript_expression" || self.has_effects(a) {
+            return None;
+        }
+        // only the type is wanted: what the read hoisted is dropped, the binding reads it again
+        let (locals, hoisted) = (self.locals.len(), self.hoisted.len());
+        let read = self.expr(a).map(|(_, t)| t);
+        let boolean = self.hoisted[hoisted..]
+            .iter()
+            .any(|s| matches!(s, Stmt::Load { place, .. } if self.is_bool_place(place)));
+        self.locals.truncate(locals);
+        self.hoisted.truncate(hoisted);
+        read.ok().filter(|_| !boolean).and_then(c_spelling)
     }
 
     /// The C++ type of an argument that is a scalar name or a literal, where the walker's type is exactly it: `None` for
@@ -194,6 +221,10 @@ impl<'s, 't> Walker<'s, 't> {
         name: &str,
         found: &[(String, String)],
     ) -> Option<&'static str> {
+        // a plain function of the name is an overload: `pick_overload` has ranked it against the template already
+        if id.kind() == "identifier" && self.overloads.contains_key(name) {
+            return None;
+        }
         if id.kind() == "identifier" && text(id, self.src) == name {
             return Some("another function of that name");
         }
@@ -265,9 +296,10 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(ok)
     }
 
-    /// Of the overloads that fit by their pointers, those whose scalar parameters have exactly the type of the argument given
-    /// (an arithmetic conversion is not ranked here, so a call that needs one finds none). An argument is typed only when
-    /// evaluating it cannot change anything (no assignment, update or call to a function of this source).
+    /// Of the overloads that fit by their pointers, those C++ ranks first for the scalar arguments: the plain functions whose
+    /// scalar parameters have exactly the types given, else the templates that match them by deducing their parameters (an
+    /// arithmetic conversion is not ranked here, so a call that needs one finds none). An argument is typed only when evaluating
+    /// it cannot change anything (no assignment, update or call to a function of this source).
     fn exact_scalars(&mut self, args: &[Node<'_>], fits: Vec<Node<'t>>) -> R<Vec<Node<'t>>> {
         let mut types = Vec::new();
         for &a in args {
@@ -280,21 +312,54 @@ impl<'s, 't> Walker<'s, 't> {
             self.hoisted.truncate(nh);
             types.push(t.ok());
         }
-        let mut out = Vec::new();
-        for def in fits {
-            let exact = formals_of(def).iter().zip(&types).all(|(p, at)| {
-                let d = p.child_by_field_name("declarator");
-                if d.is_some_and(|d| d.kind() == "pointer_declarator") {
-                    return true;
-                }
-                let ft = self.type_of(p.child_by_field_name("type"), *p).ok();
-                ft.is_some() && ft == *at
-            });
-            if exact {
-                out.push(def);
-            }
+        let (templates, plain): (Vec<_>, Vec<_>) = fits
+            .into_iter()
+            .partition(|def| template_of(*def).is_some());
+        let exact: Vec<_> = plain
+            .into_iter()
+            .filter(|def| self.matches_exactly(*def, &types))
+            .collect();
+        if !exact.is_empty() {
+            return Ok(exact);
         }
-        Ok(out)
+        Ok(templates
+            .into_iter()
+            .filter(|def| self.matches_exactly(*def, &types))
+            .collect())
+    }
+
+    /// Whether each scalar parameter of `def` takes its argument with no conversion: it has the argument's type, or it is a type
+    /// parameter of the template that every argument given to it agrees on.
+    fn matches_exactly(&mut self, def: Node<'_>, types: &[Option<E>]) -> bool {
+        let generic = template_of(def).map_or_else(Vec::new, |t| self.type_parameters(t));
+        let mut deduced: HashMap<&str, E> = HashMap::new();
+        formals_of(def).iter().zip(types).all(|(p, at)| {
+            let d = p.child_by_field_name("declarator");
+            if d.is_some_and(|d| d.kind() == "pointer_declarator") {
+                return true;
+            }
+            let written = p.child_by_field_name("type");
+            if let Some(name) =
+                written.and_then(|t| generic.iter().find(|g| **g == text(t, self.src)))
+            {
+                return at.is_some_and(|at| *deduced.entry(name).or_insert(at) == at);
+            }
+            let ft = self.type_of(written, *p).ok();
+            ft.is_some() && ft == *at
+        })
+    }
+
+    /// The type parameters (`typename T`, `class U`) of a template declaration.
+    fn type_parameters(&self, template: Node<'_>) -> Vec<&'s str> {
+        let Some(list) = template.child_by_field_name("parameters") else {
+            return Vec::new();
+        };
+        let mut c = list.walk();
+        list.named_children(&mut c)
+            .filter(|p| p.kind() == "type_parameter_declaration")
+            .filter_map(|p| p.named_child(0))
+            .map(|n| text(n, self.src))
+            .collect()
     }
 
     fn has_effects(&self, n: Node<'_>) -> bool {

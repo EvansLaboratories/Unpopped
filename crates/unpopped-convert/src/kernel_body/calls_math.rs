@@ -17,6 +17,32 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
+    /// `fmaf(a, b, c)` in `float`; `fma(a, b, c)` in `float` when all three are, else in `double` (C++'s overloads).
+    pub(super) fn fused_multiply_add(
+        &mut self,
+        n: Node<'_>,
+        name: &str,
+        args: &[Node<'_>],
+    ) -> R<(ScalarExpr, E)> {
+        let mut values = Vec::new();
+        for a in args {
+            values.push(self.expr(*a)?);
+        }
+        let single = name == "fmaf" || values.iter().all(|(_, t)| *t == E::F32);
+        let to = if single { E::F32 } else { E::F64 };
+        let mut converted = Vec::new();
+        for ((v, t), a) in values.into_iter().zip(args) {
+            converted.push(Box::new(self.convert(v, t, to, *a)?));
+        }
+        let mut it = converted.into_iter();
+        let (Some(a), Some(b), Some(c)) = (it.next(), it.next(), it.next()) else {
+            return self.not_yet(n, format!("`{name}` without three arguments"));
+        };
+        let e = ScalarExpr::Fma(a, b, c);
+        let ty = self.ty_of(&e, n)?;
+        Ok((e, ty))
+    }
+
     /// A unary math function: the frontend's table, then the C library's other exact names (the `double` forms `exp`, `log`, `sqrt`,
     /// and the `f` and plain forms of `log1p`, `expm1`, `log2`, `log10`, the inverse and hyperbolic trigonometry, `cbrt`, `erf`, `erfc`,
     /// `lgamma`, and `rint`/`nearbyint`, which round to nearest even like `UnaryOp::Round`), and the libm set of U44: `round`/`roundf` is
@@ -145,6 +171,14 @@ impl<'s, 't> Walker<'s, 't> {
             "__uint_as_float" => (E::U32, E::F32),
             "__double_as_longlong" => (E::F64, E::I64),
             "__longlong_as_double" => (E::I64, E::F64),
+            "__ushort_as_half" => (E::U16, E::F16),
+            "__half_as_ushort" => (E::F16, E::U16),
+            "__short_as_half" => (E::I16, E::F16),
+            "__half_as_short" => (E::F16, E::I16),
+            "__ushort_as_bfloat16" => (E::U16, E::Bf16),
+            "__bfloat16_as_ushort" => (E::Bf16, E::U16),
+            "__short_as_bfloat16" => (E::I16, E::Bf16),
+            "__bfloat16_as_short" => (E::Bf16, E::I16),
             _ => return None,
         };
         let args = self.call_args(n);

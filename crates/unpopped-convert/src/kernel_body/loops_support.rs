@@ -5,7 +5,14 @@ use super::*;
 
 impl<'s, 't> Walker<'s, 't> {
     pub(super) fn for_init(&mut self, init: Node<'_>) -> R<Option<(String, E, ScalarExpr)>> {
-        if init.kind() != "declaration" {
+        let mut cursor = init.walk();
+        // a second declarator is for the general path, which declares them all
+        if init.kind() != "declaration"
+            || init
+                .children_by_field_name("declarator", &mut cursor)
+                .count()
+                != 1
+        {
             return Ok(None);
         }
         let ty = self.type_of(init.child_by_field_name("type"), init)?;

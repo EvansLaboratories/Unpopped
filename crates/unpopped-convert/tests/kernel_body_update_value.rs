@@ -84,13 +84,8 @@ fn an_update_in_a_loop_body_and_a_ternary_arm_runs_when_the_c_runs_it() {
 }
 
 #[test]
-fn an_update_that_may_not_run_or_is_not_an_integer_local_declines() {
+fn an_update_of_a_parameter_declines() {
     for (src, why) in [
-        // a float is not an integer local
-        (
-            "void k(float* out, const float* in) { float f = 1.0f; out[0] = f++; }",
-            "not an integer local",
-        ),
         // a kernel parameter is read-only
         (
             "void k(float* out, const float* in, int n) { out[0] = (float)(n++); }",

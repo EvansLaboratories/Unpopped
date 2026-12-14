@@ -76,14 +76,11 @@ fn a_return_in_a_do_loop_of_an_inlined_function_uses_the_done_flag() {
 }
 
 #[test]
-fn a_continue_in_the_body_declines_by_name() {
-    let r = lift(
-        "void k(float* out, const float* in, int n) { int i = 0; do { i = i + 1; if (i == 2) { continue; } } while (i < 5); out[0] = (float)i; }",
-    );
-    match r {
-        Err(KernelLiftError::NotYetLifted { construct, .. }) => {
-            assert!(construct.contains("`continue` in a `do`"), "{construct}");
-        }
-        other => panic!("expected a decline, got {other:?}"),
-    }
+fn a_continue_in_the_body_still_tests_the_condition() {
+    let k = lift(
+        "void k(float* out, const float* in, int n) { int i = 0; do { i = i + 1; if (i == 5) { continue; } } while (i < 5); out[0] = (float)i; \
+           int j = 0; float s = 0.0f; do { j++; if ((int)in[j - 1] == 2) { continue; } s += in[j - 1]; } while ((int)in[j] != 0); out[1] = s; out[2] = (float)j; }",
+    )
+    .expect("lifts");
+    assert_eq!(run(&k, 0, 3), vec![5.0, 4.0, 3.0]);
 }

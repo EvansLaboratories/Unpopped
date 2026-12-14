@@ -6,7 +6,7 @@
 //! array destination, a size that is not the local's, or a source that is not a pointer declines by name.
 
 use super::pointer::{PtrVal, byte_size};
-use super::{Fixed, R, Sym, Walker, text};
+use super::{Fixed, R, Sym, Walker, int_range, text};
 use tree_sitter::Node;
 use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::Stmt;
@@ -39,20 +39,27 @@ impl<'s, 't> Walker<'s, 't> {
         };
         // the value is assembled from byte loads, little-endian: `memcpy` is allowed an unaligned source (a field at an even offset of
         // a packed block), which a wide aligned load would trap on
+        // two bytes are assembled in 32 bits, the IR having no narrow integer leaf, and cut down afterwards
         let wide = match bytes {
-            4 => E::U32,
+            2 | 4 => E::U32,
             8 => E::U64,
             _ => {
                 return self.not_yet(
                     call,
-                    format!("a `memcpy` into `{name}` of {bytes} bytes (4 and 8 lift)"),
+                    format!("a `memcpy` into `{name}` of {bytes} bytes (2, 4 and 8 lift)"),
                 );
             }
         };
         (p.pointee, p.lanes) = (E::U8, 1);
         self.flush(out);
         let bits = self.memcpy_bytes(&p, bytes, wide, *src, out)?;
-        let value = if ty == wide {
+        // a 2-byte integer is the low half, wrapped; a 2-byte float takes those bits
+        let (bits, held) = match (bytes, int_range(ty)) {
+            (2, Some(_)) => (self.convert(bits, wide, ty, *src)?, ty),
+            (2, None) => (self.convert(bits, wide, E::U16, *src)?, E::U16),
+            _ => (bits, wide),
+        };
+        let value = if ty == held {
             bits
         } else {
             ScalarExpr::Bitcast(Box::new(bits), ty)
