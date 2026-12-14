@@ -15,6 +15,26 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.129.4` — floating-literal macros lift
+
+`unpopped-convert`: `#define EPS 1e-6f` (also signed or parenthesised) is replaced where it is used, as the C preprocessor does. Expected values are MSVC's (`tests/kernel_body_float_macros.rs`).
+
+---
+
+## `0.129.3` — added
+
+`layout_algebra::BasisLayout`: strides that are basis elements, so an index maps to a coordinate; the identity layout, scaling, slicing and composition. (CuTe 13 and 44)
+
+`TensorMapField::FillMode` now says what zero fill does at a tile load and that the interpreter does not run it. (ThunderKittens 25)
+
+`Layout::column_major_interleaved`, `row_major_interleaved` and `channel_blocked`, the named interleaved layouts. (CUDA 56)
+
+`unpopped::packed6`: the packed 6-bit buffer layout (four elements in three bytes): host `pack` and `unpack`, and kernel expressions that take codes out of a three-byte group and build one. (CUDA 61)
+
+Shape operations on a tile value: `Layout::reshape`, and `ViewDecl::slice`, `reshape`, `view` and `index_of`. (Triton 2, Mojo 38 and 39)
+
+---
+
 ## `0.129.2` — arrays sized by their initialiser; `sizeof` in loop bounds
 
 `unpopped-convert`: a one-dimensional `T a[] = {..}` lifts, in a function or at file scope, and a loop bound may use `sizeof`, as in `sizeof(a) / sizeof(a[0])`. Expected values are MSVC's (`tests/kernel_body_unsized_arrays.rs`).

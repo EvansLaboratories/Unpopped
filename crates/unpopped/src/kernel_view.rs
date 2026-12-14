@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 use unpopped_vocab::ElementKind::I32;
-use unpopped_vocab::layout_algebra::Layout;
+use unpopped_vocab::layout_algebra::{IntTuple, Layout, LayoutError, SliceCrd};
 
 use crate::ir::ScalarExpr;
 use crate::kernel::{Block, Place, Stmt};
@@ -42,6 +42,56 @@ impl ViewDecl {
             layout,
             origin,
         }
+    }
+
+    /// The view's index of the element at `coords`, one `I32` per leaf mode of the layout, in the layout's order; `None`
+    /// when the count differs or an extent is outside `I32`.
+    #[must_use]
+    pub fn index_of(&self, coords: &[ScalarExpr]) -> Option<ScalarExpr> {
+        let shape = self.layout.shape().leaves();
+        if coords.len() != shape.len() {
+            return None;
+        }
+        let mut below = 1_i64;
+        let mut out: Option<ScalarExpr> = None;
+        for (coord, extent) in coords.iter().zip(shape) {
+            let term = if below == 1 {
+                coord.clone()
+            } else {
+                let step = ScalarExpr::ConstInt(i32::try_from(below).ok()?.into(), I32);
+                ScalarExpr::Mul(Box::new(coord.clone()), Box::new(step))
+            };
+            out = Some(match out {
+                Some(sum) => ScalarExpr::Add(Box::new(sum), Box::new(term)),
+                None => term,
+            });
+            below = below.checked_mul(extent)?;
+        }
+        out
+    }
+
+    /// A slice of this view: [`Layout::slice`] of its layout, with the fixed coordinates added to the origin.
+    pub fn slice(&self, name: impl Into<String>, pattern: &SliceCrd) -> Result<Self, LayoutError> {
+        let (layout, offset) = self.layout.slice(pattern)?;
+        let offset = i32::try_from(offset).map_err(|_| LayoutError::Overflow)?;
+        let offset = ScalarExpr::ConstInt(offset.into(), I32);
+        let origin = match &self.origin {
+            ScalarExpr::ConstInt(0, _) => offset,
+            origin => ScalarExpr::Add(Box::new(origin.clone()), Box::new(offset)),
+        };
+        Ok(Self::new(name, self.alloc, layout, origin))
+    }
+
+    /// This view under another shape ([`Layout::reshape`]): the same elements in the same index order.
+    pub fn reshape(&self, name: impl Into<String>, shape: IntTuple) -> Result<Self, LayoutError> {
+        let layout = self.layout.reshape(shape)?;
+        Ok(Self::new(name, self.alloc, layout, self.origin.clone()))
+    }
+
+    /// A view of this view: element `i` is element `inner(i)` of this one. `inner` may not reach past this view.
+    pub fn view(&self, name: impl Into<String>, inner: &Layout) -> Result<Self, LayoutError> {
+        let layout = self.layout.composition_within(inner)?;
+        Ok(Self::new(name, self.alloc, layout, self.origin.clone()))
     }
 
     /// The allocation element that element `index` of the view is; `None` when a stride or an extent of the layout is
