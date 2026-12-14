@@ -189,6 +189,7 @@ impl<'s, 't> Walker<'s, 't> {
         let Some(inner) = f
             .strip_prefix("reinterpret_cast<")
             .or_else(|| f.strip_prefix("static_cast<"))
+            .or_else(|| f.strip_prefix("const_cast<"))
             .and_then(|r| r.strip_suffix('>'))
             .map(|t| t.trim().trim_start_matches("const ").trim())
         else {
