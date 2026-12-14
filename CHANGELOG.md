@@ -15,6 +15,20 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.8` — a GEMM epilogue that writes scale factors (test)
+
+Union row CUTLASS 23: `kernel_gemm_sfd.rs` is a kernel-layer GEMM whose epilogue stores each vector of four outputs as
+`Fp8E4M3FN` together with one `E8M0` scale, and checks both against a separate reference; an amax without `abs` and one scale
+per row fail by value. No library change. The plan-layer output role is not built.
+
+Union rows CUTLASS 15, CUTLASS 51 and Triton 18, as kernel-layer tests with separate references and mutants that fail by
+value: a product with a triangular, symmetric or Hermitian operand of which only the lower triangle is stored
+(`kernel_blas3_structured.rs`); a convolution with a per-channel scale, bias and ReLU in the same kernel
+(`kernel_conv_fused_epilogue.rs`); and an `F16`/`Bf16` operand times a block-scaled `E4M3FN`/`E5M2` operand
+(`kernel_dot_scaled_half.rs`). No library change; the plan-layer forms are not built.
+
+---
+
 ## `0.131.7` — tiled GEMM tests
 
 The complex GEMM and the three-device GEMM kernels also run with one block per output tile, with a tile edge that does not
