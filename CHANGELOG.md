@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.129.5` — documentation
+
+Re-score of the READY and LANE rows of the 2026-12-07 union census: 75 built, 36 partial, 24 open (`docs/ir-union-evidence/rescore-2026-12-13.md`).
+
+---
+
 ## `0.129.4` — floating-literal macros lift
 
 `unpopped-convert`: `#define EPS 1e-6f` (also signed or parenthesised) is replaced where it is used, as the C preprocessor does. Expected values are MSVC's (`tests/kernel_body_float_macros.rs`).
