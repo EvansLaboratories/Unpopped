@@ -6,7 +6,8 @@ use unpopped::ir::{ApproxSpelling, QualOp};
 
 impl<'s, 't> Walker<'s, 't> {
     /// `__float2int_rn(x)` and the rest of the CUDA conversion intrinsics `__{float,double}2{int,uint,ll,ull}_{rn,rz,rd,ru}` and
-    /// `__{int,uint,ll,ull}2{float,double}_{rn,rz,rd,ru}`: one [`ScalarExpr::Cast`] with the named rounding. Float to integer
+    /// `__{int,uint,ll,ull}2{float,double,half,bfloat16}_{rn,rz,rd,ru}`, `__double2half` and `__double2bfloat16`: one
+    /// [`ScalarExpr::Cast`] with the named rounding. Float to integer
     /// clamps to the integer's range (NaN gives 0), as the intrinsic does. `None` when `name` is not one.
     pub(super) fn convert_intrinsic(
         &mut self,
@@ -360,6 +361,12 @@ impl<'s, 't> Walker<'s, 't> {
 /// The source type, destination type and rounding of a CUDA conversion intrinsic name.
 pub(crate) fn conversion_intrinsic(name: &str) -> Option<(E, E, RoundMode)> {
     let rest = name.strip_prefix("__")?;
+    // no rounding in the name: to nearest even, in one step from the double
+    match rest {
+        "double2half" => return Some((E::F64, E::F16, RoundMode::NearestEven)),
+        "double2bfloat16" => return Some((E::F64, E::Bf16, RoundMode::NearestEven)),
+        _ => {}
+    }
     let (kinds, mode) = rest.rsplit_once('_')?;
     let round = match mode {
         "rn" => RoundMode::NearestEven,
@@ -380,7 +387,17 @@ pub(crate) fn conversion_intrinsic(name: &str) -> Option<(E, E, RoundMode)> {
             _ => return None,
         })
     };
-    let (from, to) = (ty(a)?, ty(b)?);
+    let from = ty(a)?;
+    // an integer to a 16-bit float (`__int2bfloat16_rn`): one rounding, from the integer
+    let narrow = match b {
+        "half" => Some(E::F16),
+        "bfloat16" => Some(E::Bf16),
+        _ => None,
+    };
+    if let Some(to) = narrow {
+        return int_range(from).is_some().then_some((from, to, round));
+    }
+    let to = ty(b)?;
     // exactly one side is a float
     (matches!(from, E::F32 | E::F64) != matches!(to, E::F32 | E::F64)).then_some((from, to, round))
 }
