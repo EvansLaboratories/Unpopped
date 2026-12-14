@@ -49,7 +49,7 @@ fn check(cases: &[(&str, i32)]) {
 }
 
 #[test]
-fn a_loop_runs_as_c_runs_it() {
+fn a_for_takes_any_header() {
     check(&[
         (
             "int s = 0; for (int i = 16; i > 0; i >>= 1) s += i; out[0] = s;",
@@ -66,26 +66,6 @@ fn a_loop_runs_as_c_runs_it() {
         (
             "int s = 0; for (int i = 0, j = 5; i < j; ++i, --j) s += j - i; out[0] = s;",
             9,
-        ),
-        (
-            "int s = 0; for (int i = 0; i <= 2; i++) { int i2 = i * i; { int i = 100; s += i; } s += i2 + i; } out[0] = s;",
-            308,
-        ),
-        (
-            "int s = 0; int x = 2; switch (x) { case 1: s = 1; break; case 2: for (int i = 0; i < 3; i++) { if (i == 1) break; s += 10; } s += 1; break; default: s = 9; } out[0] = s;",
-            11,
-        ),
-        (
-            "int s = 0; for (int i = 0; i < 3; i++) { switch (i) { case 0: continue; case 1: s += 5; break; default: s += 7; } s += 100; } out[0] = s;",
-            212,
-        ),
-        (
-            "int i = 0; int s = 0; do { i++; if (i == 2) continue; s = s * 10 + i; } while (i < 4); out[0] = s;",
-            134,
-        ),
-        (
-            "int i = 0; int s = 0; do { i++; if (i == 2) break; s += i; if (i == 1) continue; s += 100; } while (i < 4); out[0] = s;",
-            1,
         ),
         (
             "int i = 0; int s = 0; for (;;) { if (i == 3) break; s = s * 10 + ++i; } out[0] = s;",
@@ -114,6 +94,38 @@ fn a_loop_runs_as_c_runs_it() {
         (
             "int a[3] = {1,2,3}; int s = 0; for (int k = a[0]; k <= a[2]; k = k + a[0]) { a[0] = 1; s = s * 10 + k; } out[0] = s;",
             123,
+        ),
+    ]);
+}
+
+#[test]
+fn a_continue_in_a_do_reaches_the_test() {
+    check(&[
+        (
+            "int i = 0; int s = 0; do { i++; if (i == 2) continue; s = s * 10 + i; } while (i < 4); out[0] = s;",
+            134,
+        ),
+        (
+            "int i = 0; int s = 0; do { i++; if (i == 2) break; s += i; if (i == 1) continue; s += 100; } while (i < 4); out[0] = s;",
+            1,
+        ),
+    ]);
+}
+
+#[test]
+fn nested_and_switched_loops_leave_the_right_one() {
+    check(&[
+        (
+            "int s = 0; for (int i = 0; i <= 2; i++) { int i2 = i * i; { int i = 100; s += i; } s += i2 + i; } out[0] = s;",
+            308,
+        ),
+        (
+            "int s = 0; int x = 2; switch (x) { case 1: s = 1; break; case 2: for (int i = 0; i < 3; i++) { if (i == 1) break; s += 10; } s += 1; break; default: s = 9; } out[0] = s;",
+            11,
+        ),
+        (
+            "int s = 0; for (int i = 0; i < 3; i++) { switch (i) { case 0: continue; case 1: s += 5; break; default: s += 7; } s += 100; } out[0] = s;",
+            212,
         ),
     ]);
 }
