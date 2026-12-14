@@ -252,9 +252,13 @@ pub(crate) fn resolve(b: &mut Block, views: &[ViewDecl]) -> bool {
     for st in &mut b.0 {
         match st {
             Stmt::Load { place, .. } | Stmt::Store { place, .. } => {
-                if let Place::View { view, index } = place
-                    && let Some(element) = views.get(*view as usize).and_then(|v| v.place(index))
-                {
+                let element = match place {
+                    Place::View { view, index } => {
+                        views.get(*view as usize).and_then(|v| v.place(index))
+                    }
+                    _ => None,
+                };
+                if let Some(element) = element {
                     *place = element;
                     changed = true;
                 }

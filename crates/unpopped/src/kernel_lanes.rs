@@ -80,9 +80,7 @@ fn stores(
     mask: Option<u32>,
 ) -> Option<Vec<Stmt>> {
     let from = packed(decls, value)?;
-    if let Some(mask) = mask
-        && packed(decls, mask)?.lanes != from.lanes
-    {
+    if mask.is_some_and(|m| packed(decls, m).is_none_or(|d| d.lanes != from.lanes)) {
         return None;
     }
     (0..from.lanes)
