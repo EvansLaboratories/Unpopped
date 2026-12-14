@@ -569,6 +569,9 @@ pub(super) fn store_val(v: Val, out: ElementKind, buf: &mut [u8], off: usize) {
         Val::Int(i) => encode_int(i, out),
         Val::Complex(re, im) => encode_complex(re, im, out),
         Val::Wide(_, dt) => panic!("oracle: wide integer {dt:?} stored into {out:?} (E2 slice 2b)"),
+        Val::Lanes(_) => {
+            panic!("oracle: a wide packed local used as a scalar (check_kernel refuses it)")
+        }
     };
     write_elem(buf, off, out, bits);
 }

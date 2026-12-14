@@ -59,7 +59,7 @@ impl Machine<'_> {
         &mut self,
         place: &Place,
         kind: AccessKind,
-        new: Option<[u8; 16]>,
+        new: Option<&[u8]>,
     ) -> Result<RawAt, KernelTrap> {
         self.raw_span(place, kind, 1, new)
     }
@@ -71,7 +71,7 @@ impl Machine<'_> {
         place: &Place,
         kind: AccessKind,
         count: usize,
-        new: Option<[u8; 16]>,
+        new: Option<&[u8]>,
     ) -> Result<RawAt, KernelTrap> {
         let Place::Raw {
             buffer,
@@ -128,7 +128,7 @@ impl Machine<'_> {
         place: &Place,
         kind: AccessKind,
         count: usize,
-        new: Option<[u8; 16]>,
+        new: Option<&[u8]>,
     ) -> Result<(u32, MemorySpace, usize, ElementKind, usize), KernelTrap> {
         let Place::AllocRaw {
             alloc,
@@ -172,19 +172,25 @@ impl Machine<'_> {
 
     /// A raw load from an allocation: every element the bytes touch must already be fully stored.
     pub(super) fn alloc_raw_load(&mut self, place: &Place) -> Result<Val, KernelTrap> {
-        self.alloc_raw_read(place, 1)
+        let (bytes, elem) = self.alloc_raw_read(place, 1)?;
+        Ok(Val::Raw(le_word(&bytes), elem))
     }
 
-    /// A vector `Load` at a byte offset of an allocation (ROADMAP U15): `lanes` values as one access aligned to its width.
+    /// A vector `Load` at a byte offset of an allocation (ROADMAP U15): the bytes of `lanes` values as one access
+    /// aligned to its width.
     pub(super) fn alloc_raw_load_packed(
         &mut self,
         place: &Place,
         lanes: u8,
-    ) -> Result<Val, KernelTrap> {
-        self.alloc_raw_read(place, lanes)
+    ) -> Result<Vec<u8>, KernelTrap> {
+        Ok(self.alloc_raw_read(place, lanes)?.0)
     }
 
-    fn alloc_raw_read(&mut self, place: &Place, lanes: u8) -> Result<Val, KernelTrap> {
+    fn alloc_raw_read(
+        &mut self,
+        place: &Place,
+        lanes: u8,
+    ) -> Result<(Vec<u8>, ElementKind), KernelTrap> {
         let (alloc, space, at, elem, size) =
             self.alloc_raw_at(place, AccessKind::Read, usize::from(lanes), None)?;
         let span = vector_span(at, size, lanes)?;
@@ -201,7 +207,7 @@ impl Machine<'_> {
                 KernelTrap::UninitializedShared { alloc }
             });
         }
-        Ok(Val::Raw(le_word(&m.bytes[at..at + span]), elem))
+        Ok((m.bytes[at..at + span].to_vec(), elem))
     }
 
     /// A raw store into an allocation: the bytes land little-endian; an element counts as stored only when the store covers all of it.
@@ -211,24 +217,24 @@ impl Machine<'_> {
         };
         let mut tmp = [0u8; 16];
         store_val(v, *stored, &mut tmp, 0);
-        self.alloc_raw_write(place, 1, tmp)
+        self.alloc_raw_write(place, 1, &tmp)
     }
 
-    /// A vector `Store` at a byte offset of an allocation (ROADMAP U15): `word` holds the lanes, lane 0 least significant.
+    /// A vector `Store` at a byte offset of an allocation (ROADMAP U15): `bytes` holds the lanes, lane 0 first.
     pub(super) fn alloc_raw_store_packed(
         &mut self,
         place: &Place,
         lanes: u8,
-        word: u128,
+        bytes: &[u8],
     ) -> Result<(), KernelTrap> {
-        self.alloc_raw_write(place, lanes, word.to_le_bytes())
+        self.alloc_raw_write(place, lanes, bytes)
     }
 
     fn alloc_raw_write(
         &mut self,
         place: &Place,
         lanes: u8,
-        bytes: [u8; 16],
+        bytes: &[u8],
     ) -> Result<(), KernelTrap> {
         let (alloc, space, at, _elem, size) =
             self.alloc_raw_at(place, AccessKind::Write, usize::from(lanes), Some(bytes))?;
@@ -250,24 +256,28 @@ impl Machine<'_> {
         Ok(())
     }
 
-    /// A vector `Load` at a byte offset of a buffer (ROADMAP U15): `lanes` values as one access aligned to its width.
-    pub(super) fn raw_load_packed(&mut self, place: &Place, lanes: u8) -> Result<Val, KernelTrap> {
+    /// A vector `Load` at a byte offset of a buffer (ROADMAP U15): the bytes of `lanes` values as one access aligned to its
+    /// width.
+    pub(super) fn raw_load_packed(
+        &mut self,
+        place: &Place,
+        lanes: u8,
+    ) -> Result<Vec<u8>, KernelTrap> {
         let a = self.raw_span(place, AccessKind::Read, usize::from(lanes), None)?;
         let span = vector_span(a.at, a.size, lanes)?;
         let KernelArg::Buffer(tb) = &self.args[a.root] else {
             unreachable!("raw_span returned a buffer");
         };
-        Ok(Val::Raw(le_word(&tb.bytes[a.at..a.at + span]), a.elem))
+        Ok(tb.bytes[a.at..a.at + span].to_vec())
     }
 
-    /// A vector `Store` at a byte offset of a buffer: `word` holds the lanes, lane 0 least significant.
+    /// A vector `Store` at a byte offset of a buffer: `bytes` holds the lanes, lane 0 first.
     pub(super) fn raw_store_packed(
         &mut self,
         place: &Place,
         lanes: u8,
-        word: u128,
+        bytes: &[u8],
     ) -> Result<(), KernelTrap> {
-        let bytes = word.to_le_bytes();
         let a = self.raw_span(place, AccessKind::Write, usize::from(lanes), Some(bytes))?;
         let span = vector_span(a.at, a.size, lanes)?;
         let KernelArg::Buffer(tb) = &mut self.args[a.root] else {
@@ -315,7 +325,7 @@ impl Machine<'_> {
         };
         let mut tmp = [0u8; 16];
         store_val(v, *stored, &mut tmp, 0);
-        let a = self.raw_at(place, AccessKind::Write, Some(tmp))?;
+        let a = self.raw_at(place, AccessKind::Write, Some(&tmp))?;
         let KernelArg::Buffer(tb) = &mut self.args[a.root] else {
             unreachable!("raw_at returned a buffer");
         };
@@ -357,7 +367,7 @@ fn vector_span(at: usize, size: usize, lanes: u8) -> Result<usize, KernelTrap> {
 }
 
 /// Up to sixteen bytes as one little-endian word.
-fn le_word(bytes: &[u8]) -> u128 {
+pub(super) fn le_word(bytes: &[u8]) -> u128 {
     bytes
         .iter()
         .enumerate()
