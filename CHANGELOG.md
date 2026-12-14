@@ -15,6 +15,13 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.7` — tiled GEMM tests
+
+The complex GEMM and the three-device GEMM kernels also run with one block per output tile, with a tile edge that does not
+divide the output. A block that reads the first tile's operands gives a wrong product. Tests only.
+
+---
+
 ## `0.131.6` — convert: conversion intrinsics to half and bfloat16 (U19)
 
 `__double2half`, `__double2bfloat16` and `__{int,uint,ll,ull}2{half,bfloat16}_{rn,rz,rd,ru}` lift to one cast that rounds once from the source value. Tested with inputs where rounding through `float` first gives a different result.
