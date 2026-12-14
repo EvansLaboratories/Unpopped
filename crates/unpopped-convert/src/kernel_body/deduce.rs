@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **U19**: a function template called without `<...>` (`add(p + i, v)`). Only the narrow cases are deduced: every template
 //! parameter is a `typename` named by some `T*` parameter (the argument pointer's pointee) or some `T`/`T&` parameter given a
-//! name or a literal whose C++ type is certain. An explicit specialisation of the same name for that type would be the
-//! function C++ calls, so it declines.
+//! name or a literal whose C++ type is certain. An explicit specialisation of the same name for the deduced types is the
+//! function C++ calls, so it is the one inlined, where exactly one is in the template's namespace and the types are ones
+//! that have a single C++ spelling; otherwise it declines.
 
 use super::{R, Sym, Walker, text};
 use std::collections::HashMap;
 use tree_sitter::Node;
 use unpopped::kernel::Stmt;
 use unpopped_vocab::ElementKind as E;
+
+/// What a call without `<...>` deduced.
+#[derive(Default)]
+pub(super) struct Deduced<'t> {
+    /// The `(parameter, type spelling)` bindings to hold while the template's body is inlined.
+    pub(super) bindings: Vec<(String, String)>,
+    /// The explicit specialisation to inline instead of the template.
+    pub(super) specialisation: Option<Node<'t>>,
+}
 
 /// The parameters of a function definition, comments left out (none when it has no parameter list).
 /// The template declaration that makes `def` a function template, if one does.
@@ -58,32 +68,39 @@ fn is_pointer_param(p: Node<'_>) -> bool {
 }
 
 impl<'s, 't> Walker<'s, 't> {
-    /// The `(parameter, type spelling)` bindings of this call; empty when `func` is no template, or is not deducible here (the
-    /// body then declines at its first use of the parameter, as before).
+    /// What this call deduces; empty when `func` is no template, or is not deducible here (the body then declines at its first
+    /// use of the parameter, as before).
     pub(super) fn deduce_template(
         &mut self,
         call: Node<'_>,
         func: Node<'t>,
         name: &str,
-    ) -> R<Vec<(String, String)>> {
+    ) -> R<Deduced<'t>> {
         let Ok(Some((_, params))) = super::templates::params_of(func, self.src) else {
-            return Ok(Vec::new());
+            return Ok(Deduced::default());
         };
         let (formals, args) = (formals_of(func), self.call_args(call));
         let mut found = Vec::new();
         for t in &params {
             if !t.is_type {
-                return Ok(Vec::new());
+                return Ok(Deduced::default());
             }
             match self.deduce_one(call, name, &t.name, &formals, &args)? {
                 Some(s) => found.push((t.name.clone(), s.to_string())),
-                None => return Ok(Vec::new()),
+                None => return Ok(Deduced::default()),
             }
         }
-        if let Some(why) = self.deduction_hazard(func, name, &found) {
-            return self.not_yet(call, format!("`{name}` deduced, with {why}"));
+        match self.deduction_choice(func, name, &found) {
+            Err(why) => self.not_yet(call, format!("`{name}` deduced, with {why}")),
+            Ok(Some(spec)) => Ok(Deduced {
+                bindings: Vec::new(),
+                specialisation: Some(spec),
+            }),
+            Ok(None) => Ok(Deduced {
+                bindings: found,
+                specialisation: None,
+            }),
         }
-        Ok(found)
     }
 
     /// The type one `typename` parameter is deduced to: the pointee of the argument for each `T*` parameter that names it
@@ -164,22 +181,21 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
-    /// What would make binding the parameters differ from what C++ calls: another plain function of the name (preferred over
-    /// the template), an explicit specialisation for the deduced types, or a body that names a template with the parameter
+    /// The function C++ calls for these deduced types: an explicit specialisation (`Some`) or the template itself (`None`).
+    /// An error names what would make binding the parameters differ from it: another plain function of the name (preferred
+    /// over the template), a specialisation that cannot be picked here, or a body that names a template with the parameter
     /// (the specialisation of THAT template was not chosen for it).
-    fn deduction_hazard(
+    fn deduction_choice(
         &self,
         func: Node<'_>,
         name: &str,
         found: &[(String, String)],
-    ) -> Option<&'static str> {
+    ) -> Result<Option<Node<'t>>, &'static str> {
         if found.is_empty() {
-            return None;
+            return Ok(None);
         }
-        if self.body_names_parameter(func, found) {
-            return Some("a template argument in its body naming the parameter");
-        }
-        let mut stack = vec![self.root?];
+        let mut specialisations = Vec::new();
+        let mut stack: Vec<Node<'t>> = self.root.into_iter().collect();
         while let Some(n) = stack.pop() {
             let mut c = n.walk();
             stack.extend(n.children(&mut c));
@@ -189,11 +205,48 @@ impl<'s, 't> Walker<'s, 't> {
             let id = n
                 .child_by_field_name("declarator")
                 .and_then(|d| d.child_by_field_name("declarator"));
-            if let Some(why) = id.and_then(|id| self.competing_definition(id, name, found)) {
-                return Some(why);
+            let Some(id) = id else { continue };
+            if self.is_specialisation_for(id, name, found) {
+                specialisations.push(n);
+            } else if id.kind() == "identifier"
+                && text(id, self.src) == name
+                // a plain function of the name is an overload: `pick_overload` has ranked it against the template already
+                && !self.overloads.contains_key(name)
+            {
+                return Err("another function of that name");
             }
         }
-        None
+        if let [spec] = specialisations[..]
+            && found.iter().all(|(_, s)| has_one_spelling(s))
+            && super::namespaces::path(spec, self.src) == super::namespaces::path(func, self.src)
+        {
+            return Ok(Some(spec));
+        }
+        if !specialisations.is_empty() {
+            return Err("an explicit specialisation for the deduced types");
+        }
+        if self.body_names_parameter(func, found) {
+            return Err("a template argument in its body naming the parameter");
+        }
+        Ok(None)
+    }
+
+    /// Whether `id` declares an explicit specialisation of `name` for exactly the deduced types.
+    fn is_specialisation_for(&self, id: Node<'_>, name: &str, found: &[(String, String)]) -> bool {
+        let named = id
+            .child_by_field_name("name")
+            .is_some_and(|i| text(i, self.src) == name);
+        let args = id.child_by_field_name("arguments");
+        let Some(args) = args.filter(|_| named && id.kind() == "template_function") else {
+            return false;
+        };
+        let mut c = args.walk();
+        let args: Vec<_> = args.named_children(&mut c).collect();
+        args.len() == found.len()
+            && args
+                .iter()
+                .zip(found)
+                .all(|(a, (_, s))| self.ctype(text(*a, self.src).trim()).ok() == self.ctype(s).ok())
     }
 
     /// Whether a template argument list in `func` names one of the deduced parameters (`helper<T>(x)`).
@@ -211,36 +264,6 @@ impl<'s, 't> Walker<'s, 't> {
             stack.extend(n.children(&mut c));
         }
         false
-    }
-
-    /// Whether the definition named by `id` is one C++ would call instead of the template: a plain function of `name`, or an
-    /// explicit specialisation of it for the deduced types.
-    fn competing_definition(
-        &self,
-        id: Node<'_>,
-        name: &str,
-        found: &[(String, String)],
-    ) -> Option<&'static str> {
-        // a plain function of the name is an overload: `pick_overload` has ranked it against the template already
-        if id.kind() == "identifier" && self.overloads.contains_key(name) {
-            return None;
-        }
-        if id.kind() == "identifier" && text(id, self.src) == name {
-            return Some("another function of that name");
-        }
-        let named = id
-            .child_by_field_name("name")
-            .is_some_and(|i| text(i, self.src) == name);
-        let args = id.child_by_field_name("arguments").filter(|_| named)?;
-        if id.kind() != "template_function" {
-            return None;
-        }
-        let mut c = args.walk();
-        let same = args
-            .named_children(&mut c)
-            .zip(found)
-            .all(|(a, (_, s))| self.ctype(text(a, self.src).trim()).ok() == self.ctype(s).ok());
-        same.then_some("an explicit specialisation for the deduced types")
     }
 }
 
@@ -380,6 +403,23 @@ impl<'s, 't> Walker<'s, 't> {
         }
         false
     }
+}
+
+/// Whether `spelling` is the only C++ type that lifts to its element type. `long` and `long long`, and `char` and
+/// `signed char`, are different types to C++ and one to the walker.
+fn has_one_spelling(spelling: &str) -> bool {
+    matches!(
+        spelling,
+        "float"
+            | "double"
+            | "int"
+            | "unsigned int"
+            | "short"
+            | "unsigned short"
+            | "unsigned char"
+            | "__half"
+            | "__nv_bfloat16"
+    )
 }
 
 /// The C spelling of an element type a pointer can have, for the types where it is unambiguous.

@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.13` — explicit specialisation picked for a deduced template call (`unpopped-convert`)
+
+The C-family walker inlines the explicit specialisation when a function template is called without `<...>` and one exists for
+the deduced types; it declined before. Types with two C++ spellings (`long long`/`long`, `signed char`/`char`) and a
+specialisation in another namespace still decline. Verified on the oracle.
+
+---
+
 ## `0.131.12` — helpers with statements that return vectors (`unpopped-convert`)
 
 The C-family walker inlines a helper that returns a vector and has more than one `return e;`: statements before it, loops,
