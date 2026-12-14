@@ -277,7 +277,7 @@ fn expand(st: &Stmt, locals: &mut Locals<'_>) -> Option<Vec<Stmt>> {
             byte_offset,
             members,
         } => load_statements(locals, *group, *buffer, byte_offset, members),
-        _ => None,
+        _ => crate::kernel_lanes::expand(st, &mut locals.decls),
     }
 }
 

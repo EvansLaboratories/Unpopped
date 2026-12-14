@@ -11,7 +11,7 @@ use unpopped::kernel::{
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
-use unpopped::oracle::kernel_launch::run_launch;
+use unpopped::oracle::kernel_launch::{run_launch, run_launch_scheduled};
 use unpopped_vocab::ElementKind::I32;
 
 const WIDTH: i64 = 8;
@@ -120,6 +120,11 @@ fn input(i: i64) -> i32 {
 }
 
 fn run(k: &KernelFn) -> Vec<i32> {
+    run_seeded(k, None)
+}
+
+/// [`run`] in program order, or in the interleaving `seed` picks.
+fn run_seeded(k: &KernelFn, seed: Option<u64>) -> Vec<i32> {
     assert_eq!(check_kernel(k), Ok(()), "well formed");
     let n = WIDTH * TILES;
     let bytes = (0..n).flat_map(|i| input(i).to_le_bytes()).collect();
@@ -133,7 +138,10 @@ fn run(k: &KernelFn) -> Vec<i32> {
         )),
         KernelArg::Int(i128::from(TILES)),
     ];
-    run_launch(k, &mut args).expect("runs");
+    match seed {
+        Some(seed) => run_launch_scheduled(k, &mut args, seed, 10_000).expect("runs"),
+        None => run_launch(k, &mut args).expect("runs"),
+    }
     let KernelArg::Buffer(b) = &args[1] else {
         unreachable!("a buffer")
     };
@@ -167,4 +175,12 @@ fn a_stride_past_the_block_count_leaves_tiles_undone() {
     assert_ne!(wrong, reference());
     // tile 3 belongs to no block under a stride of 4
     assert_eq!(wrong[24..32], [0; 8]);
+}
+
+#[test]
+fn every_interleaving_of_the_resident_blocks_computes_every_tile() {
+    for seed in 0..32 {
+        let k = kernel(3, id(ExecId::GridDim(0)));
+        assert_eq!(run_seeded(&k, Some(seed)), reference(), "seed {seed}");
+    }
 }

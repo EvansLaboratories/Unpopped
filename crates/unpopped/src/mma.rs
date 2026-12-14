@@ -31,9 +31,8 @@
 //!   every `A` and `B` element of their `k` block before the product. Float accumulators only.
 //!
 //! An extra operand's layout need only **cover** its matrix (a scale is broadcast to several lanes on hardware): lanes
-//! that hold the same element must hand over the same value. The PTX block-scaled constructors are not
-//! shipped: their scale-factor lane tables have not been checked against a source other than the atom's own author, so
-//! block scaling is exercised by atoms built in the tests.
+//! that hold the same element must hand over the same value. The PTX block-scaled constructors are in
+//! `mma_blockscaled.rs`.
 //!
 //! - [`MmaAtom::with_tf32_inputs`]: the `F32` operands are rounded to tf32 before the products (the compute rule of the
 //!   tf32 atoms; there is no tf32 `ElementKind`, PM ruling Q5).

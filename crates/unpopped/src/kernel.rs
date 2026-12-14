@@ -1167,6 +1167,35 @@ pub enum Stmt {
         /// One per local of the group.
         members: Vec<AggregateMember>,
     },
+    /// Declare the packed local `local`, lane `j` from the element `j * stride` past `place` along its last index (Mojo's
+    /// masked and strided `SIMD` load). With a `mask`, a lane whose mask lane is zero is not read (no bounds check, no race
+    /// record) and takes that lane of `fill`. Each lane is one scalar access, in lane order, with no alignment rule of its
+    /// own; no wider access is implied. Rewritten into those accesses by [`KernelFn::resolve_aggregates`].
+    LoadLanes {
+        /// The packed local declared.
+        local: u32,
+        /// Lane 0: a buffer element, an allocation element or a view element.
+        place: Place,
+        /// The step between lanes, in elements, of the last index's type. 0 reads one element into every lane.
+        stride: ScalarExpr,
+        /// A packed local with the lanes of `local`; a lane is read when it is non-zero. Given together with `fill`.
+        mask: Option<u32>,
+        /// A packed local of the type of `local`, the value of the lanes the mask leaves out. Given together with `mask`.
+        fill: Option<u32>,
+    },
+    /// Store lane `j` of the packed local `value` to the element `j * stride` past `place` along its last index, where lane
+    /// `j` of `mask` is non-zero (every lane without one): the store twin of [`Stmt::LoadLanes`]. The lanes are written one
+    /// at a time in lane order, so of two lanes naming one element the later one stays.
+    StoreLanes {
+        /// Lane 0.
+        place: Place,
+        /// The packed local stored.
+        value: u32,
+        /// The step between lanes, in elements, of the last index's type.
+        stride: ScalarExpr,
+        /// A packed local with the lanes of `value`.
+        mask: Option<u32>,
+    },
     /// Declare `local` as the element at `place` where `mask != 0`, and as `fill` where it is zero (ROADMAP R5.7 C4;
     /// PTX predicated `ld`, Triton `tl.load(mask, other)`, Mojo `masked_load(.., passthrough)`). Where the mask is false
     /// the memory is **not touched**: no bounds check, no race record, so an out-of-range index under a false mask is
@@ -4007,6 +4036,12 @@ pub enum KernelError {
     /// [`KernelFn::resolve_aggregates`] cannot rewrite: the group does not exist, or the value is not an aggregate with
     /// one leaf per local of the group (per member of the store, of which there is at least one).
     AggregateStatement {
+        /// The rule, in words.
+        why: &'static str,
+    },
+    /// A [`Stmt::LoadLanes`] or [`Stmt::StoreLanes`] that [`KernelFn::resolve_aggregates`] cannot rewrite into lane accesses
+    /// (the rule is named).
+    LaneAccess {
         /// The rule, in words.
         why: &'static str,
     },

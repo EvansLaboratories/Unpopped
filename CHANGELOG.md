@@ -15,6 +15,20 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.130.0` — **BREAKING**: `Stmt::LoadLanes` and `Stmt::StoreLanes`, masked and strided lane accesses
+
+The scale lanes of the block-scaled `mma.sync` atoms are checked against the PTX ISA selection figures, a second source, and pinned by a test. (CUDA 62)
+
+A packed local is loaded from, or stored to, elements `stride` apart along the last index, with an optional mask (and, for a load, a fill), all packed locals. A lane the mask leaves out is not touched. `KernelFn::resolve_aggregates` rewrites each into one scalar access per lane, which the interpreter and cpu-c run; no wider access is implied. (Mojo 55)
+
+Every operator is lane-wise on packed values: `Div`, every `Unary` and every `Binary` join `Add`, `Sub`, `Mul`, `Fma`, `Min`, `Max`, `Select` and `Cast`; `Qualified` is still refused. The interpreter and cpu-c run them lane by lane. (Mojo 52)
+
+`ViewDecl::recast`: a view read as another element type of a byte or more, over the same bytes (CuTe 22). `ViewDecl` gains `elem`, skipped when unset.
+
+The interpreter reports a packed value wider than 128 bits as unsupported.
+
+---
+
 ## `0.129.7` — half bit casts and two-byte memcpy
 
 `unpopped-convert`: `__ushort_as_half`, `__half_as_ushort` and the `short` and `bfloat16` forms lift, and `memcpy` into a two-byte scalar lifts (`tests/kernel_body_half_bits.rs`).

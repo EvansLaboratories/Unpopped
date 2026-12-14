@@ -263,7 +263,9 @@ impl Emitter<'_> {
             Stmt::LetGroup { .. }
             | Stmt::AssignGroup { .. }
             | Stmt::StoreAggregate { .. }
-            | Stmt::LoadGroup { .. } => {
+            | Stmt::LoadGroup { .. }
+            | Stmt::LoadLanes { .. }
+            | Stmt::StoreLanes { .. } => {
                 return Err(refuse(
                     "a whole-aggregate statement: call KernelFn::resolve_aggregates first",
                 ));

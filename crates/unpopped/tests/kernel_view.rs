@@ -131,3 +131,57 @@ fn a_view_survives_the_document() {
     let back: KernelFn = serde_json::from_str(&text).expect("parses");
     assert_eq!(back.views, k.views);
 }
+
+/// Each of four threads fills its own `Private` array of eight with `100 t + i`, then reads element `t` of the view of
+/// its odd elements.
+fn private_view_kernel() -> KernelFn {
+    let odd = Layout::new(IntTuple::ints([4]), IntTuple::ints([2])).expect("a layout");
+    let t = || id(ExecId::ThreadIdx(0));
+    let mut body: Vec<Stmt> = (0..8)
+        .map(|i| Stmt::Store {
+            place: Place::Alloc {
+                alloc: 0,
+                index: c(i),
+            },
+            value: ScalarExpr::Add(
+                Box::new(ScalarExpr::Mul(Box::new(t()), Box::new(c(100)))),
+                Box::new(c(i)),
+            ),
+        })
+        .collect();
+    body.push(Stmt::Load {
+        local: 0,
+        place: Place::View {
+            view: 0,
+            index: t(),
+        },
+    });
+    body.push(Stmt::Store {
+        place: Place::Logical {
+            buffer: 0,
+            coords: vec![t()],
+        },
+        value: ScalarExpr::Local(0),
+    });
+    let mut k = KernelFn::new(
+        "private_view",
+        I32,
+        vec![Param::buffer("out", I32, BufferRole::Write, Some(1))],
+        vec![LocalDecl::scalar(I32)],
+        Block(body),
+    )
+    .with_launch(LaunchShape::new([4, 1, 1], [1, 1, 1]))
+    .with_allocs(vec![AllocDecl::new(
+        "tile",
+        MemorySpace::Private,
+        I32,
+        Extent::Static(8),
+    )]);
+    k.views = vec![ViewDecl::new("odd", 0, odd, c(1))];
+    k
+}
+
+#[test]
+fn a_view_over_a_private_allocation_reads_the_threads_own_elements() {
+    assert_eq!(run(&private_view_kernel()), vec![1, 103, 205, 307]);
+}

@@ -957,9 +957,9 @@ pub fn lane_of(e: &ScalarExpr, i: u8) -> Result<ScalarExpr, TypeError> {
         ScalarExpr::Add(a, b) => ScalarExpr::Add(one(a)?, one(b)?),
         ScalarExpr::Sub(a, b) => ScalarExpr::Sub(one(a)?, one(b)?),
         ScalarExpr::Mul(a, b) => ScalarExpr::Mul(one(a)?, one(b)?),
-        ScalarExpr::Binary(op @ (BinaryOp::Min | BinaryOp::Max), a, b) => {
-            ScalarExpr::Binary(*op, one(a)?, one(b)?)
-        }
+        ScalarExpr::Div(a, b) => ScalarExpr::Div(one(a)?, one(b)?),
+        ScalarExpr::Unary(op, x) => ScalarExpr::Unary(*op, one(x)?),
+        ScalarExpr::Binary(op, a, b) => ScalarExpr::Binary(*op, one(a)?, one(b)?),
         ScalarExpr::Fma(a, b, c) => ScalarExpr::Fma(one(a)?, one(b)?, one(c)?),
         ScalarExpr::IntOp3(op, a, b, c) => ScalarExpr::IntOp3(*op, one(a)?, one(b)?, one(c)?),
         // A scalar condition selects the whole value, so it is the same in every lane; a packed
@@ -1021,7 +1021,9 @@ const fn lane_wise(e: &ScalarExpr) -> bool {
             | ScalarExpr::Fma(..)
             | ScalarExpr::Select(..)
             | ScalarExpr::Cast(..)
-            | ScalarExpr::Binary(BinaryOp::Min | BinaryOp::Max, ..)
+            | ScalarExpr::Div(..)
+            | ScalarExpr::Unary(..)
+            | ScalarExpr::Binary(..)
     )
 }
 

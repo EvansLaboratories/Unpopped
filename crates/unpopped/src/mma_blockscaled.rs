@@ -4,11 +4,12 @@
 //! `.kind::mxf4nvf4` (e2m1, scale `ue8m0` per 16 or 32 `k`, or `ue4m3` per 16 `k`). F32 accumulator. Additive: constructors
 //! only, no new statement, flag or element kind (`MmaAtom::with_block_scale` carries the scale operands).
 //!
-//! **Source: single (CUTLASS), the PTX figures are unread.** The scale fragments are given in PTX ISA 9.5 section 9.7.16.3
-//! (pp. 514-517) only through the selectors `byte-id`/`thread-id` (Table 47) and Figures 46-48, which are images with no
-//! text in the extracted PDF, so the lane layout of `SF_A` and `SF_B` is NOT confirmed against the PTX figures (a person
-//! should read printed pages 516-517 of the PDF). The text does say that `thread-id-a = 0` makes the lanes with `%laneid % 4`
-//! of 0 or 1 supply `SF_A`, and that the lanes with `%laneid % 4 == thread-id-b` supply `SF_B`. The layouts below are CUTLASS
+//! **Sources: CUTLASS, and the PTX figures.** PTX ISA 9.5 section 9.7.16.3 gives the scale fragments through the selectors
+//! `byte-id`/`thread-id` (Table 47) and the figures of `thread-id-a`, `thread-id-b` and `byte-id` selection (read
+//! 2026-12-13 from the public HTML manual). With selectors 0 they agree with the layouts below: threads 0 and 1 of each quad
+//! supply the 16 rows of `SF_A`, thread 0 of quad `q` supplies column `q` of `SF_B`, and the bytes of the register are the
+//! `k` blocks in order. `tests/mma_block_scale_lanes.rs` pins that mapping. Which of threads 0 and 1 holds rows 0 to 7 is
+//! not labelled in the figure; it follows the `A` fragment of `m16n8`. The layouts below are CUTLASS
 //! `include/cute/atom/mma_traits_sm120.hpp` (BSD-3-Clause, Copyright (c) 2025 - 2026 NVIDIA CORPORATION & AFFILIATES,
 //! notice retained at the file's head; read through the GitHub API at `NVIDIA/cutlass` commit
 //! `5c179edeb3e2abd0dd1da18bd1aa88ee98e4f8ee`, file sha256 `3901ad2ee516a3da1cfe731e6ecc6be04ba3bc1c7f112dd57145667ecf5c835c`,
