@@ -597,6 +597,8 @@ enum PShape {
     /// at a time (lane type, lane count, `const`).
     VecBuffer(E, u8, bool),
     Scalar(E),
+    /// A CUDA vector passed by value (`float2 p`): lane type and lane count.
+    Vector(E, u8),
     /// A struct passed by value (its type name).
     Struct(String),
 }
