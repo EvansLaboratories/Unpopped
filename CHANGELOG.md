@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.12` — helpers with statements that return vectors (`unpopped-convert`)
+
+The C-family walker inlines a helper that returns a vector and has more than one `return e;`: statements before it, loops,
+branches and early returns, with one result local per lane. A pointer-to-vector parameter (`float2* scratch`) binds to a
+pointer of the same vector type; another element type or lane count declines by name. Before this, both declined as
+"the type `float2`". Verified on the oracle, including a block sum of vectors in shared memory.
+
+---
+
 ## `0.131.11` — more vector value forms lift
 
 - `unpopped-convert`: a vector value may be a call to a helper that is one `return`, a cast to the type it already has, or `c ? a : b` of two vectors, where only the arm taken is read (U19).
