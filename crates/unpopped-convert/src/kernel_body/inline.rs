@@ -16,7 +16,7 @@ use unpopped::kernel::{Place, Stmt};
 use unpopped_vocab::ElementKind as E;
 
 /// The deepest chain of inlined calls (a guard, not a limit anyone should meet).
-const MAX_DEPTH: usize = 16;
+pub(super) const MAX_DEPTH: usize = 16;
 
 /// How a parameter takes its argument.
 enum Bind {
@@ -104,7 +104,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// The callee's parameters bound to the call's arguments (plus the instance's own fields inside a method).
-    fn bind_call_params(
+    pub(super) fn bind_call_params(
         &mut self,
         call: Node<'_>,
         func: Node<'t>,
