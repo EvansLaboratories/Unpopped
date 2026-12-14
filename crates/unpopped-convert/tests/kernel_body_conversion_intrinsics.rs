@@ -81,3 +81,42 @@ fn what_is_not_a_conversion_still_declines() {
         assert!(lift(&src).is_err(), "{call}");
     }
 }
+
+fn run_f64(src: &str, input: &[f64], n: usize) -> Vec<f64> {
+    let k = lift(src).unwrap();
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::from_f64(&[n as i64], &vec![0.0; n])),
+        KernelArg::Buffer(TypedBuffer::from_f64(&[input.len() as i64], input)),
+    ];
+    run_launch(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    o.to_f64_vec()
+}
+
+#[test]
+fn a_double_narrows_to_sixteen_bits_in_one_step() {
+    // just above a tie of the 16-bit type: rounding through f32 first would land on the tie and go down to 1.0
+    let src = "void k(double* out, const double* in) { \
+        out[0] = __half2float(__double2half(in[0])); out[1] = __bfloat162float(__double2bfloat16(in[1])); }";
+    let above = |e: i32| 1.0 + 2.0f64.powi(e) + 2.0f64.powi(-40);
+    assert_eq!(
+        run_f64(src, &[above(-11), above(-8)], 2),
+        vec![1.0 + 2.0f64.powi(-10), 1.0 + 2.0f64.powi(-7)]
+    );
+}
+
+#[test]
+fn an_integer_narrows_to_sixteen_bits_in_one_step_with_the_named_rounding() {
+    // 2^25 + 2^17 + 1 is just above a bf16 tie, and 2^60 + 2^52 + 1 likewise; 70000 is past the largest half
+    let src = "void k(double* out, const double* in) { \
+        out[0] = __bfloat162float(__int2bfloat16_rn(33685505)); out[1] = __bfloat162float(__int2bfloat16_rz(33685505)); \
+        out[2] = __bfloat162float(__ll2bfloat16_rn(1157425104234217473ll)); \
+        out[3] = __half2float(__int2half_rn(70000)); out[4] = __half2float(__uint2half_rz(70000u)); }";
+    let p = |e: i32| 2.0f64.powi(e);
+    assert_eq!(
+        run_f64(src, &[0.0], 5),
+        vec![p(25) + p(18), p(25), p(60) + p(53), f64::INFINITY, 65504.0]
+    );
+}
