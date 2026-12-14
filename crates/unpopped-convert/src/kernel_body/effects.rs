@@ -45,6 +45,13 @@ impl<'s, 't> Walker<'s, 't> {
             "assignment_expression" | "update_expression" => true,
             "call_expression" => n.child_by_field_name("function").is_none_or(|f| {
                 let name = text(f, self.src);
+                // a named cast is not a call: only its operand, walked below, can write
+                let cast = ["static_cast<", "reinterpret_cast<", "const_cast<"]
+                    .iter()
+                    .any(|c| name.starts_with(c));
+                if cast {
+                    return false;
+                }
                 matches!(f.kind(), "field_expression" | "template_function")
                     || name.starts_with("atomic")
                     || self.functions.contains_key(name)
