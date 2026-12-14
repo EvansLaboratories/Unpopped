@@ -37,10 +37,14 @@ impl<'s, 't> Walker<'s, 't> {
         let Some(base) = base else {
             return Ok(None);
         };
-        Ok(self
-            .ptr_expr(base)?
-            .filter(|p| p.lanes > 1)
-            .map(|p| (p, index)))
+        // only a vector target keeps what reading the pointer emitted: any other target is read again by the caller
+        let (locals, hoisted) = (self.locals.len(), self.hoisted.len());
+        let vector = self.ptr_expr(base)?.filter(|p| p.lanes > 1);
+        if vector.is_none() {
+            self.locals.truncate(locals);
+            self.hoisted.truncate(hoisted);
+        }
+        Ok(vector.map(|p| (p, index)))
     }
 
     pub(super) fn lane_places(
