@@ -13,6 +13,7 @@ use unpopped_vocab::ElementKind::{F32, I32, U32};
 
 #[path = "support/cc.rs"]
 mod cc;
+#[expect(dead_code, reason = "this file runs one device")]
 #[path = "support/devices_run.rs"]
 mod devices_run;
 #[expect(

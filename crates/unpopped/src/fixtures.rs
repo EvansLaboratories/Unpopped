@@ -114,6 +114,8 @@ variants! {
     MarkedStore { .. },
     AtomicLoad { .. },
     AtomicStore { .. },
+    LoadLanes { .. },
+    StoreLanes { .. },
     MaskedLoad { .. },
     MaskedStore { .. },
     SetPtr { .. },
@@ -832,6 +834,46 @@ fn load_group() -> KernelFn {
             byte_offset: u(0),
             members: vec![AggregateMember::new(0, U32), AggregateMember::new(4, U32)],
         }],
+    )
+}
+
+/// A kernel whose only local is a packed one of four `F32` lanes.
+fn lanes_kernel(name: &str, body: Vec<Stmt>) -> KernelFn {
+    let mut k = f32_kernel(name, &[], body);
+    k.locals = vec![LocalDecl::packed(F32, 4)];
+    k
+}
+
+/// `LoadLanes`: four elements two apart.
+fn load_lanes() -> KernelFn {
+    lanes_kernel(
+        "load_lanes",
+        vec![Stmt::LoadLanes {
+            local: 0,
+            place: buf0(),
+            stride: u(2),
+            mask: None,
+            fill: None,
+        }],
+    )
+}
+
+/// `StoreLanes`: four lanes loaded and stored back two apart.
+fn store_lanes() -> KernelFn {
+    lanes_kernel(
+        "store_lanes",
+        vec![
+            Stmt::Load {
+                local: 0,
+                place: buf0(),
+            },
+            Stmt::StoreLanes {
+                place: buf0(),
+                value: 0,
+                stride: u(2),
+                mask: None,
+            },
+        ],
     )
 }
 
@@ -2203,6 +2245,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("MarkedStore", k(marked_store())),
         ("AtomicLoad", k(atomic_load())),
         ("AtomicStore", k(atomic_store())),
+        ("LoadLanes", k(load_lanes())),
+        ("StoreLanes", k(store_lanes())),
         ("MaskedLoad", k(masked_load())),
         ("MaskedStore", k(masked_store())),
         ("SetPtr", k(set_ptr())),
@@ -2646,10 +2690,10 @@ mod tests {
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
         // U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
-        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one
+        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            112,
+            114,
             "the Stmt variants this list was written for"
         );
     }

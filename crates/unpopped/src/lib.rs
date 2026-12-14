@@ -87,6 +87,7 @@ mod kernel_extern;
 mod kernel_extern_pure;
 pub mod kernel_interface;
 pub mod kernel_invoke;
+mod kernel_lanes;
 pub mod kernel_lift;
 mod kernel_module;
 mod kernel_uniform;

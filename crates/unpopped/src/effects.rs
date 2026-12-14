@@ -414,10 +414,13 @@ impl<'a> Walk<'a> {
             Stmt::Load { place, .. }
             | Stmt::MarkedLoad { place, .. }
             | Stmt::MaskedLoad { place, .. }
-            | Stmt::MulticastLoadReduce { place, .. } => self.read(place),
+            | Stmt::MulticastLoadReduce { place, .. }
+            // rewritten into lane accesses before the effects are read; a malformed one names its place
+            | Stmt::LoadLanes { place, .. } => self.read(place),
             Stmt::Store { place, .. }
             | Stmt::MarkedStore { place, .. }
-            | Stmt::MaskedStore { place, .. } => self.write(place),
+            | Stmt::MaskedStore { place, .. }
+            | Stmt::StoreLanes { place, .. } => self.write(place),
             // which entry is used is not known here, so every one is
             Stmt::BindlessLoad {
                 table,
