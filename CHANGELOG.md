@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.1` — template types deduced from every element type
+
+`unpopped-convert`: a template's type parameter is deduced from 8-, 16- and 64-bit integers and the half types too (`tests/kernel_body_template_element_types.rs`).
+
+`unpopped-convert`: `memcpy(&x, &y, sizeof(y))` of two scalar locals of one size lifts as a bit reinterpretation (`tests/kernel_body_memcpy_locals.rs`).
+
+---
+
 ## `0.131.0` — **BREAKING**: packed values wider than 128 bits
 
 `docs/design-pointer-group.md` proposes the rest of the pointer group (comparison, pointer call parameters and results, a pointer in a by-value struct, pointer arrays in `Shared`, a cluster-shared space). Nothing is built.

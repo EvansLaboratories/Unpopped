@@ -33,6 +33,9 @@ impl<'s, 't> Walker<'s, 't> {
         let [dst, src, size] = args.as_slice() else {
             return self.not_yet(call, "a `memcpy` with other than three arguments");
         };
+        if self.memcpy_between_scalars(dst, src, *size, out)? {
+            return Ok(());
+        }
         let (name, local, ty, bytes) = self.memcpy_target(call, dst, *size)?;
         let Some(mut p) = self.ptr_expr(*src)? else {
             return self.not_yet(*src, "a `memcpy` from something that is not a pointer");
@@ -66,6 +69,56 @@ impl<'s, 't> Walker<'s, 't> {
         };
         out.push(Stmt::Assign { local, value });
         Ok(())
+    }
+
+    /// `memcpy(&x, &y, n)` of one scalar local into another of the same size, `n` its size: the bits of `y`, read as `x`'s
+    /// type. `false` for any other shape, which the pointer path serves.
+    fn memcpy_between_scalars(
+        &mut self,
+        dst: &Node<'_>,
+        src: &Node<'_>,
+        size: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<bool> {
+        let (Some(to), Some(from)) = (self.memcpy_dest_name(dst), self.memcpy_dest_name(src))
+        else {
+            return Ok(false);
+        };
+        let Some(Sym::Scalar(local, ty, Fixed::No)) = self.lookup(to) else {
+            return Ok(false);
+        };
+        // a local whose address is taken lives in a one-element allocation
+        let (read, of) = match self.lookup(from) {
+            Some(Sym::Scalar(source, of, _)) => (ScalarExpr::Local(source), of),
+            Some(Sym::VecAlloc(alloc, of, 1)) if !self.bools.allocs.contains(&alloc) => {
+                (self.vecalloc_lanes(alloc, (of, 1))[0].clone(), of)
+            }
+            _ => return Ok(false),
+        };
+        let bytes = byte_size(ty).filter(|b| byte_size(of) == Some(*b));
+        let (Some(bytes), false) = (bytes, self.bools.locals.contains(&local)) else {
+            return Ok(false);
+        };
+        let stated = text(size, self.src).split_whitespace().collect::<String>();
+        if !self.memcpy_size_ok(&stated, to, dst, bytes)
+            && !self.memcpy_size_ok(&stated, from, src, bytes)
+        {
+            return self.not_yet(
+                size,
+                format!("a `memcpy` of `{stated}` bytes into `{to}`, which is {bytes}"),
+            );
+        }
+        // two integers of one width convert bit for bit; anything else is a reinterpretation
+        let value = if ty == of {
+            read
+        } else if int_range(ty).is_some() && int_range(of).is_some() {
+            self.convert(read, of, ty, *src)?
+        } else {
+            ScalarExpr::Bitcast(Box::new(read), ty)
+        };
+        self.flush(out);
+        out.push(Stmt::Assign { local, value });
+        Ok(true)
     }
 
     /// The scalar named by a `memcpy` destination `&x`; `None` for any other shape.

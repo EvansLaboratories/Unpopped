@@ -150,7 +150,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// The C++ type of an argument that is a scalar name or a literal, where the walker's type is exactly it: `None` for
-    /// anything computed, a `bool`, or a type with more than one C spelling.
+    /// anything computed, a `bool`, or a type with no C spelling here.
     fn certain_spelling(&self, a: Node<'_>) -> Option<&'static str> {
         match a.kind() {
             "number_literal" => literal_spelling(text(a, self.src)),
@@ -390,6 +390,14 @@ fn c_spelling(e: unpopped_vocab::ElementKind) -> Option<&'static str> {
         E::F64 => "double",
         E::I32 => "int",
         E::U32 => "unsigned int",
+        E::I8 => "signed char",
+        E::U8 => "unsigned char",
+        E::I16 => "short",
+        E::U16 => "unsigned short",
+        E::I64 => "long long",
+        E::U64 => "unsigned long long",
+        E::F16 => "__half",
+        E::Bf16 => "__nv_bfloat16",
         _ => return None,
     })
 }
