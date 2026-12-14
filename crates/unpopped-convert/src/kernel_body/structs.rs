@@ -34,6 +34,8 @@ pub(super) struct FieldDef {
     pub(super) ty: String,
     /// The element count of an array field: a literal or the name of a file-scope constant.
     pub(super) array: Option<ArrSize>,
+    /// The extents after the first of a multi-dimensional array field.
+    pub(super) more: Vec<ArrSize>,
     /// A pointer field (`T* name`): held in an instance as a symbolic pointer, so only a brace list or a copy can build it.
     pub(super) pointer: bool,
     /// Why this field cannot be scalarized, if it cannot (a bit-field, ...).
@@ -140,24 +142,39 @@ fn bad_field(ty: &str, name: &str, why: &str) -> FieldDef {
         name: name.to_string(),
         ty: ty.to_string(),
         array: None,
+        more: Vec::new(),
         pointer: false,
         unsupported: Some(why.to_string()),
     }
 }
 
-/// A `T name[N]` field: its extent, or the reason it declines.
+/// A `T name[N]` field (`T name[N][M]` too): its extents, or the reason it declines.
 fn array_field_of(d: Node<'_>, ty: &str, src: &str) -> FieldDef {
-    let id = d
-        .child_by_field_name("declarator")
-        .filter(|i| i.kind() == "field_identifier");
-    let n = d
-        .child_by_field_name("size")
-        .and_then(|s| array_extent(s, src));
-    match (id, n) {
+    // the outermost declarator is the last dimension written
+    let mut sizes = Vec::new();
+    let mut cur = d;
+    while cur.kind() == "array_declarator" {
+        sizes.push(
+            cur.child_by_field_name("size")
+                .and_then(|s| array_extent(s, src)),
+        );
+        let Some(inner) = cur.child_by_field_name("declarator") else {
+            break;
+        };
+        cur = inner;
+    }
+    let id = Some(cur).filter(|i| i.kind() == "field_identifier");
+    let mut extents = sizes.into_iter().rev().collect::<Option<Vec<_>>>();
+    let first = extents
+        .as_mut()
+        .filter(|e| !e.is_empty())
+        .map(|e| e.remove(0));
+    match (id, first) {
         (Some(id), Some(n)) => FieldDef {
             name: text(id, src).to_string(),
             ty: ty.to_string(),
             array: Some(n),
+            more: extents.unwrap_or_default(),
             pointer: false,
             unsupported: None,
         },
@@ -179,6 +196,7 @@ fn pointer_field_of(d: Node<'_>, ty: &str, src: &str) -> FieldDef {
             name: text(i, src).to_string(),
             ty: ty.to_string(),
             array: None,
+            more: Vec::new(),
             pointer: true,
             unsupported: None,
         },
@@ -192,6 +210,7 @@ fn field_of(d: Node<'_>, ty: &str, src: &str) -> FieldDef {
             name: text(d, src).to_string(),
             ty: ty.to_string(),
             array: None,
+            more: Vec::new(),
             pointer: false,
             unsupported: None,
         },
@@ -271,6 +290,9 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(Sym::Struct(self.new_struct(&f.ty, path, at, out)?));
         }
         if let Some(shape) = super::vector_type(&f.ty) {
+            if !f.more.is_empty() {
+                return self.not_yet(at, format!("a multi-dimensional vector array (`{path}`)"));
+            }
             return self.new_vector_field(f, path, shape, at, out);
         }
         let e = match self.ctype(&f.ty) {
@@ -291,7 +313,8 @@ impl<'s, 't> Walker<'s, 't> {
                 Ok(Sym::Scalar(local, e, Fixed::No))
             }
             Some(sz) => {
-                let n = self.arr_count(&sz, at)?;
+                let dims = self.field_dims(&sz, &f.more, at)?;
+                let n = self.array_count(&dims, path, at)?;
                 if self.launch.is_none() {
                     return self.not_yet(
                         at,
@@ -310,9 +333,28 @@ impl<'s, 't> Walker<'s, 't> {
                 if boolean {
                     self.bools.allocs.insert(alloc);
                 }
+                if dims.len() > 1 {
+                    self.alloc_dims.insert(alloc, dims);
+                }
                 self.zero_fill(alloc, e, n, at, out)?;
                 Ok(Sym::Alloc(alloc, e))
             }
+        }
+    }
+
+    /// The extent of every dimension of an array field.
+    fn field_dims(&mut self, first: &ArrSize, more: &[ArrSize], at: Node<'_>) -> R<Vec<u32>> {
+        std::iter::once(first)
+            .chain(more)
+            .map(|sz| self.arr_count(sz, at))
+            .collect()
+    }
+
+    /// The elements of an array of these extents.
+    fn array_count(&self, dims: &[u32], path: &str, at: Node<'_>) -> R<u32> {
+        match dims.iter().try_fold(1u32, |n, d| n.checked_mul(*d)) {
+            Some(n) => Ok(n),
+            None => self.not_yet(at, format!("the array field `{path}`, which is too large")),
         }
     }
 

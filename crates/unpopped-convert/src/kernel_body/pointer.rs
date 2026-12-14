@@ -281,6 +281,20 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
+    /// Whether `n` is a multi-dimensional array named as it is (local or field): it decays to a pointer to its rows.
+    fn is_row_array(&mut self, n: Node<'_>) -> R<bool> {
+        let sym = match n.kind() {
+            "parenthesized_expression" => match n.named_child(0) {
+                Some(i) => return self.is_row_array(i),
+                None => None,
+            },
+            "identifier" => self.lookup(text(n, self.src)),
+            "field_expression" => self.resolve_member(n)?,
+            _ => None,
+        };
+        Ok(matches!(sym, Some(Sym::Alloc(alloc, _)) if self.alloc_dims.contains_key(&alloc)))
+    }
+
     /// `p + i`, `i + p`, `p - i`.
     fn ptr_arith(&mut self, n: Node<'_>) -> R<Option<PtrVal>> {
         let (Some(l), Some(r), Some(op)) = (
@@ -293,6 +307,12 @@ impl<'s, 't> Walker<'s, 't> {
         let op = text(op, self.src);
         if op != "+" && op != "-" {
             return Ok(None);
+        }
+        if self.is_row_array(l)? || self.is_row_array(r)? {
+            return self.not_yet(
+                n,
+                "arithmetic on the name of a multi-dimensional array, which steps by whole rows (cast it to `T*` first)",
+            );
         }
         if let Some(p) = self.ptr_expr(l)? {
             if self.ptr_expr(r)?.is_some() {

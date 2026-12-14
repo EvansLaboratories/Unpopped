@@ -35,7 +35,11 @@ impl<'s, 't> Walker<'s, 't> {
             let from = self.struct_value(e, &f.ty)?;
             return Ok(Sym::Struct(self.clone_struct(&from, path, e, out)?));
         }
-        if f.array.is_some() && f.unsupported.is_none() && e.kind() == "initializer_list" {
+        if f.array.is_some()
+            && f.more.is_empty()
+            && f.unsupported.is_none()
+            && e.kind() == "initializer_list"
+        {
             return self.init_array_field(f, path, e, out);
         }
         let (Ok(t), None, None) = (self.ctype(&f.ty), &f.array, &f.unsupported) else {
@@ -111,6 +115,9 @@ impl<'s, 't> Walker<'s, 't> {
         let alloc = u32::try_from(self.allocs.len() - 1).unwrap_or(u32::MAX);
         if self.bools.allocs.contains(&a) {
             self.bools.allocs.insert(alloc);
+        }
+        if let Some(dims) = self.alloc_dims.get(&a).cloned() {
+            self.alloc_dims.insert(alloc, dims);
         }
         self.copy_array(alloc, a, e, out)?;
         Ok(Sym::Alloc(alloc, e))
