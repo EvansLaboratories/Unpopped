@@ -195,7 +195,7 @@ pub(super) fn member_specialization_site<'t>(
         text(cname, src),
         template_args(args, src)
             .iter()
-            .map(|g| bare(g))
+            .map(|g| canonical_arg(g))
             .collect::<Vec<_>>()
             .join(",")
     );
