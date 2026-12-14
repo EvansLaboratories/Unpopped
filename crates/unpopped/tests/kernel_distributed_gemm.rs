@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **A GEMM across devices** (union row CUTLASS 29): the contraction is split over three devices. Each computes its
 //! partial product, writes it into device 0's partial buffer through `Place::Peer`, and after a `System` barrier device
-//! 0 sums the three. The hand GEMM is the reference; wrong kernels fail by value or trap.
+//! 0 sums the three. The hand GEMM is the reference; wrong kernels fail by value or trap. Each device launches either one
+//! block over the whole output or one block per `TILE`x`TILE` output tile.
 
 use unpopped::exec::{ExecId, LaunchShape, Scope};
 use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
@@ -19,6 +20,16 @@ const N: i64 = 3;
 /// The contracted extent of one device's slice.
 const SLICE: i64 = 2;
 const K: i64 = D * SLICE;
+/// The side of one block's output tile; `N` is not a multiple of it.
+const TILE: i64 = 2;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Blocks {
+    /// One block, one thread per output element.
+    Whole,
+    /// One block per output tile.
+    PerTile,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Fault {
@@ -29,6 +40,8 @@ enum Fault {
     RootIgnoresPeers,
     /// No barrier between the peers' writes and the root's reads.
     NoBarrier,
+    /// A block reads the operands of the first tile.
+    FirstTileOperands,
 }
 
 fn c(v: i64) -> ScalarExpr {
@@ -62,8 +75,8 @@ fn at(buffer: u32, i: ScalarExpr) -> Place {
 }
 
 /// Add the product of the device's `j`th contracted index to local 2.
-fn contract(j: i64, fault: Fault) -> Vec<Stmt> {
-    let e = || ScalarExpr::Local(0);
+fn contract(j: i64, fault: Fault, read: &ScalarExpr) -> Vec<Stmt> {
+    let e = || read.clone();
     let row = || ScalarExpr::Div(Box::new(e()), Box::new(c(N)));
     let col = || ScalarExpr::Sub(Box::new(e()), Box::new(mul(row(), c(N))));
     let mut body = Vec::new();
@@ -92,13 +105,50 @@ fn contract(j: i64, fault: Fault) -> Vec<Stmt> {
     body
 }
 
+/// The output element of this thread and whether it has one.
+fn position(blocks: Blocks) -> (ScalarExpr, Option<ScalarExpr>) {
+    if blocks == Blocks::Whole {
+        return (exec(ExecId::ThreadIdx(0)), None);
+    }
+    let global = |axis| {
+        add(
+            mul(exec(ExecId::BlockIdx(axis)), c(TILE)),
+            exec(ExecId::ThreadIdx(axis)),
+        )
+    };
+    let inside = less(global(0), N);
+    (add(mul(global(1), c(N)), global(0)), Some(inside))
+}
+
+fn less(a: ScalarExpr, end: i64) -> ScalarExpr {
+    ScalarExpr::Binary(BinaryOp::CmpLt, Box::new(a), Box::new(c(end)))
+}
+
+/// `body` run only by a thread that has an output element.
+fn guarded(inside: Option<ScalarExpr>, body: Vec<Stmt>) -> Vec<Stmt> {
+    match inside {
+        None => body,
+        Some(cond) => vec![Stmt::If {
+            cond,
+            then: Block(body),
+            els: Block(vec![]),
+        }],
+    }
+}
+
 /// Locals: 0 the element, 1 the rank, 2 the sum, then two per contracted index, then the root's three partials.
-fn partial(fault: Fault) -> Vec<Stmt> {
+fn partial(fault: Fault, blocks: Blocks) -> Vec<Stmt> {
     let e = || ScalarExpr::Local(0);
+    let (element, inside) = position(blocks);
+    let read = if fault == Fault::FirstTileOperands {
+        exec(ExecId::ThreadIdx(0))
+    } else {
+        e()
+    };
     let mut body = vec![
         Stmt::Let {
             local: 0,
-            init: exec(ExecId::ThreadIdx(0)),
+            init: element,
         },
         Stmt::Let {
             local: 1,
@@ -109,8 +159,8 @@ fn partial(fault: Fault) -> Vec<Stmt> {
             init: c(0),
         },
     ];
-    body.extend((0..SLICE).flat_map(|j| contract(j, fault)));
-    body.push(Stmt::Store {
+    let mut sum: Vec<Stmt> = (0..SLICE).flat_map(|j| contract(j, fault, &read)).collect();
+    sum.push(Stmt::Store {
         place: Place::Peer {
             buffer: 2,
             device: c(0),
@@ -118,6 +168,7 @@ fn partial(fault: Fault) -> Vec<Stmt> {
         },
         value: ScalarExpr::Local(2),
     });
+    body.extend(guarded(inside, sum));
     body
 }
 
@@ -142,25 +193,36 @@ fn reduce(fault: Fault) -> Stmt {
         value: sum,
     });
     Stmt::If {
-        cond: ScalarExpr::Binary(
-            BinaryOp::CmpLt,
-            Box::new(ScalarExpr::Local(1)),
-            Box::new(c(1)),
-        ),
+        cond: less(ScalarExpr::Local(1), 1),
         then: Block(then),
         els: Block(vec![]),
     }
 }
 
-fn gemm(fault: Fault) -> KernelFn {
-    let mut body = partial(fault);
+fn launch(blocks: Blocks) -> LaunchShape {
+    let size = |v: i64| u32::try_from(v).unwrap();
+    match blocks {
+        Blocks::Whole => LaunchShape::new([size(M * N), 1, 1], [1, 1, 1]),
+        Blocks::PerTile => LaunchShape::new(
+            [size(TILE), size(TILE), 1],
+            [
+                size(N).div_ceil(size(TILE)),
+                size(M).div_ceil(size(TILE)),
+                1,
+            ],
+        ),
+    }
+}
+
+fn gemm(fault: Fault, blocks: Blocks) -> KernelFn {
+    let mut body = partial(fault, blocks);
     if fault != Fault::NoBarrier {
         body.push(Stmt::Barrier {
             scope: Scope::System,
             kind: BarrierKind::Full,
         });
     }
-    body.push(reduce(fault));
+    body.extend(guarded(position(blocks).1, vec![reduce(fault)]));
     let buffer = |name, role| Param::buffer(name, I32, role, Some(1));
     let locals = 3 + 2 * SLICE + D;
     KernelFn::new(
@@ -175,10 +237,7 @@ fn gemm(fault: Fault) -> KernelFn {
         (0..locals).map(|_| LocalDecl::scalar(I32)).collect(),
         Block(body),
     )
-    .with_launch(
-        LaunchShape::new([u32::try_from(M * N).unwrap(), 1, 1], [1, 1, 1])
-            .with_devices(u32::try_from(D).unwrap()),
-    )
+    .with_launch(launch(blocks).with_devices(u32::try_from(D).unwrap()))
 }
 
 fn operands() -> (Vec<i32>, Vec<i32>) {
@@ -201,9 +260,9 @@ fn reference() -> Vec<f64> {
 }
 
 /// The root's `out`.
-fn run(fault: Fault) -> Result<Vec<f64>, KernelTrap> {
-    let k = gemm(fault);
-    assert_eq!(check_kernel(&k), Ok(()), "{fault:?}");
+fn run(fault: Fault, blocks: Blocks) -> Result<Vec<f64>, KernelTrap> {
+    let k = gemm(fault, blocks);
+    assert_eq!(check_kernel(&k), Ok(()), "{fault:?} {blocks:?}");
     let (a, b) = operands();
     let buffer = |v: &[i32]| KernelArg::Buffer(TypedBuffer::from_i32(&[v.len() as i64], v));
     let mut devices: Vec<Vec<KernelArg>> = (0..D)
@@ -225,18 +284,30 @@ fn run(fault: Fault) -> Result<Vec<f64>, KernelTrap> {
 
 #[test]
 fn three_devices_give_the_gemm() {
-    assert_eq!(run(Fault::None), Ok(reference()));
-}
-
-#[test]
-fn a_wrong_distribution_gives_a_wrong_product() {
-    for fault in [Fault::EveryDeviceTakesSliceZero, Fault::RootIgnoresPeers] {
-        let got = run(fault).expect("runs");
-        assert_ne!(got, reference(), "{fault:?}");
+    for blocks in [Blocks::Whole, Blocks::PerTile] {
+        assert_eq!(run(Fault::None, blocks), Ok(reference()), "{blocks:?}");
     }
 }
 
 #[test]
+fn a_wrong_distribution_gives_a_wrong_product() {
+    for blocks in [Blocks::Whole, Blocks::PerTile] {
+        for fault in [Fault::EveryDeviceTakesSliceZero, Fault::RootIgnoresPeers] {
+            let got = run(fault, blocks).expect("runs");
+            assert_ne!(got, reference(), "{fault:?} {blocks:?}");
+        }
+    }
+}
+
+#[test]
+fn a_block_that_reads_the_first_tile_gives_a_wrong_product() {
+    let got = run(Fault::FirstTileOperands, Blocks::PerTile).expect("runs");
+    assert_ne!(got, reference());
+}
+
+#[test]
 fn without_the_system_barrier_the_launch_traps() {
-    assert!(run(Fault::NoBarrier).is_err());
+    for blocks in [Blocks::Whole, Blocks::PerTile] {
+        assert!(run(Fault::NoBarrier, blocks).is_err(), "{blocks:?}");
+    }
 }

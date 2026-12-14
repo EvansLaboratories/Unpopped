@@ -11,7 +11,7 @@ use unpopped::oracle::kernel_launch::run_launch;
 
 #[path = "support/complex_gemm.rs"]
 mod fixture;
-use fixture::{F32, Form, K, M, Mutant, N, complex_gemm};
+use fixture::{F32, Form, K, M, Mutant, N, complex_gemm, complex_gemm_tiled};
 
 type Z = (f32, f32);
 
@@ -106,6 +106,31 @@ fn both_forms_match_the_complex_reference_on_every_corpus() {
             let want = reference(&a, &b);
             assert!(same(&got, &want), "{form:?} {name}: {got:?} vs {want:?}");
         }
+    }
+}
+
+#[test]
+fn one_block_per_output_tile_matches_the_reference_on_every_corpus() {
+    for form in [Form::Four, Form::Three] {
+        for (name, (a, b)) in [
+            ("ordinary", corpus()),
+            ("nan", corpus_nan()),
+            ("negative", corpus_negative()),
+        ] {
+            let got = run(&complex_gemm_tiled(F32, form, Mutant::None), &a, &b);
+            let want = reference(&a, &b);
+            assert!(same(&got, &want), "{form:?} {name}: {got:?} vs {want:?}");
+        }
+    }
+}
+
+#[test]
+fn a_block_that_reads_the_first_tile_gives_a_wrong_product() {
+    let (a, b) = corpus();
+    let want = reference(&a, &b);
+    for form in [Form::Four, Form::Three] {
+        let k = complex_gemm_tiled(F32, form, Mutant::FirstTileOperands);
+        assert!(!same(&run(&k, &a, &b), &want), "{form:?}");
     }
 }
 

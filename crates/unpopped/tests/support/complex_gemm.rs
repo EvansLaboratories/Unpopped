@@ -3,9 +3,11 @@
 //! `F32` buffers; there is no complex element kind, so a complex product is real arithmetic over the pair. Two forms: the
 //! four-multiply product, and the three-multiply Gaussian form (`k1 = br (ar + ai)`, `k2 = ar (bi - br)`, `k3 = ai (br + bi)`,
 //! `re = k1 - k3`, `im = k1 + k2`). One thread per output element; `ThreadIdx(0)` is the column, `ThreadIdx(1)` the row.
+//! The tiled form launches one block per `TILE`x`TILE` output tile, and a thread whose position is past the output's edge
+//! does nothing.
 
 use unpopped::exec::{ExecId, LaunchShape};
-use unpopped::ir::ScalarExpr;
+use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::{Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt, Unroll};
 use unpopped_vocab::ElementKind;
 
@@ -14,6 +16,8 @@ pub(crate) const U32: ElementKind = ElementKind::U32;
 pub(crate) const M: usize = 3;
 pub(crate) const N: usize = 4;
 pub(crate) const K: usize = 5;
+/// The side of one block's output tile; `M` is not a multiple of it.
+const TILE: usize = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Form {
@@ -30,6 +34,8 @@ pub(crate) enum Mutant {
     ConjugateB,
     /// The imaginary part is `ar*bi - ai*br` (a sign slip).
     ImagSign,
+    /// A block reads the operands of the first tile (the tiled form only).
+    FirstTileOperands,
 }
 
 fn cu(v: usize) -> ScalarExpr {
@@ -135,16 +141,22 @@ pub(crate) fn complex_gemm(form: Form, mutant: Mutant) -> KernelFn {
     complex_gemm_of(F32, form, mutant)
 }
 
-/// [`complex_gemm`] with operands, accumulators and compute type `elem` (`F32` or `F64`).
-pub(crate) fn complex_gemm_of(elem: ElementKind, form: Form, mutant: Mutant) -> KernelFn {
-    let r = ScalarExpr::Exec(ExecId::ThreadIdx(1));
-    let c = ScalarExpr::Exec(ExecId::ThreadIdx(0));
-    let step = k_step(form, mutant, &r, &c);
+/// The statements that compute one output element: the operands at `read` `(row, col)`, the result stored at `write`.
+fn element(
+    form: Form,
+    mutant: Mutant,
+    read: (&ScalarExpr, &ScalarExpr),
+    write: (&ScalarExpr, &ScalarExpr),
+) -> Vec<Stmt> {
     let zero = |local| Stmt::Let {
         local,
         init: ScalarExpr::Const(0.0),
     };
-    let body = vec![
+    let store = |p, local| Stmt::Store {
+        place: at(2, part(write.0, write.1, N, p)),
+        value: l(local),
+    };
+    vec![
         zero(0),
         zero(1),
         Stmt::For {
@@ -153,17 +165,53 @@ pub(crate) fn complex_gemm_of(elem: ElementKind, form: Form, mutant: Mutant) -> 
             start: cu(0),
             end: cu(K),
             step: cu(1),
-            body: Block(step),
+            body: Block(k_step(form, mutant, read.0, read.1)),
         },
-        Stmt::Store {
-            place: at(2, part(&r, &c, N, 0)),
-            value: l(0),
-        },
-        Stmt::Store {
-            place: at(2, part(&r, &c, N, 1)),
-            value: l(1),
-        },
-    ];
+        store(0, 0),
+        store(1, 1),
+    ]
+}
+
+/// `body` run only where `index < end`.
+fn below(index: &ScalarExpr, end: usize, body: Vec<Stmt>) -> Vec<Stmt> {
+    vec![Stmt::If {
+        cond: ScalarExpr::Binary(BinaryOp::CmpLt, Box::new(index.clone()), Box::new(cu(end))),
+        then: Block(body),
+        els: Block(vec![]),
+    }]
+}
+
+/// [`complex_gemm_of`] with one block per output tile.
+pub(crate) fn complex_gemm_tiled(elem: ElementKind, form: Form, mutant: Mutant) -> KernelFn {
+    let local = |axis| ScalarExpr::Exec(ExecId::ThreadIdx(axis));
+    let global = |axis| {
+        add(
+            mul(ScalarExpr::Exec(ExecId::BlockIdx(axis)), cu(TILE)),
+            local(axis),
+        )
+    };
+    let (r, c) = (global(1), global(0));
+    let body = if mutant == Mutant::FirstTileOperands {
+        element(form, mutant, (&local(1), &local(0)), (&r, &c))
+    } else {
+        element(form, mutant, (&r, &c), (&r, &c))
+    };
+    let body = below(&r, M, below(&c, N, body));
+    let (params, locals) = signature(elem);
+    let tile = TILE as u32;
+    KernelFn::new("complex_gemm_tiled", elem, params, locals, Block(body)).with_launch(
+        LaunchShape::new(
+            [tile, tile, 1],
+            [(N as u32).div_ceil(tile), (M as u32).div_ceil(tile), 1],
+        ),
+    )
+}
+
+/// [`complex_gemm`] with operands, accumulators and compute type `elem` (`F32` or `F64`).
+pub(crate) fn complex_gemm_of(elem: ElementKind, form: Form, mutant: Mutant) -> KernelFn {
+    let r = ScalarExpr::Exec(ExecId::ThreadIdx(1));
+    let c = ScalarExpr::Exec(ExecId::ThreadIdx(0));
+    let body = element(form, mutant, (&r, &c), (&r, &c));
     let (params, locals) = signature(elem);
     KernelFn::new("complex_gemm", elem, params, locals, Block(body))
         .with_launch(LaunchShape::new([N as u32, M as u32, 1], [1, 1, 1]))
