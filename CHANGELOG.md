@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.3` — `decltype(S::f())` as a type
+
+`unpopped-convert`: `decltype(S::f())` of a static member function with no argument is its return type (`tests/kernel_body_decltype_return.rs`).
+
+---
+
 ## `0.131.2` — feature facts for the CUDA targets
 
 `unpopped`: `capset::cuda_target_features` gives the features Baracuda declares for `cuda:sm61` to `cuda:sm100a`, as declared capability facts (ROADMAP U111).

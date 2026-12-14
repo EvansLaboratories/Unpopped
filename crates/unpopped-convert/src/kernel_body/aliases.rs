@@ -283,7 +283,7 @@ impl<'s, 't> Walker<'s, 't> {
         for _ in 0..MAX_ALIAS_DEPTH {
             match self.type_aliases.get(&t) {
                 Some(next) => t = next.clone(),
-                None => match self.trait_member(&t) {
+                None => match self.trait_member(&t).or_else(|| self.returned_type(&t)) {
                     Some(next) => t = next,
                     // namespaces are not scopes here: `ba::adamMode_t` is the enum `adamMode_t` (only an enum, whose name is a key of
                     // `traits`: any other `X::type` would name a member of something else)
@@ -313,6 +313,19 @@ impl<'s, 't> Walker<'s, 't> {
             }
         }
         t
+    }
+
+    /// `decltype(S::f())` of a static member function that returns a value: its declared return type. `None` for any other
+    /// `decltype`, or a function that returns a pointer or a reference.
+    fn returned_type(&self, t: &str) -> Option<String> {
+        let call = t.strip_prefix("decltype(")?.strip_suffix("())")?.trim();
+        let mut segments = call.rsplit("::");
+        let (name, owner) = (segments.next()?, segments.next()?);
+        let f = *self.functions.get(&format!("{owner}::{name}"))?;
+        if f.child_by_field_name("declarator")?.kind() != "function_declarator" {
+            return None;
+        }
+        Some(text(f.child_by_field_name("type")?, self.src).to_string())
     }
 
     /// `typename Name<args>::member` (or without `typename`): the member type of the explicit specialisation with exactly those
