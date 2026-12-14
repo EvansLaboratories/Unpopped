@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.11` — more vector value forms lift
+
+- `unpopped-convert`: a vector value may be a call to a helper that is one `return`, a cast to the type it already has, or `c ? a : b` of two vectors, where only the arm taken is read (U19).
+
+---
+
 ## `0.131.10` — gate script fix
 
 - `tools/gate.sh`: the format check runs `rustfmt` in batches of relative paths, so a long worktree path no longer fails it (Windows command-line limit).
