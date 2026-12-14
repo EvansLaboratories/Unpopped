@@ -370,6 +370,30 @@ fn collect_template_defs<'t>(
     (templates, specs, calls)
 }
 
+/// Whether a call writing `given` arguments of `def` leaves types to be deduced while `helper` has an explicit
+/// specialisation: the specialisation for the deduced types could be what C++ calls, so the call is not instantiated.
+fn may_specialise<V>(
+    src: &str,
+    def: Node<'_>,
+    helper: &str,
+    given: usize,
+    specs: &HashMap<String, V>,
+) -> bool {
+    let partial = params_of(def, src)
+        .ok()
+        .flatten()
+        .is_some_and(|(_, params)| {
+            params
+                .iter()
+                .skip(given)
+                .any(|p| p.is_type && p.default.is_none())
+        });
+    partial
+        && specs
+            .keys()
+            .any(|k| k.strip_prefix(helper).is_some_and(|r| r.starts_with('<')))
+}
+
 /// The class templates of the file (primaries and partial specialisations), to read a member alias of one.
 fn collect_class_templates<'t>(
     tree: &'t Tree,
@@ -436,7 +460,11 @@ fn call_edits(tree: &Tree, src: &str, inst: &mut Instances) -> Vec<(usize, usize
         });
         let instance = match (specs.get(&key), templates.get(helper)) {
             (Some(&(def, id)), _) => specialisation_instance(src, def, id, &key, inst),
-            (None, Some(&def)) if !undecided => instance_of(src, def, helper, &given, inst),
+            (None, Some(&def))
+                if !undecided && !may_specialise(src, def, helper, given.len(), &specs) =>
+            {
+                instance_of(src, def, helper, &given, inst)
+            }
             _ => None,
         };
         if let Some(instance) = instance {
