@@ -1,0 +1,36 @@
+# Design note: the rest of the pointer group (union rows CUDA 76, Slang 6, Triton 8, Mojo 6)
+
+Status: proposed, nothing built. Builds on `design-u9c-place-ptr.md` sections 3, 11, 12 and 13.
+
+## What holds today
+
+Pointer locals (`Place::Ptr`, `SetPtr`), a run-time (`Generic`) space, per-thread pointer arrays, a host-built pointer
+array parameter, and both pointer/integer conversions. A pointer cannot cross a `Call`, sit in a struct, live in
+`Shared` memory, or be compared.
+
+## Proposed pieces, in this order
+
+1. **Comparison.** `PtrExpr` stays as it is; a new statement declares a `Bool` local from two pointer locals
+   (`==`, `<`). Defined when both point into the same memory; `==` of two different memories is false; an order
+   between two different memories traps in the interpreter. Small, no aliasing effect.
+2. **Call parameters and results.** `CallArg::Ptr(local)` and a pointer parameter whose declared space and pointee
+   the argument must match (`Generic` takes any). The checker joins the bases a parameter can name over every call
+   site, so roles, effects and races stay what they are inside one function. A recursive call joins to a fixed point.
+   A pointer result is the same join on the return. This is the largest piece and the one the three front ends need.
+3. **A pointer in a struct.** Falls out of 2 for a struct passed by value: a field is a pointer local of a group.
+   A struct with a pointer field stored in a buffer is not proposed.
+4. **A pointer array in `Shared` memory.** An allocation whose element is a pointer of a stated space. Reads and
+   writes of an element are ordinary accesses for the race detector; the bases an element may hold are the join of
+   every store to the array. The interpreter stores (base, offset) beside the allocation, never bytes, so no
+   reinterpreting access to that allocation is admitted.
+5. **A cluster-shared space for a pointer (Mojo 6).** A space only, after 2 and 4.
+
+## Rules that do not move
+
+No pass changes a base address. No (buffer id, offset) lowering is invented for a target without native pointers:
+such an emitter declines by name. An access through a pointer stays one access.
+
+## Not proposed
+
+Function pointers, pointers to host or another device's memory, a generic space with an inference pass, and alias
+analysis beyond the join above (`restrict_params` is what a producer states).
