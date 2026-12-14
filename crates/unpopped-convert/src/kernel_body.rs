@@ -417,7 +417,7 @@ struct Walker<'s, 't> {
     /// lowers as `Stmt::Return` and the rest of the callee stays in line (not under an `else`, which a barrier cannot sit in).
     callee_exits_kernel: bool,
     /// Inside an inlined function with a `return` in a loop: (result local, `done` flag local). See `returns.rs`.
-    flag_ret: Option<(Option<(u32, E)>, u32)>,
+    flag_ret: Option<(Option<returns::Slot>, u32)>,
     /// The tree being walked (a lambda declared in the kernel is found again in it by byte range, as a `Node<'t>`).
     root: Option<Node<'t>>,
     /// The scalar locals visible where each lambda was declared, by name: a call that sees one of them shadowed declines.

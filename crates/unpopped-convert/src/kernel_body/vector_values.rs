@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Vector values that are built from other vector values (ROADMAP U19): `(x)`, a cast to the type the value already has,
-//! `c ? a : b`, and a call to a helper that is one `return`.
+//! `c ? a : b`, and a call to a helper that returns a vector (one `return` is read in place; any other body is inlined).
 
 use super::inline::MAX_DEPTH;
+use super::returns::Returned;
 use super::tree::{VOLATILE, find_volatile};
 use super::*;
 
@@ -78,8 +79,8 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(Some(lanes))
     }
 
-    /// A call to a function of this source that returns this vector type and whose body is one `return`: the arguments are
-    /// bound to the parameters and the returned expression is the value. Any other body declines at the caller.
+    /// A call to a function of this source that returns this vector type. When its body is one `return`, the arguments are
+    /// bound to the parameters and the returned expression is the value; any other body is inlined as a statement list.
     fn vector_helper_call(&mut self, call: Node<'_>, shape: (E, u8)) -> R<Option<Vec<ScalarExpr>>> {
         let Some(name) = call
             .child_by_field_name("function")
@@ -93,7 +94,7 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let func = self.pick_overload(call, name, first)?;
         let Some(value) = self.only_returned(func, shape) else {
-            return Ok(None);
+            return self.inlined_vector(call, func, name, shape);
         };
         if self.inline_stack.len() >= MAX_DEPTH || self.inline_stack.iter().any(|n| n == name) {
             return self.not_yet(call, format!("a recursive call to `{name}`"));
@@ -110,6 +111,26 @@ impl<'s, 't> Walker<'s, 't> {
         self.scopes = caller;
         self.inline_stack.pop();
         lanes.map(Some)
+    }
+
+    /// The lanes of a helper that is inlined: its statements are hoisted, its result locals are the value.
+    fn inlined_vector(
+        &mut self,
+        call: Node<'_>,
+        func: Node<'t>,
+        name: &str,
+        shape: (E, u8),
+    ) -> R<Option<Vec<ScalarExpr>>> {
+        if self.returned_vector(func) != Some(shape) {
+            return Ok(None);
+        }
+        let mut body = Vec::new();
+        let r = self.inline_function(call, func, name, None, &mut body)?;
+        self.hoisted.append(&mut body);
+        Ok(match r {
+            Some(Returned::Vector(lanes)) => Some(lanes),
+            _ => None,
+        })
     }
 
     /// The expression of `func`'s only statement, `return e;`, when it is a plain function returning `shape` by value.

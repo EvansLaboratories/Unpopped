@@ -5,6 +5,7 @@
 //! the reference reaches the caller. A callee may `return` once, as its last statement. Pointer and struct parameters,
 //! recursion and a `return` anywhere else decline (4c-4 for pointers).
 
+use super::returns::{RetTy, Returned};
 use super::structs::StructInst;
 use super::tree::{VOLATILE, find_volatile};
 use super::{Fixed, R, Sym, Walker, text};
@@ -75,6 +76,7 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let func = self.pick_overload(call, name, func)?;
         self.inline_function(call, func, name, None, out)
+            .map(scalar_result)
     }
 
     /// Inline the method `mname` of `this` (a missing method declines by name).
@@ -101,6 +103,7 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let name = format!("{}::{mname}", this.sname);
         self.inline_function(call, func, &name, Some(this), out)
+            .map(scalar_result)
     }
 
     /// The callee's parameters bound to the call's arguments (plus the instance's own fields inside a method).
@@ -156,11 +159,11 @@ impl<'s, 't> Walker<'s, 't> {
     fn run_inlined(
         &mut self,
         body: Node<'t>,
-        ret_ty: Option<E>,
+        ret_ty: Option<RetTy>,
         mode: InlineMode<'_>,
         bound: HashMap<String, Sym>,
         out: &mut Vec<Stmt>,
-    ) -> R<Option<(ScalarExpr, E)>> {
+    ) -> R<Option<Returned>> {
         let InlineMode {
             name,
             lambda,
@@ -187,14 +190,14 @@ impl<'s, 't> Walker<'s, 't> {
         r
     }
 
-    fn inline_function(
+    pub(super) fn inline_function(
         &mut self,
         call: Node<'_>,
         func: Node<'t>,
         name: &str,
         this: Option<&Rc<StructInst>>,
         out: &mut Vec<Stmt>,
-    ) -> R<Option<(ScalarExpr, E)>> {
+    ) -> R<Option<Returned>> {
         if self.inline_stack.len() >= MAX_DEPTH || self.inline_stack.iter().any(|n| n == name) {
             return self.not_yet(call, format!("a recursive call to `{name}`"));
         }
@@ -233,7 +236,7 @@ impl<'s, 't> Walker<'s, 't> {
         name: &str,
         this: Option<&Rc<StructInst>>,
         out: &mut Vec<Stmt>,
-    ) -> R<Option<(ScalarExpr, E)>> {
+    ) -> R<Option<Returned>> {
         let lambda = func.kind() == "lambda_expression";
         let ret_ty = self.return_type(func)?;
         let bound = self.bind_call_params(call, func, name, this, out)?;
@@ -260,8 +263,27 @@ impl<'s, 't> Walker<'s, 't> {
         ty.is_some_and(|t| self.is_bool_name(text(t, self.src)))
     }
 
-    /// `void` is `None`; otherwise the element type. A trailing `-> T` is the type; `-> T*` and `-> T&` decline.
-    fn return_type(&self, func: Node<'_>) -> R<Option<E>> {
+    /// The vector shape `func` returns by value, when its declared type is a vector.
+    pub(super) fn returned_vector(&self, func: Node<'_>) -> Option<(E, u8)> {
+        func.child_by_field_name("declarator")
+            .filter(|d| d.kind() == "function_declarator" && trailing_type(func).is_none())?;
+        let written = text(func.child_by_field_name("type")?, self.src)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        super::vector_type(&self.resolve_alias_text(&written))
+    }
+
+    /// `void` is `None`; otherwise the element or vector type. A trailing `-> T` is the type; `-> T*` and `-> T&` decline.
+    fn return_type(&self, func: Node<'_>) -> R<Option<RetTy>> {
+        if let Some((elem, lanes)) = self.returned_vector(func) {
+            return Ok(Some(RetTy::Vector(elem, lanes)));
+        }
+        let scalar = self.scalar_return_type(func)?;
+        Ok(scalar.map(RetTy::Scalar))
+    }
+
+    fn scalar_return_type(&self, func: Node<'_>) -> R<Option<E>> {
         if let Some(t) = trailing_type(func) {
             if t.parent()
                 .is_some_and(|d| d.child_by_field_name("declarator").is_some())
@@ -353,14 +375,16 @@ impl<'s, 't> Walker<'s, 't> {
         if void_ptr {
             return self.bind_pointer_argument(d, None, arg, out);
         }
-        if d.kind() != "pointer_declarator"
-            && let Some(shape) = self.vector_parameter(p)
-        {
-            return self.bind_vector_argument(p, d, shape, arg, out);
+        if let Some(shape) = self.vector_parameter(p) {
+            return if d.kind() == "pointer_declarator" {
+                self.bind_pointer_argument(d, Some(shape), arg, out)
+            } else {
+                self.bind_vector_argument(p, d, shape, arg, out)
+            };
         }
         let ty = self.type_of(p.child_by_field_name("type"), p)?;
         if d.kind() == "pointer_declarator" {
-            return self.bind_pointer_argument(d, Some(ty), arg, out);
+            return self.bind_pointer_argument(d, Some((ty, 1)), arg, out);
         }
         self.bind_scalar_argument(p, d, ty, arg, out)
     }
@@ -679,10 +703,11 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// `T* name` bound to a pointer argument: the pointer, its offset pinned in a local (so it cannot move afterwards).
+    /// `ty` is the parameter's pointee and its lane count.
     fn bind_pointer_argument(
         &mut self,
         d: Node<'_>,
-        ty: Option<E>,
+        ty: Option<(E, u8)>,
         arg: Node<'_>,
         out: &mut Vec<Stmt>,
     ) -> R<(String, Sym)> {
@@ -698,18 +723,36 @@ impl<'s, 't> Walker<'s, 't> {
                 "a pointer parameter given something that is not a pointer expression",
             );
         };
-        if let Some(ty) = ty.filter(|t| *t != p.pointee) {
+        // a scalar parameter takes any lane count of its element, as before; a vector parameter only its own
+        if let Some((ty, lanes)) = ty.filter(|(t, n)| *t != p.pointee || (*n > 1 && *n != p.lanes))
+        {
+            let of = |t: E, n: u8| {
+                if n > 1 {
+                    format!("{t:?}x{n}")
+                } else {
+                    format!("{t:?}")
+                }
+            };
             return self.not_yet(
                 arg,
                 format!(
-                    "an implicit pointer conversion from {:?}* to {ty:?}* (cast it)",
-                    p.pointee
+                    "an implicit pointer conversion from {}* to {}* (cast it)",
+                    of(p.pointee, p.lanes),
+                    of(ty, lanes)
                 ),
             );
         }
         out.append(&mut self.hoisted);
         p.off = self.pin_offset(p.off, out);
         Ok((text(id, self.src).to_string(), Sym::Pointer(p)))
+    }
+}
+
+/// The value of a call read as a scalar: a vector result is read by `vector_value`, and is discarded by a call statement.
+fn scalar_result(r: Option<Returned>) -> Option<(ScalarExpr, E)> {
+    match r {
+        Some(Returned::Scalar(v, t)) => Some((v, t)),
+        Some(Returned::Vector(_)) | None => None,
     }
 }
 

@@ -4,7 +4,8 @@
 //! `if` becomes an `If` whose `else` branch is **the rest of the function**, so control never leaves by any path but the
 //! structured one; the value of a `return e;` is assigned to one result local, declared (zero) before the body. A final
 //! `if (c) { ... } else { ... }` that returns lifts as an `If`, each arm held to the same rules (so `else if` chains and nested
-//! tail forms lift). A `return` inside a loop or a nested block, and one followed by more statements, decline by name.
+//! tail forms lift). A `return` inside a loop or a nested block, and one followed by more statements, decline by name. A callee
+//! that returns a vector has one result local per lane.
 
 use super::{R, Walker};
 use std::collections::HashMap;
@@ -12,6 +13,40 @@ use tree_sitter::Node;
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{Block, Stmt};
 use unpopped_vocab::ElementKind as E;
+
+/// A callee's return type, other than `void`.
+#[derive(Clone, Copy)]
+pub(super) enum RetTy {
+    Scalar(E),
+    Vector(E, u8),
+}
+
+/// The locals a callee's `return` assigns: one, or one per lane of a vector.
+#[derive(Clone, Copy)]
+pub(super) enum Slot {
+    Scalar(u32, E),
+    Vector([u32; 4], E, u8),
+}
+
+/// The value of an inlined call.
+pub(super) enum Returned {
+    Scalar(ScalarExpr, E),
+    Vector(Vec<ScalarExpr>),
+}
+
+impl Slot {
+    fn value(self) -> Returned {
+        match self {
+            Slot::Scalar(l, t) => Returned::Scalar(ScalarExpr::Local(l), t),
+            Slot::Vector(ls, _, n) => Returned::Vector(
+                ls[..usize::from(n)]
+                    .iter()
+                    .map(|l| ScalarExpr::Local(*l))
+                    .collect(),
+            ),
+        }
+    }
+}
 
 /// The statements of a block (or the one statement standing in for it).
 fn stmts_of(n: Node<'_>) -> Vec<Node<'_>> {
@@ -115,27 +150,40 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(())
     }
 
-    /// The callee's statements into `out`; its `return` value, if any, as the result local.
+    /// The result locals of a callee returning `ty`, declared zero in `out`.
+    fn result_slot(&mut self, ty: RetTy, at: Node<'_>, out: &mut Vec<Stmt>) -> R<Slot> {
+        let (elem, n) = match ty {
+            RetTy::Scalar(t) => (t, 1),
+            RetTy::Vector(t, n) => (t, n),
+        };
+        let mut ls = [0u32; 4];
+        for l in ls.iter_mut().take(usize::from(n)) {
+            *l = self.new_local(elem);
+            let init = self.zero_of(elem, at)?;
+            out.push(Stmt::Let { local: *l, init });
+        }
+        Ok(match ty {
+            RetTy::Scalar(t) => Slot::Scalar(ls[0], t),
+            RetTy::Vector(t, n) => Slot::Vector(ls, t, n),
+        })
+    }
+
+    /// The callee's statements into `out`; its `return` value, if any, in the result locals.
     pub(super) fn callee_body(
         &mut self,
         body: Node<'_>,
-        ret_ty: Option<E>,
+        ret_ty: Option<RetTy>,
         out: &mut Vec<Stmt>,
-    ) -> R<Option<(ScalarExpr, E)>> {
+    ) -> R<Option<Returned>> {
         let res = match ret_ty {
-            Some(t) => {
-                let l = self.new_local(t);
-                if self.bools.returning {
-                    self.bools.locals.insert(l);
-                }
-                out.push(Stmt::Let {
-                    local: l,
-                    init: self.zero_of(t, body)?,
-                });
-                Some((l, t))
-            }
+            Some(t) => Some(self.result_slot(t, body, out)?),
             None => None,
         };
+        if let Some(Slot::Scalar(l, _)) = res
+            && self.bools.returning
+        {
+            self.bools.locals.insert(l);
+        }
         // every `return` in tail position: the structured form. Otherwise (a `return` in a loop, in a nested block, or followed by
         // statements) the flag form: `done` is set by a `return`, which also breaks out of the open loops; what follows a statement
         // that may have returned runs under `if (done == 0)`
@@ -161,7 +209,7 @@ impl<'s, 't> Walker<'s, 't> {
             r
         };
         self.scopes.pop();
-        r.map(|()| res.map(|(l, t)| (ScalarExpr::Local(l), t)))
+        r.map(|()| res.map(Slot::value))
     }
 
     /// A statement sequence of a flagged callee: a `return` ends it, and what follows a statement that may have returned runs
@@ -203,13 +251,7 @@ impl<'s, 't> Walker<'s, 't> {
     pub(super) fn flag_return(&mut self, r: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
         let (res, done) = self.flag_ret.expect("in a flagged callee");
         match (res, r.named_child(0)) {
-            (Some((local, ty)), Some(v)) => {
-                let (e, et) = self.expr(v)?;
-                let boolean = self.bools.locals.contains(&local);
-                let value = self.convert_c(e, (et, ty), boolean, v)?;
-                out.append(&mut self.hoisted);
-                out.push(Stmt::Assign { local, value });
-            }
+            (Some(slot), Some(v)) => self.assign_result(slot, v, out)?,
             (None, None) => {}
             (None, Some(v)) if v.kind() == "call_expression" => {
                 self.call_statement(v, out)?;
@@ -250,12 +292,7 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
-    fn callee_seq(
-        &mut self,
-        seq: &[Node<'_>],
-        res: Option<(u32, E)>,
-        out: &mut Vec<Stmt>,
-    ) -> R<()> {
+    fn callee_seq(&mut self, seq: &[Node<'_>], res: Option<Slot>, out: &mut Vec<Stmt>) -> R<()> {
         for (i, n) in seq.iter().enumerate() {
             if n.kind() == "return_statement" {
                 return self.callee_return(*n, res, out);
@@ -276,7 +313,7 @@ impl<'s, 't> Walker<'s, 't> {
         &mut self,
         n: Node<'_>,
         rest: &[Node<'_>],
-        res: Option<(u32, E)>,
+        res: Option<Slot>,
         out: &mut Vec<Stmt>,
     ) -> R<()> {
         let (Some(c), Some(cons)) = (
@@ -309,7 +346,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// A final `if (c) { A } else { B }` that returns: an `If` whose arms are the callee's tail forms.
-    fn callee_if_else(&mut self, n: Node<'_>, res: Option<(u32, E)>, out: &mut Vec<Stmt>) -> R<()> {
+    fn callee_if_else(&mut self, n: Node<'_>, res: Option<Slot>, out: &mut Vec<Stmt>) -> R<()> {
         let (Some(c), Some(cons)) = (
             n.child_by_field_name("condition"),
             n.child_by_field_name("consequence"),
@@ -328,7 +365,7 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(())
     }
 
-    fn callee_block(&mut self, seq: &[Node<'_>], res: Option<(u32, E)>) -> R<Vec<Stmt>> {
+    fn callee_block(&mut self, seq: &[Node<'_>], res: Option<Slot>) -> R<Vec<Stmt>> {
         self.scopes.push(HashMap::new());
         let mut v = Vec::new();
         let r = self.callee_seq(seq, res, &mut v);
@@ -337,7 +374,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// `return e;` as an assignment to the result local (a bare `return;` has no effect: control reaches the end).
-    fn callee_return(&mut self, r: Node<'_>, res: Option<(u32, E)>, out: &mut Vec<Stmt>) -> R<()> {
+    fn callee_return(&mut self, r: Node<'_>, res: Option<Slot>, out: &mut Vec<Stmt>) -> R<()> {
         if res.is_none()
             && let Some(call) = returned_call(r)
         {
@@ -345,14 +382,30 @@ impl<'s, 't> Walker<'s, 't> {
             self.flush(out);
             return Ok(());
         }
-        let (Some((local, ty)), Some(v)) = (res, r.named_child(0)) else {
+        let (Some(slot), Some(v)) = (res, r.named_child(0)) else {
             return Ok(());
         };
-        let (e, et) = self.expr(v)?;
-        let boolean = self.bools.locals.contains(&local);
-        let value = self.convert_c(e, (et, ty), boolean, v)?;
-        out.append(&mut self.hoisted);
-        out.push(Stmt::Assign { local, value });
+        self.assign_result(slot, v, out)
+    }
+
+    /// `e` of `return e;` into the result locals (fresh, so no lane of `e` can read one).
+    fn assign_result(&mut self, slot: Slot, v: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
+        match slot {
+            Slot::Scalar(local, ty) => {
+                let (e, et) = self.expr(v)?;
+                let boolean = self.bools.locals.contains(&local);
+                let value = self.convert_c(e, (et, ty), boolean, v)?;
+                out.append(&mut self.hoisted);
+                out.push(Stmt::Assign { local, value });
+            }
+            Slot::Vector(ls, elem, n) => {
+                let values = self.vector_value(v, (elem, n))?;
+                out.append(&mut self.hoisted);
+                for (&local, value) in ls.iter().zip(values) {
+                    out.push(Stmt::Assign { local, value });
+                }
+            }
+        }
         Ok(())
     }
 }
