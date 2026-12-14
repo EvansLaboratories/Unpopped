@@ -201,6 +201,10 @@ impl<'s, 't> Walker<'s, 't> {
         if self.inline_stack.len() >= MAX_DEPTH || self.inline_stack.iter().any(|n| n == name) {
             return self.not_yet(call, format!("a recursive call to `{name}`"));
         }
+        // a function template called without `<...>`: C++ calls a specialisation for the deduced types, or the template with
+        // its type parameters deduced, which are bound as aliases for this call only
+        let deduced = self.deduce_template(call, func, name)?;
+        let func = deduced.specialisation.unwrap_or(func);
         let lambda = func.kind() == "lambda_expression";
         let plist = callee_params(func);
         let Some(body) = func.child_by_field_name("body") else {
@@ -216,10 +220,9 @@ impl<'s, 't> Walker<'s, 't> {
         if find_volatile(func, self.src, |_| false).is_some() {
             return self.not_yet(call, VOLATILE.to_string());
         }
-        // a function template called without `<...>`: its type parameters are deduced and bound as aliases for this call only
-        let deduced = self.deduce_template(call, func, name)?;
-        let saved_aliases = (!deduced.is_empty()).then(|| self.type_aliases.clone());
-        self.type_aliases.extend(deduced);
+        let bindings = deduced.bindings;
+        let saved_aliases = (!bindings.is_empty()).then(|| self.type_aliases.clone());
+        self.type_aliases.extend(bindings);
         let r = self.inline_body(call, func, body, name, this, out);
         if let Some(saved) = saved_aliases {
             self.type_aliases = saved;

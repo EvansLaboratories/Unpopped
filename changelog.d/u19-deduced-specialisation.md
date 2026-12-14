@@ -1,0 +1,1 @@
+- **U19**: the C source walker lifts a function template called without `<...>` when the file has an explicit specialisation for the deduced types, by inlining that specialisation (it declined before). Types with two C++ spellings (`long long`/`long`, `signed char`/`char`) and a specialisation in another namespace still decline.
