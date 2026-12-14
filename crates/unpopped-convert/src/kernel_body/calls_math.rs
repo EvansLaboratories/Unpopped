@@ -171,6 +171,14 @@ impl<'s, 't> Walker<'s, 't> {
             "__uint_as_float" => (E::U32, E::F32),
             "__double_as_longlong" => (E::F64, E::I64),
             "__longlong_as_double" => (E::I64, E::F64),
+            "__ushort_as_half" => (E::U16, E::F16),
+            "__half_as_ushort" => (E::F16, E::U16),
+            "__short_as_half" => (E::I16, E::F16),
+            "__half_as_short" => (E::F16, E::I16),
+            "__ushort_as_bfloat16" => (E::U16, E::Bf16),
+            "__bfloat16_as_ushort" => (E::Bf16, E::U16),
+            "__short_as_bfloat16" => (E::I16, E::Bf16),
+            "__bfloat16_as_short" => (E::Bf16, E::I16),
             _ => return None,
         };
         let args = self.call_args(n);
