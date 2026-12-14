@@ -134,8 +134,9 @@ impl<'s, 't> Walker<'s, 't> {
         p: Node<'_>,
         at: Node<'_>,
         ptr: bool,
-        (is_void, vector, ty): (bool, Option<(E, u8)>, E),
+        element: (bool, Option<(E, u8)>, E),
     ) -> R<PShape> {
+        let (is_void, vector, ty) = element;
         let is_const = has_const(p, self.src);
         if is_void && !ptr {
             return self.not_yet(at, "a parameter of type `void`");
