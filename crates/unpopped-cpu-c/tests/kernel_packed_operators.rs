@@ -81,6 +81,8 @@ fn run(tag: &str, k: &KernelFn, input: [[u8; 4]; 8], out_len: usize) -> Vec<[u8;
     ];
     let mut interp = args.clone();
     run_launch(k, &mut interp).expect("runs");
+    let lowered = unpopped::backend::Backend::lower_kernel(&unpopped_cpu_c::CpuC, k);
+    assert!(lowered.is_ok(), "{tag}: {lowered:?}");
     if let Some(c) = kernel_run::run_c(tag, k, &args) {
         assert_eq!(c.status, 0, "{tag}");
         let (want, dtypes) = launch_run::written(k, &interp);
