@@ -84,7 +84,13 @@ cat > "$T/bin/cargo" <<'STUB'
 [[ -n "$STUB_FAIL" && "$* @$(basename "$PWD")" =~ $STUB_FAIL ]] && { echo "error: stub"; exit 101; }
 exit 0
 STUB
-chmod +x "$T/bin/cargo"
+# the fmt leg runs `rustfmt` itself; this one fails when "fmt <args> @<crate directory>" matches $STUB_FAIL
+cat > "$T/bin/rustfmt" <<'STUB'
+#!/bin/bash
+[[ -n "$STUB_FAIL" && "fmt $* @$(basename "$PWD")" =~ $STUB_FAIL ]] && exit 1
+exit 0
+STUB
+chmod +x "$T/bin/cargo" "$T/bin/rustfmt"
 legs() { # mode STUB_FAIL STUB_WARN
   cd "$T/r" || exit 2
   out=$(PATH="$T/bin:$PATH" STUB_FAIL="$2" STUB_WARN="$3" bash "$HERE/gate.sh" --worktree "$T/r" --mode "$1" 2>&1); rc=$?
