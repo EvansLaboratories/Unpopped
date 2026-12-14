@@ -109,6 +109,7 @@ pub mod numerics;
 pub mod numerics_f64;
 pub mod optimize;
 pub mod oracle;
+pub mod packed6;
 pub mod pattern;
 pub mod plan;
 pub mod recipe;
