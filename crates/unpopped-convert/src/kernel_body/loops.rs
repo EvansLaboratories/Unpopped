@@ -6,7 +6,7 @@ use super::*;
 
 impl<'s, 't> Walker<'s, 't> {
     /// `do { body } while (c);` as `while (1) { body; if (!c) break; }`: the body runs once before the first test. A `continue` in
-    /// the body (outside a nested loop) would skip the test at the end, so it declines.
+    /// the body (outside a nested loop) must still reach the test, so there the test leads every pass after the first.
     pub(super) fn do_statement(&mut self, n: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
         let (Some(c), Some(body)) = (
             n.child_by_field_name("condition"),
@@ -14,23 +14,22 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return self.not_yet(n, "a `do` of an unexpected shape");
         };
-        if has_continue(body) {
-            return self.not_yet(
-                n,
-                "a `continue` in a `do`/`while` body (it must still test the condition)",
-            );
-        }
         self.flush(out);
+        if has_continue(body) {
+            let body = self.block_of(body)?;
+            let cond = self.condition(c)?;
+            let lead = std::mem::take(&mut self.hoisted);
+            let mut test = lead;
+            test.push(self.break_unless(cond));
+            self.emit_while_skipping_first(test, Vec::new(), body, out);
+            return Ok(());
+        }
         let mut body = self.block_of(body)?;
         let cond = self.condition(c)?;
         // the condition's own loads run at the end of every pass, after the body
         body.0.append(&mut self.hoisted);
-        let (zero, _) = self.constant(0);
-        body.0.push(Stmt::If {
-            cond: ScalarExpr::Select(Box::new(cond), Box::new(zero), Box::new(self.constant(1).0)),
-            then: Block(vec![Stmt::Break]),
-            els: Block::default(),
-        });
+        let test = self.break_unless(cond);
+        body.0.push(test);
         out.push(Stmt::While {
             cond: ScalarExpr::ConstInt(1, E::I32),
             body,
@@ -54,22 +53,26 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(());
         }
         // The condition reads memory: it must be re-read every iteration, so `while (1) { loads; if (!c) break; body }`.
-        let (zero, _) = self.constant(0);
-        lead.push(Stmt::If {
-            cond: ScalarExpr::Select(
-                Box::new(cond),
-                Box::new(zero.clone()),
-                Box::new(self.constant(1).0),
-            ),
-            then: Block(vec![Stmt::Break]),
-            els: Block::default(),
-        });
+        lead.push(self.break_unless(cond));
         lead.append(&mut body.0);
         out.push(Stmt::While {
             cond: ScalarExpr::ConstInt(1, E::I32),
             body: Block(lead),
         });
         Ok(())
+    }
+
+    /// `if (!cond) break;`
+    fn break_unless(&mut self, cond: ScalarExpr) -> Stmt {
+        Stmt::If {
+            cond: ScalarExpr::Select(
+                Box::new(cond),
+                Box::new(self.constant(0).0),
+                Box::new(self.constant(1).0),
+            ),
+            then: Block(vec![Stmt::Break]),
+            els: Block::default(),
+        }
     }
 
     /// `#pragma unroll` and `#pragma unroll N`: a request to the emitter, never a meaning (`Stmt::For::unroll`). Any other
@@ -158,19 +161,25 @@ impl<'s, 't> Walker<'s, 't> {
         self.locals.truncate(locals);
     }
 
-    /// The condition, the loads it hoists, the body and the update of a general `for`, lifted in that order.
+    /// The condition (an absent one is true), the loads it hoists, the body and the update of a general `for`, lifted in that
+    /// order.
     pub(super) fn general_for_parts(
         &mut self,
-        cond: Node<'_>,
-        upd: Node<'_>,
+        cond: Option<Node<'_>>,
+        upd: Option<Node<'_>>,
         body: Node<'_>,
     ) -> R<(ScalarExpr, Vec<Stmt>, Block, Vec<Stmt>)> {
-        let cond = self.condition(cond)?;
+        let cond = match cond {
+            Some(c) => self.condition(c)?,
+            None => ScalarExpr::ConstInt(1, E::I32),
+        };
         let lead = std::mem::take(&mut self.hoisted);
         let body = self.block_of(body)?;
         let mut update = Vec::new();
-        self.effect(upd, &mut update)?;
-        self.flush(&mut update);
+        if let Some(upd) = upd {
+            self.effect(upd, &mut update)?;
+            self.flush(&mut update);
+        }
         Ok((cond, lead, body, update))
     }
 
@@ -187,15 +196,7 @@ impl<'s, 't> Walker<'s, 't> {
             return;
         }
         // the condition reads memory: re-read it every pass, `while (1) { loads; if (!c) break; body }`
-        lead.push(Stmt::If {
-            cond: ScalarExpr::Select(
-                Box::new(cond),
-                Box::new(self.constant(0).0),
-                Box::new(self.constant(1).0),
-            ),
-            then: Block(vec![Stmt::Break]),
-            els: Block::default(),
-        });
+        lead.push(self.break_unless(cond));
         lead.append(&mut body.0);
         out.push(Stmt::While {
             cond: ScalarExpr::ConstInt(1, E::I32),
@@ -203,62 +204,62 @@ impl<'s, 't> Walker<'s, 't> {
         });
     }
 
-    /// Any other `for (T i = a; cond; update) body` (`k <<= 1`, `j >>= 1`, a condition on a product), and
-    /// `for (; cond; update) body` over a variable declared before it: `T i = a; while (cond) { body; update }`. A body with a
-    /// `continue` of its own must still run the update, so there the update leads each pass after the first:
-    /// `first = 1; while (1) { if (!first) { update } first = 0; if (!cond) break; body }`.
-    /// `false` when the loop is not of either shape.
+    /// Any other `for (init; cond; update) body` (`k <<= 1`, `i = 0`, two counters, an absent part), as
+    /// `init; while (cond) { body; update }` in a scope of its own. A body with a `continue` of its own must still run the
+    /// update, so there the update leads each pass after the first: `first = 1; while (1) { if (!first) { update } first = 0;
+    /// if (!cond) break; body }`. `false` when the update is not an expression this can run.
     pub(super) fn general_for(&mut self, n: Node<'_>, out: &mut Vec<Stmt>) -> R<bool> {
-        let (Some(cond), Some(upd), Some(body)) = (
-            n.child_by_field_name("condition"),
-            n.child_by_field_name("update"),
-            n.child_by_field_name("body"),
-        ) else {
+        let Some(body) = n.child_by_field_name("body") else {
             return Ok(false);
         };
-        if !matches!(
-            upd.kind(),
-            "assignment_expression" | "update_expression" | "comma_expression"
-        ) {
+        let upd = n.child_by_field_name("update");
+        if upd.is_some_and(|u| {
+            !matches!(
+                u.kind(),
+                "assignment_expression" | "update_expression" | "comma_expression"
+            )
+        }) {
             return Ok(false);
         }
-        let declared = match n.child_by_field_name("initializer") {
-            Some(init) => match self.for_init(init)? {
-                Some(d) => Some(d),
-                None => return Ok(false),
-            },
-            None => None,
-        };
         self.flush(out);
         self.scopes.push(HashMap::new());
-        if let Some((name, ty, a)) = declared {
-            let local = self.new_local(ty);
-            out.push(Stmt::Let { local, init: a });
-            self.scopes
-                .last_mut()
-                .expect("a scope is open")
-                .insert(name, Sym::Scalar(local, ty, Fixed::No));
-        }
-        let built = self.general_for_parts(cond, upd, body);
+        let built = self.for_initializer(n, out).and_then(|()| {
+            let cond = n.child_by_field_name("condition");
+            self.general_for_parts(cond, upd, body)
+        });
         self.scopes.pop();
-        let (cond, lead, mut body, mut update) = built?;
-        if has_continue(n.child_by_field_name("body").expect("checked above")) {
-            self.emit_while_update_first(cond, lead, body, update, out);
+        let (cond, mut lead, mut body_block, mut update) = built?;
+        if has_continue(body) && !update.is_empty() {
+            lead.push(self.break_unless(cond));
+            self.emit_while_skipping_first(update, lead, body_block, out);
         } else {
-            body.0.append(&mut update);
-            self.emit_while(cond, lead, body, out);
+            body_block.0.append(&mut update);
+            self.emit_while(cond, lead, body_block, out);
         }
         Ok(true)
     }
 
-    /// The loop of a general `for` whose body has a `continue`: a `continue` starts the next pass, and every pass after the
-    /// first begins with the update, then the condition's loads and test.
-    fn emit_while_update_first(
+    /// The initializer of a general `for`: a declaration (of any number of names) or an expression, run before the loop.
+    fn for_initializer(&mut self, n: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
+        let Some(init) = n.child_by_field_name("initializer") else {
+            return Ok(());
+        };
+        if init.kind() == "declaration" {
+            self.declaration(init, out)?;
+        } else {
+            self.effect(init, out)?;
+        }
+        self.flush(out);
+        Ok(())
+    }
+
+    /// `first = 1; while (1) { if (!first) { skipped } first = 0; lead; body }`: what `skipped` holds runs at the start of
+    /// every pass after the first, which a `continue` cannot jump over.
+    fn emit_while_skipping_first(
         &mut self,
-        cond: ScalarExpr,
+        skipped: Vec<Stmt>,
         mut lead: Vec<Stmt>,
         mut body: Block,
-        update: Vec<Stmt>,
         out: &mut Vec<Stmt>,
     ) {
         let first = self.new_local(E::I32);
@@ -275,26 +276,17 @@ impl<'s, 't> Walker<'s, 't> {
                 cond: ScalarExpr::Select(
                     Box::new(ScalarExpr::Local(first)),
                     Box::new(zero.clone()),
-                    Box::new(one.clone()),
+                    Box::new(one),
                 ),
-                then: Block(update),
+                then: Block(skipped),
                 els: Block::default(),
             },
             Stmt::Assign {
                 local: first,
-                value: zero.clone(),
+                value: zero,
             },
         ];
         pass.append(&mut lead);
-        pass.push(Stmt::If {
-            cond: ScalarExpr::Select(
-                Box::new(cond),
-                Box::new(self.constant(0).0),
-                Box::new(self.constant(1).0),
-            ),
-            then: Block(vec![Stmt::Break]),
-            els: Block::default(),
-        });
         pass.append(&mut body.0);
         out.push(Stmt::While {
             cond: ScalarExpr::ConstInt(1, E::I32),
