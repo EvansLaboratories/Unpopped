@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.134.2` — Added
+
+`docs/amd-lane-permutes.md` writes the AMD cross-lane permutes with the existing `Shuffle`, `Broadcast` and `Select`, checked on the interpreter. No IR change.
+
+---
+
 ## `0.134.1` — Added
 
 `unpopped-convert` lifts a deduced template call whose body casts to the deduced parameter (`static_cast<T>`, `reinterpret_cast<T*>`). It declined as a body naming the parameter.
