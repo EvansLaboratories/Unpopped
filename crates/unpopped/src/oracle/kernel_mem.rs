@@ -366,6 +366,8 @@ pub(super) struct ThreadCtx<'a> {
     /// The launch-wide release/acquire state, and the order and scope of the atomic statement now running.
     pub(super) sync: &'a mut Edges,
     pub(super) site: (MemoryOrder, Scope),
+    /// While a weak compare-and-exchange runs: its atomic accesses, whose release/acquire effect waits for the outcome.
+    pub(super) deferred: Option<Vec<(Stamp, ElemKey)>>,
 }
 
 /// One `CopyAsync` copy waiting to land: where, and the values read from the source at issue.
@@ -396,6 +398,8 @@ pub(super) struct PendingStore {
     pub(super) vals: Vec<Val>,
     pub(super) alloc: u32,
     pub(super) src: Vec<usize>,
+    /// A `.read` wait has already ended the reads of `src`.
+    pub(super) src_released: bool,
 }
 
 impl AsyncQueue {
@@ -456,7 +460,11 @@ impl ThreadCtx<'_> {
     /// and releasing by its order.
     pub(super) fn after(&mut self, now: Stamp, kind: AccessKind, key: ElemKey) {
         if kind == AccessKind::Atomic {
-            self.sync.atomic(now, key, self.site);
+            if let Some(d) = &mut self.deferred {
+                d.push((now, key));
+            } else {
+                self.sync.atomic(now, key, self.site);
+            }
         }
     }
 

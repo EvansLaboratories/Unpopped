@@ -1244,6 +1244,7 @@ fn run_phase<'a>(
         scratch,
         sync: edges,
         site: (MemoryOrder::Relaxed, Scope::Device),
+        deferred: None,
     };
     let mut m = Machine::new(b.k, args, Some(ctx));
     let module = b.module.map(|(m, _)| m);

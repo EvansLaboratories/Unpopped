@@ -61,7 +61,16 @@ fn copy(elems: u32) -> Stmt {
     }
 }
 fn wait(pending: u32) -> Stmt {
-    Stmt::BulkWait { pending }
+    Stmt::BulkWait {
+        pending,
+        read: false,
+    }
+}
+fn wait_read(pending: u32) -> Stmt {
+    Stmt::BulkWait {
+        pending,
+        read: true,
+    }
 }
 fn read_back() -> Vec<Stmt> {
     vec![
@@ -291,5 +300,57 @@ fn the_checker_refuses_what_a_bulk_store_cannot_be() {
     assert_eq!(
         check_kernel(&read_only),
         Err(KernelError::WriteToReadOnly { buffer: 0 })
+    );
+}
+
+/// `.read` wait: the source may be rewritten at once, the destination is still in flight, and the copy still needs a
+/// full wait. The copy took its values at issue, so the rewrite does not reach the buffer.
+#[test]
+fn a_read_wait_frees_the_source_but_not_the_destination() {
+    let overwrite = Stmt::Store {
+        place: tile(0),
+        value: u(9),
+    };
+    let freed = issuer(vec![
+        copy(4),
+        Stmt::BulkCommit,
+        wait_read(0),
+        overwrite.clone(),
+        wait(0),
+    ]);
+    assert_eq!(run(&freed), landed());
+    // control: with no wait the same rewrite traps
+    let early = issuer(vec![copy(4), Stmt::BulkCommit, overwrite, wait(0)]);
+    assert_eq!(
+        run(&early),
+        Err(KernelTrap::WriteToInFlightAsyncRead { alloc: 0 })
+    );
+    let mut dest = vec![copy(4), Stmt::BulkCommit, wait_read(0)];
+    dest.extend(read_back());
+    dest.push(wait(0));
+    assert_eq!(
+        run(&issuer(dest)),
+        Err(KernelTrap::BulkStoreRace { buffer: 0 })
+    );
+    let only_read = issuer(vec![copy(4), Stmt::BulkCommit, wait_read(0)]);
+    assert_eq!(run(&only_read), Err(KernelTrap::AsyncUnwaited));
+}
+
+#[test]
+fn a_read_wait_leaves_the_newest_groups_alone() {
+    let overwrite = Stmt::Store {
+        place: tile(0),
+        value: u(9),
+    };
+    let k = issuer(vec![
+        copy(4),
+        Stmt::BulkCommit,
+        wait_read(1),
+        overwrite,
+        wait(0),
+    ]);
+    assert_eq!(
+        run(&k),
+        Err(KernelTrap::WriteToInFlightAsyncRead { alloc: 0 })
     );
 }

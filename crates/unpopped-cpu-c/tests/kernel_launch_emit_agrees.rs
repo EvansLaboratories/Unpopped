@@ -734,6 +734,7 @@ fn a_weak_compare_exchange_is_declined_by_name() {
         old: None,
         stored: 0,
         order: MemoryOrder::Relaxed,
+        failure: MemoryOrder::Relaxed,
         scope: Scope::Device,
     };
     let mut k = histogram_kernel(2, 1, 1, vec![weak]);

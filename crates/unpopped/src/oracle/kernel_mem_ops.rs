@@ -54,6 +54,23 @@ impl Machine<'_> {
         }
     }
 
+    /// Hold back the release/acquire effect of the atomic accesses that follow, until [`Self::settle_atomic`] knows the order.
+    pub(super) fn defer_atomic(&mut self) {
+        if let Some(c) = &mut self.ctx {
+            c.deferred = Some(Vec::new());
+        }
+    }
+
+    /// Apply the held-back atomic accesses at `order` (the statement's scope).
+    pub(super) fn settle_atomic(&mut self, order: MemoryOrder) {
+        if let Some(c) = &mut self.ctx {
+            let scope = c.site.1;
+            for (now, key) in c.deferred.take().unwrap_or_default() {
+                c.sync.atomic(now, key, (order, scope));
+            }
+        }
+    }
+
     /// Remember what the next access's release publishes, so [`Self::settle_releases`] can take it back.
     pub(super) fn hold_releases(&mut self) {
         if let Some(c) = &mut self.ctx {

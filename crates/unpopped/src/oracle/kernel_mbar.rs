@@ -74,6 +74,7 @@ impl Machine<'_> {
                 let tx = tx.as_ref().map(|e| self.mbar_operand(e)).transpose()?;
                 self.arrive(bar, tx.unwrap_or(0))?;
             }
+            Stmt::MbarArriveDrop { bar } => self.arrive_drop(bar)?,
             Stmt::Tcgen05Commit { bar } => {
                 // the operations this thread issued are now tracked by the barrier: their tile reads are no longer in flight
                 self.tc_retire_reads()?;
@@ -113,6 +114,20 @@ impl Machine<'_> {
         }
         s.tx += tx;
         s.pending -= 1;
+        s.settle();
+        Ok(())
+    }
+
+    /// A release-class arrival at `bar` that also removes this thread from the barrier: the expected count of every
+    /// later phase is one lower. Dropping the last expected thread leaves a barrier no arrival can complete again.
+    fn arrive_drop(&mut self, bar: &Place) -> Result<(), KernelTrap> {
+        let key = self.mbar_key(bar, AccessKind::Atomic, Some(MemoryOrder::Release))?;
+        let s = self.mbar_state(key)?;
+        if s.pending == 0 {
+            return Err(misuse("an arrival with none pending"));
+        }
+        s.pending -= 1;
+        s.expected -= 1;
         s.settle();
         Ok(())
     }
