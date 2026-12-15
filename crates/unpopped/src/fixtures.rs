@@ -28,8 +28,8 @@ use crate::kernel::{
     CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter, KernelError,
     KernelFn, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major, MbarClusterOp,
     MbarClusterTarget, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart,
-    PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody, Tcgen05CpShape,
-    TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
+    PtrBase, PtrCompareOp, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody,
+    Tcgen05CpShape, TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -121,6 +121,7 @@ variants! {
     SetPtr { .. },
     StorePtr { .. },
     PtrToInt { .. },
+    PtrCompare { .. },
     If { .. },
     For { .. },
     While { .. },
@@ -519,6 +520,20 @@ fn ptr_to_int() -> KernelFn {
     k.name = "ptr_to_int".into();
     k.locals.push(LocalDecl::scalar(ElementKind::U64));
     k.body.0.push(Stmt::PtrToInt { local: 1, from: 0 });
+    k
+}
+
+/// `PtrCompare`: whether a pointer equals itself.
+fn ptr_compare() -> KernelFn {
+    let mut k = set_ptr();
+    k.name = "ptr_compare".into();
+    k.locals.push(LocalDecl::scalar(ElementKind::Bool));
+    k.body.0.push(Stmt::PtrCompare {
+        local: 1,
+        op: PtrCompareOp::Eq,
+        lhs: 0,
+        rhs: 0,
+    });
     k
 }
 
@@ -2302,6 +2317,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("SetPtr", k(set_ptr())),
         ("StorePtr", k(store_ptr())),
         ("PtrToInt", k(ptr_to_int())),
+        ("PtrCompare", k(ptr_compare())),
         ("If", k(if_())),
         ("For", k(for_())),
         ("While", k(while_())),
@@ -2746,11 +2762,11 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
-        // U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
+        // `PtrCompare` one, U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
         // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            118,
+            119,
             "the Stmt variants this list was written for"
         );
     }
