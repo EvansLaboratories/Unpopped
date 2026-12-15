@@ -42,3 +42,12 @@ by name until it lowers it.
 
 Keep the IR as it is. Baracuda's HIP stage uses the per-access form above. Revisit when a kernel needs a stored or
 selected descriptor.
+
+## Addendum (2026-12-15): the range check is already expressible
+
+What a buffer resource adds to a plain access is the record count: a load past it reads zero and a store past it is dropped,
+with no fault, and the count may be smaller than the buffer. That is `Stmt::MaskedLoad` with a zero `fill` and
+`Stmt::MaskedStore`, masked by `index < records` (a false mask never reaches memory). `tests/kernel_buffer_record_range.rs`
+pins it, with controls: the unmasked load returns the elements the mask hides, and an unmasked load past the buffer traps.
+No statement is added. What stays unbuilt is the descriptor as a value (stored, selected, passed between calls): the opaque
+extern type above, still a breaking change, still waiting for a kernel that needs it. The flags word is not modelled.

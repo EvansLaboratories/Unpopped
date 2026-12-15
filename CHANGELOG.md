@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.1` — a buffer access clamped to a record count is already expressible (Mojo 11)
+
+The record-count range of an AMD-style buffer resource (a load past the count reads zero, a store past it is dropped, no fault, the count may be less than the buffer) is `Stmt::MaskedLoad` with a zero fill and `Stmt::MaskedStore` under the mask `index < records`. No statement is added. `tests/kernel_buffer_record_range.rs` pins it with controls, and `docs/design-u113-opaque-descriptor.md` records what stays unbuilt: the descriptor as a stored or selected value, and its flags.
+
+— lane: unpopped-leaves
+
+---
+
 ## `0.143.0` — **BREAKING**: `ParamKind::Pointer`, `CallArg::Ptr`, pointer parameters of called functions
 
 A called function may take a pointer: `ParamKind::Pointer { elem, space, role, local }` (built with `Param::pointer`) binds the pointer local `local`, and a call passes the caller's set pointer local as `CallArg::Ptr`. The parameter states the element type, the space the pointer is declared in (never `Generic`) and what the callee does through it; `check_module` checks that the argument's local has the same element type and space and that every base it may name allows the role. Effects of the callee land on what the pointer names, two pointer parameters into one buffer compare equal, a function nothing calls may not declare one, and a callee never sets its own. A pointer comparison is allowed in a called function. `unpopped-cpu-c` declines a call with a pointer argument. Verified by `tests/kernel_ptr_call.rs` (mutants removing the role check and the aliasing comparison are caught).
