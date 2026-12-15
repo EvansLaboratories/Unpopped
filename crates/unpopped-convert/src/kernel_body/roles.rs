@@ -17,7 +17,8 @@ fn writes(b: &Block, out: &mut BTreeSet<u32>) -> bool {
             | Stmt::MarkedStore { place, .. }
             | Stmt::AtomicStore { place, .. }
             | Stmt::AtomicRmw { place, .. }
-            | Stmt::AtomicCas { place, .. } => {
+            | Stmt::AtomicCas { place, .. }
+            | Stmt::AtomicCasWeak { place, .. } => {
                 if let Place::Logical { buffer, .. } | Place::Raw { buffer, .. } = place {
                     out.insert(*buffer);
                 } else if !matches!(place, Place::Alloc { .. } | Place::AllocRaw { .. }) {

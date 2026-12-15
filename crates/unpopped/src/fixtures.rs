@@ -130,6 +130,7 @@ variants! {
     Barrier { .. },
     AtomicRmw { .. },
     AtomicCas { .. },
+    AtomicCasWeak { .. },
     MulticastLoadReduce { .. },
     GridDepWait,
     GridDepLaunchDependents,
@@ -628,6 +629,26 @@ fn atomic_cas() -> KernelFn {
             expected: ci(0),
             desired: ci(1),
             old: Some(0),
+            order: MemoryOrder::Relaxed,
+            scope: Scope::Device,
+        }],
+    )
+    .with_launch(block32())
+}
+
+/// `AtomicCasWeak`: a compare-and-exchange that may fail spuriously, with the flag saying whether it stored.
+fn atomic_cas_weak() -> KernelFn {
+    kernel(
+        "atomic_cas_weak",
+        I32,
+        Some((I32, BufferRole::ReadWrite)),
+        &[I32, ElementKind::Bool],
+        vec![Stmt::AtomicCasWeak {
+            place: buf0(),
+            expected: ci(0),
+            desired: ci(1),
+            old: Some(0),
+            stored: 1,
             order: MemoryOrder::Relaxed,
             scope: Scope::Device,
         }],
@@ -2263,6 +2284,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Barrier", k(barrier())),
         ("AtomicRmw", k(atomic_rmw())),
         ("AtomicCas", k(atomic_cas())),
+        ("AtomicCasWeak", k(atomic_cas_weak())),
         ("MulticastLoadReduce", k(multicast_load_reduce())),
         ("GridDepWait", k(grid_dep_wait())),
         ("GridDepLaunchDependents", k(grid_dep_launch_dependents())),
@@ -2608,6 +2630,7 @@ pub fn needs(name: &str) -> &'static str {
         "Barrier"
         | "AtomicRmw"
         | "AtomicCas"
+        | "AtomicCasWeak"
         | "GridDepWait"
         | "GridDepLaunchDependents"
         | "Fence"
@@ -2695,7 +2718,7 @@ mod tests {
         // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            114,
+            115,
             "the Stmt variants this list was written for"
         );
     }

@@ -317,6 +317,11 @@ impl Emitter<'_> {
             }
             Stmt::AtomicRmw { .. } => self.atomic_rmw(s)?,
             Stmt::AtomicCas { .. } => self.atomic_cas(s)?,
+            Stmt::AtomicCasWeak { .. } => {
+                return Err(refuse(
+                    "an AtomicCasWeak (this emitter spells no Bool local for its `stored` flag)",
+                ));
+            }
             // an `Assume` is a fact for an optimiser, undefined behaviour when false: the serial C ignores it (a correct kernel
             // cannot tell), the oracle is what checks it
             Stmt::Assume { .. }
