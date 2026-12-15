@@ -83,7 +83,10 @@ impl<'s, 't> Walker<'s, 't> {
             if is_shared(n, self.src) {
                 return self.not_yet(n, "a `__shared__ auto`");
             }
-            return self.scalar_declaration_in(n, None, out);
+            return match self.auto_vector_shape(n) {
+                Some(shape) => self.vector_typed_declaration(n, shape, out),
+                None => self.scalar_declaration_in(n, None, out),
+            };
         }
         if declares_pointer(n)
             && let Some(sname) = tname.as_deref().and_then(|t| self.layout_name(t))
