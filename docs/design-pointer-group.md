@@ -19,7 +19,7 @@ array parameter, and both pointer/integer conversions. A pointer cannot cross a 
    A pointer result is the same join on the return. This is the largest piece and the one the three front ends need.
 3. **A pointer in a struct.** Falls out of 2 for a struct passed by value: a field is a pointer local of a group. *(Built for a stated `Global` or `Constant` space: `StructField::pointer`, filled by a `CallArg::Group` whose pointer members are checked as a pointer parameter is; `tests/kernel_ptr_struct.rs`. A struct in a launch has none, and `Generic` is not built.)*
    A struct with a pointer field stored in a buffer is not proposed.
-4. **A pointer array in `Shared` memory.** An allocation whose element is a pointer of a stated space. Reads and
+4. **A pointer array in `Shared` memory.** *(Built for a stated space that is neither `Generic` nor `Private`: `KernelFn::shared_pointer_arrays` lists the entry function's pointer-array locals kept one per block; `tests/kernel_ptr_shared_array.rs`. No other access names it, so none reinterprets it.)* An allocation whose element is a pointer of a stated space. Reads and
    writes of an element are ordinary accesses for the race detector; the bases an element may hold are the join of
    every store to the array. The interpreter stores (base, offset) beside the allocation, never bytes, so no
    reinterpreting access to that allocation is admitted.

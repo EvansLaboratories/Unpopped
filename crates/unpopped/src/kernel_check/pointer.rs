@@ -44,6 +44,40 @@ fn array(k: &KernelFn, local: u32) -> Result<(ElementKind, MemorySpace), KernelE
     }
 }
 
+/// Each shared pointer array is a pointer array, listed once, of a stated space that every thread of a block can reach (neither
+/// `Generic` nor `Private`).
+fn check_shared_arrays(k: &KernelFn) -> Result<(), KernelError> {
+    for (n, &l) in k.shared_pointer_arrays.iter().enumerate() {
+        let Some(d) = k.locals.get(l as usize) else {
+            return Err(KernelError::UnknownLocal { local: l });
+        };
+        if d.array.is_none() || d.pointer.is_none() {
+            return refuse(l, "a shared pointer array that is not a pointer array");
+        }
+        if k.shared_pointer_arrays[..n].contains(&l) {
+            return refuse(l, "a pointer array listed twice as shared");
+        }
+        match d.pointer {
+            Some(MemorySpace::Generic) => {
+                return refuse(l, "a shared pointer array in the Generic space");
+            }
+            Some(MemorySpace::Private) => {
+                return refuse(l, "a shared pointer array of Private pointers");
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A shared pointer array is used by the entry function only (a callee's slots do not mean the entry's).
+fn shared_array_use(k: &KernelFn, array: u32, sc: &Scope) -> Result<(), KernelError> {
+    if k.shared_pointer_arrays.contains(&array) {
+        return entry_only(array, sc);
+    }
+    Ok(())
+}
+
 /// Every pointer declaration is a scalar of a whole number of bytes, and no function result is a pointer.
 pub(super) fn check_decls(k: &KernelFn) -> Result<(), KernelError> {
     for (i, d) in k.locals.iter().enumerate() {
@@ -60,6 +94,7 @@ pub(super) fn check_decls(k: &KernelFn) -> Result<(), KernelError> {
             );
         }
     }
+    check_shared_arrays(k)?;
     if let Some(&l) = k
         .result
         .iter()
@@ -245,6 +280,7 @@ fn check_ptr_value(
         }
         PtrExpr::Element { array: from, index } => {
             let have = array(k, *from)?;
+            shared_array_use(k, *from, sc)?;
             matches_want(local, have, want)?;
             integer(k, local, index, sc)?;
         }
@@ -363,6 +399,7 @@ pub(super) fn check_store_ptr(
     sc: &Scope,
 ) -> Result<(), KernelError> {
     let want = array(k, into)?;
+    shared_array_use(k, into, sc)?;
     source(k, into, from, want, sc)?;
     integer(k, into, index, sc)
 }

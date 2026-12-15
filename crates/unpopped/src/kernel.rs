@@ -3800,6 +3800,14 @@ pub struct KernelFn {
     /// that has none; an empty list is not serialized.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub views: Vec<crate::kernel_view::ViewDecl>,
+    /// The pointer arrays (locals declared with [`LocalDecl::pointer_array`]) that live in `Shared` memory, one per block, instead of
+    /// one per thread: every thread of the block reads and writes the same elements, and an unordered pair of accesses (a write and
+    /// another access) is a data race, as for any other `Shared` element (ROADMAP U19, `docs/design-pointer-group.md` piece 4a).
+    /// The array's element states its space (`Global` or `Constant`, never `Generic`); a stored pointer names a buffer or a `Shared`
+    /// or `Constant` allocation (never `Private`). Only the entry function may use one; no access other than `StorePtr` and
+    /// [`PtrExpr::Element`] names it, and no pass changes a base. Empty for every kernel that has none; an empty list is not serialized.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_pointer_arrays: Vec<u32>,
     /// How many activations of this function one thread may have at once (`Some` is what lets the function lie on a cycle
     /// of the call graph; ROADMAP U49, `docs/design-bounded-recursion.md`). A call past it traps `DepthExceeded`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4063,6 +4071,7 @@ impl KernelFn {
             no_inline: false,
             groups: Vec::new(),
             views: Vec::new(),
+            shared_pointer_arrays: Vec::new(),
             max_depth: None,
             program_model: ProgramModel::ThreadSpmd,
         }
@@ -4079,6 +4088,13 @@ impl KernelFn {
     #[must_use]
     pub fn with_max_depth(mut self, depth: u32) -> Self {
         self.max_depth = Some(depth);
+        self
+    }
+
+    /// The same kernel with the pointer array `local` kept in `Shared` memory (see [`KernelFn::shared_pointer_arrays`]).
+    #[must_use]
+    pub fn with_shared_pointer_array(mut self, local: u32) -> Self {
+        self.shared_pointer_arrays.push(local);
         self
     }
 

@@ -50,6 +50,11 @@ fn admit(k: &KernelFn, in_module: bool) -> Result<(), LowerError> {
             "a local group (`KernelFn::groups`, ROADMAP U52): this emitter does not reassemble a struct, optional or enum, and it never drops a member local",
         ));
     }
+    if !k.shared_pointer_arrays.is_empty() {
+        return Err(refuse(
+            "a pointer array in Shared memory (`KernelFn::shared_pointer_arrays`): this emitter keeps a pointer array per thread",
+        ));
+    }
     if !k.spec_consts.is_empty() {
         return Err(refuse(
             "a specialization constant (`KernelFn::spec_consts`): this emitter does not bake one into the C signature yet",

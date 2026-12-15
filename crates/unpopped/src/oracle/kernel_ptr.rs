@@ -6,6 +6,7 @@
 
 use super::Val;
 use super::kernel_eval::{KernelArg, KernelTrap, Machine};
+use super::kernel_mem::AccessKind;
 use crate::exec::MemorySpace;
 use crate::ir::ScalarExpr;
 use crate::kernel::{BufferRole, KernelFn, ParamKind, Place, PtrBase, PtrCompareOp, PtrExpr};
@@ -30,6 +31,10 @@ pub(super) fn frame_arrays(k: &KernelFn) -> PtrArrays {
         .iter()
         .map(|d| vec![None; d.array.unwrap_or(0) as usize])
         .collect()
+}
+
+fn no_block() -> KernelTrap {
+    KernelTrap::Unsupported("a shared pointer array outside run_launch")
 }
 
 fn no_memory() -> KernelTrap {
@@ -98,7 +103,12 @@ impl Machine<'_> {
             }
             PtrExpr::Element { array, index } => {
                 let i = self.element_index(*array, index)?;
-                self.ptr_arrays[*array as usize][i].ok_or(KernelTrap::Unsupported(
+                let stored = if self.k.shared_pointer_arrays.contains(array) {
+                    self.shared_element(*array, i, AccessKind::Read)?
+                } else {
+                    self.ptr_arrays[*array as usize][i]
+                };
+                stored.ok_or(KernelTrap::Unsupported(
                     "a pointer array element read before it is stored",
                 ))?
             }
@@ -131,8 +141,48 @@ impl Machine<'_> {
     ) -> Result<(), KernelTrap> {
         let pointer = self.pointer(from)?;
         let i = self.element_index(array, index)?;
+        if self.k.shared_pointer_arrays.contains(&array) {
+            self.log_shared_element(array, i, AccessKind::Write)?;
+            let len = self.ptr_arrays[array as usize].len();
+            let c = self.ctx.as_mut().ok_or_else(no_block)?;
+            c.block
+                .ptr_shared
+                .entry(array)
+                .or_insert_with(|| vec![None; len])[i] = Some(pointer);
+            return Ok(());
+        }
         self.ptr_arrays[array as usize][i] = Some(pointer);
         Ok(())
+    }
+
+    /// Log an access to element `i` of the block's shared pointer array `array`, as any `Shared` element's is: under a key past the
+    /// allocations, so it meets none of theirs.
+    fn log_shared_element(
+        &mut self,
+        array: u32,
+        i: usize,
+        kind: AccessKind,
+    ) -> Result<(), KernelTrap> {
+        let key = self.alloc_k.allocs.len() as u32 + array;
+        let c = self.ctx.as_mut().ok_or_else(no_block)?;
+        c.log_shared(key, i, MemorySpace::Shared, kind)
+    }
+
+    /// Element `i` of the block's shared pointer array `array`, logged as a read.
+    fn shared_element(
+        &mut self,
+        array: u32,
+        i: usize,
+        kind: AccessKind,
+    ) -> Result<Option<(PtrBase, i64)>, KernelTrap> {
+        self.log_shared_element(array, i, kind)?;
+        let c = self.ctx.as_ref().ok_or_else(no_block)?;
+        Ok(c.block
+            .ptr_shared
+            .get(&array)
+            .and_then(|v| v.get(i))
+            .copied()
+            .flatten())
     }
 
     /// Which instance of `base`'s memory this thread sees: 0 for a buffer or a `Constant` table, the block's for
