@@ -73,6 +73,7 @@ fn ld(shape: TmemShape, pack: bool, red: Option<Tcgen05Reduce>) -> Stmt {
         shape,
         pack,
         red,
+        compress: None,
     }
 }
 
