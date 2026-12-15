@@ -163,6 +163,7 @@ fn weak(expected: ScalarExpr, desired: ScalarExpr, order: MemoryOrder) -> Stmt {
         old: Some(0),
         stored: 2,
         order,
+        failure: Relaxed,
         scope: DEV,
     }
 }
@@ -330,8 +331,102 @@ fn a_float_element_and_a_non_bool_flag_are_refused() {
         old: None,
         stored: 0,
         order: Relaxed,
+        failure: Relaxed,
         scope: DEV,
     };
     k.body = Block(vec![wrong_flag]);
     assert!(check_kernel(&k).is_err());
+}
+
+/// A weak compare-exchange expecting 99 (never the flag's value, so it always fails) with the two orders given.
+fn failing(order: MemoryOrder, failure: MemoryOrder) -> Stmt {
+    Stmt::AtomicCasWeak {
+        place: at(1),
+        expected: c(99),
+        desired: c(5),
+        old: Some(0),
+        stored: 2,
+        order,
+        failure,
+        scope: DEV,
+    }
+}
+
+/// Block 0 stores the data and raises the flag with a `Release` exchange; block 1 spins on a failing weak
+/// compare-exchange of the given orders until it sees the flag, then copies the data out.
+fn failure_handoff(order: MemoryOrder, failure: MemoryOrder) -> KernelFn {
+    let seen = ScalarExpr::Binary(BinaryOp::CmpEq, Box::new(local(0)), Box::new(c(1)));
+    let raise = Stmt::AtomicRmw {
+        op: AtomicOp::Exchange,
+        place: at(1),
+        value: c(1),
+        old: None,
+        order: Release,
+        scope: DEV,
+    };
+    let consume = vec![
+        Stmt::While {
+            cond: c(1),
+            body: Block(vec![failing(order, failure), when(seen, vec![Stmt::Break])]),
+        },
+        Stmt::Load {
+            local: 1,
+            place: at(0),
+        },
+        Stmt::Store {
+            place: at(2),
+            value: local(1),
+        },
+    ];
+    let mut k = weak_kernel(
+        1,
+        vec![
+            when(
+                block_is(0),
+                vec![
+                    Stmt::Store {
+                        place: at(0),
+                        value: c(42),
+                    },
+                    raise,
+                ],
+            ),
+            when(block_is(1), consume),
+        ],
+    );
+    k.launch = Some(LaunchShape::new([1, 1, 1], [2, 1, 1]).with_subgroup(4, 4));
+    k
+}
+
+/// The load of a failed exchange acquires by the failure order, whatever the order when it stores.
+#[test]
+fn the_failure_order_decides_what_a_failed_exchange_acquires() {
+    for failure in [Acquire, MemoryOrder::SeqCst] {
+        assert_eq!(
+            run(&failure_handoff(Relaxed, failure)),
+            Ok(42),
+            "{failure:?}"
+        );
+    }
+    // an acquire order when it stores does not help a load that failed
+    assert_eq!(
+        run(&failure_handoff(Acquire, Relaxed)),
+        Err(KernelTrap::DataRace)
+    );
+    assert_eq!(
+        run(&failure_handoff(MemoryOrder::AcqRel, Relaxed)),
+        Err(KernelTrap::DataRace)
+    );
+}
+
+#[test]
+fn a_failure_order_that_releases_is_refused() {
+    for failure in [Release, MemoryOrder::AcqRel] {
+        let k = weak_kernel(1, vec![failing(Relaxed, failure)]);
+        assert!(check_kernel(&k).is_err(), "{failure:?}");
+    }
+    for failure in [Relaxed, Acquire, MemoryOrder::SeqCst] {
+        let k = weak_kernel(1, vec![failing(Relaxed, failure)]);
+        assert_eq!(check_kernel(&k), Ok(()), "{failure:?}");
+    }
 }

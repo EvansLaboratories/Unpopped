@@ -653,6 +653,7 @@ fn atomic_cas_weak() -> KernelFn {
             old: Some(0),
             stored: 1,
             order: MemoryOrder::Relaxed,
+            failure: MemoryOrder::Relaxed,
             scope: Scope::Device,
         }],
     )
