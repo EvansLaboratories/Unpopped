@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.136.0` — **BREAKING**: `Stmt::Tcgen05Fence`, `tcgen05.fence::before_thread_sync` and `::after_thread_sync` (CUDA 24, CuTe 53)
+
+A new `Stmt` variant `Tcgen05Fence { after }`: an ordering statement between a thread's asynchronous tcgen05 operations and its thread synchronization. It takes no count and waits for nothing. The checker needs a warp-multiple launch, the oracle treats it as an ordering edge that changes no state and traps nothing, and the serial C emitter declines it by name. NVIDIA only; other emitters decline it. Verified by a fixture and by `tests/kernel_tcgen05_fence.rs`.
+
+— lane: unpopped-leaves
+
+---
+
 ## `0.135.0` — **BREAKING**: `Stmt::Tcgen05Ld::red` (`tcgen05.ld.red`), `Wgmma` on `B1` operands (U7)
 
 `Stmt::Tcgen05Ld` gains `red: Option<Tcgen05Reduce>` (`tcgen05.ld.red.{min,max}{.abs}{.NaN}`): each thread also reduces the values it loaded to one, written to element 0 of a `Private` allocation. `.32x32b` and `.16x32bx2` only; `f32` elements take `.abs` and `.NaN`, `i32` and `u32` take neither. The new field is not defaulted in a struct literal, so a literal of `Tcgen05Ld` must add `red: None` (the stored text is unchanged). `.spcompress` is not modelled.
