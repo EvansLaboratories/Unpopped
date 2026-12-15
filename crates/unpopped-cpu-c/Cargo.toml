@@ -24,6 +24,8 @@ unpopped-vocab = { workspace = true }
 # with the emitter they exercise. They were in `unpopped`'s test directory while
 # the emitter was in `unpopped`'s source.
 kiss-ref-core = "0.7.1"
+# One checker-valid kernel per statement, for the refusal tests (tests/kernel_fixture_refusals.rs).
+unpopped = { workspace = true, features = ["fixtures"] }
 
 [lints]
 workspace = true
