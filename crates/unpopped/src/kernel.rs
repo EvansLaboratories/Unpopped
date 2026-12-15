@@ -1781,6 +1781,17 @@ pub enum Stmt {
         /// Bytes to add to the transaction count first (`expect_tx`), when the arrival also announces a transfer.
         tx: Option<ScalarExpr>,
     },
+    /// Arrive at the `mbarrier` at `bar` and leave it (`mbarrier.arrive_drop`; union row CUDA 21): this thread's arrival
+    /// counts for the current phase, and the arrival count every later phase expects is one lower. The same release-class
+    /// atomic access and the same traps as [`Stmt::MbarArrive`] (an arrival with none pending, an uninitialised barrier).
+    /// A thread that has dropped must not arrive at the barrier again; the model does not track who dropped, only the
+    /// count. It counts threads only: no transaction bytes and no copy are involved.
+    ///
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
+    MbarArriveDrop {
+        /// The barrier.
+        bar: Place,
+    },
     /// Subtract `bytes` from the transaction count of the `mbarrier` at `bar` (`mbarrier.complete_tx`): what an
     /// asynchronous copy does as its data lands. Completes the phase when it brings the count to 0 with no arrival
     /// pending. A release-class atomic access like [`Stmt::MbarArrive`].

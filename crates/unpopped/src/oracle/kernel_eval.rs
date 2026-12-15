@@ -628,6 +628,7 @@ impl<'a> Machine<'a> {
             Stmt::MatrixLoad { .. } => return Err(KernelTrap::Unsupported("MatrixLoad")),
             Stmt::MbarInit { .. }
             | Stmt::MbarArrive { .. }
+            | Stmt::MbarArriveDrop { .. }
             | Stmt::MbarCompleteTx { .. }
             | Stmt::MbarExpectTx { .. }
             | Stmt::MbarTestWait { .. }

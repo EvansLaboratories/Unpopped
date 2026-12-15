@@ -636,6 +636,7 @@ impl Walk<'_> {
             | Stmt::BulkWait { .. }
             | Stmt::MbarInit { .. }
             | Stmt::MbarArrive { .. }
+            | Stmt::MbarArriveDrop { .. }
             | Stmt::MbarCompleteTx { .. }
             | Stmt::MbarExpectTx { .. }
             | Stmt::MbarInitFence

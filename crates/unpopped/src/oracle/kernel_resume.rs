@@ -333,6 +333,7 @@ impl<'a> Machine<'a> {
             }
             Stmt::MbarInit { .. }
             | Stmt::MbarArrive { .. }
+            | Stmt::MbarArriveDrop { .. }
             | Stmt::Tcgen05Commit { .. }
             | Stmt::MbarCompleteTx { .. }
             | Stmt::MbarExpectTx { .. }
