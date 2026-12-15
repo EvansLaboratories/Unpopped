@@ -354,3 +354,21 @@ fn a_read_wait_leaves_the_newest_groups_alone() {
         Err(KernelTrap::WriteToInFlightAsyncRead { alloc: 0 })
     );
 }
+
+fn copy_to(at: i64) -> Stmt {
+    Stmt::CopyBulkStore {
+        dst: out(at),
+        src: tile(0),
+        elems: 4,
+    }
+}
+
+/// The destination run must lie inside the buffer: four elements at 4 end exactly at the eight-element buffer's end,
+/// at 5 they pass it by one.
+#[test]
+fn a_bulk_store_may_end_at_the_buffer_end_and_not_one_past_it() {
+    let exact = issuer(vec![copy_to(4), Stmt::BulkCommit, wait(0)]);
+    assert_eq!(run(&exact), Ok(vec![0, 0, 0, 0, 1, 2, 4, 8]));
+    let over = issuer(vec![copy_to(5), Stmt::BulkCommit, wait(0)]);
+    assert_eq!(run(&over), Err(KernelTrap::OutOfBounds { buffer: 0 }));
+}
