@@ -337,6 +337,7 @@ fn body(sc: Sc) -> Vec<Stmt> {
             dst: 4,
             shape: Default::default(),
             red: None,
+            compress: None,
             pack: false,
         });
         out.push(counted(
@@ -943,7 +944,10 @@ fn the_checker_applies_the_k_rules() {
     let refused = scale_refused;
     let fp8 = Sc::mxf8(E4, E4, 8);
     // PTX gives mxf8f6f4 a K = 64 form too, whose block the text states two ways: not built
-    assert!(refused(fp8, &|b| b.k = 64), "mxf8f6f4 K is 32");
+    assert!(
+        refused(fp8, &|b| b.k = 64),
+        "mxf8f6f4 K is 32: K = 64 stays refused, PTX 9.5 and CUTLASS sm107 disagree on its scale count (docs/mma-atom-coverage.md)"
+    );
     assert!(
         !refused(fp8, &|b| b.sfa_128_lane = true),
         "128 lanes admitted"

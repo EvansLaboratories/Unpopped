@@ -267,6 +267,17 @@ pub enum PtrBase {
     Alloc(u32),
 }
 
+/// The comparison a [`Stmt::PtrCompare`] makes between two pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum PtrCompareOp {
+    /// Whether the two pointers name the same element. Two pointers into different memories are never equal.
+    Eq,
+    /// Whether the first pointer names an earlier element than the second. Defined only when both point into the same
+    /// memory: the interpreter traps on two different memories.
+    Lt,
+}
+
 /// The right-hand side of a [`Stmt::SetPtr`]. Offsets count elements. There is no null. The one way a program observes
 /// how a pointer is represented is [`Stmt::PtrToInt`], whose integer is meaningful only in the launch that made it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -675,6 +686,9 @@ pub enum GridRegisterOp {
 pub enum HardwareCounter {
     /// The id of the streaming multiprocessor the thread is on, a `U32` (PTX `%smid`). It may change while a thread runs.
     SmId,
+    /// The number of streaming multiprocessors on the device, a `U32` (PTX `%nsmid`). The same for every thread. It is a bare
+    /// number: nothing in Unpopped derives a grid, slice or iteration count from it.
+    SmCount,
     /// The per-multiprocessor cycle counter, a `U64` (PTX `%clock64`).
     Clock,
     /// The device-wide nanosecond timer, a `U64` (PTX `%globaltimer`).
@@ -685,7 +699,7 @@ impl HardwareCounter {
     /// The type of the value read.
     pub fn result_type(self) -> unpopped_vocab::ElementKind {
         match self {
-            Self::SmId => unpopped_vocab::ElementKind::U32,
+            Self::SmId | Self::SmCount => unpopped_vocab::ElementKind::U32,
             Self::Clock | Self::GlobalTimer => unpopped_vocab::ElementKind::U64,
         }
     }
@@ -871,6 +885,28 @@ pub struct Tcgen05Reduce {
     pub nan: bool,
     /// The `Private` allocation whose element 0 receives the result.
     pub dst: u32,
+}
+
+/// The `.spcompress` of a [`Stmt::Tcgen05Ld`] (PTX ISA 9.5 9.7.18.8.3): `tcgen05.ld.spcompress.sync.aligned.32x32b
+/// .x<count>.{min,max}.sp::2:4{.abs}.f32.b2`. Each thread cuts the `count` `f32` values it loads into groups of four
+/// consecutive columns and keeps two of each group: the two largest (`max`) or smallest (`min`), by magnitude with
+/// `abs`. The kept values go to `dst` of the load in the order of their column, `count / 2` of them, and for each kept
+/// value a 2-bit index (its position 0 to 3 in the group) to `mdata`, kept value `j` in the two bits from bit
+/// `2 (j % 16)` of element `j / 16`, so `ceil(count / 32)` words. `-0.0` orders below `+0.0`; a NaN is always kept, and with
+/// more than two NaNs in a group the first two. **PTX leaves which of tied values is kept
+/// implementation-specific; the oracle keeps the lower column, so do not rely on it.** PTX gives the placement of a
+/// 4-bit index (Figure 43) and not of a 2-bit one; the 2-bit packing here is that figure's order with the field
+/// narrowed. Only an NVIDIA emitter lowers it, and none does yet: the interpreter models it, every other target
+/// refuses it by name. A sparse MMA consuming the result is not modelled.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Tcgen05Compress {
+    /// `.max` (`true`) or `.min`: which two of four are kept.
+    pub max: bool,
+    /// `.abs`: compare magnitudes. The kept values are stored as loaded.
+    #[serde(default)]
+    pub abs: bool,
+    /// The `Private` allocation of `U32` elements receiving the indices (at least `ceil(count / 32)`).
+    pub mdata: u32,
 }
 
 /// The `.shape`, with the `.multicast` it requires, of a [`Stmt::Tcgen05Cp`] (PTX ISA 9.5 9.7.18.9.2). A shape is
@@ -1178,6 +1214,19 @@ pub enum Stmt {
         /// A set pointer local.
         from: u32,
     },
+    /// Declare `local` (a `Bool` scalar) as the comparison `op` of the pointer locals `lhs` and `rhs`, which point to the same
+    /// element type (ROADMAP pointer group, piece 1). The result says nothing about either pointer's address space and no
+    /// pass reads it to change a pointer.
+    PtrCompare {
+        /// The local id.
+        local: u32,
+        /// The comparison.
+        op: PtrCompareOp,
+        /// A set pointer local.
+        lhs: u32,
+        /// A set pointer local of the same pointee type.
+        rhs: u32,
+    },
     /// Declare `local` as the element at `place`.
     Load {
         /// The local id.
@@ -1439,8 +1488,9 @@ pub enum Stmt {
     },
     /// Compare-and-exchange that **may fail spuriously** (C++ `compare_exchange_weak`): as [`Stmt::AtomicCas`], except
     /// that it may leave an element equal to `expected` unchanged. `old` then equals `expected`, so it cannot tell the two
-    /// apart: `stored` receives whether `desired` was written. `order` is used whether or not it stores (a separate
-    /// failure order is not modelled). The
+    /// apart: `stored` receives whether `desired` was written. `order` is the order when it stores and `failure` the
+    /// order of the load when it does not (a mismatch or a spurious failure), as C++ `compare_exchange_weak`'s two orders:
+    /// `failure` is `Relaxed`, `Acquire` or `SeqCst` (a failed exchange stores nothing, so it cannot release). The
     /// reference interpreter fails each thread's first execution of each such statement that would have stored.
     /// `unpopped-cpu-c` declines it: it spells no `Bool` local.
     AtomicCasWeak {
@@ -1454,8 +1504,10 @@ pub enum Stmt {
         old: Option<u32>,
         /// The `Bool` local that receives whether `desired` was stored.
         stored: u32,
-        /// The memory order.
+        /// The memory order when it stores.
         order: MemoryOrder,
+        /// The memory order of the load when it does not store: `Relaxed`, `Acquire` or `SeqCst`.
+        failure: MemoryOrder,
         /// The scope the atomicity holds at.
         scope: Scope,
     },
@@ -1780,6 +1832,17 @@ pub enum Stmt {
         bar: Place,
         /// Bytes to add to the transaction count first (`expect_tx`), when the arrival also announces a transfer.
         tx: Option<ScalarExpr>,
+    },
+    /// Arrive at the `mbarrier` at `bar` and leave it (`mbarrier.arrive_drop`; union row CUDA 21): this thread's arrival
+    /// counts for the current phase, and the arrival count every later phase expects is one lower. The same release-class
+    /// atomic access and the same traps as [`Stmt::MbarArrive`] (an arrival with none pending, an uninitialised barrier).
+    /// A thread that has dropped must not arrive at the barrier again; the model does not track who dropped, only the
+    /// count. It counts threads only: no transaction bytes and no copy are involved.
+    ///
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
+    MbarArriveDrop {
+        /// The barrier.
+        bar: Place,
     },
     /// Subtract `bytes` from the transaction count of the `mbarrier` at `bar` (`mbarrier.complete_tx`): what an
     /// asynchronous copy does as its data lands. Completes the phase when it brings the count to 0 with no arrival
@@ -2483,8 +2546,9 @@ pub enum Stmt {
     /// which cell register `r` (element `r` of `dst`) takes, for `r` in `0 .. shape.registers() * count`. Warp `w` of
     /// the block reaches lanes `32 * (w % 4)` .. `+ 32`; with the default `.32x32b` its lane `l` reads `count`
     /// consecutive columns from `col` of lane `32 * (w % 4) + l`. Not a rendezvous in the oracle (the reads are logged
-    /// accesses, ordered by the barrier the consumer waited on); `.spcompress` is not modelled. With `red` it is
-    /// `tcgen05.ld.red`: the loaded values also reduce to one per thread.
+    /// accesses, ordered by the barrier the consumer waited on). With `red` it is
+    /// `tcgen05.ld.red`: the loaded values also reduce to one per thread. With `compress` it is
+    /// `tcgen05.ld.spcompress` (a [`Tcgen05Compress`]): `dst` then receives `count / 2` kept values.
     ///
     /// The load is asynchronous: until this thread's [`Stmt::Tcgen05WaitLd`], a write of a cell it read is a
     /// `KernelTrap::WriteToInFlightAsyncRead`. Reading `dst` needs no wait (PTX ISA 9.5 9.7.18.6.4.5: a true register
@@ -2513,6 +2577,10 @@ pub enum Stmt {
         /// `.red`: also reduce this thread's loaded values to one (`.32x32b` and `.16x32bx2` only).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         red: Option<Tcgen05Reduce>,
+        /// `.spcompress`: keep two of every four loaded values and index them (`.32x32b`, `f32`, `count` at least 4,
+        /// no `pack`); `dst` is then the compressed values. With `red`, the same operator and `.abs`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compress: Option<Tcgen05Compress>,
     },
     /// `tcgen05.st` (union rows CuTe 46, Triton 59, CUTLASS 67): each thread writes its `Private` allocation `src`
     /// into the cells [`Stmt::Tcgen05Ld`] of the same `shape` reads. Two threads that write one cell race, so do two
@@ -2551,6 +2619,17 @@ pub enum Stmt {
     ///
     /// **NVIDIA only:** emitters for other manufacturers decline it.
     Tcgen05WaitSt,
+    /// `tcgen05.fence::before_thread_sync` (`after == false`) or `tcgen05.fence::after_thread_sync` (`after == true`)
+    /// (union rows CUDA 24, CuTe 53). Before: this thread's earlier asynchronous tcgen05 operations are ordered before
+    /// its later thread synchronization (a barrier, an `mbarrier`, a cluster sync). After: its later tcgen05
+    /// operations are ordered after its earlier thread synchronization. An ordering statement only: it takes no count
+    /// and waits for nothing, and the oracle treats it as an ordering edge that changes no state and traps nothing.
+    ///
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
+    Tcgen05Fence {
+        /// `true` for `::after_thread_sync`, `false` for `::before_thread_sync`.
+        after: bool,
+    },
     /// An asynchronous copy of `elems` contiguous elements from the global buffer place `src` to the `Shared`
     /// allocation place `dst`, issued by one thread (`cp.async`; ROADMAP U8 S1, `docs/options-u8-copy-atoms.md`). It
     /// lands only when a later [`Stmt::AsyncWait`] covers its group: `elems` times the element size is 4, 8 or 16
@@ -2924,10 +3003,16 @@ pub enum Stmt {
     BulkCommit,
     /// Wait until at most `pending` of this thread's committed bulk groups are still in flight
     /// (`cp.async.bulk.wait_group`); the older ones have then written their destinations. Another thread that reads
-    /// them still needs to be ordered after this wait, by a barrier or a release and acquire.
+    /// them still needs to be ordered after this wait, by a barrier or a release and acquire. With `read` the wait ends
+    /// as soon as the older groups have finished **reading their `Shared` sources** (`cp.async.bulk.wait_group.read`): the
+    /// sources may then be written again, but the destinations are not yet written, so they stay off limits and the
+    /// groups still need a wait without `read` before the kernel ends.
     BulkWait {
         /// How many of the newest groups may stay in flight.
         pending: u32,
+        /// Wait for the source reads only.
+        #[serde(default)]
+        read: bool,
     },
     /// Call another kernel of the same [`Module`]: `result = callee(args...)`. The callee is a
     /// [`KernelFn`] (PM ruling 2026-11-02 on `docs/options-u3-remainder.md`, R1a); `callee` indexes

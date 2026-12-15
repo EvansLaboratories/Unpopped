@@ -658,9 +658,18 @@ fn check_atomic_stmt(
             desired,
             old,
             stored,
+            failure,
             scope,
             ..
         } => {
+            if !matches!(
+                failure,
+                MemoryOrder::Relaxed | MemoryOrder::Acquire | MemoryOrder::SeqCst
+            ) {
+                return Err(KernelError::AtomicUnsupported {
+                    what: "an AtomicCasWeak with a failure order other than Relaxed, Acquire or SeqCst",
+                });
+            }
             let site = AtomicSite {
                 old: *old,
                 scope: *scope,
@@ -741,10 +750,12 @@ fn check_sync_stmt(
         | Stmt::Tcgen05Dealloc { .. }
         | Stmt::Tcgen05RelinquishPermit
         | Stmt::Tcgen05WaitLd
-        | Stmt::Tcgen05WaitSt => tcgen05::check_tcgen05(k, st, sc)?,
+        | Stmt::Tcgen05WaitSt
+        | Stmt::Tcgen05Fence { .. } => tcgen05::check_tcgen05(k, st, sc)?,
         Stmt::MatrixLoad { .. } => matrix::check_matrix_load(k, st, sc)?,
         Stmt::MbarInit { .. }
         | Stmt::MbarArrive { .. }
+        | Stmt::MbarArriveDrop { .. }
         | Stmt::MbarCompleteTx { .. }
         | Stmt::MbarExpectTx { .. }
         | Stmt::Tcgen05Commit { .. }
@@ -1214,9 +1225,11 @@ fn check_stmt(
         | Stmt::Tcgen05RelinquishPermit
         | Stmt::Tcgen05WaitLd
         | Stmt::Tcgen05WaitSt
+        | Stmt::Tcgen05Fence { .. }
         | Stmt::MatrixLoad { .. }
         | Stmt::MbarInit { .. }
         | Stmt::MbarArrive { .. }
+        | Stmt::MbarArriveDrop { .. }
         | Stmt::MbarCompleteTx { .. }
         | Stmt::MbarExpectTx { .. }
         | Stmt::MbarTestWait { .. }
@@ -1268,6 +1281,12 @@ fn check_stmt(
         Stmt::PtrToInt { local, from } => {
             pointer::check_ptr_to_int(k, *from, sc)?;
             declare(k, *local, Ty::Scalar(ElementKind::U64), sc, declared_here)?;
+        }
+        Stmt::PtrCompare {
+            local, lhs, rhs, ..
+        } => {
+            pointer::check_ptr_compare(k, *lhs, *rhs, sc)?;
+            declare(k, *local, Ty::Scalar(ElementKind::Bool), sc, declared_here)?;
         }
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
         Stmt::Trap => {}

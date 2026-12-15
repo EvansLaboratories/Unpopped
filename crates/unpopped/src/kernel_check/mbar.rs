@@ -252,6 +252,7 @@ pub(super) fn check_mbar(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Kern
         Stmt::MbarInit { bar, count } => (bar, vec![count]),
         Stmt::MbarArrive { bar, tx } => (bar, tx.iter().collect()),
         Stmt::Tcgen05Commit { bar }
+        | Stmt::MbarArriveDrop { bar }
         | Stmt::AsyncCopyArrive { bar, .. }
         | Stmt::MbarInval { bar } => (bar, vec![]),
         Stmt::MbarCompleteTx { bar, bytes } => (bar, vec![bytes]),

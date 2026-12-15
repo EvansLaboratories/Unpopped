@@ -2,7 +2,7 @@
 //! **Census wall: `fmodf`/`fmod`, `atan2`, `copysign`, `nextafter` and the bit-cast intrinsics** (`__float_as_int` 5, `__double_as_longlong` 5,
 //! `fmodf` 9, `fmod` 3, `atan2` 2, `copysign` 2 real instantiations). The two-argument names map to the IR's exact-spelled
 //! `RemTrunc` (sign of the dividend, exact), `Atan2`, `Copysign` and `Nextafter`, and the bit-casts to `ScalarExpr::Bitcast`. `hypot` is `BinaryOp::Hypot` since the U44 libm set, and
-//! `pow` has no exact spelling here and stays declined. Oracle runs against Rust references (`%` on floats is C's `fmod`).
+//! `pow`/`powf` map to `BinaryOp::Pow` (C `pow`, no exact-spelling claim). Oracle runs against Rust references (`%` on floats is C's `fmod`).
 
 use unpopped::exec::LaunchShape;
 use unpopped::kernel::KernelFn;
@@ -66,6 +66,19 @@ fn atan2_lifts_in_both_spellings_within_the_contract_tolerance() {
         let want = f64::from(want);
         assert!((got - want).abs() <= want.abs() * 1e-6, "{got} vs {want}");
     }
+}
+
+#[test]
+fn pow_lifts_in_both_spellings_for_float_and_double() {
+    let k = lift("void k(float* out, const float* in) { out[0] = powf(in[1], in[2]); out[1] = pow(in[1], in[2]); }")
+        .expect("lifts");
+    let r = run(&k, 2);
+    let want = f64::from(IN[1].powf(IN[2]));
+    for got in r {
+        assert!((got - want).abs() <= want.abs() * 1e-6, "{got} vs {want}");
+    }
+    let d = lift("void k(double* out, const double* in) { out[0] = pow(in[1], 3.0); }");
+    assert!(d.is_ok(), "{d:?}");
 }
 
 #[test]
