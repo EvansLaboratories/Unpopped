@@ -194,6 +194,7 @@ variants! {
     Tcgen05St { .. },
     Tcgen05WaitLd,
     Tcgen05WaitSt,
+    Tcgen05Fence { .. },
     CopyAsync { .. },
     CopyBulk { .. },
     CopyBulkMulticast { .. },
@@ -1682,6 +1683,16 @@ fn tcgen05_wait_ld() -> KernelFn {
     f32_kernel("tcgen05_wait_ld", &[], vec![Stmt::Tcgen05WaitLd]).with_launch(warpgroup())
 }
 
+/// `Tcgen05Fence`: `tcgen05.fence::after_thread_sync`.
+fn tcgen05_fence() -> KernelFn {
+    f32_kernel(
+        "tcgen05_fence",
+        &[],
+        vec![Stmt::Tcgen05Fence { after: true }],
+    )
+    .with_launch(warpgroup())
+}
+
 /// `Tcgen05WaitSt`: `tcgen05.wait::st`.
 fn tcgen05_wait_st() -> KernelFn {
     f32_kernel("tcgen05_wait_st", &[], vec![Stmt::Tcgen05WaitSt]).with_launch(warpgroup())
@@ -2363,6 +2374,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Tcgen05St", k(tcgen05_st())),
         ("Tcgen05WaitLd", k(tcgen05_wait_ld())),
         ("Tcgen05WaitSt", k(tcgen05_wait_st())),
+        ("Tcgen05Fence", k(tcgen05_fence())),
         ("CopyAsync", k(copy_async())),
         ("CopyBulk", k(copy_bulk())),
         ("CopyBulkMulticast", k(copy_bulk_multicast())),
@@ -2690,7 +2702,9 @@ pub fn needs(name: &str) -> &'static str {
         "Tcgen05CommitMulticast" => "warpgroup launch, two-block cluster, mbarrier",
         "Tcgen05Ld" | "Tcgen05St" => "warpgroup launch, tensor memory",
         "Tcgen05Alloc" | "Tcgen05Dealloc" => "warpgroup launch, tensor memory",
-        "Tcgen05RelinquishPermit" | "Tcgen05WaitLd" | "Tcgen05WaitSt" => "warpgroup launch",
+        "Tcgen05RelinquishPermit" | "Tcgen05WaitLd" | "Tcgen05WaitSt" | "Tcgen05Fence" => {
+            "warpgroup launch"
+        }
         "CollectiveTuple" | "Call" | "CallTuple" | "LaunchGrid" | "ExternCall" => "module",
         _ => "",
     }
@@ -2732,10 +2746,10 @@ mod tests {
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
         // U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
-        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `LoadLanes` and `StoreLanes`
+        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            117,
+            118,
             "the Stmt variants this list was written for"
         );
     }

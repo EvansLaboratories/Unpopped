@@ -615,6 +615,7 @@ impl<'a> Machine<'a> {
             | Stmt::Tcgen05St { .. }
             | Stmt::Tcgen05WaitLd
             | Stmt::Tcgen05WaitSt
+            | Stmt::Tcgen05Fence { .. }
             | Stmt::Tcgen05Shift { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
@@ -957,6 +958,8 @@ impl<'a> Machine<'a> {
             } => self.tcgen05_st(*dst, col, *count, *src, *shape, *pack)?,
             Stmt::Tcgen05WaitLd => self.tmem_wait(false)?,
             Stmt::Tcgen05WaitSt => self.tmem_wait(true)?,
+            // an ordering edge: no state to change (`Stmt::Tcgen05Fence`)
+            Stmt::Tcgen05Fence { .. } => {}
             Stmt::AsyncCommit => self.async_commit()?,
             Stmt::AsyncWait { pending } => self.async_wait(*pending)?,
             Stmt::CopyBulkStore { dst, src, elems } => self.copy_bulk_store(dst, src, *elems)?,

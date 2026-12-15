@@ -624,6 +624,7 @@ impl Walk<'_> {
             | Stmt::Tcgen05RelinquishPermit
             | Stmt::Tcgen05WaitLd
             | Stmt::Tcgen05WaitSt
+            | Stmt::Tcgen05Fence { .. }
             | Stmt::AsyncCommit
             | Stmt::AsyncWait { .. }
             | Stmt::CopyBulkStore { .. }

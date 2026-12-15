@@ -2551,6 +2551,17 @@ pub enum Stmt {
     ///
     /// **NVIDIA only:** emitters for other manufacturers decline it.
     Tcgen05WaitSt,
+    /// `tcgen05.fence::before_thread_sync` (`after == false`) or `tcgen05.fence::after_thread_sync` (`after == true`)
+    /// (union rows CUDA 24, CuTe 53). Before: this thread's earlier asynchronous tcgen05 operations are ordered before
+    /// its later thread synchronization (a barrier, an `mbarrier`, a cluster sync). After: its later tcgen05
+    /// operations are ordered after its earlier thread synchronization. An ordering statement only: it takes no count
+    /// and waits for nothing, and the oracle treats it as an ordering edge that changes no state and traps nothing.
+    ///
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
+    Tcgen05Fence {
+        /// `true` for `::after_thread_sync`, `false` for `::before_thread_sync`.
+        after: bool,
+    },
     /// An asynchronous copy of `elems` contiguous elements from the global buffer place `src` to the `Shared`
     /// allocation place `dst`, issued by one thread (`cp.async`; ROADMAP U8 S1, `docs/options-u8-copy-atoms.md`). It
     /// lands only when a later [`Stmt::AsyncWait`] covers its group: `elems` times the element size is 4, 8 or 16
