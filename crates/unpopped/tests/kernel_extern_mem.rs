@@ -283,3 +283,18 @@ fn a_tensor_operand_is_held_to_the_tensor_memory_rules() {
     m.fns[0].launch = None;
     assert!(check_module(&m, 0).is_err());
 }
+
+/// An operand the declaration reads needs a buffer that can be read: a write-only buffer is refused, a readable one
+/// admitted.
+#[test]
+fn a_read_operand_needs_a_readable_buffer() {
+    let with_c = |place: Place| {
+        let mut m = module(vec![place, shared()], stage());
+        m.fns[0]
+            .params
+            .push(Param::buffer("c", U32, BufferRole::Write, Some(1)));
+        m
+    };
+    refused(&with_c(global(2)), "role the declaration uses");
+    assert_eq!(check_module(&with_c(global(1)), 0), Ok(()));
+}

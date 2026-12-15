@@ -372,3 +372,24 @@ fn a_bulk_store_may_end_at_the_buffer_end_and_not_one_past_it() {
     let over = issuer(vec![copy_to(5), Stmt::BulkCommit, wait(0)]);
     assert_eq!(run(&over), Err(KernelTrap::OutOfBounds { buffer: 0 }));
 }
+
+/// A read wait ends the source reads once: the later full wait must not log them again. Thread 1 overwrites the
+/// source after the read wait (a barrier orders that), and thread 0's full wait is not ordered after thread 1's write.
+#[test]
+fn a_full_wait_after_a_read_wait_does_not_read_the_source_again() {
+    let mut body = fill();
+    body.extend([fence(), copy(4), Stmt::BulkCommit, wait_read(0)]);
+    let k = kernel(vec![
+        on(0, body),
+        Stmt::barrier(Scope::Block),
+        on(
+            1,
+            vec![Stmt::Store {
+                place: tile(0),
+                value: u(99),
+            }],
+        ),
+        on(0, vec![wait(0)]),
+    ]);
+    assert_eq!(run(&k), landed());
+}
