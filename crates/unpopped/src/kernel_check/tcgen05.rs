@@ -557,7 +557,9 @@ fn check_registers(
         } else {
             (a.elem == elem, registers)
         };
-        a.space == MemorySpace::Private && typed && matches!(a.extent, Extent::Static(n) if n >= len)
+        a.space == MemorySpace::Private
+            && typed
+            && matches!(a.extent, Extent::Static(n) if n >= len)
     });
     if ok {
         Ok(())

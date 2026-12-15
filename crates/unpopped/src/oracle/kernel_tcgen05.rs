@@ -8,8 +8,8 @@
 //! `mbarrier` the issuer released after the write (`Tcgen05Commit`), or the read is a `DataRace`. `Tcgen05Ld` is the
 //! default `32x32b` shape: thread `l` of warp `w` reads lane `32 (w % 4) + l`; `TmemShape::cell` gives the others.
 
-use super::elem::load_val;
 use super::accum_policy::{tf32, to_f16};
+use super::elem::load_val;
 use super::float_codec::{f16_to_f64, f32_to_f16_bits};
 use super::kernel_eval::{KernelTrap, Machine};
 use super::kernel_mem::AccessKind;
