@@ -249,11 +249,13 @@ impl<'s, 't> Walker<'s, 't> {
                 .all(|(a, (_, s))| self.ctype(text(*a, self.src).trim()).ok() == self.ctype(s).ok())
     }
 
-    /// Whether a template argument list in `func` names one of the deduced parameters (`helper<T>(x)`).
+    /// Whether a template argument list in `func` names one of the deduced parameters (`helper<T>(x)`). A keyword cast's
+    /// (`static_cast<T>`) does not count: it has no specialisations, and the walker reads its type through the binding.
     fn body_names_parameter(&self, func: Node<'_>, found: &[(String, String)]) -> bool {
         let mut stack = vec![func];
         while let Some(n) = stack.pop() {
             if n.kind() == "template_argument_list"
+                && !n.parent().is_some_and(|p| self.is_keyword_cast(p))
                 && found
                     .iter()
                     .any(|(t, _)| words(text(n, self.src)).any(|w| w == t))
@@ -264,6 +266,16 @@ impl<'s, 't> Walker<'s, 't> {
             stack.extend(n.children(&mut c));
         }
         false
+    }
+
+    /// Whether `n` is the `static_cast<..>` of a call (or the `reinterpret_cast` or `const_cast` one).
+    fn is_keyword_cast(&self, n: Node<'_>) -> bool {
+        let name = n.child_by_field_name("name").map(|i| text(i, self.src));
+        n.kind() == "template_function"
+            && matches!(
+                name,
+                Some("static_cast" | "reinterpret_cast" | "const_cast")
+            )
     }
 }
 

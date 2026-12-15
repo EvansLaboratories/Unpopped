@@ -124,3 +124,29 @@ void k(long long* out, const long long* in) {{ put(out + threadIdx.x, in[threadI
         other => panic!("expected a decline, got {other:?}"),
     }
 }
+
+#[test]
+fn a_keyword_cast_to_the_parameter_lifts() {
+    // `S` is deduced `int` and `G` `float`: the cast truncates, so a lost or wrong binding would show
+    let src = "template <typename S, typename G> void put(S* a, G v) { *a = static_cast<S>(v); }
+void k(int* out, const float* in) { put(out + threadIdx.x, in[threadIdx.x]); }";
+    let k =
+        lift_kernel_launched(&C, src, "k", LaunchShape::new([4, 1, 1], [1, 1, 1])).expect("lifts");
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::from_i32(&[4], &[0; 4])),
+        KernelArg::Buffer(TypedBuffer::from_f32(&[4], &[1.5, 2.75, -3.5, 4.0])),
+    ];
+    run_launch_with_subgroup(&k, &mut args, None).expect("runs");
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    assert_eq!(o.to_f64_vec(), [1.0, 2.0, -3.0, 4.0]);
+}
+
+#[test]
+fn a_template_named_inside_a_keyword_cast_still_declines() {
+    declines(
+        "template <typename T> void put(T* a, T v) { *a = static_cast<wide<T>>(v); }",
+        "naming the parameter",
+    );
+}
