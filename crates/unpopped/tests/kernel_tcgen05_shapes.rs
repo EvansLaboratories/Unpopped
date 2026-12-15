@@ -466,18 +466,23 @@ fn a_loaded_cell_is_written_only_after_the_wait() {
 
 /// Every thread stores the 16-bit values `100 t + e` with `.unpack::16b`, loads them back with `.pack::16b` and stores
 /// those 8 columns further on; its whole lane then goes to `out`.
-fn packed_kernel(shape: TmemShape, registers: u32) -> KernelFn {
-    let halves = 2 * registers;
+/// Stores `halves` distinct u16 values per thread into register 3.
+fn half_fill(halves: u32) -> impl Iterator<Item = Stmt> {
     let spec = CastSpec {
         to: U16,
         round: RoundMode::NearestEven,
         sat: Saturation::Wrap,
     };
-    let mut body = setup(1);
-    body.extend((0..halves).map(|e| Stmt::Store {
+    (0..halves).map(move |e| Stmt::Store {
         place: at(3, u(e.into())),
         value: ScalarExpr::Cast(Box::new(add(mul(tid(), u(100)), u(e.into()))), spec),
-    }));
+    })
+}
+
+fn packed_kernel(shape: TmemShape, registers: u32) -> KernelFn {
+    let halves = 2 * registers;
+    let mut body = setup(1);
+    body.extend(half_fill(halves));
     let store = |src, col| Stmt::Tcgen05St {
         dst: 0,
         col: u(col),
@@ -518,9 +523,8 @@ fn packed_kernel(shape: TmemShape, registers: u32) -> KernelFn {
     body.extend(release());
     let mut k = launched(body, 1);
     for name in ["halves", "back"] {
-        let extent = Extent::Static(halves);
-        k.allocs
-            .push(AllocDecl::new(name, MemorySpace::Private, U16, extent));
+        let alloc = AllocDecl::new(name, MemorySpace::Private, U16, Extent::Static(halves));
+        k.allocs.push(alloc);
     }
     k
 }
