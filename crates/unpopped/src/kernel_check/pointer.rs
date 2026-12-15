@@ -365,6 +365,23 @@ pub(super) fn check_ptr_to_int(k: &KernelFn, from: u32, sc: &Scope) -> Result<()
     in_scope(k, from, sc)
 }
 
+/// The two pointers a `PtrCompare` compares: set, in the entry function, with one pointee type (their spaces may differ).
+pub(super) fn check_ptr_compare(
+    k: &KernelFn,
+    lhs: u32,
+    rhs: u32,
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let (a, _) = pointee(k, lhs)?;
+    let (b, _) = pointee(k, rhs)?;
+    if a != b {
+        return refuse(rhs, "a pointer compared with a pointer to another element type");
+    }
+    entry_only(lhs, sc)?;
+    in_scope(k, lhs, sc)?;
+    in_scope(k, rhs, sc)
+}
+
 fn check_base(
     k: &KernelFn,
     local: u32,

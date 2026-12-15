@@ -267,6 +267,17 @@ pub enum PtrBase {
     Alloc(u32),
 }
 
+/// The comparison a [`Stmt::PtrCompare`] makes between two pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum PtrCompareOp {
+    /// Whether the two pointers name the same element. Two pointers into different memories are never equal.
+    Eq,
+    /// Whether the first pointer names an earlier element than the second. Defined only when both point into the same
+    /// memory: the interpreter traps on two different memories.
+    Lt,
+}
+
 /// The right-hand side of a [`Stmt::SetPtr`]. Offsets count elements. There is no null. The one way a program observes
 /// how a pointer is represented is [`Stmt::PtrToInt`], whose integer is meaningful only in the launch that made it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1177,6 +1188,19 @@ pub enum Stmt {
         local: u32,
         /// A set pointer local.
         from: u32,
+    },
+    /// Declare `local` (a `Bool` scalar) as the comparison `op` of the pointer locals `lhs` and `rhs`, which point to the same
+    /// element type (ROADMAP pointer group, piece 1). The result says nothing about either pointer's address space and no
+    /// pass reads it to change a pointer.
+    PtrCompare {
+        /// The local id.
+        local: u32,
+        /// The comparison.
+        op: PtrCompareOp,
+        /// A set pointer local.
+        lhs: u32,
+        /// A set pointer local of the same pointee type.
+        rhs: u32,
     },
     /// Declare `local` as the element at `place`.
     Load {
