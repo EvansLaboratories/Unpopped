@@ -15,6 +15,13 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.131.15` — CUDA vector kernel parameters passed by value (`unpopped-convert`)
+
+The C-family walker lifts a by-value vector kernel parameter (`float2 v`, `cuFloatComplex alpha`, `int4 n`) as one struct
+parameter with the fields `x`, `y`, `z`, `w`, copied into lanes the body may write; it declined before. Verified on the oracle.
+
+---
+
 ## `0.131.14` — braced scalar values such as `uint8_t{1}` (`unpopped-convert`)
 
 The C-family walker lifts a braced scalar (`uint8_t{1}`, `float{x}`, `T{}`) as the conversion of its element, or zero when the
