@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.138.0` — **BREAKING**: `Stmt::PtrCompare`, pointer comparison
+
+A new statement `Stmt::PtrCompare { local, op, lhs, rhs }` (`PtrCompareOp::{Eq, Lt}`) declares a `Bool` local from two pointer locals of one element type: pointers into one memory compare by element offset, `==` of two different memories is false, and `<` of two different memories traps in the interpreter. The checker takes it in the entry function only; `unpopped-cpu-c` declines it by name. Verified by `tests/kernel_ptr_compare.rs` (a mutant turning `<` into `<=` is caught).
+
+`unpopped::lift::binary_fn` maps `pow` as well as `powf` to `BinaryOp::Pow`, so a kernel body calling `pow(double, double)` lifts (it declined before). Verified by `kernel_body_binary_libm_bitcasts::pow_lifts_in_both_spellings_for_float_and_double`.
+
+---
+
 ## `0.137.1` — `HardwareCounter::SmCount`, the multiprocessor count (ThunderKittens 44)
 
 A new `HardwareCounter` variant `SmCount`: a `U32` read of the number of streaming multiprocessors (PTX `%nsmid`), the same for every thread. It is a bare number: Unpopped derives no grid, slice or iteration count from it. The checker types it as `U32`; the reference interpreter and the serial C emitter refuse it by name, like the other counters. NVIDIA only. Verified by `tests/kernel_hardware_counters.rs`.
