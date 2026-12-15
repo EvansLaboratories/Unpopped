@@ -141,7 +141,10 @@ pub(crate) fn find_function<'t>(root: Node<'t>, src: &str, name: &str) -> Option
 
 pub(crate) fn pick_compute(raw: &[(String, PShape)]) -> E {
     let types = raw.iter().filter_map(|(_, s)| match s {
-        PShape::Buffer(t, _) | PShape::VecBuffer(t, _, _) | PShape::Scalar(t) => Some(*t),
+        PShape::Buffer(t, _)
+        | PShape::VecBuffer(t, _, _)
+        | PShape::Scalar(t)
+        | PShape::Vector(t, _) => Some(*t),
         PShape::Struct(_) => None,
     });
     // a compute float is `F32` or `F64`; a narrow float (`half`) is an element type, never the compute type
@@ -156,7 +159,7 @@ pub(crate) fn pick_compute(raw: &[(String, PShape)]) -> E {
     }
     let first_buffer = raw.iter().find_map(|(_, s)| match s {
         PShape::Buffer(t, _) | PShape::VecBuffer(t, _, _) => Some(*t),
-        PShape::Scalar(_) | PShape::Struct(_) => None,
+        PShape::Scalar(_) | PShape::Vector(..) | PShape::Struct(_) => None,
     });
     types.clear();
     match first_buffer {

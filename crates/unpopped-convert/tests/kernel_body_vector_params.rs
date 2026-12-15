@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Census wall: a pointer parameter of a vector type** (`const T* A` with `T = cuFloatComplex`, the batched ormqr kernels: 12 real
 //! instantiations stopped at "the type `float2`"). The parameter is a buffer of the lane type (`float`), read and written two (or four)
-//! lanes at a time, so element `i` of a `float2*` is the lanes `2i` and `2i + 1` of the buffer. A vector passed by value
-//! (`float2 v` as a parameter) still declines. Oracle runs against Rust references.
+//! lanes at a time, so element `i` of a `float2*` is the lanes `2i` and `2i + 1` of the buffer. A vector passed by value is in
+//! `kernel_body_vector_param.rs`. Oracle runs against Rust references.
 
 use unpopped::exec::LaunchShape;
 use unpopped::kernel::KernelFn;
@@ -95,17 +95,4 @@ fn a_lane_of_an_element_is_read_and_written_in_place() {
     .expect("lifts (was a decline: the type `float4`)");
     // in = [1,2,3,4, 5,6,7,8]: in[1].y = 6, in[0].w = 4
     assert_eq!(run(&k, 8), vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 6.0, 11.0]);
-}
-
-#[test]
-fn a_vector_by_value_parameter_still_declines() {
-    match lift("void k(float* out, float2 v) { out[0] = 1.0f; }") {
-        Err(KernelLiftError::NotYetLifted { construct, .. }) => {
-            assert!(
-                construct.contains("vector type passed by value"),
-                "{construct}"
-            );
-        }
-        other => panic!("expected a decline, got {other:?}"),
-    }
 }

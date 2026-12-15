@@ -2,6 +2,7 @@
 //! The walker's function and parameter binding: the plain and struct parameter readers and `bind_param` (split out of `kernel_body.rs`, ROADMAP U39 slice C2).
 
 use super::*;
+use unpopped::kernel::StructField;
 
 impl<'s, 't> Walker<'s, 't> {
     /// The kernel function's own parameters, each read as a buffer or scalar (comments between them are not parameters).
@@ -40,13 +41,18 @@ impl<'s, 't> Walker<'s, 't> {
             self.plain_parameters(plist)?
         };
         self.compute = pick_compute(&raw);
-        for (i, (pname, shape)) in raw.into_iter().enumerate() {
-            self.bind_param(i, pname, shape, f)?;
-        }
         let mut prologue = Vec::new();
+        for (i, (pname, shape)) in raw.into_iter().enumerate() {
+            match shape {
+                PShape::Vector(elem, lanes) => {
+                    self.bind_vector_param(&pname, (elem, lanes), &mut prologue)?;
+                }
+                shape => self.bind_param(i, pname, shape, f)?,
+            }
+        }
         if let Some(m) = &entry {
             let shape = self.launch.map_or([1, 1, 1], |l| l.block);
-            prologue = self.bind_entry_semantics(m, plist, shape)?;
+            prologue.append(&mut self.bind_entry_semantics(m, plist, shape)?);
         }
         self.bind_global_arrays(f, &mut prologue);
         let mut block = self.block_of(body)?;
@@ -143,9 +149,7 @@ impl<'s, 't> Walker<'s, 't> {
         }
         Ok(match (ptr, vector) {
             (true, Some((lane, lanes))) => PShape::VecBuffer(lane, lanes, is_const),
-            (false, Some(_)) => {
-                return self.not_yet(at, "a parameter of a vector type passed by value");
-            }
+            (false, Some((lane, lanes))) => PShape::Vector(lane, lanes),
             (true, None) => PShape::Buffer(ty, is_const),
             (false, None) => PShape::Scalar(ty),
         })
@@ -197,8 +201,42 @@ impl<'s, 't> Walker<'s, 't> {
                 Sym::Scalar(local, ty, Fixed::Param)
             }
             PShape::Struct(sname) => self.bind_struct_param(&name, &sname, at)?,
+            PShape::Vector(..) => {
+                return self.not_yet(at, "a parameter of a vector type passed by value");
+            }
         };
         self.scopes[0].insert(name, sym);
+        Ok(())
+    }
+
+    /// A CUDA vector passed by value: one `ParamKind::Struct` of the lanes `x`, `y`, `z`, `w` (laid out as the struct of
+    /// that name), copied into the kernel's own lanes, which the body may write and take the address of.
+    fn bind_vector_param(
+        &mut self,
+        name: &str,
+        (elem, lanes): (E, u8),
+        prologue: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let mut fields = Vec::new();
+        let mut init = Vec::new();
+        for lane in ["x", "y", "z", "w"].iter().take(usize::from(lanes)) {
+            let local = self.new_local(elem);
+            fields.push(StructField::new(format!("{name}.{lane}"), elem, local));
+            init.push(ScalarExpr::Local(local));
+        }
+        self.params.push(Param::structure(name.to_string(), fields));
+        if self.address_taken(name) {
+            return self.vector_alloc_declaration(name, (elem, lanes), init, prologue);
+        }
+        let mut ls = [0u32; 4];
+        for (k, v) in init.into_iter().enumerate() {
+            ls[k] = self.new_local(elem);
+            prologue.push(Stmt::Let {
+                local: ls[k],
+                init: v,
+            });
+        }
+        self.scopes[0].insert(name.to_string(), Sym::Vector(ls, elem, lanes));
         Ok(())
     }
 
