@@ -179,9 +179,22 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
     let tf32 = *ab == ElementKind::F32;
     // `.s8` / `.u8`, `m64nNk32` (PTX ISA 9.5 9.7.17.5.2, p. 679-682): one-byte elements, an `.s32` accumulator
     let int8 = matches!(ab, ElementKind::I8 | ElementKind::U8);
-    if !(fp8 || tf32 || int8 || matches!(ab, ElementKind::F16 | ElementKind::Bf16)) {
+    // `.b1` with `.and.popc`, `m64nNk256` (A and B are one-bit elements, the accumulator `.s32`)
+    let b1 = *ab == ElementKind::B1;
+    if !(fp8 || tf32 || int8 || b1 || matches!(ab, ElementKind::F16 | ElementKind::Bf16)) {
         return Err(refuse(
-            "an input type other than f16, bf16, an 8-bit float (e4m3, e5m2), tf32 (F32), s8 or u8",
+            "an input type other than f16, bf16, an 8-bit float (e4m3, e5m2), tf32 (F32), s8, u8 or b1",
+        ));
+    }
+    if b1
+        && (a_regs.is_some()
+            || b_ty.is_some()
+            || *satfinite
+            || *a_layout != OperandLayout::RowMajor
+            || *b_layout != OperandLayout::RowMajor)
+    {
+        return Err(refuse(
+            "a b1 product with A in registers, another B type, satfinite or a layout (row-major tiles only)",
         ));
     }
     if (fp8 || tf32 || int8) && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
@@ -208,7 +221,7 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
     if *satfinite && !int8 {
         return Err(refuse("satfinite on a floating-point product"));
     }
-    let (elem_bytes, frag_len) = if fp8 || int8 {
+    let (elem_bytes, frag_len) = if fp8 || int8 || b1 {
         (1, 16)
     } else if tf32 {
         (4, 4)
@@ -217,7 +230,7 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
     };
     // `.dtype` per input type (the same section's syntax)
     let acc_ok = match ab {
-        _ if int8 => *acc == ElementKind::I32,
+        _ if int8 || b1 => *acc == ElementKind::I32,
         ElementKind::F16 => matches!(acc, ElementKind::F16 | ElementKind::F32),
         _ if fp8 => matches!(acc, ElementKind::F16 | ElementKind::F32),
         _ => *acc == ElementKind::F32,

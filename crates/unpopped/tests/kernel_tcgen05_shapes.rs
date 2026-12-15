@@ -249,6 +249,7 @@ fn kernel(shape: TmemShape, count: u32, registers: u32, back: bool) -> KernelFn 
             count: ld_count,
             dst,
             shape: ld_shape,
+            red: None,
         },
         copy_out(dst, n),
         Stmt::barrier(Scope::Block),
@@ -385,6 +386,7 @@ fn the_default_shape_is_left_out_of_stored_kernels() {
         count: 1,
         dst: 1,
         shape,
+        red: None,
     };
     let plain = serde_json::to_string(&ld(TmemShape::L32B32)).unwrap();
     assert!(!plain.contains("shape"), "{plain}");

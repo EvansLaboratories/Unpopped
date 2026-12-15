@@ -851,6 +851,28 @@ impl TmemShape {
     }
 }
 
+/// The `.red` of a [`Stmt::Tcgen05Ld`]: `tcgen05.ld.red.{min,max}{.abs}{.NaN}`. Each thread reduces the values it
+/// loaded (all of its registers, over every repetition) to one and writes it to element 0 of `dst`, a `Private`
+/// allocation of the tensor element type.
+///
+/// With `f32` elements `.abs` takes the absolute value of each before comparing, and a NaN is skipped unless `nan`
+/// (`.NaN`), when any NaN makes the result NaN; all NaN gives NaN either way. `i32` and `u32` elements take neither
+/// modifier. Equal values (`-0.0` and `0.0`) keep the first. Only an NVIDIA emitter lowers it, and none does yet:
+/// the interpreter models it and every other target refuses it by name.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Tcgen05Reduce {
+    /// `.max` (`true`) or `.min`.
+    pub max: bool,
+    /// `.abs`.
+    #[serde(default)]
+    pub abs: bool,
+    /// `.NaN`.
+    #[serde(default)]
+    pub nan: bool,
+    /// The `Private` allocation whose element 0 receives the result.
+    pub dst: u32,
+}
+
 /// The `.shape`, with the `.multicast` it requires, of a [`Stmt::Tcgen05Cp`] (PTX ISA 9.5 9.7.18.9.2). A shape is
 /// `lanes x bits-per-lane` of tensor memory (9.7.18.2.3), so a 256-bit shape fills 8 columns and a 128-bit one 4.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2107,12 +2129,15 @@ pub enum Stmt {
     /// stores that fill them); the result **lands at the [`Stmt::WgmmaWait`] that covers the group a
     /// [`Stmt::WgmmaCommit`] closed**, and an operation never committed is never waited for. Reading `d` before then
     /// returns its old value and is **not** trapped. The input and accumulator types are on `ab` and `acc` below. Not
-    /// modelled: sparse and 1-bit operands. Register accesses are ordered by [`Stmt::WgmmaFence`].
+    /// modelled: sparse operands. Register accesses are ordered by [`Stmt::WgmmaFence`].
     Wgmma {
         /// Columns of `B` and `D`: a multiple of 8, 8 to 256.
         n: u32,
         /// The input element type: `F16`, `Bf16`, an 8-bit float (`Fp8E4M3FN`, `Fp8E5M2`) for `A` and `B` alike, `I8` or
-        /// `U8` (`b_ty` may give `B` the other signedness), or `F32` meaning **`.tf32`**. The integers are
+        /// `U8` (`b_ty` may give `B` the other signedness), `B1` meaning **`.b1` with `.and.popc`** (`m64nNk256`: `K` is 256
+        /// one-bit elements per row-major tile row, the accumulator `I32` counts the positions where `A` and `B` are both
+        /// 1; `n` a multiple of 8; row-major tiles only, `A` not in registers, no `b_ty`, no `satfinite`; NVIDIA only, and
+        /// no emitter lowers it yet), or `F32` meaning **`.tf32`**. The integers are
         /// `m64nNk32` with the 8-bit tile and fragment shapes below, and `n` is 8, 16, 24, 32 or a multiple of 16 up to 224. 8-bit (**`m64nNk32`**): `K` is 32, so a row-major tile has 32 elements per row and a
         /// `Canonical` layout's core-matrix row is 16; an `a_regs` fragment is 16 values, element `i` of lane `l` of warp
         /// `w` at row `16 w + l / 4 + 8 * ((i / 4) % 2)`, column `4 * (l % 4) + i % 4 + 16 * (i / 8)`. `e4m3` and `e5m2` may be mixed through `b_ty`. `tf32` (**`m64nNk8`**): `K` is 8, a
@@ -2458,8 +2483,8 @@ pub enum Stmt {
     /// which cell register `r` (element `r` of `dst`) takes, for `r` in `0 .. shape.registers() * count`. Warp `w` of
     /// the block reaches lanes `32 * (w % 4)` .. `+ 32`; with the default `.32x32b` its lane `l` reads `count`
     /// consecutive columns from `col` of lane `32 * (w % 4) + l`. Not a rendezvous in the oracle (the reads are logged
-    /// accesses, ordered by the barrier the consumer waited on); `tcgen05.wait::ld`, `.pack::16b`, `.red` and
-    /// `.spcompress` are not modelled.
+    /// accesses, ordered by the barrier the consumer waited on); `tcgen05.wait::ld`, `.pack::16b` and `.spcompress`
+    /// are not modelled. With `red` it is `tcgen05.ld.red`: the loaded values also reduce to one per thread.
     ///
     /// **NVIDIA only:** emitters for other manufacturers decline it.
     Tcgen05Ld {
@@ -2475,6 +2500,9 @@ pub enum Stmt {
         /// Which cells each thread moves.
         #[serde(default, skip_serializing_if = "TmemShape::is_default")]
         shape: TmemShape,
+        /// `.red`: also reduce this thread's loaded values to one (`.32x32b` and `.16x32bx2` only).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        red: Option<Tcgen05Reduce>,
     },
     /// `tcgen05.st` (union rows CuTe 46, Triton 59, CUTLASS 67): each thread writes its `Private` allocation `src`
     /// into the cells [`Stmt::Tcgen05Ld`] of the same `shape` reads. Two threads that write one cell race, so do two

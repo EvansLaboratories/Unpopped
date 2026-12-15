@@ -41,6 +41,8 @@ const K: usize = 16;
 const K_FP8: usize = 32;
 /// Elements along `k` for `tf32` (`m64nNk8`).
 const K_TF32: usize = 8;
+/// `K` of `.b1` (`m64nNk256`).
+const K_B1: usize = 256;
 
 /// One thread's hand-over.
 #[derive(Clone, Debug)]
@@ -247,6 +249,7 @@ impl Machine<'_> {
                 K_FP8
             }
             ElementKind::F32 => K_TF32,
+            ElementKind::B1 => K_B1,
             _ => K,
         };
         self.require_wgmma_fence(*d, *a_regs, (n as u32, k))?;

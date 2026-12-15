@@ -636,7 +636,14 @@ impl<'a> Walk<'a> {
                 self.read_alloc(*d);
                 self.write_alloc(*d);
             }
-            Stmt::Tcgen05Ld { src, dst, .. } | Stmt::Tcgen05St { dst, src, .. } => {
+            Stmt::Tcgen05Ld { src, dst, red, .. } => {
+                self.read_alloc(*src);
+                self.write_alloc(*dst);
+                if let Some(r) = red {
+                    self.write_alloc(r.dst);
+                }
+            }
+            Stmt::Tcgen05St { dst, src, .. } => {
                 self.read_alloc(*src);
                 self.write_alloc(*dst);
             }
