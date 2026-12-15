@@ -105,13 +105,8 @@ fn offer(mutant: Mutant) -> Stmt {
     }
 }
 
-fn topk_kernel(mutant: Mutant) -> KernelFn {
-    let params = vec![
-        Param::buffer("a", F32, BufferRole::Read, Some(1)),
-        Param::buffer("b", F32, BufferRole::Read, Some(1)),
-        Param::buffer("values", F32, BufferRole::ReadWrite, Some(1)),
-        Param::buffer("columns", U32, BufferRole::ReadWrite, Some(1)),
-    ];
+/// The accumulation over `K` for the column in local 4, then the offer of its sum to the running top two.
+fn column_body(mutant: Mutant) -> Vec<Stmt> {
     let dot = vec![
         Stmt::Load {
             local: 2,
@@ -129,13 +124,22 @@ fn topk_kernel(mutant: Mutant) -> KernelFn {
             ),
         ),
     ];
-    let column = vec![
+    vec![
         Stmt::Let {
             local: 0,
             init: ScalarExpr::Const(0.0),
         },
         counted(1, K, dot),
         offer(mutant),
+    ]
+}
+
+fn topk_kernel(mutant: Mutant) -> KernelFn {
+    let params = vec![
+        Param::buffer("a", F32, BufferRole::Read, Some(1)),
+        Param::buffer("b", F32, BufferRole::Read, Some(1)),
+        Param::buffer("values", F32, BufferRole::ReadWrite, Some(1)),
+        Param::buffer("columns", U32, BufferRole::ReadWrite, Some(1)),
     ];
     let out = |i: usize| add(mul(row(), cu(TOP)), cu(i));
     let body = Block(vec![
@@ -155,7 +159,7 @@ fn topk_kernel(mutant: Mutant) -> KernelFn {
             local: 8,
             init: cu(0),
         },
-        counted(4, N, column),
+        counted(4, N, column_body(mutant)),
         store(2, out(0), l(5)),
         store(2, out(1), l(7)),
         store(3, out(0), l(6)),
