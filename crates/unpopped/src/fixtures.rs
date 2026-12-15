@@ -29,7 +29,7 @@ use crate::kernel::{
     KernelFn, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major, MbarClusterOp,
     MbarClusterTarget, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart,
     PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody, Tcgen05CpShape,
-    TensorMapField, TileShapeOp, Unroll, check_kernel,
+    TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -1642,6 +1642,7 @@ fn tcgen05_ld() -> KernelFn {
             col: u(0),
             count: 8,
             dst: 1,
+            shape: TmemShape::default(),
         }],
     )
     .with_launch(warpgroup())
@@ -1661,6 +1662,7 @@ fn tcgen05_st() -> KernelFn {
             col: u(0),
             count: 8,
             src: 1,
+            shape: TmemShape::default(),
         }],
     )
     .with_launch(warpgroup())

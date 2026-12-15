@@ -6,7 +6,7 @@
 //! numeric contract of `Stmt::Mma` (exact `f64` products, ascending `k`, one `F32` rounding) and writes `D` into tensor
 //! memory as logged writes by that thread; row `m` is lane `m`. A thread that later reads it must have acquired an
 //! `mbarrier` the issuer released after the write (`Tcgen05Commit`), or the read is a `DataRace`. `Tcgen05Ld` is the
-//! `32x32b` shape: thread `l` of warp `w` reads lane `32 (w % 4) + l`.
+//! default `32x32b` shape: thread `l` of warp `w` reads lane `32 (w % 4) + l`; `TmemShape::cell` gives the others.
 
 use super::Val;
 use super::accum_policy::{tf32, to_f16};
@@ -16,7 +16,7 @@ use super::kernel_mem::AccessKind;
 use super::kernel_wgmma::ReadMark;
 use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
-use crate::kernel::{Place, Stmt, Tcgen05BlockScale, Tcgen05ScaleKind};
+use crate::kernel::{Place, Stmt, Tcgen05BlockScale, Tcgen05ScaleKind, TmemShape};
 use unpopped_vocab::ElementKind;
 
 /// Lanes of tensor memory, rows of `A` and of `D`.
@@ -461,50 +461,69 @@ impl Machine<'_> {
         Ok(())
     }
 
-    /// Run a `Tcgen05St`: `count` elements of `src` into this thread's lane, from column `col`.
+    /// Run a `Tcgen05St`: this thread's registers of `src` into its cells of `dst`.
     pub(super) fn tcgen05_st(
         &mut self,
         dst: u32,
         col: &ScalarExpr,
         count: u32,
         src: u32,
+        shape: TmemShape,
     ) -> Result<(), KernelTrap> {
-        let t = self.exec_val(ExecId::ThreadIdx(0))? as usize;
-        self.require_tmem(dst)?;
-        let lane = 32 * ((t / 32) % 4) + t % 32;
-        let cols = self.tmem_columns(dst);
-        let col0 = usize::try_from(self.wgmma_int(col)?)
-            .ok()
-            .filter(|c| c + count as usize <= cols)
-            .ok_or(KernelTrap::AllocOutOfBounds { alloc: dst })?;
-        for j in 0..count as usize {
-            let v = self.alloc_load(src, &cell(j))?;
-            self.alloc_store(dst, &cell(lane * cols + col0 + j), v)?;
+        for (r, at) in self.tmem_cells(dst, col, count, shape)? {
+            let v = self.alloc_load(src, &cell(r))?;
+            self.alloc_store(dst, &cell(at), v)?;
         }
         Ok(())
     }
 
-    /// Run a `Tcgen05Ld`: this thread's lane, `count` columns from `col`, into `dst`.
+    /// Run a `Tcgen05Ld`: this thread's cells of `src` into its registers `dst`.
     pub(super) fn tcgen05_ld(
         &mut self,
         src: u32,
         col: &ScalarExpr,
         count: u32,
         dst: u32,
+        shape: TmemShape,
     ) -> Result<(), KernelTrap> {
-        let t = self.exec_val(ExecId::ThreadIdx(0))? as usize;
-        self.require_tmem(src)?;
-        let lane = 32 * ((t / 32) % 4) + t % 32;
-        let cols = self.tmem_columns(src);
-        let col0 = usize::try_from(self.wgmma_int(col)?)
-            .ok()
-            .filter(|c| c + count as usize <= cols)
-            .ok_or(KernelTrap::AllocOutOfBounds { alloc: src })?;
-        for j in 0..count as usize {
-            let v = self.alloc_load(src, &cell(lane * cols + col0 + j))?;
-            self.alloc_store(dst, &cell(j), v)?;
+        for (r, at) in self.tmem_cells(src, col, count, shape)? {
+            let v = self.alloc_load(src, &cell(at))?;
+            self.alloc_store(dst, &cell(r), v)?;
         }
         Ok(())
+    }
+
+    /// For each register `r` of this thread, the tensor-memory cell it moves. The whole instruction's columns must be
+    /// inside the allocation, whichever of them this thread reaches.
+    fn tmem_cells(
+        &mut self,
+        tmem: u32,
+        col: &ScalarExpr,
+        count: u32,
+        shape: TmemShape,
+    ) -> Result<Vec<(usize, usize)>, KernelTrap> {
+        let t = self.exec_val(ExecId::ThreadIdx(0))? as usize;
+        self.require_tmem(tmem)?;
+        let chunk = 32 * ((t / 32) % 4);
+        let cols = self.tmem_columns(tmem);
+        let split = match shape {
+            TmemShape::L16B32X2 { split_cols, .. } => split_cols as usize,
+            _ => 0,
+        };
+        let width = (count * shape.columns()) as usize + split;
+        let col0 = usize::try_from(self.wgmma_int(col)?)
+            .ok()
+            .filter(|c| c.checked_add(width).is_some_and(|end| end <= cols))
+            .ok_or(KernelTrap::AllocOutOfBounds { alloc: tmem })?;
+        Ok((0..shape.registers() * count)
+            .map(|r| {
+                let (lane, c) = shape.cell((t % 32) as u32, r);
+                (
+                    r as usize,
+                    (chunk + lane as usize) * cols + col0 + c as usize,
+                )
+            })
+            .collect())
     }
 }
 
