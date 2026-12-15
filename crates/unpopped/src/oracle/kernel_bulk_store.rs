@@ -53,6 +53,7 @@ impl Machine<'_> {
             vals,
             alloc: *alloc,
             src: at,
+            src_released: false,
         })
     }
 
@@ -81,7 +82,10 @@ impl Machine<'_> {
     }
 
     /// Complete the oldest groups until at most `pending` remain.
-    pub(super) fn bulk_wait(&mut self, pending: u32) -> Result<(), KernelTrap> {
+    pub(super) fn bulk_wait(&mut self, pending: u32, read: bool) -> Result<(), KernelTrap> {
+        if read {
+            return self.bulk_wait_read(pending);
+        }
         loop {
             let c = self.ctx.as_mut().ok_or_else(outside)?;
             if c.asyncq.stores.len() <= pending as usize {
@@ -91,6 +95,24 @@ impl Machine<'_> {
                 self.finish_bulk_store(s)?;
             }
         }
+    }
+
+    /// `.read`: end the reads of the sources of the oldest groups until at most `pending` remain, and leave every
+    /// group queued: its destination is still being written.
+    fn bulk_wait_read(&mut self, pending: u32) -> Result<(), KernelTrap> {
+        let c = self.ctx.as_mut().ok_or_else(outside)?;
+        let older = c.asyncq.stores.len().saturating_sub(pending as usize);
+        let mut ended = Vec::new();
+        for group in c.asyncq.stores.iter_mut().take(older) {
+            for s in group.iter_mut().filter(|s| !s.src_released) {
+                s.src_released = true;
+                ended.extend(s.src.iter().map(|&element| (s.alloc, element)));
+            }
+        }
+        for key in ended {
+            c.end_async_read(key)?;
+        }
+        Ok(())
     }
 
     /// Land one bulk store: write the destination and end the reads of the source.
@@ -103,8 +125,10 @@ impl Machine<'_> {
             }
             c.async_write_global(key)?;
         }
-        for &element in &s.src {
-            c.end_async_read((s.alloc, element))?;
+        if !s.src_released {
+            for &element in &s.src {
+                c.end_async_read((s.alloc, element))?;
+            }
         }
         let KernelArg::Buffer(tb) = &mut self.args[s.buffer] else {
             unreachable!("a bulk store destination is a buffer");

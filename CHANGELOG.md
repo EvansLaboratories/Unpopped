@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.141.0` — **BREAKING**: `Stmt::BulkWait` gains `read` (TK 23)
+
+`Stmt::BulkWait { pending }` becomes `BulkWait { pending, read }` (`read` defaults to false when read from serde). With `read` the wait ends when the older bulk groups have finished reading their `Shared` sources (`cp.async.bulk.wait_group.read`): the sources may be written again, the destinations stay in flight, and a wait without `read` is still owed before the kernel ends. It is a wait only; no bulk copy or store is added. The serial C emitter still declines the bulk statements by name. NVIDIA only. Verified by two tests in `tests/kernel_bulk_store.rs`, each with a control.
+
+— lane: unpopped-leaves
+
+---
+
 ## `0.140.0` — **BREAKING**: `Stmt::MbarArriveDrop`, `mbarrier.arrive_drop` (CUDA 21)
 
 A new `Stmt` variant `MbarArriveDrop { bar }`: an arrival that also lowers the arrival count every later phase of the barrier expects. It is the same release-class atomic access with the same traps as `MbarArrive`, and it counts threads only (no transaction bytes, no copy). The oracle models it; the serial C emitter declines it by name, like the other `mbarrier` statements. NVIDIA only. Verified by a fixture and `tests/kernel_mbar_drop.rs`, whose control (the same sequence with a plain arrival) deadlocks.
