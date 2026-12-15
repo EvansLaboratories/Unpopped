@@ -155,6 +155,7 @@ variants! {
     MatrixLoad { .. },
     MbarInit { .. },
     MbarArrive { .. },
+    MbarArriveDrop { .. },
     MbarCompleteTx { .. },
     MbarWait { .. },
     MbarExpectTx { .. },
@@ -1216,6 +1217,17 @@ fn mbar_init() -> KernelFn {
             bar: bar(),
             count: u(1),
         }],
+    )
+    .with_launch(block32())
+    .with_allocs(vec![mbar_alloc()])
+}
+
+/// `MbarArriveDrop`: arrive at an `mbarrier` and leave it. Needs a `Shared` 64-bit element.
+fn mbar_arrive_drop() -> KernelFn {
+    f32_kernel(
+        "mbar_arrive_drop",
+        &[],
+        vec![Stmt::MbarArriveDrop { bar: bar() }],
     )
     .with_launch(block32())
     .with_allocs(vec![mbar_alloc()])
@@ -2355,6 +2367,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("MatrixLoad", k(matrix_load())),
         ("MbarInit", k(mbar_init())),
         ("MbarArrive", k(mbar_arrive())),
+        ("MbarArriveDrop", k(mbar_arrive_drop())),
         ("MbarCompleteTx", k(mbar_complete_tx())),
         ("MbarWait", k(mbar_wait())),
         ("MbarExpectTx", k(mbar_expect_tx())),
@@ -2603,13 +2616,14 @@ pub fn fixtures_integer() -> Vec<(&'static str, Fixture)> {
 }
 
 /// The fixtures whose `Shared` 64-bit `mbarrier` (or a copy's barrier) wants a **`U64` compute type** (ROADMAP U62, vulkane: spirv
-/// stops them at "not a static shared array of the compute dtype"): `MbarInit`, `MbarArrive`, `MbarCompleteTx`, `MbarWait`,
+/// stops them at "not a static shared array of the compute dtype"): `MbarInit`, `MbarArrive`, `MbarArriveDrop`, `MbarCompleteTx`, `MbarWait`,
 /// `MbarExpectTx`, `MbarTestWait`, `MbarInitFence`, `MbarInval`, `MbarCluster`, `CopyBulk`, `CopyBulkMulticast`, `CopyUnpack`, `Tcgen05Commit` and `Tcgen05CommitMulticast`, with a `U64` compute type, at their simplest launch.
 #[must_use]
 pub fn fixtures_u64_compute() -> Vec<(&'static str, Fixture)> {
-    const NAMES: [&str; 14] = [
+    const NAMES: [&str; 15] = [
         "MbarInit",
         "MbarArrive",
+        "MbarArriveDrop",
         "MbarCompleteTx",
         "MbarWait",
         "MbarExpectTx",
@@ -2696,8 +2710,10 @@ pub fn needs(name: &str) -> &'static str {
         "MatrixLoad" | "MatrixStore" => "warp launch, shared tile",
         "TileLoad" | "TileMma" | "TileFill" | "TileConvert" | "TileShape" | "TileStore"
         | "TileAxpby" => "launch, tile allocations",
-        "MbarInit" | "MbarArrive" | "MbarCompleteTx" | "MbarWait" | "MbarExpectTx"
-        | "MbarTestWait" | "MbarInitFence" | "MbarInval" | "AsyncCopyArrive" => "launch, mbarrier",
+        "MbarInit" | "MbarArrive" | "MbarArriveDrop" | "MbarCompleteTx" | "MbarWait"
+        | "MbarExpectTx" | "MbarTestWait" | "MbarInitFence" | "MbarInval" | "AsyncCopyArrive" => {
+            "launch, mbarrier"
+        }
         "CopyAsync" | "CopyBulkStore" | "CopyBulkReduce" => "launch, shared tile",
         "CopyBulkCluster" | "StoreAsyncCluster" => {
             "launch, two-block cluster, shared tile, mbarrier"
@@ -2767,10 +2783,10 @@ mod tests {
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
         // `PtrCompare` one, U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
-        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` one, `LoadLanes` and `StoreLanes`
+        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            119,
+            120,
             "the Stmt variants this list was written for"
         );
     }
@@ -2968,6 +2984,7 @@ mod tests {
         let mut want = [
             "MbarInit",
             "MbarArrive",
+            "MbarArriveDrop",
             "MbarCompleteTx",
             "MbarWait",
             "MbarExpectTx",

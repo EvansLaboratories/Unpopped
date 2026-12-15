@@ -755,6 +755,7 @@ fn check_sync_stmt(
         Stmt::MatrixLoad { .. } => matrix::check_matrix_load(k, st, sc)?,
         Stmt::MbarInit { .. }
         | Stmt::MbarArrive { .. }
+        | Stmt::MbarArriveDrop { .. }
         | Stmt::MbarCompleteTx { .. }
         | Stmt::MbarExpectTx { .. }
         | Stmt::Tcgen05Commit { .. }
@@ -1228,6 +1229,7 @@ fn check_stmt(
         | Stmt::MatrixLoad { .. }
         | Stmt::MbarInit { .. }
         | Stmt::MbarArrive { .. }
+        | Stmt::MbarArriveDrop { .. }
         | Stmt::MbarCompleteTx { .. }
         | Stmt::MbarExpectTx { .. }
         | Stmt::MbarTestWait { .. }
