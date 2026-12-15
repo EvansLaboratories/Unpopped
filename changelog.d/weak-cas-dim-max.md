@@ -8,3 +8,5 @@ have stored, so a kernel that does not retry is caught. `unpopped-cpu-c` decline
 
 `DimExpr::max` builds the larger of two extents from the existing nodes (no new node or wire tag), with the same range
 as `DimExpr::min`.
+
+Fixed in: 0.42.7 to 0.132.x.
