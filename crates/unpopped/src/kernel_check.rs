@@ -114,8 +114,28 @@ pub(crate) fn check_kernel_with(
             ParamKind::Scalar { ty, local } => declare_param_local(k, &mut sc, *ty, *local)?,
             ParamKind::Struct { fields } => {
                 for f in fields {
-                    declare_param_local(k, &mut sc, f.ty, f.local)?;
+                    match f.pointer {
+                        None => declare_param_local(k, &mut sc, f.ty, f.local)?,
+                        Some((space, _)) => {
+                            if entry {
+                                return Err(KernelError::TypeMismatch {
+                                    what: "a pointer field on a function nothing calls (the host supplies no pointer)",
+                                });
+                            }
+                            pointer::declare_param(k, &mut sc, (f.ty, space), f.local)?;
+                        }
+                    }
                 }
+            }
+            ParamKind::Pointer {
+                elem, space, local, ..
+            } => {
+                if entry {
+                    return Err(KernelError::TypeMismatch {
+                        what: "a pointer parameter on a function nothing calls (the host supplies no pointer)",
+                    });
+                }
+                pointer::declare_param(k, &mut sc, (*elem, *space), *local)?;
             }
             ParamKind::Buffer { .. } | ParamKind::PtrArray { .. } => {}
         }
@@ -223,7 +243,7 @@ fn check_allocs(k: &KernelFn) -> Result<(), KernelError> {
     for (i, a) in k.allocs.iter().enumerate() {
         let alloc = i as u32;
         // `Generic` is a kind of pointer, not a memory anything can be declared in
-        if a.space == MemorySpace::Generic {
+        if matches!(a.space, MemorySpace::Generic | MemorySpace::ClusterShared) {
             return Err(KernelError::AllocSpace { alloc });
         }
         // a `Global` allocation is launch-wide scratch, so it needs a launch
@@ -477,12 +497,33 @@ fn group_shape_error(k: &KernelFn, grp: &LocalGroup) -> Option<&'static str> {
         Ty::Packed(..) => None,
     };
     if grp.locals.iter().any(|&l| pointer::is_pointer(k, l)) {
-        return Some("a pointer local in a group");
+        return pointer_group_error(k, grp);
     }
     if grp.locals.iter().any(|&l| elem(l).is_none()) {
         return Some("a packed local in a group (the members are scalars)");
     }
     let types: Vec<Option<ElementKind>> = grp.locals.iter().map(|&l| elem(l)).collect();
+    kind_shape_error(&grp.kind, &types, 0)
+}
+
+/// A group with a pointer member: only a struct, of pointer locals (not arrays of them) and scalars, which exists to be passed to a
+/// call (`CallArg::Group`); no other shape holds a pointer, and no statement reads or writes such a group.
+fn pointer_group_error(k: &KernelFn, grp: &LocalGroup) -> Option<&'static str> {
+    if !matches!(grp.kind, GroupKind::Struct { .. }) {
+        return Some("a pointer local in a group that is not a struct");
+    }
+    let decl = |l: &u32| &k.locals[*l as usize];
+    if grp.locals.iter().any(|l| decl(l).array.is_some()) {
+        return Some("a pointer array in a group");
+    }
+    if grp
+        .locals
+        .iter()
+        .any(|l| matches!(decl(l).ty(), Ty::Packed(..)))
+    {
+        return Some("a packed local in a group (the members are scalars)");
+    }
+    let types: Vec<Option<ElementKind>> = grp.locals.iter().map(|l| Some(decl(l).elem)).collect();
     kind_shape_error(&grp.kind, &types, 0)
 }
 
@@ -987,6 +1028,15 @@ fn check_group_arg(
         return bad("a group with a different number of locals than its parameter's fields");
     }
     for (&l, f) in grp.locals.iter().zip(fields) {
+        if let Some((space, role)) = f.pointer {
+            if let Some(what) = pointer::check_ptr_arg(k, l, (f.ty, space, role), sc) {
+                return bad(what);
+            }
+            continue;
+        }
+        if pointer::is_pointer(k, l) {
+            return bad("a pointer member for a field that is not a pointer");
+        }
         use_local(k, l, sc)?;
         if k.locals[l as usize].ty() != Ty::Scalar(f.ty) {
             return bad("a group member of a different type than its parameter's field");
@@ -1028,6 +1078,9 @@ fn check_call_arg(
             alloc_fits((*elem, *role, *rank), (d.elem, d.space)).map_or(Ok(()), bad)
         }
         (CallArg::Struct(vals), ParamKind::Struct { fields }) => {
+            if fields.iter().any(|f| f.pointer.is_some()) {
+                return bad("a struct with a pointer field takes a group, not scalar values");
+            }
             if vals.len() != fields.len() {
                 return bad(
                     "a struct argument with a different number of fields than its parameter",
@@ -1040,6 +1093,12 @@ fn check_call_arg(
             }
             Ok(())
         }
+        (
+            CallArg::Ptr(l),
+            ParamKind::Pointer {
+                elem, space, role, ..
+            },
+        ) => pointer::check_ptr_arg(k, *l, (*elem, *space, *role), sc).map_or(Ok(()), bad),
         (CallArg::Group(g), p) => check_group_arg(k, (i, *g), p, sc),
         _ => bad("an argument of a different kind than its parameter"),
     }

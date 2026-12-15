@@ -599,7 +599,7 @@ fn bind_arguments(
                 local: inner.local(*local),
                 init: at.expr(e),
             }),
-            (ParamKind::Struct { fields }, arg) => {
+            (ParamKind::Struct { fields }, arg) if fields.iter().all(|f| f.pointer.is_none()) => {
                 for (j, field) in fields.iter().enumerate() {
                     out.push(Stmt::Let {
                         local: inner.local(field.local),

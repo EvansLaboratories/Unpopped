@@ -1012,6 +1012,7 @@ fn start_mem(b: &BlockRun<'_>) -> BlockMem {
             })
             .collect(),
         log: Log::new(),
+        ptr_shared: Default::default(),
         block_epoch: 0,
         sub_epoch: vec![0; (bx * by * bz).div_ceil(b.sg) as usize],
         mbar: Default::default(),
@@ -1657,6 +1658,7 @@ mod tests {
         let mut mem = BlockMem {
             shared: Vec::new(),
             log: Log::new(),
+            ptr_shared: Default::default(),
             block_epoch: 0,
             sub_epoch: vec![0; n.div_ceil(sg) as usize],
             mbar: Default::default(),

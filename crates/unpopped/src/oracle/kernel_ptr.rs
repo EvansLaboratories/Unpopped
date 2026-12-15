@@ -6,6 +6,7 @@
 
 use super::Val;
 use super::kernel_eval::{KernelArg, KernelTrap, Machine};
+use super::kernel_mem::AccessKind;
 use crate::exec::MemorySpace;
 use crate::ir::ScalarExpr;
 use crate::kernel::{BufferRole, KernelFn, ParamKind, Place, PtrBase, PtrCompareOp, PtrExpr};
@@ -32,6 +33,10 @@ pub(super) fn frame_arrays(k: &KernelFn) -> PtrArrays {
         .collect()
 }
 
+fn no_block() -> KernelTrap {
+    KernelTrap::Unsupported("a shared pointer array outside run_launch")
+}
+
 fn no_memory() -> KernelTrap {
     KernelTrap::Unsupported("an integer that names no memory this thread can reach")
 }
@@ -54,7 +59,7 @@ impl Machine<'_> {
         }
     }
 
-    fn pointer(&self, local: u32) -> Result<(PtrBase, i64), KernelTrap> {
+    pub(super) fn pointer(&self, local: u32) -> Result<(PtrBase, i64), KernelTrap> {
         match self.locals[local as usize] {
             Some(Val::Ptr(base, at)) => Ok((base, at)),
             _ => Err(KernelTrap::Unsupported("a pointer read before it is set")),
@@ -92,13 +97,30 @@ impl Machine<'_> {
                 let by = self.ptr_int(by)?;
                 (base, at.checked_add(by).ok_or_else(overflow)?)
             }
+            PtrExpr::Peer { from, rank } => {
+                let (PtrBase::Alloc(alloc), at) = self.pointer(*from)? else {
+                    return Err(KernelTrap::Unsupported(
+                        "a peer of a pointer that is not into a Shared allocation",
+                    ));
+                };
+                let r = self.ptr_int(rank)?;
+                let rank = u32::try_from(r).map_err(|_| KernelTrap::ClusterRankOutOfRange {
+                    rank: i128::from(r),
+                })?;
+                (PtrBase::Peer { alloc, rank }, at)
+            }
             PtrExpr::Select { cond, then, els } => {
                 let from = if self.truthy(cond)? { then } else { els };
                 self.pointer(*from)?
             }
             PtrExpr::Element { array, index } => {
                 let i = self.element_index(*array, index)?;
-                self.ptr_arrays[*array as usize][i].ok_or(KernelTrap::Unsupported(
+                let stored = if self.k.shared_pointer_arrays.contains(array) {
+                    self.shared_element(*array, i, AccessKind::Read)?
+                } else {
+                    self.ptr_arrays[*array as usize][i]
+                };
+                stored.ok_or(KernelTrap::Unsupported(
                     "a pointer array element read before it is stored",
                 ))?
             }
@@ -131,8 +153,48 @@ impl Machine<'_> {
     ) -> Result<(), KernelTrap> {
         let pointer = self.pointer(from)?;
         let i = self.element_index(array, index)?;
+        if self.k.shared_pointer_arrays.contains(&array) {
+            self.log_shared_element(array, i, AccessKind::Write)?;
+            let len = self.ptr_arrays[array as usize].len();
+            let c = self.ctx.as_mut().ok_or_else(no_block)?;
+            c.block
+                .ptr_shared
+                .entry(array)
+                .or_insert_with(|| vec![None; len])[i] = Some(pointer);
+            return Ok(());
+        }
         self.ptr_arrays[array as usize][i] = Some(pointer);
         Ok(())
+    }
+
+    /// Log an access to element `i` of the block's shared pointer array `array`, as any `Shared` element's is: under a key past the
+    /// allocations, so it meets none of theirs.
+    fn log_shared_element(
+        &mut self,
+        array: u32,
+        i: usize,
+        kind: AccessKind,
+    ) -> Result<(), KernelTrap> {
+        let key = self.alloc_k.allocs.len() as u32 + array;
+        let c = self.ctx.as_mut().ok_or_else(no_block)?;
+        c.log_shared(key, i, MemorySpace::Shared, kind)
+    }
+
+    /// Element `i` of the block's shared pointer array `array`, logged as a read.
+    fn shared_element(
+        &mut self,
+        array: u32,
+        i: usize,
+        kind: AccessKind,
+    ) -> Result<Option<(PtrBase, i64)>, KernelTrap> {
+        self.log_shared_element(array, i, kind)?;
+        let c = self.ctx.as_ref().ok_or_else(no_block)?;
+        Ok(c.block
+            .ptr_shared
+            .get(&array)
+            .and_then(|v| v.get(i))
+            .copied()
+            .flatten())
     }
 
     /// Which instance of `base`'s memory this thread sees: 0 for a buffer or a `Constant` table, the block's for
@@ -165,6 +227,20 @@ impl Machine<'_> {
         (self.alloc_k.params.len() + self.alloc_k.allocs.len()) as u64
     }
 
+    /// The memory a base names in the running function: the root argument of a buffer (two parameters may alias one), or the allocation.
+    fn base_key(&self, base: PtrBase) -> usize {
+        match base {
+            PtrBase::Buffer(b) => self.root(b),
+            PtrBase::Alloc(a) => super::kernel_eval::ALLOC_BIND + a as usize,
+            // another block's copy is another memory: the allocation and the block together
+            PtrBase::Peer { alloc, rank } => {
+                super::kernel_eval::ALLOC_BIND
+                    + (1usize << 32) * (1 + rank as usize)
+                    + alloc as usize
+            }
+        }
+    }
+
     /// Run a `PtrCompare`: pointers into one memory compare by element offset; into two memories `==` is false and `<` traps.
     pub(super) fn ptr_compare(
         &mut self,
@@ -174,7 +250,7 @@ impl Machine<'_> {
         rhs: u32,
     ) -> Result<(), KernelTrap> {
         let ((base_a, at_a), (base_b, at_b)) = (self.pointer(lhs)?, self.pointer(rhs)?);
-        let same = base_a == base_b;
+        let same = self.base_key(base_a) == self.base_key(base_b);
         let answer = match op {
             PtrCompareOp::Eq => same && at_a == at_b,
             PtrCompareOp::Lt if same => at_a < at_b,
@@ -196,6 +272,8 @@ impl Machine<'_> {
         let slot = match base {
             PtrBase::Buffer(b) => u64::from(b),
             PtrBase::Alloc(a) => self.alloc_k.params.len() as u64 + u64::from(a),
+            // no integer address of a peer pointer exists (the checker refuses the conversion)
+            PtrBase::Peer { .. } => return Err(no_memory()),
         };
         let region = 1 + slot + self.address_slots() * self.owner(base);
         let bytes = at
@@ -262,7 +340,7 @@ impl Machine<'_> {
                 },
                 _ => true,
             },
-            PtrBase::Alloc(a) => {
+            PtrBase::Alloc(a) | PtrBase::Peer { alloc: a, .. } => {
                 !write || self.alloc_k.allocs[a as usize].space != MemorySpace::Constant
             }
         };
@@ -289,6 +367,11 @@ impl Machine<'_> {
         Ok(match base {
             PtrBase::Alloc(alloc) => Place::Alloc {
                 alloc,
+                index: ScalarExpr::ConstInt(i128::from(at), I64),
+            },
+            PtrBase::Peer { alloc, rank } => Place::ClusterPeer {
+                alloc,
+                block: ScalarExpr::ConstInt(i128::from(rank), I64),
                 index: ScalarExpr::ConstInt(i128::from(at), I64),
             },
             PtrBase::Buffer(buffer) => {

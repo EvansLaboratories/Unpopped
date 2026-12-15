@@ -50,7 +50,13 @@ impl<'s, 't> Walker<'s, 't> {
             "alias_declaration" | "type_definition" => self.alias_statement(n),
             "static_assert_declaration" => self.static_assert(n),
             // nvcuda only wraps namespaces (`wmma`): naming it changes no lookup this walker does
-            "using_declaration" if self.is_using_nvcuda(n) || self.is_plain_using(n) => Ok(()),
+            "using_declaration"
+                if self.is_using_nvcuda(n)
+                    || self.is_plain_using(n)
+                    || self.is_using_declared_namespace(n) =>
+            {
+                Ok(())
+            }
             "expression_statement" => self.expression_statement(n, out),
             "if_statement" => self.if_statement(n, out),
             "while_statement" | "for_statement" | "do_statement" => {
@@ -85,6 +91,32 @@ impl<'s, 't> Walker<'s, 't> {
     fn is_using_nvcuda(&self, n: Node<'_>) -> bool {
         let words: Vec<&str> = self.src[n.byte_range()].split_whitespace().collect();
         matches!(words.as_slice(), ["using", "namespace", "nvcuda;"])
+    }
+
+    /// `using namespace a::b;` naming a namespace this source declares: every name in it is already found under its one
+    /// declaration (a name declared in two namespaces declines where it is used), so the directive changes no lookup. A namespace
+    /// the source does not declare could bring in a name the walker treats as built in, so that declines.
+    fn is_using_declared_namespace(&self, n: Node<'_>) -> bool {
+        let words: Vec<&str> = self.src[n.byte_range()].split_whitespace().collect();
+        let ["using", "namespace", path] = words.as_slice() else {
+            return false;
+        };
+        let path = path.trim_end_matches(';').trim_start_matches("::");
+        let mut stack: Vec<Node<'_>> = self.root.into_iter().collect();
+        while let Some(d) = stack.pop() {
+            if d.kind() == "namespace_definition"
+                && let Some(name) = d.child_by_field_name("name")
+            {
+                let mut full = super::namespaces::path(d, self.src);
+                full.push(text(name, self.src).trim());
+                if full.join("::") == path {
+                    return true;
+                }
+            }
+            let mut c = d.walk();
+            stack.extend(d.children(&mut c));
+        }
+        false
     }
 
     /// `using a::b::X;` naming something this source declares at exactly that path, which changes no lookup this walker does: a

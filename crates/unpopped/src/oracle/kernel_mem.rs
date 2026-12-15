@@ -231,6 +231,9 @@ pub(super) struct BlockMem {
     pub(super) log: Log,
     /// Block barriers released so far.
     pub(super) block_epoch: u32,
+    /// The elements of the block's shared pointer arrays, by local ([`crate::kernel::KernelFn::shared_pointer_arrays`]): a base and an
+    /// offset, never bytes.
+    pub(super) ptr_shared: HashMap<u32, Vec<Option<(crate::kernel::PtrBase, i64)>>>,
     /// Subgroup barriers released so far, per subgroup.
     pub(super) sub_epoch: Vec<u32>,
     /// The `mbarrier` objects of the block, keyed by the allocation and element that name them.
@@ -473,6 +476,8 @@ impl ThreadCtx<'_> {
             MemorySpace::Tensor | MemorySpace::Constant => {
                 self.block.shared[alloc as usize].as_ref()
             }
+            // no allocation is `ClusterShared` (`check_allocs`): a peer access is a `Shared` one in another block
+            MemorySpace::ClusterShared => None,
             MemorySpace::Shared => match self.peer {
                 Some(o) => self.peers.get_ref(o).shared[alloc as usize].as_ref(),
                 None => self.block.shared[alloc as usize].as_ref(),
@@ -491,6 +496,7 @@ impl ThreadCtx<'_> {
             MemorySpace::Tensor | MemorySpace::Constant => {
                 self.block.shared[alloc as usize].as_mut()
             }
+            MemorySpace::ClusterShared => None,
             MemorySpace::Shared => match self.peer {
                 Some(o) => self.peers.get(o).shared[alloc as usize].as_mut(),
                 None => self.block.shared[alloc as usize].as_mut(),

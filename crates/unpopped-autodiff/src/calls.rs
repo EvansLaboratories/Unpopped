@@ -195,7 +195,7 @@ fn struct_tangents(source: &KernelFn, t: &mut Tangents, out: &mut KernelFn) {
             continue;
         };
         for (j, field) in fields.iter().enumerate() {
-            if !has_tangent(field.ty) {
+            if !has_tangent(field.ty) || field.pointer.is_some() {
                 continue;
             }
             let tangent = add_local(out, field.ty);
@@ -357,7 +357,7 @@ impl Tangents {
                 continue;
             };
             for (j, field) in fields.iter().enumerate() {
-                if !has_tangent(field.ty) {
+                if !has_tangent(field.ty) || field.pointer.is_some() {
                     continue;
                 }
                 let value = match arg {

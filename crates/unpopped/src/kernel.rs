@@ -88,6 +88,23 @@ pub enum ParamKind {
         /// The number of pointers.
         len: u32,
     },
+    /// A pointer argument of a called function (`docs/design-pointer-group.md` piece 2a): the caller's pointer local, passed
+    /// by value. It is readable as the pointer local `local` (declared with `LocalDecl::pointer(elem, space)`, in scope
+    /// everywhere, never set). `space` is a written one: a call checks that the argument's local names the same space, never
+    /// that a space is found out; only `Global` and `Constant` are stated (never `Generic`), and no emitter chooses where an argument
+    /// is placed from it. `role` says what the pointer may be used for in the callee, and every base the caller's
+    /// argument may name must allow it. A launched entry function has none (the host supplies no pointer).
+    Pointer {
+        /// Element type of the pointee.
+        #[serde(with = "crate::text::ek")]
+        elem: ElementKind,
+        /// The space the pointer is declared in (never `Generic`).
+        space: MemorySpace,
+        /// What the callee may do through it.
+        role: BufferRole,
+        /// The pointer local it is bound to.
+        local: u32,
+    },
     /// A group of scalar arguments passed together (ROADMAP U23): each field is readable as its own local, exactly as a
     /// [`ParamKind::Scalar`] is. The group describes a layout (offsets, size, alignment) and carries no thread-set, memory-kind
     /// or copy-count annotation and chooses no storage: that no-annotation rule is the U23 guard
@@ -110,6 +127,12 @@ pub struct StructField {
     pub ty: ElementKind,
     /// The local id it is bound to (in scope everywhere, never assigned).
     pub local: u32,
+    /// `Some((space, role))` when the field is a **pointer** to `ty` in the stated `space` (`Global` or `Constant`, never
+    /// `Generic`), used in the callee as `role`: the field is then a pointer local, as a [`ParamKind::Pointer`]'s is. Only a
+    /// function something calls may have one (the host supplies no pointer), and only a [`CallArg::Group`] fills it. Nothing
+    /// is rewritten by it and no emitter picks a placement from the space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<(MemorySpace, BufferRole)>,
 }
 
 impl StructField {
@@ -120,6 +143,23 @@ impl StructField {
             name: name.into(),
             ty,
             local,
+            pointer: None,
+        }
+    }
+
+    /// A pointer field `name` to `ty` in `space`, used as `role`, bound to the pointer local `local`.
+    #[must_use]
+    pub fn pointer(
+        name: impl Into<String>,
+        ty: ElementKind,
+        (space, role): (MemorySpace, BufferRole),
+        local: u32,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            ty,
+            local,
+            pointer: Some((space, role)),
         }
     }
 }
@@ -146,6 +186,26 @@ impl Param {
         Self {
             name: name.into(),
             kind: ParamKind::PtrArray { elem, role, len },
+        }
+    }
+
+    /// A pointer parameter of a called function: a pointer to `elem` in the written `space`, bound to the pointer local `local`,
+    /// that the callee uses as `role` allows (`docs/design-pointer-group.md` piece 2a).
+    #[must_use]
+    pub fn pointer(
+        name: impl Into<String>,
+        (elem, space): (ElementKind, MemorySpace),
+        role: BufferRole,
+        local: u32,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            kind: ParamKind::Pointer {
+                elem,
+                space,
+                role,
+                local,
+            },
         }
     }
 
@@ -265,6 +325,14 @@ pub enum PtrBase {
     Buffer(u32),
     /// Allocation by index.
     Alloc(u32),
+    /// The `Shared` allocation `alloc` of the block of the cluster with rank `rank` (space [`MemorySpace::ClusterShared`]). Only the
+    /// interpreter holds one, made by [`PtrExpr::Peer`]; a program names none, and the checker sees the allocation alone.
+    Peer {
+        /// Index into [`KernelFn::allocs`]; a `Shared` allocation.
+        alloc: u32,
+        /// The block's rank in the cluster, `x` fastest.
+        rank: u32,
+    },
 }
 
 /// The comparison a [`Stmt::PtrCompare`] makes between two pointers.
@@ -312,6 +380,16 @@ pub enum PtrExpr {
         then: u32,
         /// A set pointer local.
         els: u32,
+    },
+    /// The same element and offset as the `Shared` pointer `from`, **in the block of this cluster with rank `rank`** (`x` fastest, as
+    /// [`Place::ClusterPeer`]'s `block`); the destination local is declared in [`MemorySpace::ClusterShared`]. The launch must name
+    /// cluster dimensions. The rank is a run-time value the checker does not track and the interpreter keeps beside the base and
+    /// offset; no integer address of the result exists, and no pass or emitter derives one from the rank (ROADMAP U19, piece 5a).
+    Peer {
+        /// A set pointer local into a `Shared` allocation.
+        from: u32,
+        /// An integer expression: the rank of the block that owns the memory.
+        rank: ScalarExpr,
     },
     /// The pointer stored at `index` of the pointer array `array` (ROADMAP U104).
     Element {
@@ -3120,6 +3198,8 @@ pub enum CallArg {
     Buffer(u32),
     /// The caller's allocation (by index into [`KernelFn::allocs`]), passed by alias.
     Alloc(u32),
+    /// The caller's set pointer local, passed by value to a [`ParamKind::Pointer`] parameter of the same element type and space.
+    Ptr(u32),
     /// A struct passed by value to a [`ParamKind::Struct`] parameter (ROADMAP U23): one expression per field, in the
     /// callee's field order, each of that field's type. Layout only: the callee sees its fields as scalars.
     Struct(Vec<ScalarExpr>),
@@ -3749,6 +3829,14 @@ pub struct KernelFn {
     /// that has none; an empty list is not serialized.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub views: Vec<crate::kernel_view::ViewDecl>,
+    /// The pointer arrays (locals declared with [`LocalDecl::pointer_array`]) that live in `Shared` memory, one per block, instead of
+    /// one per thread: every thread of the block reads and writes the same elements, and an unordered pair of accesses (a write and
+    /// another access) is a data race, as for any other `Shared` element (ROADMAP U19, `docs/design-pointer-group.md` piece 4a).
+    /// The array's element states its space (`Global` or `Constant`, never `Generic`); a stored pointer names a buffer or a `Shared`
+    /// or `Constant` allocation (never `Private`). Only the entry function may use one; no access other than `StorePtr` and
+    /// [`PtrExpr::Element`] names it, and no pass changes a base. Empty for every kernel that has none; an empty list is not serialized.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_pointer_arrays: Vec<u32>,
     /// How many activations of this function one thread may have at once (`Some` is what lets the function lie on a cycle
     /// of the call graph; ROADMAP U49, `docs/design-bounded-recursion.md`). A call past it traps `DepthExceeded`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3903,7 +3991,69 @@ impl LocalGroup {
     }
 }
 
+/// One pointer a function receives from its caller: a [`ParamKind::Pointer`] or a pointer [`StructField`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PointerSlot {
+    /// The slot the pointer's memory is named by: the parameter index for a pointer parameter, else
+    /// `params.len()` plus the field's place among the pointer fields (parameters in order, then fields in order).
+    pub slot: u32,
+    /// The parameter it comes in.
+    pub param: u32,
+    /// The field of that struct parameter (`None` for a pointer parameter).
+    pub field: Option<u32>,
+    /// The pointer local.
+    pub local: u32,
+    /// Element type of the pointee.
+    pub elem: ElementKind,
+    /// The stated space.
+    pub space: MemorySpace,
+    /// What the callee may do through it.
+    pub role: BufferRole,
+}
+
 impl KernelFn {
+    /// Every pointer this function receives from its caller, by slot (see [`PointerSlot`]).
+    pub(crate) fn pointer_slots(&self) -> Vec<PointerSlot> {
+        let mut out = Vec::new();
+        let mut extra = self.params.len() as u32;
+        for (i, p) in self.params.iter().enumerate() {
+            match &p.kind {
+                ParamKind::Pointer {
+                    elem,
+                    space,
+                    role,
+                    local,
+                } => out.push(PointerSlot {
+                    slot: i as u32,
+                    param: i as u32,
+                    field: None,
+                    local: *local,
+                    elem: *elem,
+                    space: *space,
+                    role: *role,
+                }),
+                ParamKind::Struct { fields } => {
+                    for (j, f) in fields.iter().enumerate() {
+                        if let Some((space, role)) = f.pointer {
+                            out.push(PointerSlot {
+                                slot: extra,
+                                param: i as u32,
+                                field: Some(j as u32),
+                                local: f.local,
+                                elem: f.ty,
+                                space,
+                                role,
+                            });
+                            extra += 1;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
     /// Where the integer `local` comes from as a launch argument: `(parameter index, field index, type)`. A scalar
     /// parameter has no field index; a struct parameter's field has `Some`. `None` when no parameter binds `local`.
     #[must_use]
@@ -3950,6 +4100,7 @@ impl KernelFn {
             no_inline: false,
             groups: Vec::new(),
             views: Vec::new(),
+            shared_pointer_arrays: Vec::new(),
             max_depth: None,
             program_model: ProgramModel::ThreadSpmd,
         }
@@ -3966,6 +4117,13 @@ impl KernelFn {
     #[must_use]
     pub fn with_max_depth(mut self, depth: u32) -> Self {
         self.max_depth = Some(depth);
+        self
+    }
+
+    /// The same kernel with the pointer array `local` kept in `Shared` memory (see [`KernelFn::shared_pointer_arrays`]).
+    #[must_use]
+    pub fn with_shared_pointer_array(mut self, local: u32) -> Self {
+        self.shared_pointer_arrays.push(local);
         self
     }
 

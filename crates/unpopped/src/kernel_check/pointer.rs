@@ -44,6 +44,40 @@ fn array(k: &KernelFn, local: u32) -> Result<(ElementKind, MemorySpace), KernelE
     }
 }
 
+/// Each shared pointer array is a pointer array, listed once, of a stated space that every thread of a block can reach (neither
+/// `Generic` nor `Private`).
+fn check_shared_arrays(k: &KernelFn) -> Result<(), KernelError> {
+    for (n, &l) in k.shared_pointer_arrays.iter().enumerate() {
+        let Some(d) = k.locals.get(l as usize) else {
+            return Err(KernelError::UnknownLocal { local: l });
+        };
+        if d.array.is_none() || d.pointer.is_none() {
+            return refuse(l, "a shared pointer array that is not a pointer array");
+        }
+        if k.shared_pointer_arrays[..n].contains(&l) {
+            return refuse(l, "a pointer array listed twice as shared");
+        }
+        match d.pointer {
+            Some(MemorySpace::Generic) => {
+                return refuse(l, "a shared pointer array in the Generic space");
+            }
+            Some(MemorySpace::Private) => {
+                return refuse(l, "a shared pointer array of Private pointers");
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A shared pointer array is used by the entry function only (a callee's slots do not mean the entry's).
+fn shared_array_use(k: &KernelFn, array: u32, sc: &Scope) -> Result<(), KernelError> {
+    if k.shared_pointer_arrays.contains(&array) {
+        return entry_only(array, sc);
+    }
+    Ok(())
+}
+
 /// Every pointer declaration is a scalar of a whole number of bytes, and no function result is a pointer.
 pub(super) fn check_decls(k: &KernelFn) -> Result<(), KernelError> {
     for (i, d) in k.locals.iter().enumerate() {
@@ -60,6 +94,7 @@ pub(super) fn check_decls(k: &KernelFn) -> Result<(), KernelError> {
             );
         }
     }
+    check_shared_arrays(k)?;
     if let Some(&l) = k
         .result
         .iter()
@@ -78,6 +113,12 @@ pub(super) fn bases(k: &KernelFn) -> Vec<Vec<PtrBase>> {
     let mut sets = Vec::new();
     collect(&k.body, &mut sets);
     let mut out = vec![Vec::new(); k.locals.len()];
+    // a pointer parameter names its own slot, which the caller's argument fills
+    for slot in k.pointer_slots() {
+        if let Some(v) = out.get_mut(slot.local as usize) {
+            v.push(PtrBase::Buffer(slot.slot));
+        }
+    }
     let mut changed = true;
     while changed {
         changed = false;
@@ -87,7 +128,8 @@ pub(super) fn bases(k: &KernelFn) -> Vec<Vec<PtrBase>> {
                 Source::Expr(value) => match value {
                     PtrExpr::Base { base, .. } => vec![*base],
                     PtrExpr::FromArray { array, .. } => array_targets(k, *array),
-                    PtrExpr::Offset { from, .. } => of(&out, *from),
+                    // the rank is a run-time value: the checker sees the allocation alone
+                    PtrExpr::Offset { from, .. } | PtrExpr::Peer { from, .. } => of(&out, *from),
                     PtrExpr::Select { then, els, .. } => {
                         let mut v = of(&out, *then);
                         v.extend(of(&out, *els));
@@ -200,6 +242,9 @@ pub(super) fn check_set_ptr(
 ) -> Result<(), KernelError> {
     check_ptr_value(k, local, value, sc)?;
     let i = local as usize;
+    if sc.param_local[i] {
+        return refuse(local, "a pointer parameter that the function sets");
+    }
     if !sc.in_scope[i] {
         sc.in_scope[i] = true;
         sc.ever_declared[i] = true;
@@ -221,6 +266,7 @@ fn check_ptr_value(
             check_base(k, local, *base, want, sc)?;
             integer(k, local, index, sc)?;
         }
+        PtrExpr::Peer { from, rank } => check_peer(k, local, (*from, rank), want, sc)?,
         PtrExpr::FromArray { array, index } => {
             check_from_array(k, local, *array, want)?;
             integer(k, local, index, sc)?;
@@ -236,6 +282,7 @@ fn check_ptr_value(
         }
         PtrExpr::Element { array: from, index } => {
             let have = array(k, *from)?;
+            shared_array_use(k, *from, sc)?;
             matches_want(local, have, want)?;
             integer(k, local, index, sc)?;
         }
@@ -305,7 +352,8 @@ fn in_scope(k: &KernelFn, local: u32, sc: &Scope) -> Result<(), KernelError> {
 /// Whether a pointer declared in `want` may be set from something in `have`: its own space, or any space for a
 /// `Generic` pointer. Not the reverse.
 fn takes(want: MemorySpace, have: MemorySpace) -> bool {
-    want == have || want == MemorySpace::Generic
+    // a Generic pointer never takes the cluster-shared space: the join over it is not built (piece 5b)
+    want == have || (want == MemorySpace::Generic && have != MemorySpace::ClusterShared)
 }
 
 /// A source pointer of `local`'s `SetPtr`: set, in scope, of the same pointee, and in a space `local` takes.
@@ -345,6 +393,38 @@ fn entry_only(local: u32, sc: &Scope) -> Result<(), KernelError> {
     }
 }
 
+/// A `Peer` expression: the same element and offset, in another block of the cluster. `from` is a set pointer into a `Shared`
+/// allocation of the pointee's type and `local` is declared in the cluster-shared space; the launch names cluster dimensions.
+fn check_peer(
+    k: &KernelFn,
+    local: u32,
+    (from, rank): (u32, &ScalarExpr),
+    want: (ElementKind, MemorySpace),
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    if want.1 != MemorySpace::ClusterShared {
+        return refuse(
+            local,
+            "a Peer expression into a pointer that is not in the ClusterShared space",
+        );
+    }
+    let have = pointee(k, from)?;
+    if have != (want.0, MemorySpace::Shared) {
+        return refuse(
+            local,
+            "a Peer expression of a pointer that is not into Shared memory of the same pointee",
+        );
+    }
+    entry_only(local, sc)?;
+    in_scope(k, from, sc)?;
+    if !k.launch.is_some_and(|l| l.cluster.is_some()) {
+        return Err(KernelError::ClusterPeerUnsupported {
+            what: "a cluster-shared pointer in a launch that names no cluster dimensions",
+        });
+    }
+    integer(k, local, rank, sc)
+}
+
 /// A `StorePtr`: a set pointer the array's elements take, at an integer index.
 pub(super) fn check_store_ptr(
     k: &KernelFn,
@@ -354,18 +434,91 @@ pub(super) fn check_store_ptr(
     sc: &Scope,
 ) -> Result<(), KernelError> {
     let want = array(k, into)?;
+    shared_array_use(k, into, sc)?;
     source(k, into, from, want, sc)?;
     integer(k, into, index, sc)
 }
 
 /// The pointer a `PtrToInt` converts: a set one, in the entry function.
 pub(super) fn check_ptr_to_int(k: &KernelFn, from: u32, sc: &Scope) -> Result<(), KernelError> {
-    pointee(k, from)?;
+    if pointee(k, from)?.1 == MemorySpace::ClusterShared {
+        return refuse(from, "an integer address of a cluster-shared pointer");
+    }
     entry_only(from, sc)?;
     in_scope(k, from, sc)
 }
 
-/// The two pointers a `PtrCompare` compares: set, in the entry function, with one pointee type (their spaces may differ).
+/// A pointer parameter's local: declared as a pointer to the parameter's element in its (written) space, in scope everywhere, and
+/// never set by the function.
+pub(super) fn declare_param(
+    k: &KernelFn,
+    sc: &mut Scope,
+    (elem, space): (ElementKind, MemorySpace),
+    local: u32,
+) -> Result<(), KernelError> {
+    let i = local as usize;
+    let Some(d) = k.locals.get(i) else {
+        return Err(KernelError::UnknownLocal { local });
+    };
+    if sc.in_scope[i] {
+        return Err(KernelError::Redeclared { local });
+    }
+    if space == MemorySpace::Generic {
+        return refuse(local, "a pointer parameter in the Generic space");
+    }
+    if !matches!(
+        space,
+        MemorySpace::Global | MemorySpace::Constant | MemorySpace::ClusterShared
+    ) {
+        return refuse(
+            local,
+            "a pointer parameter in a space other than Global, Constant or ClusterShared",
+        );
+    }
+    if d.pointer != Some(space) || d.elem != elem || d.array.is_some() {
+        return refuse(local, "a pointer parameter and its local differ");
+    }
+    sc.in_scope[i] = true;
+    sc.ever_declared[i] = true;
+    sc.param_local[i] = true;
+    Ok(())
+}
+
+/// Why the caller's pointer local `l` cannot be passed to a pointer parameter `(elem, space, role)`: it is set, in scope, of the
+/// same element and written space, and every base it may name allows the role the callee uses it with. This is a fact about the
+/// call and nothing is rewritten by it.
+pub(super) fn check_ptr_arg(
+    k: &KernelFn,
+    l: u32,
+    (elem, space, role): (ElementKind, MemorySpace, BufferRole),
+    sc: &Scope,
+) -> Option<&'static str> {
+    let Ok((have_elem, have_space)) = pointee(k, l) else {
+        return Some("a pointer argument that is not a pointer local");
+    };
+    if in_scope(k, l, sc).is_err() {
+        return Some("a pointer argument that is not set here");
+    }
+    if have_elem != elem {
+        return Some("a pointer argument of a different element type than its parameter");
+    }
+    if have_space != space {
+        return Some("a pointer argument in a different space than its parameter");
+    }
+    let bases = &sc.ptr_bases[l as usize];
+    if bases.is_empty() {
+        return Some("a pointer argument that names no base the checker knows");
+    }
+    match role_of(k, l, bases) {
+        Ok(have) if (role.reads() && !have.reads()) || (role.writes() && !have.writes()) => {
+            Some("a pointer argument whose bases do not allow what the callee does with it")
+        }
+        Ok(_) => None,
+        Err(_) => Some("a pointer argument that may name both a read-only and a write-only base"),
+    }
+}
+
+/// The two pointers a `PtrCompare` compares: set, with one pointee type (their spaces may differ).
 pub(super) fn check_ptr_compare(
     k: &KernelFn,
     lhs: u32,
@@ -380,7 +533,6 @@ pub(super) fn check_ptr_compare(
             "a pointer compared with a pointer to another element type",
         );
     }
-    entry_only(lhs, sc)?;
     in_scope(k, lhs, sc)?;
     in_scope(k, rhs, sc)
 }
@@ -393,6 +545,12 @@ fn check_base(
     sc: &Scope,
 ) -> Result<(), KernelError> {
     let (have_elem, have_space) = match base {
+        PtrBase::Peer { .. } => {
+            return refuse(
+                local,
+                "a peer pointer is made by a Peer expression, never named as a base",
+            );
+        }
         PtrBase::Buffer(buffer) => match k.params.get(buffer as usize).map(|p| &p.kind) {
             Some(ParamKind::Buffer { elem, .. }) => (*elem, MemorySpace::Global),
             _ => return Err(KernelError::BadPlace { buffer }),
@@ -428,13 +586,21 @@ fn check_base(
 
 /// What may be done through a pointer: loads only if every base it can name is readable, stores only if every one
 /// is writable.
-fn role(k: &KernelFn, local: u32, bases: &[PtrBase]) -> Result<BufferRole, KernelError> {
+fn role_of(k: &KernelFn, local: u32, bases: &[PtrBase]) -> Result<BufferRole, KernelError> {
     let of = |b: &PtrBase| match *b {
         PtrBase::Buffer(p) => match k.params.get(p as usize).map(|p| &p.kind) {
-            Some(ParamKind::Buffer { role, .. }) => (role.reads(), role.writes()),
+            Some(ParamKind::Buffer { role, .. } | ParamKind::Pointer { role, .. }) => {
+                (role.reads(), role.writes())
+            }
+            // a slot past the parameters is a pointer field of a struct parameter
+            None => k
+                .pointer_slots()
+                .iter()
+                .find(|s| s.slot == p)
+                .map_or((false, false), |s| (s.role.reads(), s.role.writes())),
             _ => (false, false),
         },
-        PtrBase::Alloc(a) => {
+        PtrBase::Alloc(a) | PtrBase::Peer { alloc: a, .. } => {
             let constant = k
                 .allocs
                 .get(a as usize)
@@ -467,6 +633,6 @@ pub(super) fn check_ptr_place(
     let (elem, _) = pointee(k, local)?;
     in_scope(k, local, sc)?;
     integer(k, local, offset, sc)?;
-    let role = role(k, local, &sc.ptr_bases[local as usize])?;
+    let role = role_of(k, local, &sc.ptr_bases[local as usize])?;
     Ok((elem, role))
 }

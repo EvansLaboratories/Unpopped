@@ -112,7 +112,9 @@ fn signature(
             ParamKind::Buffer { elem, role, rank } => {
                 takes.push(Slot::Buffer(*elem, *role, *rank));
             }
-            ParamKind::Struct { fields } if structs => {
+            ParamKind::Struct { fields }
+                if structs && fields.iter().all(|f| f.pointer.is_none()) =>
+            {
                 takes.extend(fields.iter().map(|x| Slot::Scalar(x.ty)));
             }
             _ => {
@@ -167,7 +169,7 @@ pub(crate) fn arguments<'a>(
             (ParamKind::Buffer { elem, .. }, CallArg::Buffer(_) | CallArg::Alloc(_)) => {
                 out.push(Passed::Buffer(*elem, arg));
             }
-            (ParamKind::Struct { fields }, arg) => {
+            (ParamKind::Struct { fields }, arg) if fields.iter().all(|f| f.pointer.is_none()) => {
                 for (j, field) in fields.iter().enumerate() {
                     out.push(Passed::Scalar(field.local, field_value(caller, arg, j)?));
                 }
