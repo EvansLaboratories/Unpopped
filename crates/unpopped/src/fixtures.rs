@@ -192,6 +192,8 @@ variants! {
     Tcgen05RelinquishPermit,
     Tcgen05Ld { .. },
     Tcgen05St { .. },
+    Tcgen05WaitLd,
+    Tcgen05WaitSt,
     CopyAsync { .. },
     CopyBulk { .. },
     CopyBulkMulticast { .. },
@@ -1664,6 +1666,7 @@ fn tcgen05_ld() -> KernelFn {
             count: 8,
             dst: 1,
             shape: TmemShape::default(),
+            pack: false,
         }],
     )
     .with_launch(warpgroup())
@@ -1671,6 +1674,16 @@ fn tcgen05_ld() -> KernelFn {
         alloc("tmem", MemorySpace::Tensor, F32, 128 * 8),
         alloc("frag", MemorySpace::Private, F32, 8),
     ])
+}
+
+/// `Tcgen05WaitLd`: `tcgen05.wait::ld`.
+fn tcgen05_wait_ld() -> KernelFn {
+    f32_kernel("tcgen05_wait_ld", &[], vec![Stmt::Tcgen05WaitLd]).with_launch(warpgroup())
+}
+
+/// `Tcgen05WaitSt`: `tcgen05.wait::st`.
+fn tcgen05_wait_st() -> KernelFn {
+    f32_kernel("tcgen05_wait_st", &[], vec![Stmt::Tcgen05WaitSt]).with_launch(warpgroup())
 }
 
 /// `Tcgen05St`: `tcgen05.st.32x32b` of 8 columns, from a `Private` fragment.
@@ -1684,6 +1697,7 @@ fn tcgen05_st() -> KernelFn {
             count: 8,
             src: 1,
             shape: TmemShape::default(),
+            pack: false,
         }],
     )
     .with_launch(warpgroup())
@@ -2346,6 +2360,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Tcgen05RelinquishPermit", k(tcgen05_relinquish_permit())),
         ("Tcgen05Ld", k(tcgen05_ld())),
         ("Tcgen05St", k(tcgen05_st())),
+        ("Tcgen05WaitLd", k(tcgen05_wait_ld())),
+        ("Tcgen05WaitSt", k(tcgen05_wait_st())),
         ("CopyAsync", k(copy_async())),
         ("CopyBulk", k(copy_bulk())),
         ("CopyBulkMulticast", k(copy_bulk_multicast())),
@@ -2673,7 +2689,7 @@ pub fn needs(name: &str) -> &'static str {
         "Tcgen05CommitMulticast" => "warpgroup launch, two-block cluster, mbarrier",
         "Tcgen05Ld" | "Tcgen05St" => "warpgroup launch, tensor memory",
         "Tcgen05Alloc" | "Tcgen05Dealloc" => "warpgroup launch, tensor memory",
-        "Tcgen05RelinquishPermit" => "warpgroup launch",
+        "Tcgen05RelinquishPermit" | "Tcgen05WaitLd" | "Tcgen05WaitSt" => "warpgroup launch",
         "CollectiveTuple" | "Call" | "CallTuple" | "LaunchGrid" | "ExternCall" => "module",
         _ => "",
     }
@@ -2718,7 +2734,7 @@ mod tests {
         // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            115,
+            117,
             "the Stmt variants this list was written for"
         );
     }
