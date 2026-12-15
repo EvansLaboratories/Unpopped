@@ -1,3 +1,0 @@
-kind: docs: the MMA atom coverage table and the U7 row at origin/main ba848267
----
-Refreshes `docs/mma-atom-coverage.md` (it still said the 2:4 sparse `m16n8k16` atoms, wgmma mixed types, f16 accumulators, `.b1`, block-scaled tcgen05 and the tcgen05 data movement were not built) and rewrites the stacked ROADMAP U7 row as built, refused, declined, blocked and held. Two findings are recorded: block-scaled K = 256 is not a shape (PTX 9.5 Table 50 lists no dense K = 256 for a block-scaled kind), and `.kind::mxf8f6f4` at K = 64 stays refused because PTX 9.5 (`scale_vec::1X`) and CUTLASS `mma_traits_sm107.hpp` (a 32-element scale block over K = 64) disagree on its scale count. The refusal test now names that conflict. No code change.
