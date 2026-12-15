@@ -15,6 +15,20 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.139.0` — **BREAKING**: `Stmt::AtomicCasWeak` gains a `failure` order (Mojo 61)
+
+`Stmt::AtomicCasWeak` now carries a second memory order, `failure`: the order of the load when the exchange does not store (a mismatch or a spurious failure), as C++ `compare_exchange_weak` has two. The checker admits `Relaxed`, `Acquire` or `SeqCst` for it; a failed exchange stores nothing, so it cannot release. The reference interpreter applies `order` when it stores and `failure` when it does not, so a failed exchange acquires only if `failure` does (test `the_failure_order_decides_what_a_failed_exchange_acquires`). Code that builds the statement adds `failure`; `Relaxed` keeps the old release-and-acquire-free failure path, but note the old single `order` also acquired on failure. NVIDIA only; the serial C emitter still declines the statement by name.
+
+— lane: unpopped-leaves
+
+---
+
+## `0.138.1` — docs: addendum to the 2026-12-13 re-score for the MMA and tensor-memory rows
+
+Adds `docs/ir-union-evidence/rescore-2026-12-15-mma.md`: which "still missing" entries of the MMA, wgmma and tensor-memory rows changed with the builds since `94af3f1b` (16-lane shapes, load/store waits, `ld.red`, `.spcompress`, wgmma `.b1`), and which stay open or held. No score moves between Open, Partial and Built. No code change.
+
+---
+
 ## `0.138.0` — **BREAKING**: `Stmt::PtrCompare`, pointer comparison
 
 A new statement `Stmt::PtrCompare { local, op, lhs, rhs }` (`PtrCompareOp::{Eq, Lt}`) declares a `Bool` local from two pointer locals of one element type: pointers into one memory compare by element offset, `==` of two different memories is false, and `<` of two different memories traps in the interpreter. The checker takes it in the entry function only; `unpopped-cpu-c` declines it by name. Verified by `tests/kernel_ptr_compare.rs` (a mutant turning `<` into `<=` is caught).

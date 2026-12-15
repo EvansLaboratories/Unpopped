@@ -658,9 +658,18 @@ fn check_atomic_stmt(
             desired,
             old,
             stored,
+            failure,
             scope,
             ..
         } => {
+            if !matches!(
+                failure,
+                MemoryOrder::Relaxed | MemoryOrder::Acquire | MemoryOrder::SeqCst
+            ) {
+                return Err(KernelError::AtomicUnsupported {
+                    what: "an AtomicCasWeak with a failure order other than Relaxed, Acquire or SeqCst",
+                });
+            }
             let site = AtomicSite {
                 old: *old,
                 scope: *scope,
