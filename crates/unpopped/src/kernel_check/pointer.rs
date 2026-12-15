@@ -375,7 +375,10 @@ pub(super) fn check_ptr_compare(
     let (a, _) = pointee(k, lhs)?;
     let (b, _) = pointee(k, rhs)?;
     if a != b {
-        return refuse(rhs, "a pointer compared with a pointer to another element type");
+        return refuse(
+            rhs,
+            "a pointer compared with a pointer to another element type",
+        );
     }
     entry_only(lhs, sc)?;
     in_scope(k, lhs, sc)?;

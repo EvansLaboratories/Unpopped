@@ -133,7 +133,11 @@ fn equality_of_two_memories_is_false_and_their_order_traps() {
 fn a_comparison_needs_two_set_pointers_of_one_element_type() {
     // not a pointer
     let k = kernel(vec![set(0, 0, 0), compare(3, PtrCompareOp::Eq, 0, 3)]);
-    assert!(matches!(check_kernel(&k), Err(KernelError::Pointer { .. })), "{:?}", check_kernel(&k));
+    assert!(
+        matches!(check_kernel(&k), Err(KernelError::Pointer { .. })),
+        "{:?}",
+        check_kernel(&k)
+    );
     // another element type
     let mut k = kernel(vec![set(0, 0, 0), compare(3, PtrCompareOp::Eq, 0, 2)]);
     k.locals[2] = LocalDecl::pointer(ElementKind::F32, MemorySpace::Global);
