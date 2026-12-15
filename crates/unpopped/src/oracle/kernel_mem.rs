@@ -398,6 +398,8 @@ pub(super) struct PendingStore {
     pub(super) vals: Vec<Val>,
     pub(super) alloc: u32,
     pub(super) src: Vec<usize>,
+    /// A `.read` wait has already ended the reads of `src`.
+    pub(super) src_released: bool,
 }
 
 impl AsyncQueue {
