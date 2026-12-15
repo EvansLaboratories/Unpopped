@@ -47,6 +47,7 @@ fn kernel(threads: u32, dst: u32, count: u32) -> Module {
                 count,
                 src: 1,
                 shape: Default::default(),
+                pack: false,
             },
             Stmt::barrier(Scope::Block),
             on_thread0(Stmt::Tcgen05Dealloc { d: 0, ncols: 32 }),

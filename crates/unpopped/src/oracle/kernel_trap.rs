@@ -168,6 +168,13 @@ pub enum KernelTrap {
         /// The allocation index.
         alloc: u32,
     },
+    /// An access of a tensor-memory cell a `Stmt::Tcgen05St` wrote while its thread has not yet executed a
+    /// `Stmt::Tcgen05WaitSt` (PTX ISA 9.5 9.7.18.8.5: the store is asynchronous and the wait blocks until it has
+    /// completed). A write of a cell an unwaited `tcgen05.ld` read is [`KernelTrap::WriteToInFlightAsyncRead`].
+    TensorStoreUnwaited {
+        /// The allocation index.
+        alloc: u32,
+    },
     /// A generic-proxy `Store` to a **global** buffer element that a [`Stmt::CopyBulk`](crate::kernel::Stmt::CopyBulk) or
     /// `CopyUnpack` is still reading: the copy is issued and no thread of the issuing block has yet completed an
     /// [`Stmt::MbarWait`](crate::kernel::Stmt::MbarWait) on its barrier for the phase that counts its bytes (ROADMAP U51;
