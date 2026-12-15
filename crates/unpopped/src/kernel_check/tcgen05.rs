@@ -523,12 +523,34 @@ fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
             "a split offset that leaves the warp's 32 lanes of tensor memory",
         ));
     }
-    check_registers(k, *private, elem, shape.registers() * *count, pack)?;
+    let compress = matches!(
+        st,
+        Stmt::Tcgen05Ld {
+            compress: Some(_),
+            ..
+        }
+    );
+    let registers = shape.registers() * *count;
+    check_registers(
+        k,
+        *private,
+        elem,
+        registers / if compress { 2 } else { 1 },
+        pack,
+    )?;
     if let Stmt::Tcgen05Ld { red: Some(r), .. } = st {
         if pack {
             return Err(refuse("a .red load with .pack::16b"));
         }
         check_ld_red(k, r, elem, shape)?;
+    }
+    if let Stmt::Tcgen05Ld {
+        compress: Some(c),
+        red,
+        ..
+    } = st
+    {
+        check_ld_compress(k, c, red.as_ref(), elem, shape, *count, pack)?;
     }
     check_int(k, col, sc)
 }
@@ -622,6 +644,42 @@ fn check_ld_red(
         ));
     }
     Ok(())
+}
+
+/// The `.spcompress` of a `tcgen05.ld`: `.32x32b`, `f32`, a `.num` of at least 4, no `.pack::16b`, a `Private` `U32`
+/// index allocation of `ceil(count / 32)` elements, and with `.red` the same operator and `.abs`.
+fn check_ld_compress(
+    k: &KernelFn,
+    c: &crate::kernel::Tcgen05Compress,
+    red: Option<&crate::kernel::Tcgen05Reduce>,
+    elem: ElementKind,
+    shape: TmemShape,
+    count: u32,
+    pack: bool,
+) -> Result<(), KernelError> {
+    if shape != TmemShape::L32B32 || elem != ElementKind::F32 || pack || count < 4 {
+        return Err(refuse(
+            "a .spcompress load that is not .32x32b of f32 with .num of at least 4 and no .pack::16b",
+        ));
+    }
+    if red.is_some_and(|r| r.max != c.max || r.abs != c.abs) {
+        return Err(refuse(
+            "a .spcompress load whose .red does not use the same operator and .abs",
+        ));
+    }
+    let words = count.div_ceil(32);
+    let ok = k.allocs.get(c.mdata as usize).is_some_and(|a| {
+        a.space == MemorySpace::Private
+            && a.elem == ElementKind::U32
+            && matches!(a.extent, Extent::Static(n) if n >= words)
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err(refuse(
+            "a .spcompress index side that is not a Private U32 allocation of ceil(count / 32) elements",
+        ))
+    }
 }
 
 /// `tcgen05.commit` with `.multicast::cluster` (ROADMAP U95): the barrier rules of `tcgen05.commit`, a launch that
