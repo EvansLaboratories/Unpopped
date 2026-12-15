@@ -54,6 +54,20 @@ impl Machine<'_> {
         }
     }
 
+    /// Remember what the next access's release publishes, so [`Self::settle_releases`] can take it back.
+    pub(super) fn hold_releases(&mut self) {
+        if let Some(c) = &mut self.ctx {
+            c.sync.hold_releases();
+        }
+    }
+
+    /// Keep what was published since [`Self::hold_releases`], or take it back.
+    pub(super) fn settle_releases(&mut self, keep: bool) {
+        if let Some(c) = &mut self.ctx {
+            c.sync.settle_releases(keep);
+        }
+    }
+
     /// A fence by this thread (a no-op outside `run_launch`): it orders through `kernel_sync`, touching no memory.
     pub(super) fn fence(&mut self, order: MemoryOrder, scope: Scope) {
         if let Some(c) = &mut self.ctx {

@@ -724,3 +724,28 @@ fn a_cas_loop_reaches_the_same_maximum_as_the_interpreter() {
     let k = cas_loop_kernel();
     agree_launch("cas_loop_max", &k, vec![KernelArg::Buffer(ibuf(&[0]))]);
 }
+
+#[test]
+fn a_weak_compare_exchange_is_declined_by_name() {
+    let weak = Stmt::AtomicCasWeak {
+        place: out_at(u(0)),
+        expected: ci(0),
+        desired: ci(1),
+        old: None,
+        stored: 0,
+        order: MemoryOrder::Relaxed,
+        scope: Scope::Device,
+    };
+    let mut k = histogram_kernel(2, 1, 1, vec![weak]);
+    k.locals = vec![LocalDecl::scalar(ElementKind::Bool)];
+    assert_eq!(unpopped::kernel::check_kernel(&k), Ok(()));
+    use unpopped::backend::Backend as _;
+    let refusal = unpopped_cpu_c::CpuC
+        .lower_kernel(&k)
+        .err()
+        .map(|e| e.to_string());
+    assert!(
+        refusal.as_deref().is_some_and(|m| m.contains("Bool")),
+        "{refusal:?}"
+    );
+}

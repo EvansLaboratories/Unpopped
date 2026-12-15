@@ -151,6 +151,16 @@ impl WideTable {
     }
 }
 
+/// How a compare-and-exchange ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cas {
+    Stored,
+    /// The element differs from the expected value.
+    Mismatch,
+    /// A weak compare-and-exchange that matched and failed all the same.
+    Spurious,
+}
+
 pub(super) struct Machine<'a> {
     pub(super) k: &'a KernelFn,
     pub(super) local_tys: Vec<Ty>,
@@ -169,6 +179,8 @@ pub(super) struct Machine<'a> {
     /// The function whose `allocs` an allocation index names: always the entry, since only it declares any.
     pub(super) alloc_k: &'a KernelFn,
     pub(super) steps: u64,
+    /// The weak compare-and-exchange statements that have already failed spuriously for this thread (by address).
+    pub(super) weak_failed: Vec<usize>,
     /// The functions waiting on a call of the recursive evaluator, outermost first (what a `max_depth` counts).
     pub(super) callers: Vec<u32>,
     /// The grids this thread launched in the phase it is running (`Stmt::LaunchGrid`).
@@ -234,6 +246,7 @@ impl<'a> Machine<'a> {
             fn_idx: 0,
             alloc_k: k,
             steps: 0,
+            weak_failed: Vec::new(),
             callers: Vec::new(),
             launched: Vec::new(),
             limit: STEP_LIMIT,
@@ -490,6 +503,7 @@ impl<'a> Machine<'a> {
             | Stmt::PtrToInt { .. }
             | Stmt::AtomicRmw { .. }
             | Stmt::AtomicCas { .. }
+            | Stmt::AtomicCasWeak { .. }
             | Stmt::MulticastLoadReduce { .. }
             | Stmt::GridDepWait
             | Stmt::GridDepLaunchDependents
@@ -792,7 +806,9 @@ impl<'a> Machine<'a> {
                     self.store(place, v)?;
                 }
             }
-            Stmt::AtomicRmw { .. } | Stmt::AtomicCas { .. } => self.exec_atomic(st)?,
+            Stmt::AtomicRmw { .. } | Stmt::AtomicCas { .. } | Stmt::AtomicCasWeak { .. } => {
+                self.exec_atomic(st)?;
+            }
             Stmt::Assume { cond } => {
                 if !self.truthy(cond)? {
                     return Err(KernelTrap::AssumptionViolated);
@@ -1096,7 +1112,28 @@ impl<'a> Machine<'a> {
                 let e = atomic_operand(self.eval_expr(expected)?);
                 let d = atomic_operand(self.eval_expr(desired)?);
                 self.set_site(*order, *scope);
-                (self.atomic_cas(place, e, d)?, old)
+                (self.atomic_cas(place, e, d, false)?.0, old)
+            }
+            Stmt::AtomicCasWeak {
+                place,
+                expected,
+                desired,
+                old,
+                stored,
+                order,
+                scope,
+            } => {
+                let e = atomic_operand(self.eval_expr(expected)?);
+                let d = atomic_operand(self.eval_expr(desired)?);
+                self.set_site(*order, *scope);
+                let site = std::ptr::from_ref(st) as usize;
+                let may_fail = !self.weak_failed.contains(&site);
+                let (prev, outcome) = self.atomic_cas(place, e, d, may_fail)?;
+                if outcome == Cas::Spurious {
+                    self.weak_failed.push(site);
+                }
+                self.locals[*stored as usize] = Some(Val::Int(i128::from(outcome == Cas::Stored)));
+                (prev, old)
             }
             _ => unreachable!("exec_atomic is called for atomic statements only"),
         };
@@ -1398,29 +1435,40 @@ impl<'a> Machine<'a> {
     }
 
     /// Compare-and-exchange: the element becomes `desired` if it equals `expected` (both read at the
-    /// element's integer type), and the value found comes back either way.
+    /// element's integer type), and the value found comes back either way. With `may_fail` a match is left
+    /// unchanged (a weak compare-exchange's spurious failure).
     fn atomic_cas(
         &mut self,
         place: &Place,
         expected: Val,
         desired: Val,
-    ) -> Result<Val, KernelTrap> {
+        may_fail: bool,
+    ) -> Result<(Val, Cas), KernelTrap> {
         let (Val::Raw(e, edt), Val::Raw(d, ddt)) = (expected, desired) else {
             return Err(KernelTrap::Unsupported("a non-integer AtomicCas operand"));
         };
-        self.atomic_step(place, &|before, dt| {
+        let outcome = std::cell::Cell::new(Cas::Mismatch);
+        self.hold_releases();
+        let prev = self.atomic_step(place, &|before, dt| {
             // a 128-bit element compares its whole pattern; a narrower one its value
             let same = if types::is_wide_int(dt) {
                 before == e
             } else {
                 raw_to_i128(before, dt) == raw_to_i128(e, edt)
             };
-            Ok(if same {
+            outcome.set(match (same, may_fail) {
+                (false, _) => Cas::Mismatch,
+                (true, true) => Cas::Spurious,
+                (true, false) => Cas::Stored,
+            });
+            Ok(if outcome.get() == Cas::Stored {
                 Val::Raw(d, ddt)
             } else {
                 Val::Raw(before, dt)
             })
-        })
+        })?;
+        self.settle_releases(outcome.get() == Cas::Stored);
+        Ok((prev, outcome.get()))
     }
 
     /// One indivisible step on an element of a global buffer or a `Shared` allocation: logged as an

@@ -142,6 +142,21 @@ impl DimExpr {
             Box::new(DimExpr::Mul(Box::new(difference), Box::new(below))),
         )
     }
+
+    /// The larger of `a` and `b`, for non-negative `a` and `b` other than the pair `(i64::MAX, 0)`.
+    #[must_use]
+    pub fn max(a: DimExpr, b: DimExpr) -> DimExpr {
+        // floor((a - b) / i64::MAX) is -1 where a < b and 0 otherwise
+        let difference = DimExpr::Sub(Box::new(a.clone()), Box::new(b));
+        let below = DimExpr::Div(
+            Box::new(difference.clone()),
+            Box::new(DimExpr::Const(i64::MAX)),
+        );
+        DimExpr::Add(
+            Box::new(a),
+            Box::new(DimExpr::Mul(Box::new(difference), Box::new(below))),
+        )
+    }
 }
 
 /// A whole-shape expression (§6.20-0002 `ShapeExpr`).
