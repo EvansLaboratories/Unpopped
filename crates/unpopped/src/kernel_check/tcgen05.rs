@@ -495,6 +495,7 @@ fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
             dst,
             shape,
             pack,
+            ..
         } => (src, col, count, dst, *shape, *pack),
         Stmt::Tcgen05St {
             dst,
@@ -523,6 +524,12 @@ fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
         ));
     }
     check_registers(k, *private, elem, shape.registers() * *count, pack)?;
+    if let Stmt::Tcgen05Ld { red: Some(r), .. } = st {
+        if pack {
+            return Err(refuse("a .red load with .pack::16b"));
+        }
+        check_ld_red(k, r, elem, shape)?;
+    }
     check_int(k, col, sc)
 }
 
@@ -581,6 +588,41 @@ const PACKED: [ElementKind; 4] = [
     ElementKind::I16,
     ElementKind::U16,
 ];
+
+/// The `.red` of a `tcgen05.ld`: `.32x32b` or `.16x32bx2`, `f32`, `i32` or `u32` elements (`.abs` and `.NaN` for
+/// `f32` only), and a `Private` result allocation of the element type.
+fn check_ld_red(
+    k: &KernelFn,
+    r: &crate::kernel::Tcgen05Reduce,
+    elem: ElementKind,
+    shape: TmemShape,
+) -> Result<(), KernelError> {
+    if !matches!(shape, TmemShape::L32B32 | TmemShape::L16B32X2 { .. }) {
+        return Err(refuse(
+            "a .red load of a shape other than .32x32b or .16x32bx2",
+        ));
+    }
+    match elem {
+        ElementKind::F32 => {}
+        ElementKind::I32 | ElementKind::U32 if !r.abs && !r.nan => {}
+        _ => {
+            return Err(refuse(
+                "a .red load of an element other than f32, or of i32 or u32 with .abs or .NaN",
+            ));
+        }
+    }
+    let ok = k.allocs.get(r.dst as usize).is_some_and(|a| {
+        a.space == MemorySpace::Private
+            && a.elem == elem
+            && matches!(a.extent, Extent::Static(n) if n >= 1)
+    });
+    if !ok {
+        return Err(refuse(
+            "a .red result that is not a Private allocation of the tensor element type",
+        ));
+    }
+    Ok(())
+}
 
 /// `tcgen05.commit` with `.multicast::cluster` (ROADMAP U95): the barrier rules of `tcgen05.commit`, a launch that
 /// names clusters, and a `U32` mask.

@@ -339,6 +339,7 @@ fn body(o: Opt) -> Vec<Stmt> {
         count: o.n,
         dst: 4,
         shape: Default::default(),
+        red: None,
         pack: false,
     };
     let store_out = counted(

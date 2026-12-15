@@ -945,7 +945,8 @@ impl<'a> Machine<'a> {
                 dst,
                 shape,
                 pack,
-            } => self.tcgen05_ld(*src, col, *count, *dst, *shape, *pack)?,
+                red,
+            } => self.tcgen05_ld(*src, col, *count, *dst, *shape, *pack, red.as_ref())?,
             Stmt::Tcgen05St {
                 dst,
                 col,

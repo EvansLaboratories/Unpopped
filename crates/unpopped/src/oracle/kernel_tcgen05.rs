@@ -17,7 +17,7 @@ use super::kernel_wgmma::ReadMark;
 use super::{Val, store_val};
 use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
-use crate::kernel::{Place, Stmt, Tcgen05BlockScale, Tcgen05ScaleKind, TmemShape};
+use crate::kernel::{Place, Stmt, Tcgen05BlockScale, Tcgen05Reduce, Tcgen05ScaleKind, TmemShape};
 use unpopped_vocab::ElementKind;
 
 /// Lanes of tensor memory, rows of `A` and of `D`.
@@ -495,9 +495,14 @@ impl Machine<'_> {
         dst: u32,
         shape: TmemShape,
         pack: bool,
+        red: Option<&Tcgen05Reduce>,
     ) -> Result<(), KernelTrap> {
+        let mut seen = Vec::new();
         for (r, at) in self.tmem_cells(src, col, count, shape, pack)? {
             let mut v = self.alloc_load(src, &cell(at))?;
+            if let Val::Raw(bits, _) = v {
+                seen.push(bits as u32);
+            }
             if pack {
                 v = self.low_half_as(v, src, dst);
             }
@@ -506,6 +511,11 @@ impl Machine<'_> {
                 .as_mut()
                 .expect("tmem_cells found a launch context")
                 .mark_tmem_load(src, at);
+        }
+        if let Some(red) = red {
+            let dt = self.alloc_k.allocs[src as usize].elem;
+            let out = reduce_bits(&seen, dt, red);
+            self.alloc_store(red.dst, &cell(0), Val::Raw(u128::from(out), dt))?;
         }
         Ok(())
     }
@@ -573,6 +583,37 @@ impl Machine<'_> {
                 )
             })
             .collect())
+    }
+}
+
+/// The `.red` result of `values` (32-bit patterns of `dt`): see [`Tcgen05Reduce`].
+fn reduce_bits(values: &[u32], dt: ElementKind, red: &Tcgen05Reduce) -> u32 {
+    let better = |new: bool, old: bool| if red.max { new } else { old };
+    match dt {
+        ElementKind::I32 => values
+            .iter()
+            .map(|&b| b as i32)
+            .reduce(|a, b| if better(b > a, b < a) { b } else { a })
+            .map_or(0, |v| v as u32),
+        ElementKind::U32 => values
+            .iter()
+            .copied()
+            .reduce(|a, b| if better(b > a, b < a) { b } else { a })
+            .unwrap_or(0),
+        _ => {
+            let vals = values.iter().map(|&b| {
+                let f = f32::from_bits(b);
+                if red.abs { f.abs() } else { f }
+            });
+            let nan = f32::from_bits(0x7fff_ffff);
+            if red.nan && vals.clone().any(f32::is_nan) {
+                return nan.to_bits();
+            }
+            vals.filter(|f| !f.is_nan())
+                .reduce(|a, b| if better(b > a, b < a) { b } else { a })
+                .unwrap_or(nan)
+                .to_bits()
+        }
     }
 }
 
