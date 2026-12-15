@@ -2172,10 +2172,15 @@ fn bulk_commit() -> KernelFn {
 
 /// `BulkWait`: `cp.async.bulk.wait_group`.
 fn bulk_wait() -> KernelFn {
-    f32_kernel("bulk_wait", &[], vec![Stmt::BulkWait {
+    f32_kernel(
+        "bulk_wait",
+        &[],
+        vec![Stmt::BulkWait {
             pending: 0,
             read: false,
-        }]).with_launch(block32())
+        }],
+    )
+    .with_launch(block32())
 }
 
 /// `id(x) -> x`: a callee of one `F32` parameter and one result (locals 0 and 1).
