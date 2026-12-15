@@ -95,7 +95,7 @@ fn struct_fields(body: Node<'_>, src: &str) -> Vec<FieldDef> {
 }
 
 /// The extent of a field array: a positive literal, a named constant, or arithmetic on literals (`(128) / 4`, from `vec_size / 4`).
-fn array_extent(s: Node<'_>, src: &str) -> Option<ArrSize> {
+pub(super) fn array_extent(s: Node<'_>, src: &str) -> Option<ArrSize> {
     // an extent substituted from a template argument arrives parenthesised (`data[(4)]`)
     let mut t = text(s, src).trim();
     while let Some(inner) = t.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {

@@ -130,7 +130,8 @@ impl<'s, 't> Walker<'s, 't> {
                 n,
                 format!("the address `{name}` used other than as `{name} & ~uintptr_t(3)` or `{name} & 2`"),
             ),
-            Some(Sym::Buffer(..) | Sym::Alloc(..) | Sym::Pointer(..) | Sym::ParamArray(..) | Sym::PtrArray(..)) => {
+            Some(Sym::Buffer(..) | Sym::Alloc(..) | Sym::Pointer(..) | Sym::ParamArray(..) | Sym::PtrArray(..)
+            | Sym::StructArray(..) | Sym::Row(..)) => {
                 self.not_yet(n, format!("the array or pointer `{name}` used as a value"))
             }
             // a scalar kept in memory because its address is taken: a load

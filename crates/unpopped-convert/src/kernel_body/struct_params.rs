@@ -9,7 +9,7 @@ use unpopped::kernel::StructField;
 impl<'s, 't> Walker<'s, 't> {
     /// `a.b.c`: the member a field-access chain names, if its root is a struct instance (`None` otherwise, so `threadIdx.x`
     /// and a vector member fall through to their own handling).
-    pub(super) fn resolve_member(&self, n: Node<'_>) -> R<Option<Sym>> {
+    pub(super) fn resolve_member(&mut self, n: Node<'_>) -> R<Option<Sym>> {
         let (Some(a), Some(f)) = (
             n.child_by_field_name("argument"),
             n.child_by_field_name("field"),
@@ -19,6 +19,7 @@ impl<'s, 't> Walker<'s, 't> {
         let base = match a.kind() {
             "identifier" => self.lookup(text(a, self.src)),
             "field_expression" => self.resolve_member(a)?,
+            "subscript_expression" => self.struct_element(a)?.map(Sym::Struct),
             _ => None,
         };
         let Some(Sym::Struct(inst)) = base else {
@@ -120,7 +121,8 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return Ok(None);
         };
-        if arg.kind() != "field_expression" {
+        // a field of an element of an array of structs is not a parameter's array, and resolving it here would read its index twice
+        if arg.kind() != "field_expression" || is_element_field(arg) {
             return Ok(None);
         }
         let Some(Sym::ParamArray(locals, e)) = self.resolve_member(arg)? else {
@@ -163,6 +165,9 @@ impl<'s, 't> Walker<'s, 't> {
         rhs: Node<'_>,
         out: &mut Vec<Stmt>,
     ) -> R<()> {
+        if let Sym::Element(place, ty) = m {
+            return self.assign_struct_element(((*place).clone(), ty), lhs, op, rhs, out);
+        }
         let Sym::Scalar(local, ty, fixed) = m else {
             return self.not_yet(lhs, "an assignment to a struct or array member as a whole (assign its scalar members, or an array element)");
         };
@@ -173,6 +178,33 @@ impl<'s, 't> Walker<'s, 't> {
         let value = self.compound(ScalarExpr::Local(local), ty, op, (r, rt), lhs)?;
         self.flush(out);
         out.push(Stmt::Assign { local, value });
+        Ok(())
+    }
+
+    /// `a[i].f = e` and `a[i].f += e`: a store, after a load for the compound form.
+    fn assign_struct_element(
+        &mut self,
+        (place, ty): (Place, E),
+        lhs: Node<'_>,
+        op: &str,
+        rhs: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let (r, rt) = self.expr(rhs)?;
+        let old = if op.is_empty() {
+            None
+        } else {
+            let local = self.new_local(ty);
+            self.hoisted.push(Stmt::Load {
+                local,
+                place: place.clone(),
+            });
+            Some(ScalarExpr::Local(local))
+        };
+        let zero = self.zero_of(ty, lhs)?;
+        let value = self.compound(old.unwrap_or(zero), ty, op, (r, rt), lhs)?;
+        self.flush(out);
+        out.push(Stmt::Store { place, value });
         Ok(())
     }
 
@@ -202,4 +234,10 @@ impl<'s, 't> Walker<'s, 't> {
         let src = self.struct_value(rhs, &sname)?;
         self.copy_struct(dst, &src, out)
     }
+}
+
+/// `a[i].f`: a field of a subscript.
+fn is_element_field(n: Node<'_>) -> bool {
+    n.child_by_field_name("argument")
+        .is_some_and(|a| a.kind() == "subscript_expression")
 }
