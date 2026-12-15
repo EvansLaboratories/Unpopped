@@ -487,34 +487,26 @@ fn check_block_scale(
 
 fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     // a load and a store name the same two allocations, in opposite directions
-    let (tmem, col, count, private, shape) = match st {
+    let (tmem, col, count, private, shape, pack) = match st {
         Stmt::Tcgen05Ld {
             src,
             col,
             count,
             dst,
             shape,
-        } => (src, col, count, dst, *shape),
+            pack,
+        } => (src, col, count, dst, *shape, *pack),
         Stmt::Tcgen05St {
             dst,
             col,
             count,
             src,
             shape,
-        } => (dst, col, count, src, *shape),
+            pack,
+        } => (dst, col, count, src, *shape, *pack),
         _ => unreachable!("check_ld is called for a Tcgen05Ld or a Tcgen05St"),
     };
-    let Some(launch) = k.launch.as_ref() else {
-        return Err(KernelError::ExecWithoutLaunch);
-    };
-    if !matches!(launch.subgroup, Some(s) if s.min == 32 && s.max == 32)
-        || launch.block[1] != 1
-        || launch.block[2] != 1
-    {
-        return Err(refuse(
-            "a tensor-memory load or store outside a one-dimensional launch of 32-lane subgroups",
-        ));
-    }
+    check_warp_launch(k)?;
     let elem = check_tmem(k, *tmem)?;
     if !count.is_power_of_two() || *count > shape.max_count() {
         return Err(refuse(
@@ -530,18 +522,63 @@ fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
             "a split offset that leaves the warp's 32 lanes of tensor memory",
         ));
     }
-    let ok = k.allocs.get(*private as usize).is_some_and(|a| {
-        a.space == MemorySpace::Private
-            && a.elem == elem
-            && matches!(a.extent, Extent::Static(n) if n >= shape.registers() * *count)
-    });
-    if !ok {
-        return Err(refuse(
-            "a register side that is not Private of the tensor element type and at least count long",
-        ));
-    }
+    check_registers(k, *private, elem, shape.registers() * *count, pack)?;
     check_int(k, col, sc)
 }
+
+/// The launch a tensor-memory load, store or wait needs.
+fn check_warp_launch(k: &KernelFn) -> Result<(), KernelError> {
+    let Some(launch) = k.launch.as_ref() else {
+        return Err(KernelError::ExecWithoutLaunch);
+    };
+    if !matches!(launch.subgroup, Some(s) if s.min == 32 && s.max == 32)
+        || launch.block[1] != 1
+        || launch.block[2] != 1
+    {
+        return Err(refuse(
+            "a tensor-memory load or store outside a one-dimensional launch of 32-lane subgroups",
+        ));
+    }
+    Ok(())
+}
+
+/// The register side of a load or store of `registers` 32-bit registers from tensor memory of `elem`: with `pack` it is
+/// twice as many 16-bit elements.
+fn check_registers(
+    k: &KernelFn,
+    private: u32,
+    elem: ElementKind,
+    registers: u32,
+    pack: bool,
+) -> Result<(), KernelError> {
+    let ok = k.allocs.get(private as usize).is_some_and(|a| {
+        let (typed, len) = if pack {
+            (PACKED.contains(&a.elem), 2 * registers)
+        } else {
+            (a.elem == elem, registers)
+        };
+        a.space == MemorySpace::Private && typed && matches!(a.extent, Extent::Static(n) if n >= len)
+    });
+    if ok {
+        Ok(())
+    } else if pack {
+        Err(refuse(
+            "a packed register side that is not Private of a 16-bit element type and at least twice the registers long",
+        ))
+    } else {
+        Err(refuse(
+            "a register side that is not Private of the tensor element type and at least count long",
+        ))
+    }
+}
+
+/// The element types of a `.pack::16b` / `.unpack::16b` register side.
+const PACKED: [ElementKind; 4] = [
+    ElementKind::F16,
+    ElementKind::Bf16,
+    ElementKind::I16,
+    ElementKind::U16,
+];
 
 /// `tcgen05.commit` with `.multicast::cluster` (ROADMAP U95): the barrier rules of `tcgen05.commit`, a launch that
 /// names clusters, and a `U32` mask.
@@ -598,6 +635,7 @@ pub(super) fn check_tcgen05(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), K
             }
             Ok(())
         }
+        Stmt::Tcgen05WaitLd | Stmt::Tcgen05WaitSt => check_warp_launch(k),
         _ => check_ld(k, st, sc),
     }
 }

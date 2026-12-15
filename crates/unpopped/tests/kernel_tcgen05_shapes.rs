@@ -3,14 +3,14 @@
 //! The rows below are copied from the figures: for a lane, the `(thread, register)` holding each of its columns.
 
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
-use unpopped::ir::{BinaryOp, ScalarExpr};
+use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
 use unpopped::kernel::{
     Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt, TmemShape, Unroll, check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
 use unpopped::oracle::kernel_launch::run_launch;
-use unpopped_vocab::ElementKind::U32;
+use unpopped_vocab::ElementKind::{U16, U32};
 
 const LO: TmemShape = TmemShape::L16B64 { upper: false };
 const B128: TmemShape = TmemShape::L16B128 { upper: false };
@@ -184,6 +184,7 @@ fn st(src: u32, shape: TmemShape, count: u32) -> Stmt {
         count,
         src,
         shape,
+        pack: false,
     }
 }
 
@@ -240,8 +241,10 @@ fn kernel(shape: TmemShape, count: u32, registers: u32, back: bool) -> KernelFn 
     let mut body = setup(registers);
     body.extend([
         st(1, TmemShape::L32B32, COLS),
+        Stmt::Tcgen05WaitSt,
         Stmt::barrier(Scope::Block),
         st(2, shape, count),
+        Stmt::Tcgen05WaitSt,
         Stmt::barrier(Scope::Block),
         Stmt::Tcgen05Ld {
             src: 0,
@@ -249,6 +252,7 @@ fn kernel(shape: TmemShape, count: u32, registers: u32, back: bool) -> KernelFn 
             count: ld_count,
             dst,
             shape: ld_shape,
+            pack: false,
         },
         copy_out(dst, n),
         Stmt::barrier(Scope::Block),
@@ -385,6 +389,7 @@ fn the_default_shape_is_left_out_of_stored_kernels() {
         count: 1,
         dst: 1,
         shape,
+        pack: false,
     };
     let plain = serde_json::to_string(&ld(TmemShape::L32B32)).unwrap();
     assert!(!plain.contains("shape"), "{plain}");
@@ -392,4 +397,173 @@ fn the_default_shape_is_left_out_of_stored_kernels() {
         let text = serde_json::to_string(&ld(shape)).unwrap();
         assert_eq!(serde_json::from_str::<Stmt>(&text).unwrap(), ld(shape));
     }
+}
+
+fn release() -> [Stmt; 2] {
+    let dealloc = Stmt::Tcgen05Dealloc { d: 0, ncols: COLS };
+    [Stmt::barrier(Scope::Block), thread0(dealloc)]
+}
+
+/// Fill the tensor memory's lanes, then run `tail`.
+fn stored_then(tail: Vec<Stmt>) -> KernelFn {
+    let mut body = setup(1);
+    body.extend([st(1, TmemShape::L32B32, COLS)]);
+    body.extend(tail);
+    body.extend(release());
+    launched(body, 1)
+}
+
+fn load_one() -> Stmt {
+    Stmt::Tcgen05Ld {
+        src: 0,
+        col: u(0),
+        count: 1,
+        dst: 2,
+        shape: TmemShape::L32B32,
+        pack: false,
+    }
+}
+
+/// Lane 0 of the second warp's memory is overwritten by thread 32, after the loads of the same cells.
+fn loaded_then(wait: &[Stmt]) -> KernelFn {
+    let mut tail = vec![Stmt::Tcgen05WaitSt, Stmt::barrier(Scope::Block), load_one()];
+    tail.extend_from_slice(wait);
+    tail.extend([Stmt::barrier(Scope::Block), st(2, TmemShape::L32B32, 1)]);
+    stored_then(tail)
+}
+
+#[test]
+fn a_stored_cell_is_unusable_until_the_wait() {
+    let barrier = || Stmt::barrier(Scope::Block);
+    let waited = [Stmt::Tcgen05WaitSt, barrier(), load_one()];
+    run(&stored_then(waited.to_vec())).expect("the control");
+    // the storing thread's own load, another thread's load after a barrier, and a wait that comes too late
+    for tail in [
+        vec![load_one()],
+        vec![barrier(), load_one()],
+        vec![barrier(), thread0(load_one()), Stmt::Tcgen05WaitSt],
+    ] {
+        let r = run(&stored_then(tail));
+        assert!(
+            matches!(r, Err(KernelTrap::TensorStoreUnwaited { alloc: 0 })),
+            "{r:?}"
+        );
+    }
+}
+
+#[test]
+fn a_loaded_cell_is_written_only_after_the_wait() {
+    run(&loaded_then(&[Stmt::Tcgen05WaitLd])).expect("the control");
+    // `wait::st` does not complete a load
+    for wait in [vec![], vec![Stmt::Tcgen05WaitSt]] {
+        let r = run(&loaded_then(&wait));
+        assert!(
+            matches!(r, Err(KernelTrap::WriteToInFlightAsyncRead { alloc: 0 })),
+            "{r:?}"
+        );
+    }
+}
+
+/// Every thread stores the 16-bit values `100 t + e` with `.unpack::16b`, loads them back with `.pack::16b` and stores
+/// those 8 columns further on; its whole lane then goes to `out`.
+fn packed_kernel(shape: TmemShape, registers: u32) -> KernelFn {
+    let halves = 2 * registers;
+    let spec = CastSpec {
+        to: U16,
+        round: RoundMode::NearestEven,
+        sat: Saturation::Wrap,
+    };
+    let mut body = setup(1);
+    body.extend((0..halves).map(|e| Stmt::Store {
+        place: at(3, u(e.into())),
+        value: ScalarExpr::Cast(Box::new(add(mul(tid(), u(100)), u(e.into()))), spec),
+    }));
+    let store = |src, col| Stmt::Tcgen05St {
+        dst: 0,
+        col: u(col),
+        count: 1,
+        src,
+        shape,
+        pack: true,
+    };
+    body.extend([
+        st(1, TmemShape::L32B32, COLS),
+        Stmt::Tcgen05WaitSt,
+        // the threads that write a lane are not all the thread that cleared it
+        Stmt::barrier(Scope::Block),
+        store(3, 0),
+        Stmt::Tcgen05WaitSt,
+        Stmt::Tcgen05Ld {
+            src: 0,
+            col: u(0),
+            count: 1,
+            dst: 4,
+            shape,
+            pack: true,
+        },
+        Stmt::Tcgen05WaitLd,
+        store(4, 16),
+        Stmt::Tcgen05WaitSt,
+        Stmt::barrier(Scope::Block),
+        Stmt::Tcgen05Ld {
+            src: 0,
+            col: u(0),
+            count: COLS,
+            dst: 1,
+            shape: TmemShape::L32B32,
+            pack: false,
+        },
+        copy_out(1, COLS),
+    ]);
+    body.extend(release());
+    let mut k = launched(body, 1);
+    for name in ["halves", "back"] {
+        let extent = Extent::Static(halves);
+        k.allocs
+            .push(AllocDecl::new(name, MemorySpace::Private, U16, extent));
+    }
+    k
+}
+
+#[test]
+fn packed_registers_are_the_low_halves_of_adjacent_columns() {
+    // (shape, registers of a thread, the `(lane, column, value)` cells to see)
+    let split = TmemShape::L16B32X2 {
+        upper: false,
+        split_lanes: 16,
+        split_cols: 0,
+    };
+    let cases: [(TmemShape, u32, &[(u32, u32, u32)]); 3] = [
+        (TmemShape::L32B32, 1, &[(5, 0, 500), (5, 1, 501)]),
+        // Figure 188 doubled: thread 13 is lane 3, columns 2 and 3, and lane 11 for register 1
+        (
+            B128,
+            2,
+            &[(3, 2, 1300), (3, 3, 1301), (11, 2, 1302), (11, 3, 1303)],
+        ),
+        (split, 1, &[(3, 1, 301), (19, 1, 1901)]),
+    ];
+    for (shape, registers, cells) in cases {
+        let out = run(&packed_kernel(shape, registers)).expect("runs");
+        for &(lane, col, value) in cells {
+            let row = (lane * COLS) as usize;
+            assert_eq!(out[row + col as usize], value, "{shape:?} lane {lane}");
+            assert_eq!(out[row + 16 + col as usize], value, "{shape:?} reloaded");
+        }
+    }
+}
+
+#[test]
+fn the_checker_wants_a_16_bit_register_side_of_twice_the_length_for_pack() {
+    let good = packed_kernel(TmemShape::L32B32, 1);
+    check_kernel(&good).expect("the control");
+    let mut short = good.clone();
+    short.allocs[3].extent = Extent::Static(1);
+    let mut wide = good.clone();
+    wide.allocs[3].elem = U32;
+    for k in [short, wide] {
+        assert!(check_kernel(&k).is_err());
+    }
+    let unlaunched = KernelFn::new("w", U32, vec![], vec![], Block(vec![Stmt::Tcgen05WaitLd]));
+    assert!(check_kernel(&unlaunched).is_err());
 }

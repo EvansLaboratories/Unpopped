@@ -1237,6 +1237,8 @@ fn run_phase<'a>(
         tc_reads: std::mem::take(&mut t.tc_reads),
         block: mem,
         peers,
+        tmem_loads: Vec::new(),
+        tmem_stores: Vec::new(),
         peer: None,
         global,
         scratch,

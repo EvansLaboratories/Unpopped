@@ -8,12 +8,13 @@
 //! `mbarrier` the issuer released after the write (`Tcgen05Commit`), or the read is a `DataRace`. `Tcgen05Ld` is the
 //! default `32x32b` shape: thread `l` of warp `w` reads lane `32 (w % 4) + l`; `TmemShape::cell` gives the others.
 
-use super::Val;
+use super::elem::load_val;
 use super::accum_policy::{tf32, to_f16};
 use super::float_codec::{f16_to_f64, f32_to_f16_bits};
 use super::kernel_eval::{KernelTrap, Machine};
 use super::kernel_mem::AccessKind;
 use super::kernel_wgmma::ReadMark;
+use super::{Val, store_val};
 use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
 use crate::kernel::{Place, Stmt, Tcgen05BlockScale, Tcgen05ScaleKind, TmemShape};
@@ -469,10 +470,18 @@ impl Machine<'_> {
         count: u32,
         src: u32,
         shape: TmemShape,
+        pack: bool,
     ) -> Result<(), KernelTrap> {
-        for (r, at) in self.tmem_cells(dst, col, count, shape)? {
-            let v = self.alloc_load(src, &cell(r))?;
+        for (r, at) in self.tmem_cells(dst, col, count, shape, pack)? {
+            let mut v = self.alloc_load(src, &cell(r))?;
+            if pack {
+                v = self.low_half_as(v, src, dst);
+            }
             self.alloc_store(dst, &cell(at), v)?;
+            self.ctx
+                .as_mut()
+                .expect("tmem_cells found a launch context")
+                .mark_tmem_store(dst, at);
         }
         Ok(())
     }
@@ -485,22 +494,55 @@ impl Machine<'_> {
         count: u32,
         dst: u32,
         shape: TmemShape,
+        pack: bool,
     ) -> Result<(), KernelTrap> {
-        for (r, at) in self.tmem_cells(src, col, count, shape)? {
-            let v = self.alloc_load(src, &cell(at))?;
+        for (r, at) in self.tmem_cells(src, col, count, shape, pack)? {
+            let mut v = self.alloc_load(src, &cell(at))?;
+            if pack {
+                v = self.low_half_as(v, src, dst);
+            }
             self.alloc_store(dst, &cell(r), v)?;
+            self.ctx
+                .as_mut()
+                .expect("tmem_cells found a launch context")
+                .mark_tmem_load(src, at);
         }
         Ok(())
     }
 
-    /// For each register `r` of this thread, the tensor-memory cell it moves. The whole instruction's columns must be
-    /// inside the allocation, whichever of them this thread reaches.
+    /// `tcgen05.wait::ld` (`store = false`) or `tcgen05.wait::st` by this thread.
+    pub(super) fn tmem_wait(&mut self, store: bool) -> Result<(), KernelTrap> {
+        let c = self
+            .ctx
+            .as_mut()
+            .ok_or(KernelTrap::Unsupported("tensor memory outside run_launch"))?;
+        if store {
+            c.tmem_wait_st()
+        } else {
+            c.tmem_wait_ld()
+        }
+    }
+
+    /// The low 16 bits of `v`, an element of allocation `from`, as an element of allocation `to` (zero above them).
+    fn low_half_as(&mut self, v: Val, from: u32, to: u32) -> Val {
+        let dtype = |a: u32| self.alloc_k.allocs[a as usize].elem;
+        let (from, to) = (dtype(from), dtype(to));
+        let mut bytes = [0u8; 32];
+        store_val(v, from, &mut bytes, 0);
+        bytes[2..].fill(0);
+        load_val(&bytes, 0, to)
+    }
+
+    /// For each register-side element `r` of this thread, the tensor-memory cell it moves (with `pack`, two elements
+    /// and two adjacent cells per register). The whole instruction's columns must be inside the allocation, whichever
+    /// of them this thread reaches.
     fn tmem_cells(
         &mut self,
         tmem: u32,
         col: &ScalarExpr,
         count: u32,
         shape: TmemShape,
+        pack: bool,
     ) -> Result<Vec<(usize, usize)>, KernelTrap> {
         let t = self.exec_val(ExecId::ThreadIdx(0))? as usize;
         self.require_tmem(tmem)?;
@@ -510,16 +552,23 @@ impl Machine<'_> {
             TmemShape::L16B32X2 { split_cols, .. } => split_cols as usize,
             _ => 0,
         };
-        let width = (count * shape.columns()) as usize + split;
+        let wide: u32 = if pack { 2 } else { 1 };
+        let width = (wide * count * shape.columns()) as usize + split;
         let col0 = usize::try_from(self.wgmma_int(col)?)
             .ok()
             .filter(|c| c.checked_add(width).is_some_and(|end| end <= cols))
             .ok_or(KernelTrap::AllocOutOfBounds { alloc: tmem })?;
-        Ok((0..shape.registers() * count)
-            .map(|r| {
-                let (lane, c) = shape.cell((t % 32) as u32, r);
+        Ok((0..wide * shape.registers() * count)
+            .map(|e| {
+                let (lane, c) = shape.cell((t % 32) as u32, e / wide);
+                // the split offset is part of the address, so packing widens only what is past it
+                let skip = match shape {
+                    TmemShape::L16B32X2 { split_cols, .. } if t % 32 >= 16 => split_cols,
+                    _ => 0,
+                };
+                let c = skip + wide * (c - skip) + e % wide;
                 (
-                    r as usize,
+                    e as usize,
                     (chunk + lane as usize) * cols + col0 + c as usize,
                 )
             })
