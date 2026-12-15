@@ -89,6 +89,7 @@ impl<'s, 't> Walker<'s, 't> {
             "unary_expression" => self.unary_node(n),
             "conditional_expression" => self.conditional(n),
             "cast_expression" => self.cast_node(n),
+            "compound_literal_expression" => self.braced_scalar(n),
             "update_expression" => self.update_value(n),
             "assignment_expression" => self.assignment_value(n),
             "comma_expression" => self.comma_value(n),
@@ -611,6 +612,37 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(r);
         }
         let (e, from) = self.expr(v)?;
+        Ok((self.convert_c(e, (from, to), boolean, n)?, to))
+    }
+
+    /// `uint8_t{1}`, `float{x}`, `T{}`: a scalar of the written type, zero when the braces are empty. Braces forbid a narrowing
+    /// conversion, so a source that compiles converts as `T(x)` does. A struct or vector type, or more than one element,
+    /// declines.
+    fn braced_scalar(&mut self, n: Node<'_>) -> R<(ScalarExpr, E)> {
+        let decline = "a `compound_literal_expression` expression";
+        let (Some(ty), Some(list)) = (
+            n.child_by_field_name("type"),
+            n.child_by_field_name("value"),
+        ) else {
+            return self.not_yet(n, decline);
+        };
+        let written = text(ty, self.src).trim();
+        let Ok(to) = self.ctype(written) else {
+            return self.not_yet(n, decline);
+        };
+        let mut c = list.walk();
+        let items: Vec<_> = list
+            .named_children(&mut c)
+            .filter(|i| i.kind() != "comment")
+            .collect();
+        let (e, from) = match items[..] {
+            [] => (ScalarExpr::ConstInt(0, E::I32), E::I32),
+            [one] if !matches!(one.kind(), "initializer_list" | "initializer_pair") => {
+                self.expr(one)?
+            }
+            _ => return self.not_yet(n, decline),
+        };
+        let boolean = self.is_bool_name(written);
         Ok((self.convert_c(e, (from, to), boolean, n)?, to))
     }
 }
