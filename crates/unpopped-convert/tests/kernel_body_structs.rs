@@ -122,9 +122,7 @@ fn what_cannot_be_scalarized_declines_by_name() {
         "pointer field",
     );
     not_yet(
-        &format!(
-            "struct Q {{ float a; }};\nstruct P {{ Q q; }};\n{h} P x[2]; out[0] = 1.0f; }}"
-        ),
+        &format!("struct Q {{ float a; }};\nstruct P {{ Q q; }};\n{h} P x[2]; out[0] = 1.0f; }}"),
         "array of structs",
     );
     not_yet(
