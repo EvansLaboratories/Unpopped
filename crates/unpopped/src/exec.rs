@@ -448,8 +448,8 @@ pub struct TileShape {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tf32: bool,
     /// The bit operation of a `B1` operand tile (ROADMAP U75): a `TileMma` combines the bits of `A` and `B` with it and
-    /// counts the set bits into its `S32` sum. Every `B1` tile has one and no other tile does. Statement only: lowering is
-    /// held.
+    /// counts the set bits into its `S32` sum. Every `B1` tile has one and no other tile does. Lowered to the PTX `.b1`
+    /// atom or to a scalar-word `popc` only (`mma_b1`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bit_op: Option<crate::mma::BitOp>,
 }
