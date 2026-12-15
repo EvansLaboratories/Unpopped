@@ -516,7 +516,7 @@ pub fn binary_fn(name: &str) -> Option<BinaryOp> {
     Some(match name {
         "fmaxf" | "fmax" => BinaryOp::FmaxIeee,
         "fminf" | "fmin" => BinaryOp::FminIeee,
-        "powf" => BinaryOp::Pow,
+        "pow" | "powf" => BinaryOp::Pow,
         "atan2f" => BinaryOp::Atan2,
         "copysignf" => BinaryOp::Copysign,
         _ => return None,

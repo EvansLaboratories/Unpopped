@@ -12,8 +12,9 @@ use unpopped::oracle::kernel_eval::KernelTrap;
 use unpopped::oracle::kernel_launch::run_launch;
 use unpopped_vocab::ElementKind;
 
-const ALL: [HardwareCounter; 3] = [
+const ALL: [HardwareCounter; 4] = [
     HardwareCounter::SmId,
+    HardwareCounter::SmCount,
     HardwareCounter::Clock,
     HardwareCounter::GlobalTimer,
 ];

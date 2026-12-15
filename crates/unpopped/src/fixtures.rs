@@ -28,8 +28,8 @@ use crate::kernel::{
     CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter, KernelError,
     KernelFn, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major, MbarClusterOp,
     MbarClusterTarget, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart,
-    PtrBase, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody, Tcgen05CpShape,
-    TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
+    PtrBase, PtrCompareOp, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody,
+    Tcgen05CpShape, TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -121,6 +121,7 @@ variants! {
     SetPtr { .. },
     StorePtr { .. },
     PtrToInt { .. },
+    PtrCompare { .. },
     If { .. },
     For { .. },
     While { .. },
@@ -154,6 +155,7 @@ variants! {
     MatrixLoad { .. },
     MbarInit { .. },
     MbarArrive { .. },
+    MbarArriveDrop { .. },
     MbarCompleteTx { .. },
     MbarWait { .. },
     MbarExpectTx { .. },
@@ -194,6 +196,7 @@ variants! {
     Tcgen05St { .. },
     Tcgen05WaitLd,
     Tcgen05WaitSt,
+    Tcgen05Fence { .. },
     CopyAsync { .. },
     CopyBulk { .. },
     CopyBulkMulticast { .. },
@@ -521,6 +524,20 @@ fn ptr_to_int() -> KernelFn {
     k
 }
 
+/// `PtrCompare`: whether a pointer equals itself.
+fn ptr_compare() -> KernelFn {
+    let mut k = set_ptr();
+    k.name = "ptr_compare".into();
+    k.locals.push(LocalDecl::scalar(ElementKind::Bool));
+    k.body.0.push(Stmt::PtrCompare {
+        local: 1,
+        op: PtrCompareOp::Eq,
+        lhs: 0,
+        rhs: 0,
+    });
+    k
+}
+
 /// `If`: a branch.
 fn if_() -> KernelFn {
     f32_kernel(
@@ -652,6 +669,7 @@ fn atomic_cas_weak() -> KernelFn {
             old: Some(0),
             stored: 1,
             order: MemoryOrder::Relaxed,
+            failure: MemoryOrder::Relaxed,
             scope: Scope::Device,
         }],
     )
@@ -1204,6 +1222,17 @@ fn mbar_init() -> KernelFn {
     .with_allocs(vec![mbar_alloc()])
 }
 
+/// `MbarArriveDrop`: arrive at an `mbarrier` and leave it. Needs a `Shared` 64-bit element.
+fn mbar_arrive_drop() -> KernelFn {
+    f32_kernel(
+        "mbar_arrive_drop",
+        &[],
+        vec![Stmt::MbarArriveDrop { bar: bar() }],
+    )
+    .with_launch(block32())
+    .with_allocs(vec![mbar_alloc()])
+}
+
 /// `MbarArrive`: arrive at an `mbarrier`. Needs a `Shared` 64-bit element.
 fn mbar_arrive() -> KernelFn {
     f32_kernel(
@@ -1667,6 +1696,7 @@ fn tcgen05_ld() -> KernelFn {
             dst: 1,
             shape: TmemShape::default(),
             red: None,
+            compress: None,
             pack: false,
         }],
     )
@@ -1680,6 +1710,16 @@ fn tcgen05_ld() -> KernelFn {
 /// `Tcgen05WaitLd`: `tcgen05.wait::ld`.
 fn tcgen05_wait_ld() -> KernelFn {
     f32_kernel("tcgen05_wait_ld", &[], vec![Stmt::Tcgen05WaitLd]).with_launch(warpgroup())
+}
+
+/// `Tcgen05Fence`: `tcgen05.fence::after_thread_sync`.
+fn tcgen05_fence() -> KernelFn {
+    f32_kernel(
+        "tcgen05_fence",
+        &[],
+        vec![Stmt::Tcgen05Fence { after: true }],
+    )
+    .with_launch(warpgroup())
 }
 
 /// `Tcgen05WaitSt`: `tcgen05.wait::st`.
@@ -2132,7 +2172,15 @@ fn bulk_commit() -> KernelFn {
 
 /// `BulkWait`: `cp.async.bulk.wait_group`.
 fn bulk_wait() -> KernelFn {
-    f32_kernel("bulk_wait", &[], vec![Stmt::BulkWait { pending: 0 }]).with_launch(block32())
+    f32_kernel(
+        "bulk_wait",
+        &[],
+        vec![Stmt::BulkWait {
+            pending: 0,
+            read: false,
+        }],
+    )
+    .with_launch(block32())
 }
 
 /// `id(x) -> x`: a callee of one `F32` parameter and one result (locals 0 and 1).
@@ -2290,6 +2338,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("SetPtr", k(set_ptr())),
         ("StorePtr", k(store_ptr())),
         ("PtrToInt", k(ptr_to_int())),
+        ("PtrCompare", k(ptr_compare())),
         ("If", k(if_())),
         ("For", k(for_())),
         ("While", k(while_())),
@@ -2323,6 +2372,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("MatrixLoad", k(matrix_load())),
         ("MbarInit", k(mbar_init())),
         ("MbarArrive", k(mbar_arrive())),
+        ("MbarArriveDrop", k(mbar_arrive_drop())),
         ("MbarCompleteTx", k(mbar_complete_tx())),
         ("MbarWait", k(mbar_wait())),
         ("MbarExpectTx", k(mbar_expect_tx())),
@@ -2363,6 +2413,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Tcgen05St", k(tcgen05_st())),
         ("Tcgen05WaitLd", k(tcgen05_wait_ld())),
         ("Tcgen05WaitSt", k(tcgen05_wait_st())),
+        ("Tcgen05Fence", k(tcgen05_fence())),
         ("CopyAsync", k(copy_async())),
         ("CopyBulk", k(copy_bulk())),
         ("CopyBulkMulticast", k(copy_bulk_multicast())),
@@ -2570,13 +2621,14 @@ pub fn fixtures_integer() -> Vec<(&'static str, Fixture)> {
 }
 
 /// The fixtures whose `Shared` 64-bit `mbarrier` (or a copy's barrier) wants a **`U64` compute type** (ROADMAP U62, vulkane: spirv
-/// stops them at "not a static shared array of the compute dtype"): `MbarInit`, `MbarArrive`, `MbarCompleteTx`, `MbarWait`,
+/// stops them at "not a static shared array of the compute dtype"): `MbarInit`, `MbarArrive`, `MbarArriveDrop`, `MbarCompleteTx`, `MbarWait`,
 /// `MbarExpectTx`, `MbarTestWait`, `MbarInitFence`, `MbarInval`, `MbarCluster`, `CopyBulk`, `CopyBulkMulticast`, `CopyUnpack`, `Tcgen05Commit` and `Tcgen05CommitMulticast`, with a `U64` compute type, at their simplest launch.
 #[must_use]
 pub fn fixtures_u64_compute() -> Vec<(&'static str, Fixture)> {
-    const NAMES: [&str; 14] = [
+    const NAMES: [&str; 15] = [
         "MbarInit",
         "MbarArrive",
+        "MbarArriveDrop",
         "MbarCompleteTx",
         "MbarWait",
         "MbarExpectTx",
@@ -2663,8 +2715,10 @@ pub fn needs(name: &str) -> &'static str {
         "MatrixLoad" | "MatrixStore" => "warp launch, shared tile",
         "TileLoad" | "TileMma" | "TileFill" | "TileConvert" | "TileShape" | "TileStore"
         | "TileAxpby" => "launch, tile allocations",
-        "MbarInit" | "MbarArrive" | "MbarCompleteTx" | "MbarWait" | "MbarExpectTx"
-        | "MbarTestWait" | "MbarInitFence" | "MbarInval" | "AsyncCopyArrive" => "launch, mbarrier",
+        "MbarInit" | "MbarArrive" | "MbarArriveDrop" | "MbarCompleteTx" | "MbarWait"
+        | "MbarExpectTx" | "MbarTestWait" | "MbarInitFence" | "MbarInval" | "AsyncCopyArrive" => {
+            "launch, mbarrier"
+        }
         "CopyAsync" | "CopyBulkStore" | "CopyBulkReduce" => "launch, shared tile",
         "CopyBulkCluster" | "StoreAsyncCluster" => {
             "launch, two-block cluster, shared tile, mbarrier"
@@ -2690,7 +2744,9 @@ pub fn needs(name: &str) -> &'static str {
         "Tcgen05CommitMulticast" => "warpgroup launch, two-block cluster, mbarrier",
         "Tcgen05Ld" | "Tcgen05St" => "warpgroup launch, tensor memory",
         "Tcgen05Alloc" | "Tcgen05Dealloc" => "warpgroup launch, tensor memory",
-        "Tcgen05RelinquishPermit" | "Tcgen05WaitLd" | "Tcgen05WaitSt" => "warpgroup launch",
+        "Tcgen05RelinquishPermit" | "Tcgen05WaitLd" | "Tcgen05WaitSt" | "Tcgen05Fence" => {
+            "warpgroup launch"
+        }
         "CollectiveTuple" | "Call" | "CallTuple" | "LaunchGrid" | "ExternCall" => "module",
         _ => "",
     }
@@ -2731,11 +2787,11 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
-        // U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
-        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `LoadLanes` and `StoreLanes`
+        // `PtrCompare` one, U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
+        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            117,
+            120,
             "the Stmt variants this list was written for"
         );
     }
@@ -2933,6 +2989,7 @@ mod tests {
         let mut want = [
             "MbarInit",
             "MbarArrive",
+            "MbarArriveDrop",
             "MbarCompleteTx",
             "MbarWait",
             "MbarExpectTx",

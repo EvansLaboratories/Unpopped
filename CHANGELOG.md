@@ -15,6 +15,72 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.141.0` — **BREAKING**: `Stmt::BulkWait` gains `read` (TK 23)
+
+`Stmt::BulkWait { pending }` becomes `BulkWait { pending, read }` (`read` defaults to false when read from serde). With `read` the wait ends when the older bulk groups have finished reading their `Shared` sources (`cp.async.bulk.wait_group.read`): the sources may be written again, the destinations stay in flight, and a wait without `read` is still owed before the kernel ends. It is a wait only; no bulk copy or store is added. The serial C emitter still declines the bulk statements by name. NVIDIA only. Verified by two tests in `tests/kernel_bulk_store.rs`, each with a control.
+
+— lane: unpopped-leaves
+
+---
+
+## `0.140.0` — **BREAKING**: `Stmt::MbarArriveDrop`, `mbarrier.arrive_drop` (CUDA 21)
+
+A new `Stmt` variant `MbarArriveDrop { bar }`: an arrival that also lowers the arrival count every later phase of the barrier expects. It is the same release-class atomic access with the same traps as `MbarArrive`, and it counts threads only (no transaction bytes, no copy). The oracle models it; the serial C emitter declines it by name, like the other `mbarrier` statements. NVIDIA only. Verified by a fixture and `tests/kernel_mbar_drop.rs`, whose control (the same sequence with a plain arrival) deadlocks.
+
+— lane: unpopped-leaves
+
+---
+
+## `0.139.0` — **BREAKING**: `Stmt::AtomicCasWeak` gains a `failure` order (Mojo 61)
+
+`Stmt::AtomicCasWeak` now carries a second memory order, `failure`: the order of the load when the exchange does not store (a mismatch or a spurious failure), as C++ `compare_exchange_weak` has two. The checker admits `Relaxed`, `Acquire` or `SeqCst` for it; a failed exchange stores nothing, so it cannot release. The reference interpreter applies `order` when it stores and `failure` when it does not, so a failed exchange acquires only if `failure` does (test `the_failure_order_decides_what_a_failed_exchange_acquires`). Code that builds the statement adds `failure`; `Relaxed` keeps the old release-and-acquire-free failure path, but note the old single `order` also acquired on failure. NVIDIA only; the serial C emitter still declines the statement by name.
+
+— lane: unpopped-leaves
+
+---
+
+## `0.138.1` — docs: addendum to the 2026-12-13 re-score for the MMA and tensor-memory rows
+
+Adds `docs/ir-union-evidence/rescore-2026-12-15-mma.md`: which "still missing" entries of the MMA, wgmma and tensor-memory rows changed with the builds since `94af3f1b` (16-lane shapes, load/store waits, `ld.red`, `.spcompress`, wgmma `.b1`), and which stay open or held. No score moves between Open, Partial and Built. No code change.
+
+---
+
+## `0.138.0` — **BREAKING**: `Stmt::PtrCompare`, pointer comparison
+
+A new statement `Stmt::PtrCompare { local, op, lhs, rhs }` (`PtrCompareOp::{Eq, Lt}`) declares a `Bool` local from two pointer locals of one element type: pointers into one memory compare by element offset, `==` of two different memories is false, and `<` of two different memories traps in the interpreter. The checker takes it in the entry function only; `unpopped-cpu-c` declines it by name. Verified by `tests/kernel_ptr_compare.rs` (a mutant turning `<` into `<=` is caught).
+
+`unpopped::lift::binary_fn` maps `pow` as well as `powf` to `BinaryOp::Pow`, so a kernel body calling `pow(double, double)` lifts (it declined before). Verified by `kernel_body_binary_libm_bitcasts::pow_lifts_in_both_spellings_for_float_and_double`.
+
+---
+
+## `0.137.1` — `HardwareCounter::SmCount`, the multiprocessor count (ThunderKittens 44)
+
+A new `HardwareCounter` variant `SmCount`: a `U32` read of the number of streaming multiprocessors (PTX `%nsmid`), the same for every thread. It is a bare number: Unpopped derives no grid, slice or iteration count from it. The checker types it as `U32`; the reference interpreter and the serial C emitter refuse it by name, like the other counters. NVIDIA only. Verified by `tests/kernel_hardware_counters.rs`.
+
+— lane: unpopped-leaves
+
+---
+
+## `0.137.0` — **BREAKING**: `Stmt::Tcgen05Ld::compress`, `tcgen05.ld.spcompress`
+
+Adds `Tcgen05Compress` and the field `compress` to `Stmt::Tcgen05Ld` (every literal of the statement names it): a load that keeps two of every four `f32` values by `max`/`min`, optionally `.abs`, and writes the kept values in column order to `dst` and a 2-bit index per kept value to a `U32` word allocation, with `.red` taking the same operator. Interpreter and checker only, NVIDIA only; no emitter lowers it and the sparse MMA that would consume the result stays held. PTX 9.5 states the selection, NaN and `-0.0` rules and the 4-bit index placement (Figure 43) but not the 2-bit one, and leaves ties implementation-specific; the model narrows the figure's order and keeps the lower column on a tie, both documented as not to be relied on. Ten tests in `tests/kernel_tcgen05_compress.rs` (hand-worked values; five seeded oracle mutants each fail at least one).
+
+---
+
+## `0.136.1` — docs: the MMA atom coverage table and the U7 row at origin/main ba848267
+
+Refreshes `docs/mma-atom-coverage.md` (it still said the 2:4 sparse `m16n8k16` atoms, wgmma mixed types, f16 accumulators, `.b1`, block-scaled tcgen05 and the tcgen05 data movement were not built) and rewrites the stacked ROADMAP U7 row as built, refused, declined, blocked and held. Two findings are recorded: block-scaled K = 256 is not a shape (PTX 9.5 Table 50 lists no dense K = 256 for a block-scaled kind), and `.kind::mxf8f6f4` at K = 64 stays refused because PTX 9.5 (`scale_vec::1X`) and CUTLASS `mma_traits_sm107.hpp` (a 32-element scale block over K = 64) disagree on its scale count. The refusal test now names that conflict. No code change.
+
+---
+
+## `0.136.0` — **BREAKING**: `Stmt::Tcgen05Fence`, `tcgen05.fence::before_thread_sync` and `::after_thread_sync` (CUDA 24, CuTe 53)
+
+A new `Stmt` variant `Tcgen05Fence { after }`: an ordering statement between a thread's asynchronous tcgen05 operations and its thread synchronization. It takes no count and waits for nothing. The checker needs a warp-multiple launch, the oracle treats it as an ordering edge that changes no state and traps nothing, and the serial C emitter declines it by name. NVIDIA only; other emitters decline it. Verified by a fixture and by `tests/kernel_tcgen05_fence.rs`.
+
+— lane: unpopped-leaves
+
+---
+
 ## `0.135.0` — **BREAKING**: `Stmt::Tcgen05Ld::red` (`tcgen05.ld.red`), `Wgmma` on `B1` operands (U7)
 
 `Stmt::Tcgen05Ld` gains `red: Option<Tcgen05Reduce>` (`tcgen05.ld.red.{min,max}{.abs}{.NaN}`): each thread also reduces the values it loaded to one, written to element 0 of a `Private` allocation. `.32x32b` and `.16x32bx2` only; `f32` elements take `.abs` and `.NaN`, `i32` and `u32` take neither. The new field is not defaulted in a struct literal, so a literal of `Tcgen05Ld` must add `red: None` (the stored text is unchanged). `.spcompress` is not modelled.

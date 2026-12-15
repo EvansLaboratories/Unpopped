@@ -573,6 +573,7 @@ impl Walk<'_> {
             | Stmt::SetPtr { .. }
             | Stmt::StorePtr { .. }
             | Stmt::PtrToInt { .. }
+            | Stmt::PtrCompare { .. }
             | Stmt::LaunchGrid { .. }
             | Stmt::MaskedStore { .. }
             | Stmt::Assume { .. }
@@ -624,6 +625,7 @@ impl Walk<'_> {
             | Stmt::Tcgen05RelinquishPermit
             | Stmt::Tcgen05WaitLd
             | Stmt::Tcgen05WaitSt
+            | Stmt::Tcgen05Fence { .. }
             | Stmt::AsyncCommit
             | Stmt::AsyncWait { .. }
             | Stmt::CopyBulkStore { .. }
@@ -635,6 +637,7 @@ impl Walk<'_> {
             | Stmt::BulkWait { .. }
             | Stmt::MbarInit { .. }
             | Stmt::MbarArrive { .. }
+            | Stmt::MbarArriveDrop { .. }
             | Stmt::MbarCompleteTx { .. }
             | Stmt::MbarExpectTx { .. }
             | Stmt::MbarInitFence
