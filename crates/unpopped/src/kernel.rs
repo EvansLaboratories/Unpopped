@@ -1415,6 +1415,28 @@ pub enum Stmt {
         /// The scope the atomicity holds at.
         scope: Scope,
     },
+    /// Compare-and-exchange that **may fail spuriously** (C++ `compare_exchange_weak`): as [`Stmt::AtomicCas`], except
+    /// that it may leave an element equal to `expected` unchanged. `old` then equals `expected`, so it cannot tell the two
+    /// apart: `stored` receives whether `desired` was written. `order` is used whether or not it stores (a separate
+    /// failure order is not modelled). The
+    /// reference interpreter fails each thread's first execution of each such statement that would have stored.
+    /// `unpopped-cpu-c` declines it: it spells no `Bool` local.
+    AtomicCasWeak {
+        /// The element.
+        place: Place,
+        /// The value it is compared with.
+        expected: ScalarExpr,
+        /// The value stored on a match.
+        desired: ScalarExpr,
+        /// The local that receives the value found.
+        old: Option<u32>,
+        /// The `Bool` local that receives whether `desired` was stored.
+        stored: u32,
+        /// The memory order.
+        order: MemoryOrder,
+        /// The scope the atomicity holds at.
+        scope: Scope,
+    },
     /// Declare `local` as the **reduction over every device's copy** of the element a [`Place::Multicast`] names (PTX
     /// `multimem.ld_reduce`, ROADMAP U12 slice 4; the one `Stmt` U12 adds, so a breaking change). `op` combines the
     /// devices' values: `Add`, `Min` or `Max` on `I32`/`U32` (exact; `Add` wraps), `Add` on `F32`, and `Add`, `Min`

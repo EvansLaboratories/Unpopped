@@ -548,6 +548,7 @@ impl Walk<'_> {
             | Stmt::Assign { .. }
             | Stmt::AtomicRmw { .. }
             | Stmt::AtomicCas { .. }
+            | Stmt::AtomicCasWeak { .. }
             | Stmt::MbarTestWait { .. }
             | Stmt::MulticastLoadReduce { .. }
             | Stmt::Collective { .. }
@@ -840,6 +841,13 @@ impl Walk<'_> {
                     self.mark(*local);
                 }
             }
+            // whether it stored depends on the order too, and on whether it failed spuriously
+            Stmt::AtomicCasWeak { old, stored, .. } => {
+                self.mark(*stored);
+                if let Some(local) = old {
+                    self.mark(*local);
+                }
+            }
             // whether the phase has completed depends on when this thread asks
             Stmt::MbarTestWait { result, .. } => self.mark(*result),
             _ => unreachable!("defines is called for local-defining statements only"),
@@ -1022,6 +1030,12 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             Stmt::Call { result, .. } => result.as_slice().iter().for_each(|r| one(*r, defs)),
             Stmt::MbarTestWait { result, .. } => one(*result, defs),
             Stmt::AtomicRmw { old, .. } | Stmt::AtomicCas { old, .. } => {
+                if let Some(l) = old {
+                    one(*l, defs);
+                }
+            }
+            Stmt::AtomicCasWeak { old, stored, .. } => {
+                one(*stored, defs);
                 if let Some(l) = old {
                     one(*l, defs);
                 }

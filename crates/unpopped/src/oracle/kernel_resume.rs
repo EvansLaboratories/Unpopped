@@ -261,7 +261,10 @@ impl<'a> Machine<'a> {
                 self.exec_simple(st)?;
             }
             // the schedule points: where another block can observe this one
-            Stmt::AtomicRmw { .. } | Stmt::AtomicCas { .. } | Stmt::Fence { .. } => {
+            Stmt::AtomicRmw { .. }
+            | Stmt::AtomicCas { .. }
+            | Stmt::AtomicCasWeak { .. }
+            | Stmt::Fence { .. } => {
                 self.exec_simple(st)?;
                 return Ok(self.yields.then_some(Stop::Yield));
             }

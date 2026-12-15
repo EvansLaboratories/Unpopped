@@ -946,6 +946,7 @@ struct ThreadRun<'a> {
     /// The `Shared` elements its `Tcgen05Mma` operations read that no `Tcgen05Commit` of its has covered.
     tc_reads: Vec<(u32, usize)>,
     steps: u64,
+    weak_failed: Vec<usize>,
     started: bool,
     status: Status,
     /// The function the thread is in (the entry unless it is inside a call) and its buffer map.
@@ -1040,6 +1041,7 @@ fn start_block<'a>(b: &BlockRun<'a>) -> BlockState<'a> {
             wg_fence: Default::default(),
             tc_reads: Vec::new(),
             steps: 0,
+            weak_failed: Vec::new(),
             started: false,
             status: Status::Runnable,
             fn_idx: b.module.map_or(0, |(_, e)| e),
@@ -1253,6 +1255,7 @@ fn run_phase<'a>(
     m.locals = std::mem::take(&mut t.locals);
     m.ptr_arrays = std::mem::take(&mut t.ptr_arrays);
     m.steps = t.steps;
+    m.weak_failed = std::mem::take(&mut t.weak_failed);
     m.limit = b.limit;
     m.yields = b.yields;
     let pending = std::mem::take(&mut t.pending);
@@ -1270,6 +1273,7 @@ fn run_phase<'a>(
     t.locals = std::mem::take(&mut m.locals);
     t.ptr_arrays = std::mem::take(&mut m.ptr_arrays);
     t.steps = m.steps;
+    t.weak_failed = std::mem::take(&mut m.weak_failed);
     t.fn_idx = m.fn_idx;
     t.bufmap = std::mem::take(&mut m.bufmap);
     let launched = std::mem::take(&mut m.launched);
@@ -1630,6 +1634,7 @@ mod tests {
                 wg_fence: Default::default(),
                 tc_reads: Vec::new(),
                 steps: 0,
+                weak_failed: Vec::new(),
                 started: true,
                 status: *s,
                 fn_idx: 0,
