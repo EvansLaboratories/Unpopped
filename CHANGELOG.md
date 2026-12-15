@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.132.0` — **BREAKING**: `Stmt::Tcgen05Ld` and `Tcgen05St` take a `shape`, with the four 16-lane `tcgen05` shapes (U7)
+
+`TmemShape` adds `.16x64b`, `.16x128b`, `.16x256b` and `.16x32bx2` to the `.32x32b` that was modelled (PTX ISA 9.5 9.7.18.2.3, Figures 186-190). `TmemShape::cell` gives the lane and column of each thread's registers, and the checker and the interpreter use it. `count` is PTX's `.num`, bounded by the shape (Table 61), and the register side holds `shape.registers() * count` elements. The new field defaults to `.32x32b` and is left out of stored text, so stored kernels parse and print as before; code that builds either variant must name it. Interpreter only; only an NVIDIA emitter lowers these statements. Not modelled: `tcgen05.wait`, `.pack`/`.unpack`, load with reduce or compression, lane bases other than 0 and 16 within a warp's lanes. The order of registers across repetitions of `.16x128b` and `.16x256b` is read by analogy: the figures draw one. Tests: `kernel_tcgen05_shapes`.
+
+---
+
 ## `0.131.15` — CUDA vector kernel parameters passed by value (`unpopped-convert`)
 
 The C-family walker lifts a by-value vector kernel parameter (`float2 v`, `cuFloatComplex alpha`, `int4 n`) as one struct

@@ -752,6 +752,105 @@ pub enum MbarClusterTarget {
     Mask(ScalarExpr),
 }
 
+/// The `.shape` of a [`Stmt::Tcgen05Ld`] or [`Stmt::Tcgen05St`] (PTX ISA 9.5 9.7.18.2.3, Figures 186-190): which
+/// tensor-memory cells each thread of a warp moves. A shape is `lanes x bits-per-lane`; a lane cell is 32 bits.
+///
+/// A warp reaches its own 32 lanes. A 16-lane shape names one half of them (`upper`: the second 16). `.num`, the
+/// statement's `count`, repeats the base shape along the columns, and repetition `k`'s registers follow repetition
+/// `k - 1`'s. (The PTX figures draw one repetition of `.16x128b` and `.16x256b`; the order of further ones is read by
+/// analogy with `.32x32b` and `.16x64b`, whose figures draw two.) Lane bases other than 0 and 16 are not modelled.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TmemShape {
+    /// `.32x32b`: thread `t` has lane `t`, one register per column.
+    #[default]
+    L32B32,
+    /// `.16x64b`: thread `t` has lane `8 (t % 2) + t / 4`; one register, column `(t / 2) % 2` of the two.
+    L16B64 {
+        /// The second 16 lanes of the warp's 32.
+        upper: bool,
+    },
+    /// `.16x128b`: register `h` of two is lane `8 h + t / 4`, column `t % 4` of the four.
+    L16B128 {
+        /// The second 16 lanes of the warp's 32.
+        upper: bool,
+    },
+    /// `.16x256b`: registers `2h` and `2h + 1` of four are lane `8 h + t / 4`, columns `2 (t % 4)` and the next.
+    L16B256 {
+        /// The second 16 lanes of the warp's 32.
+        upper: bool,
+    },
+    /// `.16x32bx2`: two `.16x32b` accesses. Threads 0 to 15 have lane `t` at the address; threads 16 to 31 have
+    /// lane `t - 16` at the address plus `immHalfSplitoff`, given here as its two parts.
+    L16B32X2 {
+        /// The second 16 lanes of the warp's 32 for the first access.
+        upper: bool,
+        /// The lane part of `immHalfSplitoff`.
+        split_lanes: u32,
+        /// The column part of `immHalfSplitoff`.
+        split_cols: u32,
+    },
+}
+
+impl TmemShape {
+    /// Whether this is `.32x32b`, the default, which stored kernels leave out.
+    pub fn is_default(&self) -> bool {
+        *self == TmemShape::L32B32
+    }
+
+    /// Registers each thread moves per repetition.
+    pub fn registers(self) -> u32 {
+        match self {
+            TmemShape::L16B128 { .. } => 2,
+            TmemShape::L16B256 { .. } => 4,
+            _ => 1,
+        }
+    }
+
+    /// Columns of a lane one repetition covers.
+    pub fn columns(self) -> u32 {
+        match self {
+            TmemShape::L32B32 | TmemShape::L16B32X2 { .. } => 1,
+            TmemShape::L16B64 { .. } => 2,
+            TmemShape::L16B128 { .. } => 4,
+            TmemShape::L16B256 { .. } => 8,
+        }
+    }
+
+    /// The largest `.num` (PTX ISA 9.5 Table 61).
+    pub fn max_count(self) -> u32 {
+        match self {
+            TmemShape::L16B128 { .. } => 64,
+            TmemShape::L16B256 { .. } => 32,
+            _ => 128,
+        }
+    }
+
+    /// The `(lane, column)` of register `r` of thread `t` (0 to 31 in its warp), counted from the warp's first lane
+    /// and the statement's `col`. `r` runs over `registers() * count`.
+    pub fn cell(self, t: u32, r: u32) -> (u32, u32) {
+        let base = |upper: bool| if upper { 16 } else { 0 };
+        let first = (r / self.registers()) * self.columns();
+        let h = r % self.registers();
+        match self {
+            TmemShape::L32B32 => (t, first),
+            TmemShape::L16B64 { upper } => (base(upper) + 8 * (t % 2) + t / 4, first + (t / 2) % 2),
+            TmemShape::L16B128 { upper } => (base(upper) + 8 * h + t / 4, first + t % 4),
+            TmemShape::L16B256 { upper } => (
+                base(upper) + 8 * (h / 2) + t / 4,
+                first + 2 * (t % 4) + h % 2,
+            ),
+            TmemShape::L16B32X2 {
+                upper,
+                split_lanes,
+                split_cols,
+            } => match t.checked_sub(16) {
+                None => (base(upper) + t, first),
+                Some(u) => (base(upper) + split_lanes + u, split_cols + first),
+            },
+        }
+    }
+}
+
 /// The `.shape`, with the `.multicast` it requires, of a [`Stmt::Tcgen05Cp`] (PTX ISA 9.5 9.7.18.9.2). A shape is
 /// `lanes x bits-per-lane` of tensor memory (9.7.18.2.3), so a 256-bit shape fills 8 columns and a 128-bit one 4.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2333,25 +2432,31 @@ pub enum Stmt {
         #[serde(default)]
         mask32: bool,
     },
-    /// `tcgen05.ld.32x32b`: each thread reads `count` consecutive columns from `col` of its tensor-memory lane into
-    /// elements `0..count` of its `Private` allocation `dst`. Warp `w` of the block reaches lanes `32 * (w % 4)` ..
-    /// `+ 32`, and its lane `l` reads lane `32 * (w % 4) + l`. Not a rendezvous in the oracle (the reads are logged
-    /// accesses, ordered by the barrier the consumer waited on); `tcgen05.wait::ld`, `.16x64b` and the other shapes are not
-    /// modelled.
+    /// `tcgen05.ld`: each thread reads tensor memory into its `Private` allocation `dst`; [`TmemShape::cell`] says
+    /// which cell register `r` (element `r` of `dst`) takes, for `r` in `0 .. shape.registers() * count`. Warp `w` of
+    /// the block reaches lanes `32 * (w % 4)` .. `+ 32`; with the default `.32x32b` its lane `l` reads `count`
+    /// consecutive columns from `col` of lane `32 * (w % 4) + l`. Not a rendezvous in the oracle (the reads are logged
+    /// accesses, ordered by the barrier the consumer waited on); `tcgen05.wait::ld`, `.pack::16b`, `.red` and
+    /// `.spcompress` are not modelled.
+    ///
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
     Tcgen05Ld {
         /// The `Tensor` allocation read.
         src: u32,
         /// The first column. An integer expression.
         col: ScalarExpr,
-        /// How many columns: a power of two, 1 to 128.
+        /// `.num`, the repetitions of `shape` (columns, for `.32x32b`): a power of two up to `shape.max_count()`.
         count: u32,
-        /// The `Private` allocation receiving them (at least `count` elements of the tensor element type).
+        /// The `Private` allocation receiving them (at least `shape.registers() * count` elements of the tensor
+        /// element type).
         dst: u32,
+        /// Which cells each thread moves.
+        #[serde(default, skip_serializing_if = "TmemShape::is_default")]
+        shape: TmemShape,
     },
-    /// `tcgen05.st.32x32b` (union rows CuTe 46, Triton 59, CUTLASS 67): each thread writes elements `0..count` of its
-    /// `Private` allocation `src` into `count` consecutive columns from `col` of its tensor-memory lane, the lane
-    /// [`Stmt::Tcgen05Ld`] reads. Two warps of one block that reach the same lane race. `tcgen05.wait::st` and the
-    /// other shapes are not modelled.
+    /// `tcgen05.st` (union rows CuTe 46, Triton 59, CUTLASS 67): each thread writes its `Private` allocation `src`
+    /// into the cells [`Stmt::Tcgen05Ld`] of the same `shape` reads. Two threads that write one cell race, so do two
+    /// warps of one block that reach the same lane. `tcgen05.wait::st` and `.unpack::16b` are not modelled.
     ///
     /// **NVIDIA only:** emitters for other manufacturers decline it.
     Tcgen05St {
@@ -2359,10 +2464,14 @@ pub enum Stmt {
         dst: u32,
         /// The first column. An integer expression.
         col: ScalarExpr,
-        /// How many columns: a power of two, 1 to 128.
+        /// `.num`, the repetitions of `shape` (columns, for `.32x32b`): a power of two up to `shape.max_count()`.
         count: u32,
-        /// The `Private` allocation holding them (at least `count` elements of the tensor element type).
+        /// The `Private` allocation holding them (at least `shape.registers() * count` elements of the tensor element
+        /// type).
         src: u32,
+        /// Which cells each thread moves.
+        #[serde(default, skip_serializing_if = "TmemShape::is_default")]
+        shape: TmemShape,
     },
     /// An asynchronous copy of `elems` contiguous elements from the global buffer place `src` to the `Shared`
     /// allocation place `dst`, issued by one thread (`cp.async`; ROADMAP U8 S1, `docs/options-u8-copy-atoms.md`). It

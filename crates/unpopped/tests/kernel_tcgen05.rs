@@ -338,6 +338,7 @@ fn body(o: Opt) -> Vec<Stmt> {
         col: u(D_COL),
         count: o.n,
         dst: 4,
+        shape: Default::default(),
     };
     let store_out = counted(
         0,

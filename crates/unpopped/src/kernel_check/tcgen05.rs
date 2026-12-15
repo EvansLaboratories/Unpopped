@@ -9,6 +9,7 @@ use super::{Scope, check_expr};
 use crate::exec::{Extent, MemorySpace};
 use crate::kernel::{
     KernelError, KernelFn, OperandLayout, Place, Stmt, Tcgen05BlockScale, Tcgen05ScaleKind,
+    TmemShape,
 };
 use crate::types::{self, Ty};
 use unpopped_vocab::ElementKind;
@@ -486,19 +487,21 @@ fn check_block_scale(
 
 fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     // a load and a store name the same two allocations, in opposite directions
-    let (tmem, col, count, private) = match st {
+    let (tmem, col, count, private, shape) = match st {
         Stmt::Tcgen05Ld {
             src,
             col,
             count,
             dst,
-        } => (src, col, count, dst),
+            shape,
+        } => (src, col, count, dst, *shape),
         Stmt::Tcgen05St {
             dst,
             col,
             count,
             src,
-        } => (dst, col, count, src),
+            shape,
+        } => (dst, col, count, src, *shape),
         _ => unreachable!("check_ld is called for a Tcgen05Ld or a Tcgen05St"),
     };
     let Some(launch) = k.launch.as_ref() else {
@@ -513,15 +516,24 @@ fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
         ));
     }
     let elem = check_tmem(k, *tmem)?;
-    if !count.is_power_of_two() || *count > 128 {
+    if !count.is_power_of_two() || *count > shape.max_count() {
         return Err(refuse(
-            "a column count that is not a power of two up to 128",
+            "a .num that is not a power of two up to the shape's largest",
+        ));
+    }
+    if matches!(
+        shape,
+        TmemShape::L16B32X2 { upper, split_lanes, .. }
+            if split_lanes > if upper { 0 } else { 16 }
+    ) {
+        return Err(refuse(
+            "a split offset that leaves the warp's 32 lanes of tensor memory",
         ));
     }
     let ok = k.allocs.get(*private as usize).is_some_and(|a| {
         a.space == MemorySpace::Private
             && a.elem == elem
-            && matches!(a.extent, Extent::Static(n) if n >= *count)
+            && matches!(a.extent, Extent::Static(n) if n >= shape.registers() * *count)
     });
     if !ok {
         return Err(refuse(
