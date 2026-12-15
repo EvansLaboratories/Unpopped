@@ -675,6 +675,9 @@ pub enum GridRegisterOp {
 pub enum HardwareCounter {
     /// The id of the streaming multiprocessor the thread is on, a `U32` (PTX `%smid`). It may change while a thread runs.
     SmId,
+    /// The number of streaming multiprocessors on the device, a `U32` (PTX `%nsmid`). The same for every thread. It is a bare
+    /// number: nothing in Unpopped derives a grid, slice or iteration count from it.
+    SmCount,
     /// The per-multiprocessor cycle counter, a `U64` (PTX `%clock64`).
     Clock,
     /// The device-wide nanosecond timer, a `U64` (PTX `%globaltimer`).
@@ -685,7 +688,7 @@ impl HardwareCounter {
     /// The type of the value read.
     pub fn result_type(self) -> unpopped_vocab::ElementKind {
         match self {
-            Self::SmId => unpopped_vocab::ElementKind::U32,
+            Self::SmId | Self::SmCount => unpopped_vocab::ElementKind::U32,
             Self::Clock | Self::GlobalTimer => unpopped_vocab::ElementKind::U64,
         }
     }
