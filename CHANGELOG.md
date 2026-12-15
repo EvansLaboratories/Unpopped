@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.134.1` — Added
+
+`unpopped-convert` lifts a deduced template call whose body casts to the deduced parameter (`static_cast<T>`, `reinterpret_cast<T*>`). It declined as a body naming the parameter.
+
+---
+
 ## `0.134.0` — **BREAKING**: `Stmt::Tcgen05WaitLd` / `Tcgen05WaitSt` and `.pack::16b` / `.unpack::16b` on `tcgen05.ld` / `.st` (U7)
 
 Union rows of `tcgen05.wait` and pack/unpack, oracle and checker only (serial C refuses; NVIDIA only). Source: PTX ISA 9.5
