@@ -597,6 +597,7 @@ impl Walk<'_> {
             | Stmt::MaskedSync { .. }
             | Stmt::CopyAsync { .. }
             | Stmt::CopyBulk { .. }
+            | Stmt::PrefetchBulk { .. }
             | Stmt::CopyBulkMulticast { .. }
             | Stmt::MbarCluster { .. }
             | Stmt::CopyUnpack { .. }
