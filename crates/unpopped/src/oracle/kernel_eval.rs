@@ -520,6 +520,7 @@ impl<'a> Machine<'a> {
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }
             | Stmt::ScheduleHint { .. }
+            | Stmt::PrefetchBulk { .. }
             | Stmt::RegisterBudget { .. }
             | Stmt::Fence { .. } => {
                 self.exec_simple(st)?;
@@ -857,7 +858,9 @@ impl<'a> Machine<'a> {
             Stmt::GridDepLaunchDependents => {}
             // a scheduling hint has no meaning: nothing to do (ROADMAP U55)
             // neither has a value: a hint, and a register budget no result depends on
-            Stmt::ScheduleHint { .. } | Stmt::RegisterBudget { .. } => {}
+            // a prefetch is a hint: it fills no cache here and faults on nothing
+            Stmt::ScheduleHint { .. } | Stmt::PrefetchBulk { .. } | Stmt::RegisterBudget { .. } => {
+            }
             Stmt::CopyAsync {
                 dst,
                 src,
