@@ -714,6 +714,7 @@ impl<'a> Walk<'a> {
             Stmt::PrefetchTensor {
                 src, map, coords, ..
             } => self.tensor_read(*src, map, coords),
+            Stmt::PrefetchBulk { src, .. } => self.read(src),
             Stmt::TensorMapReplace { map, .. } => self.write(map),
             Stmt::CopyTensorStore {
                 dst,

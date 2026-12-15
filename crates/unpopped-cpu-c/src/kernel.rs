@@ -332,6 +332,8 @@ impl Emitter<'_> {
             Stmt::Assume { .. }
             // a scheduling hint has no meaning: ignoring it is always correct (ROADMAP U55)
             | Stmt::ScheduleHint { .. }
+            // a prefetch hint fills a cache the serial C does not have
+            | Stmt::PrefetchBulk { .. }
             // serial C has no register file to divide
             | Stmt::RegisterBudget { .. }
             | Stmt::Fence { .. }

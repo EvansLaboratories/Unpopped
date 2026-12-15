@@ -3014,6 +3014,17 @@ pub enum Stmt {
         #[serde(default)]
         read: bool,
     },
+    /// Ask for `elems` consecutive elements of a global buffer, from `src`, to be brought into the L2 cache
+    /// (`cp.async.bulk.prefetch.L2.global`): the 1-D form, with no tensor map (see [`Stmt::PrefetchTensor`] for the tile
+    /// form). A hint: it changes no value, completes on nothing and is never a fault, so the interpreter and
+    /// `unpopped-cpu-c` run it as nothing. `elems` times the element size is a multiple of 16 bytes, as for
+    /// [`Stmt::CopyBulk`]. **Only an NVIDIA emitter lowers it**; emitters for other manufacturers decline it by name.
+    PrefetchBulk {
+        /// The first element: a place of a readable global buffer.
+        src: Place,
+        /// How many consecutive elements.
+        elems: u32,
+    },
     /// Call another kernel of the same [`Module`]: `result = callee(args...)`. The callee is a
     /// [`KernelFn`] (PM ruling 2026-11-02 on `docs/options-u3-remainder.md`, R1a); `callee` indexes
     /// [`Module::fns`]. Alone, `check_kernel` refuses it (the callee lives in the module); `check_module` resolves it

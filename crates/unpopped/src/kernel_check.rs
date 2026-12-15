@@ -771,6 +771,7 @@ fn check_sync_stmt(
             async_copy::check_async(k, st, sc)?;
         }
         Stmt::CopyBulk { .. } => mbar::check_copy_bulk(k, st, sc)?,
+        Stmt::PrefetchBulk { .. } => mbar::check_prefetch_bulk(k, st, sc)?,
         Stmt::CopyBulkMulticast { .. } => mbar::check_copy_bulk_multicast(k, st, sc)?,
         Stmt::MbarCluster { .. } => mbar::check_mbar_cluster(k, st, sc)?,
         Stmt::CopyUnpack { .. } => mbar::check_copy_unpack(k, st, sc)?,
@@ -1245,6 +1246,7 @@ fn check_stmt(
         | Stmt::TileShape { .. }
         | Stmt::TileStore { .. }
         | Stmt::CopyBulk { .. }
+        | Stmt::PrefetchBulk { .. }
         | Stmt::CopyBulkMulticast { .. }
         | Stmt::MbarCluster { .. }
         | Stmt::CopyUnpack { .. }

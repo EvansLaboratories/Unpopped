@@ -68,6 +68,24 @@ pub(super) fn check_copy_bulk(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(),
     Ok(())
 }
 
+/// Check a `Stmt::PrefetchBulk`: a readable global buffer place and a size that is a multiple of 16 bytes.
+pub(super) fn check_prefetch_bulk(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::PrefetchBulk { src, elems } = st else {
+        unreachable!("check_prefetch_bulk is called for a PrefetchBulk");
+    };
+    let Place::Logical { buffer, .. } = src else {
+        return Err(refuse_bulk("a source that is not a global buffer place"));
+    };
+    let (se, role) = check_place(k, src, sc)?;
+    if !role.reads() {
+        return Err(KernelError::ReadFromWriteOnly { buffer: *buffer });
+    }
+    if (elem_bits(se) * *elems as usize) % 128 != 0 || *elems == 0 {
+        return Err(refuse_bulk("a size that is not a multiple of 16 bytes"));
+    }
+    Ok(())
+}
+
 /// Check a `Stmt::CopyBulkStore`: a `Shared` source, a writable global destination of the same element type, and a size
 /// that is a multiple of 16 bytes.
 pub(super) fn check_copy_bulk_store(
