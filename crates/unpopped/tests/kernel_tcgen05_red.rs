@@ -112,6 +112,7 @@ fn store_then_load(n: u32, shape: TmemShape, red: Option<Tcgen05Reduce>) -> Vec<
             shape,
             pack: false,
             red,
+            compress: None,
         },
         Stmt::Load {
             local: 0,
@@ -270,6 +271,7 @@ fn an_unreduced_load_stores_no_red_in_its_text() {
         shape: TmemShape::L32B32,
         pack: false,
         red,
+        compress: None,
     };
     assert!(!serde_json::to_string(&ld(None)).unwrap().contains("red"));
     let text = serde_json::to_string(&ld(red(true, false, false))).unwrap();
