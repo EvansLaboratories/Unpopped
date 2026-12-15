@@ -191,6 +191,10 @@ impl<'s, 't> Walker<'s, 't> {
                 ),
                 _ => (Some(d), None),
             };
+            if let Some(a) = id.filter(|i| i.kind() == "array_declarator" && value.is_none()) {
+                self.struct_array_declaration(sname, a, out)?;
+                continue;
+            }
             let Some(id) = id.filter(|i| i.kind() == "identifier") else {
                 return self.not_yet(d, "a struct declarator that is not a plain name");
             };
@@ -214,7 +218,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// The struct a value expression names (a struct local, parameter or member), which must be of type `sname`.
-    pub(super) fn struct_value(&self, v: Node<'_>, sname: &str) -> R<Rc<StructInst>> {
+    pub(super) fn struct_value(&mut self, v: Node<'_>, sname: &str) -> R<Rc<StructInst>> {
         let sym = match v.kind() {
             "identifier" => self.lookup(text(v, self.src)),
             "field_expression" => self.resolve_member(v)?,
