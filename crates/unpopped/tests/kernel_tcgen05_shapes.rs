@@ -161,24 +161,34 @@ fn at(alloc: u32, index: ScalarExpr) -> Place {
 const COLS: u32 = 32;
 const THREADS: u32 = 64;
 
-/// Two warps. Each thread clears its lane, stores `1000 t + r` with `shape`, then either loads its whole lane raw or,
-/// with `back`, loads with the same shape; what it loaded goes to `out[t * COLS ..]`.
-fn kernel(shape: TmemShape, count: u32, registers: u32, back: bool) -> KernelFn {
-    let decl = |name, space, n| AllocDecl::new(name, space, U32, Extent::Static(n));
-    let thread0 = |st| Stmt::If {
+fn add(a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
+    ScalarExpr::Add(Box::new(a), Box::new(b))
+}
+
+fn mul(a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
+    ScalarExpr::Mul(Box::new(a), Box::new(b))
+}
+
+fn thread0(st: Stmt) -> Stmt {
+    Stmt::If {
         cond: ScalarExpr::Binary(BinaryOp::CmpEq, Box::new(tid()), Box::new(u(0))),
         then: Block(vec![st]),
         els: Block(vec![]),
-    };
-    let st = |src, shape, count| Stmt::Tcgen05St {
+    }
+}
+
+fn st(src: u32, shape: TmemShape, count: u32) -> Stmt {
+    Stmt::Tcgen05St {
         dst: 0,
         col: u(0),
         count,
         src,
         shape,
-    };
-    let add = |a, b| ScalarExpr::Add(Box::new(a), Box::new(b));
-    let mul = |a, b| ScalarExpr::Mul(Box::new(a), Box::new(b));
+    }
+}
+
+/// Allocates the columns, zeroes the raw side and fills the fragment with `1000 t + r`.
+fn setup(registers: u32) -> Vec<Stmt> {
     let mut body = vec![
         thread0(Stmt::Tcgen05Alloc { d: 0, ncols: COLS }),
         Stmt::barrier(Scope::Block),
@@ -191,11 +201,43 @@ fn kernel(shape: TmemShape, count: u32, registers: u32, back: bool) -> KernelFn 
         place: at(2, u(r.into())),
         value: add(mul(tid(), u(1000)), u(r.into())),
     }));
+    body
+}
+
+/// Writes the first `n` elements of the allocation `src` to `out[t * COLS ..]`.
+fn copy_out(src: u32, n: u32) -> Stmt {
+    let index = add(mul(tid(), u(COLS.into())), ScalarExpr::Local(1));
+    Stmt::For {
+        unroll: Unroll::None,
+        local: 1,
+        start: u(0),
+        end: u(n.into()),
+        step: u(1),
+        body: Block(vec![
+            Stmt::Load {
+                local: 0,
+                place: at(src, ScalarExpr::Local(1)),
+            },
+            Stmt::Store {
+                place: Place::Logical {
+                    buffer: 0,
+                    coords: vec![index],
+                },
+                value: ScalarExpr::Local(0),
+            },
+        ]),
+    }
+}
+
+/// Two warps. Each thread clears its lane, stores `1000 t + r` with `shape`, then either loads its whole lane raw or,
+/// with `back`, loads with the same shape; what it loaded goes to `out[t * COLS ..]`.
+fn kernel(shape: TmemShape, count: u32, registers: u32, back: bool) -> KernelFn {
     let (dst, ld_shape, ld_count, n) = if back {
         (2, shape, count, registers)
     } else {
         (1, TmemShape::L32B32, COLS, COLS)
     };
+    let mut body = setup(registers);
     body.extend([
         st(1, TmemShape::L32B32, COLS),
         Stmt::barrier(Scope::Block),
@@ -208,29 +250,15 @@ fn kernel(shape: TmemShape, count: u32, registers: u32, back: bool) -> KernelFn 
             dst,
             shape: ld_shape,
         },
-        Stmt::For {
-            unroll: Unroll::None,
-            local: 1,
-            start: u(0),
-            end: u(n.into()),
-            step: u(1),
-            body: Block(vec![
-                Stmt::Load {
-                    local: 0,
-                    place: at(dst, ScalarExpr::Local(1)),
-                },
-                Stmt::Store {
-                    place: Place::Logical {
-                        buffer: 0,
-                        coords: vec![add(mul(tid(), u(COLS.into())), ScalarExpr::Local(1))],
-                    },
-                    value: ScalarExpr::Local(0),
-                },
-            ]),
-        },
+        copy_out(dst, n),
         Stmt::barrier(Scope::Block),
         thread0(Stmt::Tcgen05Dealloc { d: 0, ncols: COLS }),
     ]);
+    launched(body, registers)
+}
+
+fn launched(body: Vec<Stmt>, registers: u32) -> KernelFn {
+    let decl = |name, space, n| AllocDecl::new(name, space, U32, Extent::Static(n));
     let launch = LaunchShape::new([THREADS, 1, 1], [1, 1, 1]).with_subgroup(32, 32);
     let mut k = KernelFn::new(
         "shapes",
