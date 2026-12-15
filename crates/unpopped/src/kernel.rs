@@ -88,6 +88,22 @@ pub enum ParamKind {
         /// The number of pointers.
         len: u32,
     },
+    /// A pointer argument of a called function (`docs/design-pointer-group.md` piece 2a): the caller's pointer local, passed
+    /// by value. It is readable as the pointer local `local` (declared with `LocalDecl::pointer(elem, space)`, in scope
+    /// everywhere, never set). `space` is a written one: a call checks that the argument's local names the same space, never
+    /// that a space is found out. `role` says what the pointer may be used for in the callee, and every base the caller's
+    /// argument may name must allow it. A launched entry function has none (the host supplies no pointer).
+    Pointer {
+        /// Element type of the pointee.
+        #[serde(with = "crate::text::ek")]
+        elem: ElementKind,
+        /// The space the pointer is declared in (never `Generic`).
+        space: MemorySpace,
+        /// What the callee may do through it.
+        role: BufferRole,
+        /// The pointer local it is bound to.
+        local: u32,
+    },
     /// A group of scalar arguments passed together (ROADMAP U23): each field is readable as its own local, exactly as a
     /// [`ParamKind::Scalar`] is. The group describes a layout (offsets, size, alignment) and carries no thread-set, memory-kind
     /// or copy-count annotation and chooses no storage: that no-annotation rule is the U23 guard
@@ -146,6 +162,26 @@ impl Param {
         Self {
             name: name.into(),
             kind: ParamKind::PtrArray { elem, role, len },
+        }
+    }
+
+    /// A pointer parameter of a called function: a pointer to `elem` in the written `space`, bound to the pointer local `local`,
+    /// that the callee uses as `role` allows (`docs/design-pointer-group.md` piece 2a).
+    #[must_use]
+    pub fn pointer(
+        name: impl Into<String>,
+        (elem, space): (ElementKind, MemorySpace),
+        role: BufferRole,
+        local: u32,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            kind: ParamKind::Pointer {
+                elem,
+                space,
+                role,
+                local,
+            },
         }
     }
 
@@ -3109,6 +3145,8 @@ pub enum CallArg {
     Buffer(u32),
     /// The caller's allocation (by index into [`KernelFn::allocs`]), passed by alias.
     Alloc(u32),
+    /// The caller's set pointer local, passed by value to a [`ParamKind::Pointer`] parameter of the same element type and space.
+    Ptr(u32),
     /// A struct passed by value to a [`ParamKind::Struct`] parameter (ROADMAP U23): one expression per field, in the
     /// callee's field order, each of that field's type. Layout only: the callee sees its fields as scalars.
     Struct(Vec<ScalarExpr>),

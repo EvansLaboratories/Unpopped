@@ -13,7 +13,7 @@ array parameter, and both pointer/integer conversions. A pointer cannot cross a 
 1. **Comparison (built: `Stmt::PtrCompare`, `PtrCompareOp`, `tests/kernel_ptr_compare.rs`).** The result is a `Bool` local; it reports no address space and no pass uses it to change a pointer. `unpopped-cpu-c` declines it by name (it spells no `Bool` local). `PtrExpr` stays as it is; a new statement declares a `Bool` local from two pointer locals
    (`==`, `<`). Defined when both point into the same memory; `==` of two different memories is false; an order
    between two different memories traps in the interpreter. Small, no aliasing effect.
-2. **Call parameters and results.** `CallArg::Ptr(local)` and a pointer parameter whose declared space and pointee
+2. **Call parameters and results (parameters with a stated space built: `ParamKind::Pointer`, `CallArg::Ptr`, `tests/kernel_ptr_call.rs`; the join is a check at each call site and rewrites nothing; results and a `Generic` parameter are not built).** `CallArg::Ptr(local)` and a pointer parameter whose declared space and pointee
    the argument must match (`Generic` takes any). The checker joins the bases a parameter can name over every call
    site, so roles, effects and races stay what they are inside one function. A recursive call joins to a fixed point.
    A pointer result is the same join on the return. This is the largest piece and the one the three front ends need.

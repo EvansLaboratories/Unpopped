@@ -78,6 +78,14 @@ pub(super) fn bases(k: &KernelFn) -> Vec<Vec<PtrBase>> {
     let mut sets = Vec::new();
     collect(&k.body, &mut sets);
     let mut out = vec![Vec::new(); k.locals.len()];
+    // a pointer parameter names its own slot, which the caller's argument fills
+    for (i, p) in k.params.iter().enumerate() {
+        if let ParamKind::Pointer { local, .. } = p.kind {
+            if let Some(v) = out.get_mut(local as usize) {
+                v.push(PtrBase::Buffer(i as u32));
+            }
+        }
+    }
     let mut changed = true;
     while changed {
         changed = false;
@@ -200,6 +208,9 @@ pub(super) fn check_set_ptr(
 ) -> Result<(), KernelError> {
     check_ptr_value(k, local, value, sc)?;
     let i = local as usize;
+    if sc.param_local[i] {
+        return refuse(local, "a pointer parameter that the function sets");
+    }
     if !sc.in_scope[i] {
         sc.in_scope[i] = true;
         sc.ever_declared[i] = true;
@@ -365,7 +376,68 @@ pub(super) fn check_ptr_to_int(k: &KernelFn, from: u32, sc: &Scope) -> Result<()
     in_scope(k, from, sc)
 }
 
-/// The two pointers a `PtrCompare` compares: set, in the entry function, with one pointee type (their spaces may differ).
+/// A pointer parameter's local: declared as a pointer to the parameter's element in its (written) space, in scope everywhere, and
+/// never set by the function.
+pub(super) fn declare_param(
+    k: &KernelFn,
+    sc: &mut Scope,
+    (elem, space): (ElementKind, MemorySpace),
+    local: u32,
+) -> Result<(), KernelError> {
+    let i = local as usize;
+    let Some(d) = k.locals.get(i) else {
+        return Err(KernelError::UnknownLocal { local });
+    };
+    if sc.in_scope[i] {
+        return Err(KernelError::Redeclared { local });
+    }
+    if space == MemorySpace::Generic {
+        return refuse(local, "a pointer parameter in the Generic space");
+    }
+    if d.pointer != Some(space) || d.elem != elem || d.array.is_some() {
+        return refuse(local, "a pointer parameter and its local differ");
+    }
+    sc.in_scope[i] = true;
+    sc.ever_declared[i] = true;
+    sc.param_local[i] = true;
+    Ok(())
+}
+
+/// Why the caller's pointer local `l` cannot be passed to a pointer parameter `(elem, space, role)`: it is set, in scope, of the
+/// same element and written space, and every base it may name allows the role the callee uses it with. This is a fact about the
+/// call and nothing is rewritten by it.
+pub(super) fn check_ptr_arg(
+    k: &KernelFn,
+    l: u32,
+    (elem, space, role): (ElementKind, MemorySpace, BufferRole),
+    sc: &Scope,
+) -> Option<&'static str> {
+    let Ok((have_elem, have_space)) = pointee(k, l) else {
+        return Some("a pointer argument that is not a pointer local");
+    };
+    if in_scope(k, l, sc).is_err() {
+        return Some("a pointer argument that is not set here");
+    }
+    if have_elem != elem {
+        return Some("a pointer argument of a different element type than its parameter");
+    }
+    if have_space != space {
+        return Some("a pointer argument in a different space than its parameter");
+    }
+    let bases = &sc.ptr_bases[l as usize];
+    if bases.is_empty() {
+        return Some("a pointer argument that names no base the checker knows");
+    }
+    match role_of(k, l, bases) {
+        Ok(have) if (role.reads() && !have.reads()) || (role.writes() && !have.writes()) => {
+            Some("a pointer argument whose bases do not allow what the callee does with it")
+        }
+        Ok(_) => None,
+        Err(_) => Some("a pointer argument that may name both a read-only and a write-only base"),
+    }
+}
+
+/// The two pointers a `PtrCompare` compares: set, with one pointee type (their spaces may differ).
 pub(super) fn check_ptr_compare(
     k: &KernelFn,
     lhs: u32,
@@ -380,7 +452,6 @@ pub(super) fn check_ptr_compare(
             "a pointer compared with a pointer to another element type",
         );
     }
-    entry_only(lhs, sc)?;
     in_scope(k, lhs, sc)?;
     in_scope(k, rhs, sc)
 }
@@ -428,10 +499,12 @@ fn check_base(
 
 /// What may be done through a pointer: loads only if every base it can name is readable, stores only if every one
 /// is writable.
-fn role(k: &KernelFn, local: u32, bases: &[PtrBase]) -> Result<BufferRole, KernelError> {
+fn role_of(k: &KernelFn, local: u32, bases: &[PtrBase]) -> Result<BufferRole, KernelError> {
     let of = |b: &PtrBase| match *b {
         PtrBase::Buffer(p) => match k.params.get(p as usize).map(|p| &p.kind) {
-            Some(ParamKind::Buffer { role, .. }) => (role.reads(), role.writes()),
+            Some(ParamKind::Buffer { role, .. } | ParamKind::Pointer { role, .. }) => {
+                (role.reads(), role.writes())
+            }
             _ => (false, false),
         },
         PtrBase::Alloc(a) => {
@@ -467,6 +540,6 @@ pub(super) fn check_ptr_place(
     let (elem, _) = pointee(k, local)?;
     in_scope(k, local, sc)?;
     integer(k, local, offset, sc)?;
-    let role = role(k, local, &sc.ptr_bases[local as usize])?;
+    let role = role_of(k, local, &sc.ptr_bases[local as usize])?;
     Ok((elem, role))
 }

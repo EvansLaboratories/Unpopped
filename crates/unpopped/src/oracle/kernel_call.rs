@@ -8,7 +8,7 @@
 use super::kernel_eval::{ALLOC_BIND, KernelArg, KernelTrap, Machine, check_restrict_bindings};
 use super::kernel_resume::{Frame, extern_reference};
 use crate::ir::ScalarExpr;
-use crate::kernel::{CallArg, KernelFn, Module, ParamKind, check_module};
+use crate::kernel::{CallArg, KernelFn, Module, ParamKind, PtrBase, check_module};
 use crate::types::Ty;
 
 /// Run function `entry` of `m` on `args` (one per parameter, in order). Buffers are updated in place.
@@ -248,6 +248,18 @@ impl<'a> Machine<'a> {
                 }
                 (CallArg::Alloc(a), ParamKind::Buffer { .. }) => {
                     bound.bufmap.push(ALLOC_BIND + *a as usize);
+                }
+                (CallArg::Ptr(l), ParamKind::Pointer { local, .. }) => {
+                    // the callee's pointer names this parameter's slot, which maps to the memory the caller's names (an
+                    // allocation is the entry function's, so its base passes unchanged)
+                    let slot = bound.bufmap.len() as u32;
+                    let (base, at) = self.pointer(*l)?;
+                    let (base, root) = match base {
+                        PtrBase::Buffer(b) => (PtrBase::Buffer(slot), self.root(b)),
+                        PtrBase::Alloc(_) => (base, usize::MAX),
+                    };
+                    bound.scalars.push((*local, super::Val::Ptr(base, at)));
+                    bound.bufmap.push(root);
                 }
                 _ => return Err(KernelTrap::ArgMismatch("a call argument and its parameter")),
             }

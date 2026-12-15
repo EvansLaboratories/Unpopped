@@ -117,6 +117,16 @@ pub(crate) fn check_kernel_with(
                     declare_param_local(k, &mut sc, f.ty, f.local)?;
                 }
             }
+            ParamKind::Pointer {
+                elem, space, local, ..
+            } => {
+                if entry {
+                    return Err(KernelError::TypeMismatch {
+                        what: "a pointer parameter on a function nothing calls (the host supplies no pointer)",
+                    });
+                }
+                pointer::declare_param(k, &mut sc, (*elem, *space), *local)?;
+            }
             ParamKind::Buffer { .. } | ParamKind::PtrArray { .. } => {}
         }
     }
@@ -1039,6 +1049,13 @@ fn check_call_arg(
             }
             Ok(())
         }
+        (
+            CallArg::Ptr(l),
+            ParamKind::Pointer {
+                elem, space, role, ..
+            },
+        ) => pointer::check_ptr_arg(k, *l, (*elem, *space, *role), sc)
+            .map_or(Ok(()), |what| bad(what)),
         (CallArg::Group(g), p) => check_group_arg(k, (i, *g), p, sc),
         _ => bad("an argument of a different kind than its parameter"),
     }

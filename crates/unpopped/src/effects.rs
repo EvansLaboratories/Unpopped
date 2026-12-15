@@ -106,7 +106,7 @@ pub fn module_effects(m: &Module, entry: u32) -> Option<KernelEffects> {
             let mut next = all[f].clone();
             for (callee, args) in &w.sites {
                 if let Some(c) = all.get(*callee as usize) {
-                    absorb(&mut next, c, args);
+                    absorb(&mut next, c, (args, &w.pointers));
                 }
             }
             if next != all[f] {
@@ -124,13 +124,24 @@ fn add_scope(v: &mut Vec<Scope>, s: Scope) {
     }
 }
 
-fn absorb(into: &mut KernelEffects, callee: &KernelEffects, args: &[CallArg]) {
+fn absorb(
+    into: &mut KernelEffects,
+    callee: &KernelEffects,
+    (args, pointers): (&[CallArg], &BTreeMap<u32, BTreeSet<Storage>>),
+) {
     let map = |from: &BTreeSet<Storage>, to: &mut BTreeSet<Storage>| {
         for s in from {
             let Storage::Buffer(p) = s else { continue };
             match args.get(*p as usize) {
                 Some(CallArg::Buffer(b)) => to.insert(Storage::Buffer(*b)),
                 Some(CallArg::Alloc(a)) => to.insert(Storage::Alloc(*a)),
+                // a pointer argument: whatever the caller's pointer may name
+                Some(CallArg::Ptr(l)) => {
+                    let named = pointers.get(l).into_iter().flatten().copied();
+                    let before = to.len();
+                    to.extend(named);
+                    to.len() != before
+                }
                 _ => false,
             };
         }
@@ -169,6 +180,15 @@ fn walk(k: &KernelFn) -> Walk<'_> {
 /// The storage each pointer local, and each pointer array, may name over all its assignments.
 fn pointer_storage(k: &KernelFn, sets: &PointerSets<'_>) -> BTreeMap<u32, BTreeSet<Storage>> {
     let mut pointers: BTreeMap<u32, BTreeSet<Storage>> = BTreeMap::new();
+    // a pointer parameter names its own slot, which a caller's argument fills (`absorb`)
+    for (i, p) in k.params.iter().enumerate() {
+        if let crate::kernel::ParamKind::Pointer { local, .. } = p.kind {
+            pointers
+                .entry(local)
+                .or_default()
+                .insert(Storage::Buffer(i as u32));
+        }
+    }
     let mut changed = true;
     while changed {
         changed = false;

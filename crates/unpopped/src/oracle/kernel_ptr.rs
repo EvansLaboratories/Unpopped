@@ -54,7 +54,7 @@ impl Machine<'_> {
         }
     }
 
-    fn pointer(&self, local: u32) -> Result<(PtrBase, i64), KernelTrap> {
+    pub(super) fn pointer(&self, local: u32) -> Result<(PtrBase, i64), KernelTrap> {
         match self.locals[local as usize] {
             Some(Val::Ptr(base, at)) => Ok((base, at)),
             _ => Err(KernelTrap::Unsupported("a pointer read before it is set")),
@@ -165,6 +165,14 @@ impl Machine<'_> {
         (self.alloc_k.params.len() + self.alloc_k.allocs.len()) as u64
     }
 
+    /// The memory a base names in the running function: the root argument of a buffer (two parameters may alias one), or the allocation.
+    fn base_key(&self, base: PtrBase) -> usize {
+        match base {
+            PtrBase::Buffer(b) => self.root(b),
+            PtrBase::Alloc(a) => super::kernel_eval::ALLOC_BIND + a as usize,
+        }
+    }
+
     /// Run a `PtrCompare`: pointers into one memory compare by element offset; into two memories `==` is false and `<` traps.
     pub(super) fn ptr_compare(
         &mut self,
@@ -174,7 +182,7 @@ impl Machine<'_> {
         rhs: u32,
     ) -> Result<(), KernelTrap> {
         let ((base_a, at_a), (base_b, at_b)) = (self.pointer(lhs)?, self.pointer(rhs)?);
-        let same = base_a == base_b;
+        let same = self.base_key(base_a) == self.base_key(base_b);
         let answer = match op {
             PtrCompareOp::Eq => same && at_a == at_b,
             PtrCompareOp::Lt if same => at_a < at_b,

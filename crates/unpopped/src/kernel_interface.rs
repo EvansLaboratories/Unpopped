@@ -746,6 +746,15 @@ mod layout_only_guard {
                 role: _,
                 len: _,
             } => {}
+            // Pointer group piece 2a (pm-kernels, 2026-12-15): a called function's pointer parameter names the pointee's element
+            // type and the space the pointer is *declared* in (a stated type, as `LocalDecl::pointer` has), the access role and
+            // the local; the caller's argument must match it. It records no thread-set or copy-count and chooses no storage.
+            ParamKind::Pointer {
+                elem: _,
+                space: _,
+                role: _,
+                local: _,
+            } => {}
             ParamKind::Struct { fields } => {
                 for f in fields {
                     let StructField {
