@@ -385,7 +385,7 @@ impl<'s, 't> Walker<'s, 't> {
             .collect()
     }
 
-    fn has_effects(&self, n: Node<'_>) -> bool {
+    pub(super) fn has_effects(&self, n: Node<'_>) -> bool {
         let mut stack = vec![n];
         while let Some(x) = stack.pop() {
             let bad = match x.kind() {

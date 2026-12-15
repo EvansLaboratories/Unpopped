@@ -30,6 +30,35 @@ impl<'s, 't> Walker<'s, 't> {
         self.vector_declaration(n, (elem, lanes), out)
     }
 
+    /// The vector type `auto v = e;` deduces, where `e` is one: a vector local, `make_<type>(...)` or a read of a vector in
+    /// memory. `None` for anything else, or an `e` whose evaluation could change something (it is read again).
+    pub(super) fn auto_vector_shape(&mut self, n: Node<'_>) -> Option<(E, u8)> {
+        let value = n
+            .child_by_field_name("declarator")?
+            .child_by_field_name("value")?;
+        match value.kind() {
+            "identifier" => match self.lookup(text(value, self.src))? {
+                Sym::Vector(_, e, k) | Sym::VecAlloc(_, e, k) | Sym::VecElement(_, e, k) => {
+                    (k > 1).then_some((e, k))
+                }
+                _ => None,
+            },
+            "call_expression" => value
+                .child_by_field_name("function")
+                .and_then(|f| text(f, self.src).strip_prefix("make_"))
+                .and_then(vector_type),
+            "subscript_expression" | "pointer_expression" if !self.has_effects(value) => {
+                // only the type is wanted: what the probe emitted is dropped, the declaration reads the value
+                let (locals, hoisted) = (self.locals.len(), self.hoisted.len());
+                let target = self.vector_target(value).ok().flatten();
+                self.locals.truncate(locals);
+                self.hoisted.truncate(hoisted);
+                target.map(|(p, _)| (p.pointee, p.lanes))
+            }
+            _ => None,
+        }
+    }
+
     /// `float4 v = make_float4(a, b, c, d);` or `float4 v = w;`: one scalar local per lane.
     pub(super) fn vector_declaration(
         &mut self,
