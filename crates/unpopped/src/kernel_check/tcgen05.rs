@@ -679,7 +679,9 @@ pub(super) fn check_tcgen05(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), K
             }
             Ok(())
         }
-        Stmt::Tcgen05WaitLd | Stmt::Tcgen05WaitSt => check_warp_launch(k),
+        Stmt::Tcgen05WaitLd | Stmt::Tcgen05WaitSt | Stmt::Tcgen05Fence { .. } => {
+            check_warp_launch(k)
+        }
         _ => check_ld(k, st, sc),
     }
 }
