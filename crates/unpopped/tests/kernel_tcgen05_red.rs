@@ -49,6 +49,17 @@ fn f(v: f32) -> u32 {
     v.to_bits()
 }
 
+/// The `Private` and `Tensor` allocations of [`kernel`], for `n` registers.
+fn allocs(elem: ElementKind, n: u32) -> Vec<AllocDecl> {
+    let decl = |name, space, n| AllocDecl::new(name, space, elem, Extent::Static(n));
+    vec![
+        decl("tmem", MemorySpace::Tensor, 128 * 32),
+        decl("frag", MemorySpace::Private, n),
+        decl("dst", MemorySpace::Private, n),
+        decl("red", MemorySpace::Private, 1),
+    ]
+}
+
 /// One warp: every thread stores `vals` into its own lane of tensor memory, loads them back with `red`, and writes
 /// the reduced value to `out[t]`.
 fn kernel(
@@ -66,7 +77,23 @@ fn kernel(
         place: at(1, u(i as i128)),
         value: lit(v, elem),
     }));
-    body.extend([
+    body.extend(store_then_load(n, shape, red));
+    let launch = LaunchShape::new([THREADS, 1, 1], [1, 1, 1]).with_subgroup(32, 32);
+    let mut k = KernelFn::new(
+        "red",
+        elem,
+        vec![Param::buffer("out", elem, BufferRole::ReadWrite, Some(1))],
+        vec![LocalDecl::scalar(elem)],
+        Block(body),
+    )
+    .with_launch(launch);
+    k.allocs = allocs(elem, n);
+    k
+}
+
+/// Store the registers of `frag`, wait, load them back with `red`, write the result and free the columns.
+fn store_then_load(n: u32, shape: TmemShape, red: Option<Tcgen05Reduce>) -> Vec<Stmt> {
+    vec![
         Stmt::Tcgen05St {
             dst: 0,
             col: u(0),
@@ -90,33 +117,21 @@ fn kernel(
             local: 0,
             place: at(3, u(0)),
         },
-        Stmt::Store {
-            place: Place::Logical {
-                buffer: 0,
-                coords: vec![tid()],
-            },
-            value: ScalarExpr::Local(0),
-        },
+        out_store(),
         Stmt::barrier(Scope::Block),
         thread0(Stmt::Tcgen05Dealloc { d: 0, ncols: 32 }),
-    ]);
-    let decl = |name, space, n| AllocDecl::new(name, space, elem, Extent::Static(n));
-    let launch = LaunchShape::new([THREADS, 1, 1], [1, 1, 1]).with_subgroup(32, 32);
-    let mut k = KernelFn::new(
-        "red",
-        elem,
-        vec![Param::buffer("out", elem, BufferRole::ReadWrite, Some(1))],
-        vec![LocalDecl::scalar(elem)],
-        Block(body),
-    )
-    .with_launch(launch);
-    k.allocs = vec![
-        decl("tmem", MemorySpace::Tensor, 128 * 32),
-        decl("frag", MemorySpace::Private, n),
-        decl("dst", MemorySpace::Private, n),
-        decl("red", MemorySpace::Private, 1),
-    ];
-    k
+    ]
+}
+
+/// `out[tid] = local 0`.
+fn out_store() -> Stmt {
+    Stmt::Store {
+        place: Place::Logical {
+            buffer: 0,
+            coords: vec![tid()],
+        },
+        value: ScalarExpr::Local(0),
+    }
 }
 
 fn red(max: bool, abs: bool, nan: bool) -> Option<Tcgen05Reduce> {

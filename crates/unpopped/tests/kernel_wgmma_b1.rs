@@ -88,24 +88,9 @@ fn thread0(body: Vec<Stmt>) -> Stmt {
     }
 }
 
-fn kernel(n: u32, scale_d: i64, edit: impl Fn(&mut Stmt)) -> KernelFn {
-    let half = i64::from(n / 2);
-    let mut wgmma = Stmt::Wgmma {
-        n,
-        ab: B1,
-        acc: I32,
-        a: alloc(0, u(0)),
-        b: alloc(1, u(0)),
-        d: 2,
-        scale_d: u(scale_d),
-        a_layout: OperandLayout::RowMajor,
-        b_layout: OperandLayout::RowMajor,
-        a_regs: None,
-        b_ty: None,
-        satfinite: false,
-    };
-    edit(&mut wgmma);
-    let body = vec![
+/// Thread 0 copies both operands into shared memory and waits for the barrier.
+fn stage_inputs(n: u32) -> Vec<Stmt> {
+    vec![
         thread0(vec![Stmt::MbarInit {
             bar: alloc(3, u(0)),
             count: u(1),
@@ -134,28 +119,69 @@ fn kernel(n: u32, scale_d: i64, edit: impl Fn(&mut Stmt)) -> KernelFn {
             },
         ]),
         Stmt::barrier(Scope::Block),
-        Stmt::For {
-            unroll: Unroll::None,
-            local: 0,
-            start: u(0),
-            end: u(half),
-            step: u(1),
-            body: Block(vec![Stmt::Store {
+    ]
+}
+
+/// A loop over `half` accumulator registers.
+fn over_half(half: i64, body: Vec<Stmt>) -> Stmt {
+    Stmt::For {
+        unroll: Unroll::None,
+        local: 0,
+        start: u(0),
+        end: u(half),
+        step: u(1),
+        body: Block(body),
+    }
+}
+
+/// The `wgmma` of `n` columns that the tests edit.
+fn b1_wgmma(n: u32, scale_d: i64) -> Stmt {
+    Stmt::Wgmma {
+        n,
+        ab: B1,
+        acc: I32,
+        a: alloc(0, u(0)),
+        b: alloc(1, u(0)),
+        d: 2,
+        scale_d: u(scale_d),
+        a_layout: OperandLayout::RowMajor,
+        b_layout: OperandLayout::RowMajor,
+        a_regs: None,
+        b_ty: None,
+        satfinite: false,
+    }
+}
+
+/// The parameters and allocations of [`kernel`].
+fn declare(k: &mut KernelFn, n: u32) {
+    k.allocs = vec![
+        AllocDecl::new("a", MemorySpace::Shared, B1, Extent::Static(64 * K as u32)),
+        AllocDecl::new("b", MemorySpace::Shared, B1, Extent::Static(n * K as u32)),
+        AllocDecl::new("d", MemorySpace::Private, I32, Extent::Static(n / 2)),
+        AllocDecl::new("bar", MemorySpace::Shared, U64, Extent::Static(1)),
+    ];
+}
+
+fn kernel(n: u32, scale_d: i64, edit: impl Fn(&mut Stmt)) -> KernelFn {
+    let half = i64::from(n / 2);
+    let mut wgmma = b1_wgmma(n, scale_d);
+    edit(&mut wgmma);
+    let mut body = stage_inputs(n);
+    body.extend([
+        over_half(
+            half,
+            vec![Stmt::Store {
                 place: alloc(2, ScalarExpr::Local(0)),
                 value: ScalarExpr::ConstInt(i128::from(INIT), I32),
-            }]),
-        },
+            }],
+        ),
         Stmt::WgmmaFence,
         wgmma,
         Stmt::WgmmaCommit,
         Stmt::WgmmaWait { pending: 0 },
-        Stmt::For {
-            unroll: Unroll::None,
-            local: 0,
-            start: u(0),
-            end: u(half),
-            step: u(1),
-            body: Block(vec![
+        over_half(
+            half,
+            vec![
                 Stmt::Load {
                     local: 1,
                     place: alloc(2, ScalarExpr::Local(0)),
@@ -167,9 +193,9 @@ fn kernel(n: u32, scale_d: i64, edit: impl Fn(&mut Stmt)) -> KernelFn {
                     },
                     value: ScalarExpr::Local(1),
                 },
-            ]),
-        },
-    ];
+            ],
+        ),
+    ]);
     let mut k = KernelFn::new(
         "wgmma_b1",
         I32,
@@ -182,12 +208,7 @@ fn kernel(n: u32, scale_d: i64, edit: impl Fn(&mut Stmt)) -> KernelFn {
         Block(body),
     )
     .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
-    k.allocs = vec![
-        AllocDecl::new("a", MemorySpace::Shared, B1, Extent::Static(64 * K as u32)),
-        AllocDecl::new("b", MemorySpace::Shared, B1, Extent::Static(n * K as u32)),
-        AllocDecl::new("d", MemorySpace::Private, I32, Extent::Static(n / 2)),
-        AllocDecl::new("bar", MemorySpace::Shared, U64, Extent::Static(1)),
-    ];
+    declare(&mut k, n);
     k
 }
 
