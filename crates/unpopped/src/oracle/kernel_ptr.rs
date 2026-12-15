@@ -8,7 +8,7 @@ use super::Val;
 use super::kernel_eval::{KernelArg, KernelTrap, Machine};
 use crate::exec::MemorySpace;
 use crate::ir::ScalarExpr;
-use crate::kernel::{BufferRole, KernelFn, ParamKind, Place, PtrBase, PtrExpr};
+use crate::kernel::{BufferRole, KernelFn, ParamKind, Place, PtrBase, PtrCompareOp, PtrExpr};
 use crate::types::{self, Ty};
 use unpopped_vocab::ElementKind;
 
@@ -163,6 +163,29 @@ impl Machine<'_> {
     /// The slots an address can name: the buffer parameters, then the allocations.
     fn address_slots(&self) -> u64 {
         (self.alloc_k.params.len() + self.alloc_k.allocs.len()) as u64
+    }
+
+    /// Run a `PtrCompare`: pointers into one memory compare by element offset; into two memories `==` is false and `<` traps.
+    pub(super) fn ptr_compare(
+        &mut self,
+        local: u32,
+        op: PtrCompareOp,
+        lhs: u32,
+        rhs: u32,
+    ) -> Result<(), KernelTrap> {
+        let ((base_a, at_a), (base_b, at_b)) = (self.pointer(lhs)?, self.pointer(rhs)?);
+        let same = base_a == base_b;
+        let answer = match op {
+            PtrCompareOp::Eq => same && at_a == at_b,
+            PtrCompareOp::Lt if same => at_a < at_b,
+            _ => {
+                return Err(KernelTrap::Unsupported(
+                    "an order between pointers into different memories",
+                ));
+            }
+        };
+        self.locals[local as usize] = Some(Val::Int(i128::from(answer)));
+        Ok(())
     }
 
     pub(super) fn ptr_to_int(&mut self, local: u32, from: u32) -> Result<(), KernelTrap> {

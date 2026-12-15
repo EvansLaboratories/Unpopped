@@ -401,6 +401,7 @@ impl<'a> Walk<'a> {
             | Stmt::SetPtr { .. }
             | Stmt::StorePtr { .. }
             | Stmt::PtrToInt { .. }
+            | Stmt::PtrCompare { .. }
             | Stmt::Assign { .. }
             | Stmt::Break
             | Stmt::Continue
