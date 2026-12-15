@@ -64,13 +64,16 @@ fn kernel(fenced: bool, space: MemorySpace) -> KernelFn {
             },
         },
     });
-    body.push(Stmt::Store {
-        place: Place::Ptr {
-            local: 2,
-            offset: n(0),
-        },
-        value: ScalarExpr::Add(Box::new(n(100)), Box::new(tid())),
-    });
+    // the unfenced variant stops at the read of the element, so the only access two threads can race on is the array's own
+    if fenced {
+        body.push(Stmt::Store {
+            place: Place::Ptr {
+                local: 2,
+                offset: n(0),
+            },
+            value: ScalarExpr::Add(Box::new(n(100)), Box::new(tid())),
+        });
+    }
     KernelFn::new(
         "main",
         U32,
