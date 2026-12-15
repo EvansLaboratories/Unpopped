@@ -127,6 +127,12 @@ pub struct StructField {
     pub ty: ElementKind,
     /// The local id it is bound to (in scope everywhere, never assigned).
     pub local: u32,
+    /// `Some((space, role))` when the field is a **pointer** to `ty` in the stated `space` (`Global` or `Constant`, never
+    /// `Generic`), used in the callee as `role`: the field is then a pointer local, as a [`ParamKind::Pointer`]'s is. Only a
+    /// function something calls may have one (the host supplies no pointer), and only a [`CallArg::Group`] fills it. Nothing
+    /// is rewritten by it and no emitter picks a placement from the space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<(MemorySpace, BufferRole)>,
 }
 
 impl StructField {
@@ -137,6 +143,23 @@ impl StructField {
             name: name.into(),
             ty,
             local,
+            pointer: None,
+        }
+    }
+
+    /// A pointer field `name` to `ty` in `space`, used as `role`, bound to the pointer local `local`.
+    #[must_use]
+    pub fn pointer(
+        name: impl Into<String>,
+        ty: ElementKind,
+        (space, role): (MemorySpace, BufferRole),
+        local: u32,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            ty,
+            local,
+            pointer: Some((space, role)),
         }
     }
 }
@@ -3931,7 +3954,69 @@ impl LocalGroup {
     }
 }
 
+/// One pointer a function receives from its caller: a [`ParamKind::Pointer`] or a pointer [`StructField`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PointerSlot {
+    /// The slot the pointer's memory is named by: the parameter index for a pointer parameter, else
+    /// `params.len()` plus the field's place among the pointer fields (parameters in order, then fields in order).
+    pub slot: u32,
+    /// The parameter it comes in.
+    pub param: u32,
+    /// The field of that struct parameter (`None` for a pointer parameter).
+    pub field: Option<u32>,
+    /// The pointer local.
+    pub local: u32,
+    /// Element type of the pointee.
+    pub elem: ElementKind,
+    /// The stated space.
+    pub space: MemorySpace,
+    /// What the callee may do through it.
+    pub role: BufferRole,
+}
+
 impl KernelFn {
+    /// Every pointer this function receives from its caller, by slot (see [`PointerSlot`]).
+    pub(crate) fn pointer_slots(&self) -> Vec<PointerSlot> {
+        let mut out = Vec::new();
+        let mut extra = self.params.len() as u32;
+        for (i, p) in self.params.iter().enumerate() {
+            match &p.kind {
+                ParamKind::Pointer {
+                    elem,
+                    space,
+                    role,
+                    local,
+                } => out.push(PointerSlot {
+                    slot: i as u32,
+                    param: i as u32,
+                    field: None,
+                    local: *local,
+                    elem: *elem,
+                    space: *space,
+                    role: *role,
+                }),
+                ParamKind::Struct { fields } => {
+                    for (j, f) in fields.iter().enumerate() {
+                        if let Some((space, role)) = f.pointer {
+                            out.push(PointerSlot {
+                                slot: extra,
+                                param: i as u32,
+                                field: Some(j as u32),
+                                local: f.local,
+                                elem: f.ty,
+                                space,
+                                role,
+                            });
+                            extra += 1;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
     /// Where the integer `local` comes from as a launch argument: `(parameter index, field index, type)`. A scalar
     /// parameter has no field index; a struct parameter's field has `Some`. `None` when no parameter binds `local`.
     #[must_use]

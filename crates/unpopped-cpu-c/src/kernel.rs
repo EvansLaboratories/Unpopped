@@ -92,6 +92,9 @@ fn admit(k: &KernelFn, in_module: bool) -> Result<(), LowerError> {
             }
             ParamKind::Struct { fields } => {
                 for f in fields {
+                    if f.pointer.is_some() {
+                        return Err(refuse("a pointer field of a struct parameter"));
+                    }
                     ctype(f.ty, &format!("field `{}.{}`", p.name, f.name))?;
                 }
             }

@@ -136,6 +136,11 @@ impl ParamsBlock {
         let mut offset: u32 = 0;
         let mut align: u32 = 1;
         for f in fields {
+            if f.pointer.is_some() {
+                return Err(ParamsBlockError::PointerField {
+                    field: f.name.clone(),
+                });
+            }
             let (size, a) = field_size_align(f.ty).ok_or_else(|| ParamsBlockError::Unsized {
                 field: f.name.clone(),
                 ty: f.ty,
@@ -166,12 +171,23 @@ pub enum ParamsBlockError {
         /// Its type.
         ty: ElementKind,
     },
+    /// A field is a pointer: the host supplies none, so a struct holding one has no launch layout.
+    PointerField {
+        /// The field's name.
+        field: String,
+    },
 }
 
 impl std::fmt::Display for ParamsBlockError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotAStruct => f.write_str("parameter is not a struct"),
+            Self::PointerField { field } => {
+                write!(
+                    f,
+                    "struct field `{field}` is a pointer, which has no launch layout"
+                )
+            }
             Self::Unsized { field, ty } => {
                 write!(
                     f,
@@ -761,6 +777,8 @@ mod layout_only_guard {
                         name: _,
                         ty: _,
                         local: _,
+                        // Pointer group piece 3a (same ruling): the stated `Global` or `Constant` space and the role, nothing else.
+                        pointer: _,
                     } = f;
                 }
             }

@@ -202,6 +202,8 @@ impl<'a> Machine<'a> {
             scalars: Vec::new(),
             bufmap: Vec::with_capacity(f.params.len()),
         };
+        // the memory each pointer field of a struct argument names, in slot order after the parameters
+        let mut extra: Vec<usize> = Vec::new();
         for (a, p) in args.iter().zip(&f.params) {
             match (a, &p.kind) {
                 (CallArg::Scalar(e), ParamKind::Scalar { local, ty }) => {
@@ -237,9 +239,17 @@ impl<'a> Machine<'a> {
                             "a group argument and its parameter",
                         ));
                     };
-                    for (&l, f) in members.iter().zip(fields) {
+                    for (&l, fld) in members.iter().zip(fields) {
+                        if fld.pointer.is_some() {
+                            // a pointer field names the next slot past the parameters, which maps to the caller's memory
+                            let slot = (f.params.len() + extra.len()) as u32;
+                            let (v, root) = self.bind_pointer(l, slot)?;
+                            bound.scalars.push((fld.local, v));
+                            extra.push(root);
+                            continue;
+                        }
                         let v = self.eval_expr(&ScalarExpr::Local(l))?;
-                        bound.scalars.push((f.local, v));
+                        bound.scalars.push((fld.local, v));
                     }
                     bound.bufmap.push(usize::MAX);
                 }
@@ -252,19 +262,26 @@ impl<'a> Machine<'a> {
                 (CallArg::Ptr(l), ParamKind::Pointer { local, .. }) => {
                     // the callee's pointer names this parameter's slot, which maps to the memory the caller's names (an
                     // allocation is the entry function's, so its base passes unchanged)
-                    let slot = bound.bufmap.len() as u32;
-                    let (base, at) = self.pointer(*l)?;
-                    let (base, root) = match base {
-                        PtrBase::Buffer(b) => (PtrBase::Buffer(slot), self.root(b)),
-                        PtrBase::Alloc(_) => (base, usize::MAX),
-                    };
-                    bound.scalars.push((*local, super::Val::Ptr(base, at)));
+                    let (v, root) = self.bind_pointer(*l, bound.bufmap.len() as u32)?;
+                    bound.scalars.push((*local, v));
                     bound.bufmap.push(root);
                 }
                 _ => return Err(KernelTrap::ArgMismatch("a call argument and its parameter")),
             }
         }
+        bound.bufmap.extend(extra);
         Ok(bound)
+    }
+
+    /// The callee's pointer for the caller's pointer local `l`: it names `slot`, which maps to the memory the caller's names (an
+    /// allocation is the entry function's, so its base passes unchanged). Returns the value and what the slot maps to.
+    fn bind_pointer(&self, l: u32, slot: u32) -> Result<(super::Val, usize), KernelTrap> {
+        let (base, at) = self.pointer(l)?;
+        let (base, root) = match base {
+            PtrBase::Buffer(b) => (PtrBase::Buffer(slot), self.root(b)),
+            PtrBase::Alloc(_) => (base, usize::MAX),
+        };
+        Ok((super::Val::Ptr(base, at), root))
     }
 
     /// The resumable evaluator's call: push the caller's frame and the callee's body, so a thread can stop

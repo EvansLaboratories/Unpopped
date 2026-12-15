@@ -79,11 +79,9 @@ pub(super) fn bases(k: &KernelFn) -> Vec<Vec<PtrBase>> {
     collect(&k.body, &mut sets);
     let mut out = vec![Vec::new(); k.locals.len()];
     // a pointer parameter names its own slot, which the caller's argument fills
-    for (i, p) in k.params.iter().enumerate() {
-        if let ParamKind::Pointer { local, .. } = p.kind {
-            if let Some(v) = out.get_mut(local as usize) {
-                v.push(PtrBase::Buffer(i as u32));
-            }
+    for slot in k.pointer_slots() {
+        if let Some(v) = out.get_mut(slot.local as usize) {
+            v.push(PtrBase::Buffer(slot.slot));
         }
     }
     let mut changed = true;
@@ -511,6 +509,12 @@ fn role_of(k: &KernelFn, local: u32, bases: &[PtrBase]) -> Result<BufferRole, Ke
             Some(ParamKind::Buffer { role, .. } | ParamKind::Pointer { role, .. }) => {
                 (role.reads(), role.writes())
             }
+            // a slot past the parameters is a pointer field of a struct parameter
+            None => k
+                .pointer_slots()
+                .iter()
+                .find(|s| s.slot == p)
+                .map_or((false, false), |s| (s.role.reads(), s.role.writes())),
             _ => (false, false),
         },
         PtrBase::Alloc(a) => {
