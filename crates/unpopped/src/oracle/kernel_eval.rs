@@ -985,7 +985,7 @@ impl<'a> Machine<'a> {
             Stmt::AsyncWait { pending } => self.async_wait(*pending)?,
             Stmt::CopyBulkStore { dst, src, elems } => self.copy_bulk_store(dst, src, *elems)?,
             Stmt::BulkCommit => self.bulk_commit()?,
-            Stmt::BulkWait { pending } => self.bulk_wait(*pending)?,
+            Stmt::BulkWait { pending, read } => self.bulk_wait(*pending, *read)?,
             _ => unreachable!("exec_simple is called for straight-line statements only"),
         }
         Ok(())

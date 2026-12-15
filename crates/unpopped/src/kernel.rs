@@ -3003,10 +3003,16 @@ pub enum Stmt {
     BulkCommit,
     /// Wait until at most `pending` of this thread's committed bulk groups are still in flight
     /// (`cp.async.bulk.wait_group`); the older ones have then written their destinations. Another thread that reads
-    /// them still needs to be ordered after this wait, by a barrier or a release and acquire.
+    /// them still needs to be ordered after this wait, by a barrier or a release and acquire. With `read` the wait ends
+    /// as soon as the older groups have finished **reading their `Shared` sources** (`cp.async.bulk.wait_group.read`): the
+    /// sources may then be written again, but the destinations are not yet written, so they stay off limits and the
+    /// groups still need a wait without `read` before the kernel ends.
     BulkWait {
         /// How many of the newest groups may stay in flight.
         pending: u32,
+        /// Wait for the source reads only.
+        #[serde(default)]
+        read: bool,
     },
     /// Ask for `elems` consecutive elements of a global buffer, from `src`, to be brought into the L2 cache
     /// (`cp.async.bulk.prefetch.L2.global`): the 1-D form, with no tensor map (see [`Stmt::PrefetchTensor`] for the tile
