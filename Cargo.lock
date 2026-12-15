@@ -339,6 +339,7 @@ dependencies = [
  "tree-sitter-cpp",
  "tree-sitter-slang",
  "unpopped",
+ "unpopped-cpu-c",
  "unpopped-vocab",
 ]
 
@@ -347,10 +348,7 @@ name = "unpopped-cpu-c"
 version = "0.143.11"
 dependencies = [
  "kiss-ref-core",
- "tree-sitter",
- "tree-sitter-cpp",
  "unpopped",
- "unpopped-convert",
  "unpopped-vocab",
 ]
 
