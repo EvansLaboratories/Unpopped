@@ -10,7 +10,7 @@ array parameter, and both pointer/integer conversions. A pointer cannot cross a 
 
 ## Proposed pieces, in this order
 
-1. **Comparison.** `PtrExpr` stays as it is; a new statement declares a `Bool` local from two pointer locals
+1. **Comparison (built: `Stmt::PtrCompare`, `PtrCompareOp`, `tests/kernel_ptr_compare.rs`).** The result is a `Bool` local; it reports no address space and no pass uses it to change a pointer. `unpopped-cpu-c` declines it by name (it spells no `Bool` local). `PtrExpr` stays as it is; a new statement declares a `Bool` local from two pointer locals
    (`==`, `<`). Defined when both point into the same memory; `==` of two different memories is false; an order
    between two different memories traps in the interpreter. Small, no aliasing effect.
 2. **Call parameters and results.** `CallArg::Ptr(local)` and a pointer parameter whose declared space and pointee
