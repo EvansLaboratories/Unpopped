@@ -3,7 +3,7 @@
 //! `T f[M]`). `a[i].f` is element `i` of the field's allocation. An element is reached through its fields, or bound to an `S&`
 //! parameter of an inlined function; a pointer or reference to one elsewhere, a copy of one, and `__shared__` decline.
 
-use super::structs::{StructInst, array_extent};
+use super::structs::{FieldDef, StructInst, array_extent};
 use super::*;
 use std::rc::Rc;
 
@@ -43,21 +43,7 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let mut fields = Vec::new();
         for f in defs {
-            let path = format!("{name}.{}", f.name);
-            let plain = !f.pointer && f.unsupported.is_none() && f.more.is_empty();
-            let e = self.ctype(&f.ty).ok().filter(|_| plain);
-            let Some(e) = e else {
-                return self.not_yet(d, format!("the field `{path}` of an array of structs: only scalars and one-dimensional arrays of scalars"));
-            };
-            let width = match &f.array {
-                Some(m) => Some(self.arr_count(m, d)?),
-                None => None,
-            };
-            let alloc = self.struct_field_alloc(&path, e, (len, width), d, out)?;
-            if self.is_bool_name(&f.ty) {
-                self.bools.allocs.insert(alloc);
-            }
-            fields.push((f.name, alloc, e, width));
+            fields.push(self.struct_array_field(&name, f, len, d, out)?);
         }
         let array = Rc::new(StructArray {
             sname: sname.to_string(),
@@ -68,6 +54,31 @@ impl<'s, 't> Walker<'s, 't> {
             .expect("a scope is open")
             .insert(name, Sym::StructArray(array));
         Ok(())
+    }
+
+    /// The allocation of one field of the array `name` of `len` structs.
+    fn struct_array_field(
+        &mut self,
+        name: &str,
+        f: FieldDef,
+        len: u32,
+        at: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<(String, u32, E, Option<u32>)> {
+        let path = format!("{name}.{}", f.name);
+        let plain = !f.pointer && f.unsupported.is_none() && f.more.is_empty();
+        let Some(e) = self.ctype(&f.ty).ok().filter(|_| plain) else {
+            return self.not_yet(at, format!("the field `{path}` of an array of structs: only scalars and one-dimensional arrays of scalars"));
+        };
+        let width = match &f.array {
+            Some(m) => Some(self.arr_count(m, at)?),
+            None => None,
+        };
+        let alloc = self.struct_field_alloc(&path, e, (len, width), at, out)?;
+        if self.is_bool_name(&f.ty) {
+            self.bools.allocs.insert(alloc);
+        }
+        Ok((f.name, alloc, e, width))
     }
 
     /// The zeroed allocation of one field of `len` structs.
