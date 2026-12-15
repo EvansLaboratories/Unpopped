@@ -79,10 +79,14 @@ fn a_bulk_store_and_its_group_statements_are_refused() {
         },
         elems: 4,
     };
-    for s in [store, Stmt::BulkCommit, Stmt::BulkWait {
+    for s in [
+        store,
+        Stmt::BulkCommit,
+        Stmt::BulkWait {
             pending: 0,
             read: false,
-        }] {
+        },
+    ] {
         let mut k = kernel(vec![s]);
         k.params = vec![Param::buffer("out", U32, BufferRole::ReadWrite, Some(1))];
         let err = CpuC.lower_kernel(&k).expect_err("refused");
