@@ -15,6 +15,22 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.142.3` — docs: a design note for lane facts (U50b)
+
+`docs/design-lane-facts.md` weighs a hint field against a checked cross-lane fact statement for `max_contiguous` and `max_constancy`, recommends the checked statement with no result, and says what an emitter may and may not do with it. Nothing is built.
+
+— lane: unpopped-leaves
+
+---
+
+## `0.142.2` — docs: two union-row corrections (Triton 12 and 56 are already expressible)
+
+The 2026-12-13 rescore note now says that `fence_async_shared` is `Stmt::ProxyFence` over `Shared` and that the tensor-map tf32 flag is `TensorMapField::ElemType` data, so neither row needs a new statement. Documentation only.
+
+— lane: unpopped-leaves
+
+---
+
 ## `0.142.1` — docs: refresh the 2026-12-13 rescore for rows built since
 
 The rescore note now shows CUTLASS 15, 23, 51 and 55 as built, the `Max` shape expression, the weak compare-exchange, the wgmma `.b1` form and the tensor-memory load wait as built, each with the test that shows it, and the summary counts follow. CUDA 21 and CUDA 24 are left for after their pull requests merge. Documentation only.
