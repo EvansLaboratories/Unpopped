@@ -70,6 +70,10 @@ pub(super) enum AccessKind {
 pub(super) struct Access {
     /// How many `wgmma` operations have read this element (an async-proxy read) and are not yet retired by a `WgmmaWait`.
     pub(super) inflight: u32,
+    /// How many `tcgen05.ld`s have read this tensor cell and no `wait::ld` of their thread has completed yet.
+    tmem_loads: u32,
+    /// A `tcgen05.st` wrote this tensor cell and no `wait::st` of its thread has completed yet.
+    tmem_store: bool,
     /// A `CopyBulkStore` is writing this global element and no `BulkWait` has completed it yet.
     pub(super) bulk_store: bool,
     /// The `(block, thread)` of a generic-proxy writer whose store no `ProxyFence` of its own has followed yet.
@@ -81,6 +85,18 @@ pub(super) struct Access {
 
 /// Element accesses keyed by `(buffer or allocation index, element offset)`.
 pub(super) type Log = HashMap<(u32, usize), Access>;
+
+/// An access of a tensor cell while an asynchronous load or store of it is incomplete: any access after a store, a write
+/// after a load.
+fn require_tmem_complete(log: &Log, key: (u32, usize), kind: AccessKind) -> Result<(), KernelTrap> {
+    match log.get(&key) {
+        Some(a) if a.tmem_store => Err(KernelTrap::TensorStoreUnwaited { alloc: key.0 }),
+        Some(a) if a.tmem_loads > 0 && kind != AccessKind::Read => {
+            Err(KernelTrap::WriteToInFlightAsyncRead { alloc: key.0 })
+        }
+        _ => Ok(()),
+    }
+}
 
 /// Record an access; [`KernelTrap::DataRace`] if it is unordered with a conflicting earlier one.
 pub(super) fn touch(
@@ -344,6 +360,9 @@ pub(super) struct ThreadCtx<'a> {
     /// The `Shared` elements this thread's `Tcgen05Mma` operations read and its `Tcgen05Commit` has not yet covered (ROADMAP U51): each is
     /// counted in the element's `inflight` until the commit, the completion signal of those operations.
     pub(super) tc_reads: Vec<(u32, usize)>,
+    /// The tensor cells this thread's `tcgen05.ld`s and `tcgen05.st`s have not completed.
+    pub(super) tmem_loads: Vec<(u32, usize)>,
+    pub(super) tmem_stores: Vec<(u32, usize)>,
     /// The launch-wide release/acquire state, and the order and scope of the atomic statement now running.
     pub(super) sync: &'a mut Edges,
     pub(super) site: (MemoryOrder, Scope),
@@ -524,6 +543,44 @@ impl ThreadCtx<'_> {
             self.block.log.entry((alloc, i)).or_default().inflight += 1;
             self.tc_reads.push((alloc, i));
         }
+    }
+
+    /// This thread's `tcgen05.ld` read tensor cell `i` of `alloc`: in flight until its next `wait::ld`.
+    pub(super) fn mark_tmem_load(&mut self, alloc: u32, i: usize) {
+        self.block.log.entry((alloc, i)).or_default().tmem_loads += 1;
+        self.tmem_loads.push((alloc, i));
+    }
+
+    /// This thread's `tcgen05.st` wrote tensor cell `i` of `alloc`: unusable until its next `wait::st`.
+    pub(super) fn mark_tmem_store(&mut self, alloc: u32, i: usize) {
+        self.block.log.entry((alloc, i)).or_default().tmem_store = true;
+        self.tmem_stores.push((alloc, i));
+    }
+
+    /// `tcgen05.wait::ld`: each load's read **ends here** for the race detector (compare [`Self::end_async_read`]).
+    pub(super) fn tmem_wait_ld(&mut self) -> Result<(), KernelTrap> {
+        for (alloc, i) in std::mem::take(&mut self.tmem_loads) {
+            if let Some(a) = self.block.log.get_mut(&(alloc, i)) {
+                a.tmem_loads = a.tmem_loads.saturating_sub(1);
+            }
+            self.log_shared(alloc, i, MemorySpace::Tensor, AccessKind::Read)?;
+        }
+        Ok(())
+    }
+
+    /// `tcgen05.wait::st`: each store's write **lands here** for the race detector, so another thread's access must be
+    /// ordered after this point.
+    pub(super) fn tmem_wait_st(&mut self) -> Result<(), KernelTrap> {
+        let stores = std::mem::take(&mut self.tmem_stores);
+        for key in &stores {
+            if let Some(a) = self.block.log.get_mut(key) {
+                a.tmem_store = false;
+            }
+        }
+        for (alloc, i) in stores {
+            self.log_shared(alloc, i, MemorySpace::Tensor, AccessKind::Write)?;
+        }
+        Ok(())
     }
 
     /// `tcgen05.commit` by this thread: the operations it issued before are tracked by the barrier, so their reads are no longer in flight,
@@ -715,6 +772,10 @@ impl ThreadCtx<'_> {
                 None => &mut self.block.log,
             };
             touch(log, (alloc, i), now, kind, self.sync, same_value)?;
+            // after the race check: an unordered pair is a race, an ordered or same-thread one a missing wait
+            if space == MemorySpace::Tensor {
+                require_tmem_complete(log, (alloc, i), kind)?;
+            }
             self.after(now, kind, (1, owner, alloc, i));
         }
         Ok(())

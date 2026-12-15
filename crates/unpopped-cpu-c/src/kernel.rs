@@ -449,7 +449,9 @@ impl Emitter<'_> {
             | Stmt::Tcgen05St { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
-            | Stmt::Tcgen05RelinquishPermit => {
+            | Stmt::Tcgen05RelinquishPermit
+            | Stmt::Tcgen05WaitLd
+            | Stmt::Tcgen05WaitSt => {
                 return Err(refuse(
                     "tcgen05 works on tensor memory, which the serial C does not spell",
                 ));

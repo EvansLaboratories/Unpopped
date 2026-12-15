@@ -613,6 +613,8 @@ impl<'a> Machine<'a> {
             | Stmt::Tcgen05Commit { .. }
             | Stmt::Tcgen05Ld { .. }
             | Stmt::Tcgen05St { .. }
+            | Stmt::Tcgen05WaitLd
+            | Stmt::Tcgen05WaitSt
             | Stmt::Tcgen05Shift { .. }
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
@@ -942,14 +944,18 @@ impl<'a> Machine<'a> {
                 count,
                 dst,
                 shape,
-            } => self.tcgen05_ld(*src, col, *count, *dst, *shape)?,
+                pack,
+            } => self.tcgen05_ld(*src, col, *count, *dst, *shape, *pack)?,
             Stmt::Tcgen05St {
                 dst,
                 col,
                 count,
                 src,
                 shape,
-            } => self.tcgen05_st(*dst, col, *count, *src, *shape)?,
+                pack,
+            } => self.tcgen05_st(*dst, col, *count, *src, *shape, *pack)?,
+            Stmt::Tcgen05WaitLd => self.tmem_wait(false)?,
+            Stmt::Tcgen05WaitSt => self.tmem_wait(true)?,
             Stmt::AsyncCommit => self.async_commit()?,
             Stmt::AsyncWait { pending } => self.async_wait(*pending)?,
             Stmt::CopyBulkStore { dst, src, elems } => self.copy_bulk_store(dst, src, *elems)?,

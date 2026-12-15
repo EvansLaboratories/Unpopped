@@ -234,6 +234,8 @@ impl<'a> Machine<'a> {
             | Stmt::Tcgen05Alloc { .. }
             | Stmt::Tcgen05Dealloc { .. }
             | Stmt::Tcgen05RelinquishPermit
+            | Stmt::Tcgen05WaitLd
+            | Stmt::Tcgen05WaitSt
             | Stmt::AsyncCommit
             | Stmt::AsyncWait { .. }
             | Stmt::CopyBulkStore { .. }

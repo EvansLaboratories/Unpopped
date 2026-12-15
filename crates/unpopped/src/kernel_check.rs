@@ -739,7 +739,9 @@ fn check_sync_stmt(
         | Stmt::Tcgen05St { .. }
         | Stmt::Tcgen05Alloc { .. }
         | Stmt::Tcgen05Dealloc { .. }
-        | Stmt::Tcgen05RelinquishPermit => tcgen05::check_tcgen05(k, st, sc)?,
+        | Stmt::Tcgen05RelinquishPermit
+        | Stmt::Tcgen05WaitLd
+        | Stmt::Tcgen05WaitSt => tcgen05::check_tcgen05(k, st, sc)?,
         Stmt::MatrixLoad { .. } => matrix::check_matrix_load(k, st, sc)?,
         Stmt::MbarInit { .. }
         | Stmt::MbarArrive { .. }
@@ -1210,6 +1212,8 @@ fn check_stmt(
         | Stmt::Tcgen05Alloc { .. }
         | Stmt::Tcgen05Dealloc { .. }
         | Stmt::Tcgen05RelinquishPermit
+        | Stmt::Tcgen05WaitLd
+        | Stmt::Tcgen05WaitSt
         | Stmt::MatrixLoad { .. }
         | Stmt::MbarInit { .. }
         | Stmt::MbarArrive { .. }
