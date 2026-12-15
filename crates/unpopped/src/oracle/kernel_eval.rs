@@ -1139,7 +1139,7 @@ impl<'a> Machine<'a> {
                 let e = atomic_operand(self.eval_expr(expected)?);
                 let d = atomic_operand(self.eval_expr(desired)?);
                 self.set_site(*order, *scope);
-                (self.atomic_cas(place, e, d, false)?.0, old)
+                (self.atomic_cas(place, e, d, false, None)?.0, old)
             }
             Stmt::AtomicCasWeak {
                 place,
@@ -1148,6 +1148,7 @@ impl<'a> Machine<'a> {
                 old,
                 stored,
                 order,
+                failure,
                 scope,
             } => {
                 let e = atomic_operand(self.eval_expr(expected)?);
@@ -1155,7 +1156,7 @@ impl<'a> Machine<'a> {
                 self.set_site(*order, *scope);
                 let site = std::ptr::from_ref(st) as usize;
                 let may_fail = !self.weak_failed.contains(&site);
-                let (prev, outcome) = self.atomic_cas(place, e, d, may_fail)?;
+                let (prev, outcome) = self.atomic_cas(place, e, d, may_fail, Some(*failure))?;
                 if outcome == Cas::Spurious {
                     self.weak_failed.push(site);
                 }
@@ -1463,19 +1464,24 @@ impl<'a> Machine<'a> {
 
     /// Compare-and-exchange: the element becomes `desired` if it equals `expected` (both read at the
     /// element's integer type), and the value found comes back either way. With `may_fail` a match is left
-    /// unchanged (a weak compare-exchange's spurious failure).
+    /// unchanged (a weak compare-exchange's spurious failure). With `failure`, an exchange that does not store takes
+    /// that order's acquire effect instead of the statement's.
     fn atomic_cas(
         &mut self,
         place: &Place,
         expected: Val,
         desired: Val,
         may_fail: bool,
+        failure: Option<crate::kernel::MemoryOrder>,
     ) -> Result<(Val, Cas), KernelTrap> {
         let (Val::Raw(e, edt), Val::Raw(d, ddt)) = (expected, desired) else {
             return Err(KernelTrap::Unsupported("a non-integer AtomicCas operand"));
         };
         let outcome = std::cell::Cell::new(Cas::Mismatch);
         self.hold_releases();
+        if failure.is_some() {
+            self.defer_atomic();
+        }
         let prev = self.atomic_step(place, &|before, dt| {
             // a 128-bit element compares its whole pattern; a narrower one its value
             let same = if types::is_wide_int(dt) {
@@ -1494,6 +1500,14 @@ impl<'a> Machine<'a> {
                 Val::Raw(before, dt)
             })
         })?;
+        if let Some(failure) = failure {
+            let order = self.ctx.as_ref().map_or(failure, |c| c.site.0);
+            self.settle_atomic(if outcome.get() == Cas::Stored {
+                order
+            } else {
+                failure
+            });
+        }
         self.settle_releases(outcome.get() == Cas::Stored);
         Ok((prev, outcome.get()))
     }

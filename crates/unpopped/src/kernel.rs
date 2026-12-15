@@ -1488,8 +1488,9 @@ pub enum Stmt {
     },
     /// Compare-and-exchange that **may fail spuriously** (C++ `compare_exchange_weak`): as [`Stmt::AtomicCas`], except
     /// that it may leave an element equal to `expected` unchanged. `old` then equals `expected`, so it cannot tell the two
-    /// apart: `stored` receives whether `desired` was written. `order` is used whether or not it stores (a separate
-    /// failure order is not modelled). The
+    /// apart: `stored` receives whether `desired` was written. `order` is the order when it stores and `failure` the
+    /// order of the load when it does not (a mismatch or a spurious failure), as C++ `compare_exchange_weak`'s two orders:
+    /// `failure` is `Relaxed`, `Acquire` or `SeqCst` (a failed exchange stores nothing, so it cannot release). The
     /// reference interpreter fails each thread's first execution of each such statement that would have stored.
     /// `unpopped-cpu-c` declines it: it spells no `Bool` local.
     AtomicCasWeak {
@@ -1503,8 +1504,10 @@ pub enum Stmt {
         old: Option<u32>,
         /// The `Bool` local that receives whether `desired` was stored.
         stored: u32,
-        /// The memory order.
+        /// The memory order when it stores.
         order: MemoryOrder,
+        /// The memory order of the load when it does not store: `Relaxed`, `Acquire` or `SeqCst`.
+        failure: MemoryOrder,
         /// The scope the atomicity holds at.
         scope: Scope,
     },
