@@ -78,3 +78,25 @@ fn a_using_declaration_of_something_the_source_does_not_declare_declines() {
         assert!(run(body).is_err(), "{body}");
     }
 }
+
+#[test]
+fn a_using_directive_of_a_namespace_the_source_declares_changes_nothing() {
+    check(&[
+        ("using namespace a::b; out[0] = N + twice(1);", 9),
+        ("using namespace ::a; out[0] = b::N;", 7),
+        ("using namespace c; out[0] = c::M;", 3),
+    ]);
+}
+
+#[test]
+fn a_using_directive_of_a_namespace_the_source_does_not_declare_declines() {
+    for body in [
+        "using namespace std; out[0] = 1;",
+        "using namespace a::z; out[0] = 1;",
+    ] {
+        assert!(
+            matches!(run(body), Err(KernelLiftError::NotYetLifted { .. })),
+            "{body}"
+        );
+    }
+}

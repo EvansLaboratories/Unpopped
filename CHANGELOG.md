@@ -15,6 +15,28 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.0` — **BREAKING**: `ParamKind::Pointer`, `CallArg::Ptr`, pointer parameters of called functions
+
+A called function may take a pointer: `ParamKind::Pointer { elem, space, role, local }` (built with `Param::pointer`) binds the pointer local `local`, and a call passes the caller's set pointer local as `CallArg::Ptr`. The parameter states the element type, the space the pointer is declared in (never `Generic`) and what the callee does through it; `check_module` checks that the argument's local has the same element type and space and that every base it may name allows the role. Effects of the callee land on what the pointer names, two pointer parameters into one buffer compare equal, a function nothing calls may not declare one, and a callee never sets its own. A pointer comparison is allowed in a called function. `unpopped-cpu-c` declines a call with a pointer argument. Verified by `tests/kernel_ptr_call.rs` (mutants removing the role check and the aliasing comparison are caught).
+
+A pointer local (and a pointer parameter, struct field or shared-array element) may be declared in the new space `MemorySpace::ClusterShared`, which names the `Shared` memory of another block of the launch's cluster. `PtrExpr::Peer { from, rank }` makes one from a set pointer into a `Shared` allocation and a block rank (`x` fastest, as `Place::ClusterPeer`'s `block`); the launch must name cluster dimensions. The checker keeps the allocation and no rank; the interpreter keeps the rank beside the base and offset (`PtrBase::Peer`), so an access through the pointer is a `Place::ClusterPeer` access, ordered as any other (a `Cluster` barrier or cluster-scope release and acquire), and a rank outside the cluster traps when the pointer is used. No integer address of such a pointer exists (`Stmt::PtrToInt` refuses it), no allocation is declared in the space, and a `Generic` pointer does not take it. `unpopped-cpu-c` declines it. Verified by `tests/kernel_ptr_cluster_space.rs`.
+
+A pointer array local (`LocalDecl::pointer_array`) listed in `KernelFn::shared_pointer_arrays` (built with `KernelFn::with_shared_pointer_array`) is one array per block instead of one per thread: `Stmt::StorePtr` and `PtrExpr::Element` reach the block's elements, each an access for the race detector exactly as a `Shared` element's is (a write unordered with another thread's access is a `DataRace`; a barrier orders them). The element's space is stated and is neither `Generic` nor `Private`; only the entry function may use one; the interpreter stores a base and an offset, never bytes, and no other statement names the array. `unpopped-cpu-c` declines a kernel with one. Verified by `tests/kernel_ptr_shared_array.rs`.
+
+A called function's struct parameter may have pointer fields: `StructField::pointer(name, elem, (space, role), local)` binds a pointer local, and a call fills the struct with a `CallArg::Group` whose pointer members are set pointer locals; each is checked as a `ParamKind::Pointer` argument is (element, stated space `Global` or `Constant`, and the role against every base it may name). Effects of the callee land on what each field names. Such a struct is held only by a `GroupKind::Struct` group made to be passed (no statement reads or writes it), a function nothing calls may not have one, and it has no launch layout (`ParamsBlock::of_struct` declines). `unpopped-cpu-c` and the reverse-mode transform decline it. Verified by `tests/kernel_ptr_struct.rs`.
+
+A kernel body that opens a namespace the source declares (`using namespace a::b;`) now lifts: the directive changes no lookup the walker does, because a name is found under its one declaration and a name declared in two namespaces declines where it is used. A namespace the source does not declare still declines. Verified by `kernel_body_using_declarations`.
+
+---
+
+## `0.142.4` — test: a GEMM epilogue that keeps the top two of each row (CUTLASS 38)
+
+`tests/kernel_gemm_topk.rs` runs a kernel-layer GEMM whose epilogue keeps the two largest values of each output row with their column indices, ties to the lower column. The reference sorts each row; two mutants (a tie won by the later column, a new best that does not demote the old one) fail by value or index. No new IR.
+
+— lane: unpopped-leaves
+
+---
+
 ## `0.142.3` — docs: a design note for lane facts (U50b)
 
 `docs/design-lane-facts.md` weighs a hint field against a checked cross-lane fact statement for `max_contiguous` and `max_constancy`, recommends the checked statement with no result, and says what an emitter may and may not do with it. Nothing is built.

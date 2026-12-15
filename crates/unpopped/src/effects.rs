@@ -85,6 +85,8 @@ pub fn module_effects(m: &Module, entry: u32) -> Option<KernelEffects> {
     // view elements become the allocation elements they are before anything is collected
     let resolved: Vec<_> = m.fns.iter().map(KernelFn::resolve_aggregates).collect();
     let walks: Vec<Walk> = resolved.iter().map(|f| walk(f)).collect();
+    let slots: Vec<Vec<crate::kernel::PointerSlot>> =
+        resolved.iter().map(|f| f.pointer_slots()).collect();
     let mut all: Vec<KernelEffects> = walks.iter().map(|w| w.out.clone()).collect();
     for e in &mut all {
         for decl in e.externs.clone() {
@@ -106,7 +108,12 @@ pub fn module_effects(m: &Module, entry: u32) -> Option<KernelEffects> {
             let mut next = all[f].clone();
             for (callee, args) in &w.sites {
                 if let Some(c) = all.get(*callee as usize) {
-                    absorb(&mut next, c, args);
+                    absorb(
+                        &mut next,
+                        c,
+                        (args, &w.pointers),
+                        (&slots[*callee as usize], &resolved[f].groups),
+                    );
                 }
             }
             if next != all[f] {
@@ -124,13 +131,37 @@ fn add_scope(v: &mut Vec<Scope>, s: Scope) {
     }
 }
 
-fn absorb(into: &mut KernelEffects, callee: &KernelEffects, args: &[CallArg]) {
+fn absorb(
+    into: &mut KernelEffects,
+    callee: &KernelEffects,
+    (args, pointers): (&[CallArg], &BTreeMap<u32, BTreeSet<Storage>>),
+    (slots, groups): (&[crate::kernel::PointerSlot], &[crate::kernel::LocalGroup]),
+) {
     let map = |from: &BTreeSet<Storage>, to: &mut BTreeSet<Storage>| {
         for s in from {
             let Storage::Buffer(p) = s else { continue };
-            match args.get(*p as usize) {
+            // a slot past the parameters is a pointer field: the caller's group member names it
+            let field = slots.iter().find(|x| x.slot == *p && x.field.is_some());
+            let arg = field.map_or_else(
+                || args.get(*p as usize).cloned(),
+                |x| {
+                    let CallArg::Group(g) = args.get(x.param as usize)? else {
+                        return None;
+                    };
+                    let member = *groups.get(*g as usize)?.locals.get(x.field? as usize)?;
+                    Some(CallArg::Ptr(member))
+                },
+            );
+            match arg.as_ref() {
                 Some(CallArg::Buffer(b)) => to.insert(Storage::Buffer(*b)),
                 Some(CallArg::Alloc(a)) => to.insert(Storage::Alloc(*a)),
+                // a pointer argument: whatever the caller's pointer may name
+                Some(CallArg::Ptr(l)) => {
+                    let named = pointers.get(l).into_iter().flatten().copied();
+                    let before = to.len();
+                    to.extend(named);
+                    to.len() != before
+                }
                 _ => false,
             };
         }
@@ -169,6 +200,13 @@ fn walk(k: &KernelFn) -> Walk<'_> {
 /// The storage each pointer local, and each pointer array, may name over all its assignments.
 fn pointer_storage(k: &KernelFn, sets: &PointerSets<'_>) -> BTreeMap<u32, BTreeSet<Storage>> {
     let mut pointers: BTreeMap<u32, BTreeSet<Storage>> = BTreeMap::new();
+    // a pointer parameter names its own slot, which a caller's argument fills (`absorb`)
+    for s in k.pointer_slots() {
+        pointers
+            .entry(s.local)
+            .or_default()
+            .insert(Storage::Buffer(s.slot));
+    }
     let mut changed = true;
     while changed {
         changed = false;
@@ -195,7 +233,7 @@ fn value_storage(
 ) -> Vec<Storage> {
     let storage = |b: PtrBase| match b {
         PtrBase::Buffer(b) => Storage::Buffer(b),
-        PtrBase::Alloc(a) => Storage::Alloc(a),
+        PtrBase::Alloc(a) | PtrBase::Peer { alloc: a, .. } => Storage::Alloc(a),
     };
     match value {
         PtrExpr::Base { base, .. } => vec![storage(*base)],
@@ -204,7 +242,8 @@ fn value_storage(
             .filter(|b| matches!(b, PtrBase::Buffer(_)))
             .map(storage)
             .collect(),
-        PtrExpr::Offset { from, .. } => bases(pointers, *from),
+        // another block's copy of the same allocation: the same storage name, the block being a run-time value
+        PtrExpr::Offset { from, .. } | PtrExpr::Peer { from, .. } => bases(pointers, *from),
         PtrExpr::Select { then, els, .. } => {
             let mut v = bases(pointers, *then);
             v.extend(bases(pointers, *els));
