@@ -1097,8 +1097,7 @@ fn check_call_arg(
             ParamKind::Pointer {
                 elem, space, role, ..
             },
-        ) => pointer::check_ptr_arg(k, *l, (*elem, *space, *role), sc)
-            .map_or(Ok(()), bad),
+        ) => pointer::check_ptr_arg(k, *l, (*elem, *space, *role), sc).map_or(Ok(()), bad),
         (CallArg::Group(g), p) => check_group_arg(k, (i, *g), p, sc),
         _ => bad("an argument of a different kind than its parameter"),
     }
