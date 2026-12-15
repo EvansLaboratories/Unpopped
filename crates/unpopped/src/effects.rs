@@ -508,6 +508,7 @@ impl<'a> Walk<'a> {
             | Stmt::WgmmaWait { .. }
             | Stmt::Tcgen05WaitLd
             | Stmt::Tcgen05WaitSt
+            | Stmt::Tcgen05Fence { .. }
             | Stmt::AsyncCommit
             | Stmt::AsyncWait { .. }
             | Stmt::BulkCommit
