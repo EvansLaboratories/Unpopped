@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.137.1` — `HardwareCounter::SmCount`, the multiprocessor count (ThunderKittens 44)
+
+A new `HardwareCounter` variant `SmCount`: a `U32` read of the number of streaming multiprocessors (PTX `%nsmid`), the same for every thread. It is a bare number: Unpopped derives no grid, slice or iteration count from it. The checker types it as `U32`; the reference interpreter and the serial C emitter refuse it by name, like the other counters. NVIDIA only. Verified by `tests/kernel_hardware_counters.rs`.
+
+— lane: unpopped-leaves
+
+---
+
 ## `0.137.0` — **BREAKING**: `Stmt::Tcgen05Ld::compress`, `tcgen05.ld.spcompress`
 
 Adds `Tcgen05Compress` and the field `compress` to `Stmt::Tcgen05Ld` (every literal of the statement names it): a load that keeps two of every four `f32` values by `max`/`min`, optionally `.abs`, and writes the kept values in column order to `dst` and a 2-bit index per kept value to a `U32` word allocation, with `.red` taking the same operator. Interpreter and checker only, NVIDIA only; no emitter lowers it and the sparse MMA that would consume the result stays held. PTX 9.5 states the selection, NaN and `-0.0` rules and the 4-bit index placement (Figure 43) but not the 2-bit one, and leaves ties implementation-specific; the model narrows the figure's order and keeps the lower column on a tie, both documented as not to be relied on. Ten tests in `tests/kernel_tcgen05_compress.rs` (hand-worked values; five seeded oracle mutants each fail at least one).
