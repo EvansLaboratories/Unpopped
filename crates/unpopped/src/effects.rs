@@ -538,6 +538,7 @@ impl<'a> Walk<'a> {
                 self.out.ordering = true;
             }
             Stmt::MbarArrive { bar, .. }
+            | Stmt::MbarArriveDrop { bar }
             | Stmt::MbarCompleteTx { bar, .. }
             | Stmt::MbarExpectTx { bar, .. }
             | Stmt::Tcgen05Commit { bar }

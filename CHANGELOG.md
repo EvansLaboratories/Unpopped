@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.140.0` — **BREAKING**: `Stmt::MbarArriveDrop`, `mbarrier.arrive_drop` (CUDA 21)
+
+A new `Stmt` variant `MbarArriveDrop { bar }`: an arrival that also lowers the arrival count every later phase of the barrier expects. It is the same release-class atomic access with the same traps as `MbarArrive`, and it counts threads only (no transaction bytes, no copy). The oracle models it; the serial C emitter declines it by name, like the other `mbarrier` statements. NVIDIA only. Verified by a fixture and `tests/kernel_mbar_drop.rs`, whose control (the same sequence with a plain arrival) deadlocks.
+
+— lane: unpopped-leaves
+
+---
+
 ## `0.139.0` — **BREAKING**: `Stmt::AtomicCasWeak` gains a `failure` order (Mojo 61)
 
 `Stmt::AtomicCasWeak` now carries a second memory order, `failure`: the order of the load when the exchange does not store (a mismatch or a spurious failure), as C++ `compare_exchange_weak` has two. The checker admits `Relaxed`, `Acquire` or `SeqCst` for it; a failed exchange stores nothing, so it cannot release. The reference interpreter applies `order` when it stores and `failure` when it does not, so a failed exchange acquires only if `failure` does (test `the_failure_order_decides_what_a_failed_exchange_acquires`). Code that builds the statement adds `failure`; `Relaxed` keeps the old release-and-acquire-free failure path, but note the old single `order` also acquired on failure. NVIDIA only; the serial C emitter still declines the statement by name.
