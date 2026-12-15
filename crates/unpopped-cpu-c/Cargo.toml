@@ -24,6 +24,10 @@ unpopped-vocab = { workspace = true }
 # with the emitter they exercise. They were in `unpopped`'s test directory while
 # the emitter was in `unpopped`'s source.
 kiss-ref-core = "0.7.1"
+# Lifted-kernel differentials (tests/kernel_convert_emit_agrees.rs): the converter walkers, with the C++ grammar the converter's own tests use.
+unpopped-convert = { workspace = true }
+tree-sitter = "0.27"
+tree-sitter-cpp = "0.23"
 
 [lints]
 workspace = true
