@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.142.1` — docs: refresh the 2026-12-13 rescore for rows built since
+
+The rescore note now shows CUTLASS 15, 23, 51 and 55 as built, the `Max` shape expression, the weak compare-exchange, the wgmma `.b1` form and the tensor-memory load wait as built, each with the test that shows it, and the summary counts follow. CUDA 21 and CUDA 24 are left for after their pull requests merge. Documentation only.
+
+— lane: unpopped-leaves
+
+---
+
 ## `0.142.0` — **BREAKING**: `Stmt::PrefetchBulk`, the 1-D bulk prefetch into L2 (CUDA 9, Mojo 33)
 
 A new `Stmt` variant `PrefetchBulk { src, elems }`: `cp.async.bulk.prefetch.L2.global`, a hint to bring consecutive elements of a global buffer into L2, with no tensor map (`PrefetchTensor` is the tile form). The checker needs a readable global buffer place and a size that is a multiple of 16 bytes. It changes no value and is never a fault, so the reference interpreter and the serial C emitter run it as nothing; emitters for other manufacturers decline it by name. Verified by a fixture, `tests/kernel_prefetch_bulk.rs` and `unpopped-cpu-c/tests/kernel_prefetch_bulk_ignored.rs`.
