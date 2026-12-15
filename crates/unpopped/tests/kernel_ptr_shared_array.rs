@@ -74,6 +74,11 @@ fn kernel(fenced: bool, space: MemorySpace) -> KernelFn {
             value: ScalarExpr::Add(Box::new(n(100)), Box::new(tid())),
         });
     }
+    wrap(body, space)
+}
+
+/// The launch around `body`: buffer `x`, the shared pointer array (local 0) and two pointers.
+fn wrap(body: Vec<Stmt>, space: MemorySpace) -> KernelFn {
     KernelFn::new(
         "main",
         U32,
