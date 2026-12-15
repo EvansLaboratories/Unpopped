@@ -261,6 +261,7 @@ impl<'a> Machine<'a> {
             | Stmt::MatVec { .. }
             | Stmt::OuterAccumulate { .. }
             | Stmt::ScheduleHint { .. }
+            | Stmt::PrefetchBulk { .. }
             | Stmt::RegisterBudget { .. } => {
                 self.exec_simple(st)?;
             }
