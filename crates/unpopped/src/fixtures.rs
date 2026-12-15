@@ -2761,11 +2761,11 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
-        // U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
+        // `PtrCompare` one, U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
         // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            118,
+            119,
             "the Stmt variants this list was written for"
         );
     }
