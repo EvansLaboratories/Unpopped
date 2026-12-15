@@ -91,7 +91,8 @@ pub enum ParamKind {
     /// A pointer argument of a called function (`docs/design-pointer-group.md` piece 2a): the caller's pointer local, passed
     /// by value. It is readable as the pointer local `local` (declared with `LocalDecl::pointer(elem, space)`, in scope
     /// everywhere, never set). `space` is a written one: a call checks that the argument's local names the same space, never
-    /// that a space is found out. `role` says what the pointer may be used for in the callee, and every base the caller's
+    /// that a space is found out; only `Global` and `Constant` are stated (never `Generic`), and no emitter chooses where an argument
+    /// is placed from it. `role` says what the pointer may be used for in the callee, and every base the caller's
     /// argument may name must allow it. A launched entry function has none (the host supplies no pointer).
     Pointer {
         /// Element type of the pointee.

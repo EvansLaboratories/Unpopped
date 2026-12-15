@@ -394,6 +394,12 @@ pub(super) fn declare_param(
     if space == MemorySpace::Generic {
         return refuse(local, "a pointer parameter in the Generic space");
     }
+    if !matches!(space, MemorySpace::Global | MemorySpace::Constant) {
+        return refuse(
+            local,
+            "a pointer parameter in a space other than Global or Constant",
+        );
+    }
     if d.pointer != Some(space) || d.elem != elem || d.array.is_some() {
         return refuse(local, "a pointer parameter and its local differ");
     }
