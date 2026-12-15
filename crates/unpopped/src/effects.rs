@@ -233,7 +233,7 @@ fn value_storage(
 ) -> Vec<Storage> {
     let storage = |b: PtrBase| match b {
         PtrBase::Buffer(b) => Storage::Buffer(b),
-        PtrBase::Alloc(a) => Storage::Alloc(a),
+        PtrBase::Alloc(a) | PtrBase::Peer { alloc: a, .. } => Storage::Alloc(a),
     };
     match value {
         PtrExpr::Base { base, .. } => vec![storage(*base)],
@@ -242,7 +242,8 @@ fn value_storage(
             .filter(|b| matches!(b, PtrBase::Buffer(_)))
             .map(storage)
             .collect(),
-        PtrExpr::Offset { from, .. } => bases(pointers, *from),
+        // another block's copy of the same allocation: the same storage name, the block being a run-time value
+        PtrExpr::Offset { from, .. } | PtrExpr::Peer { from, .. } => bases(pointers, *from),
         PtrExpr::Select { then, els, .. } => {
             let mut v = bases(pointers, *then);
             v.extend(bases(pointers, *els));

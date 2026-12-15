@@ -128,7 +128,8 @@ pub(super) fn bases(k: &KernelFn) -> Vec<Vec<PtrBase>> {
                 Source::Expr(value) => match value {
                     PtrExpr::Base { base, .. } => vec![*base],
                     PtrExpr::FromArray { array, .. } => array_targets(k, *array),
-                    PtrExpr::Offset { from, .. } => of(&out, *from),
+                    // the rank is a run-time value: the checker sees the allocation alone
+                    PtrExpr::Offset { from, .. } | PtrExpr::Peer { from, .. } => of(&out, *from),
                     PtrExpr::Select { then, els, .. } => {
                         let mut v = of(&out, *then);
                         v.extend(of(&out, *els));
@@ -265,6 +266,7 @@ fn check_ptr_value(
             check_base(k, local, *base, want, sc)?;
             integer(k, local, index, sc)?;
         }
+        PtrExpr::Peer { from, rank } => check_peer(k, local, (*from, rank), want, sc)?,
         PtrExpr::FromArray { array, index } => {
             check_from_array(k, local, *array, want)?;
             integer(k, local, index, sc)?;
@@ -350,7 +352,8 @@ fn in_scope(k: &KernelFn, local: u32, sc: &Scope) -> Result<(), KernelError> {
 /// Whether a pointer declared in `want` may be set from something in `have`: its own space, or any space for a
 /// `Generic` pointer. Not the reverse.
 fn takes(want: MemorySpace, have: MemorySpace) -> bool {
-    want == have || want == MemorySpace::Generic
+    // a Generic pointer never takes the cluster-shared space: the join over it is not built (piece 5b)
+    want == have || (want == MemorySpace::Generic && have != MemorySpace::ClusterShared)
 }
 
 /// A source pointer of `local`'s `SetPtr`: set, in scope, of the same pointee, and in a space `local` takes.
@@ -390,6 +393,38 @@ fn entry_only(local: u32, sc: &Scope) -> Result<(), KernelError> {
     }
 }
 
+/// A `Peer` expression: the same element and offset, in another block of the cluster. `from` is a set pointer into a `Shared`
+/// allocation of the pointee's type and `local` is declared in the cluster-shared space; the launch names cluster dimensions.
+fn check_peer(
+    k: &KernelFn,
+    local: u32,
+    (from, rank): (u32, &ScalarExpr),
+    want: (ElementKind, MemorySpace),
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    if want.1 != MemorySpace::ClusterShared {
+        return refuse(
+            local,
+            "a Peer expression into a pointer that is not in the ClusterShared space",
+        );
+    }
+    let have = pointee(k, from)?;
+    if have != (want.0, MemorySpace::Shared) {
+        return refuse(
+            local,
+            "a Peer expression of a pointer that is not into Shared memory of the same pointee",
+        );
+    }
+    entry_only(local, sc)?;
+    in_scope(k, from, sc)?;
+    if !k.launch.is_some_and(|l| l.cluster.is_some()) {
+        return Err(KernelError::ClusterPeerUnsupported {
+            what: "a cluster-shared pointer in a launch that names no cluster dimensions",
+        });
+    }
+    integer(k, local, rank, sc)
+}
+
 /// A `StorePtr`: a set pointer the array's elements take, at an integer index.
 pub(super) fn check_store_ptr(
     k: &KernelFn,
@@ -406,7 +441,9 @@ pub(super) fn check_store_ptr(
 
 /// The pointer a `PtrToInt` converts: a set one, in the entry function.
 pub(super) fn check_ptr_to_int(k: &KernelFn, from: u32, sc: &Scope) -> Result<(), KernelError> {
-    pointee(k, from)?;
+    if pointee(k, from)?.1 == MemorySpace::ClusterShared {
+        return refuse(from, "an integer address of a cluster-shared pointer");
+    }
     entry_only(from, sc)?;
     in_scope(k, from, sc)
 }
@@ -429,10 +466,13 @@ pub(super) fn declare_param(
     if space == MemorySpace::Generic {
         return refuse(local, "a pointer parameter in the Generic space");
     }
-    if !matches!(space, MemorySpace::Global | MemorySpace::Constant) {
+    if !matches!(
+        space,
+        MemorySpace::Global | MemorySpace::Constant | MemorySpace::ClusterShared
+    ) {
         return refuse(
             local,
-            "a pointer parameter in a space other than Global or Constant",
+            "a pointer parameter in a space other than Global, Constant or ClusterShared",
         );
     }
     if d.pointer != Some(space) || d.elem != elem || d.array.is_some() {
@@ -505,6 +545,12 @@ fn check_base(
     sc: &Scope,
 ) -> Result<(), KernelError> {
     let (have_elem, have_space) = match base {
+        PtrBase::Peer { .. } => {
+            return refuse(
+                local,
+                "a peer pointer is made by a Peer expression, never named as a base",
+            );
+        }
         PtrBase::Buffer(buffer) => match k.params.get(buffer as usize).map(|p| &p.kind) {
             Some(ParamKind::Buffer { elem, .. }) => (*elem, MemorySpace::Global),
             _ => return Err(KernelError::BadPlace { buffer }),
@@ -554,7 +600,7 @@ fn role_of(k: &KernelFn, local: u32, bases: &[PtrBase]) -> Result<BufferRole, Ke
                 .map_or((false, false), |s| (s.role.reads(), s.role.writes())),
             _ => (false, false),
         },
-        PtrBase::Alloc(a) => {
+        PtrBase::Alloc(a) | PtrBase::Peer { alloc: a, .. } => {
             let constant = k
                 .allocs
                 .get(a as usize)

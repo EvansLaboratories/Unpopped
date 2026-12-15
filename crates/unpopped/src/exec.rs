@@ -340,6 +340,12 @@ pub enum MemorySpace {
     /// with the same operands, and a `TileStore` is written once, by the block's first thread. IR, checker and oracle only:
     /// no emitter in this repository spells it.
     WorkgroupTile,
+    /// The `Shared` memory of **another block of the pointer's cluster**, as a stated space for a pointer (ROADMAP U19, `docs/design-pointer-group.md`
+    /// piece 5a). Only a pointer local (or a pointer parameter, struct field or shared-array element) takes it, and only
+    /// [`crate::kernel::PtrExpr::Peer`] makes one, from a pointer into a `Shared` allocation and a block rank: the checker keeps no
+    /// rank, the interpreter keeps it beside the base and offset, and no integer address of such a pointer exists (a conversion
+    /// to or from an integer is refused). It is never the space of an allocation, and no emitter chooses a placement from it.
+    ClusterShared,
     /// No one space: **which memory a pointer points into is decided while the program runs** (ROADMAP U87; a CUDA `T*`
     /// that may name shared or global memory). Only a pointer local ([`crate::kernel::LocalDecl::pointer`]) takes it:
     /// its [`crate::kernel::Stmt::SetPtr`] may name any base, or another pointer of any space. It is never the space of an

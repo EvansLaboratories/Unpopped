@@ -476,6 +476,8 @@ impl ThreadCtx<'_> {
             MemorySpace::Tensor | MemorySpace::Constant => {
                 self.block.shared[alloc as usize].as_ref()
             }
+            // no allocation is `ClusterShared` (`check_allocs`): a peer access is a `Shared` one in another block
+            MemorySpace::ClusterShared => None,
             MemorySpace::Shared => match self.peer {
                 Some(o) => self.peers.get_ref(o).shared[alloc as usize].as_ref(),
                 None => self.block.shared[alloc as usize].as_ref(),
@@ -494,6 +496,7 @@ impl ThreadCtx<'_> {
             MemorySpace::Tensor | MemorySpace::Constant => {
                 self.block.shared[alloc as usize].as_mut()
             }
+            MemorySpace::ClusterShared => None,
             MemorySpace::Shared => match self.peer {
                 Some(o) => self.peers.get(o).shared[alloc as usize].as_mut(),
                 None => self.block.shared[alloc as usize].as_mut(),

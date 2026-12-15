@@ -97,6 +97,18 @@ impl Machine<'_> {
                 let by = self.ptr_int(by)?;
                 (base, at.checked_add(by).ok_or_else(overflow)?)
             }
+            PtrExpr::Peer { from, rank } => {
+                let (PtrBase::Alloc(alloc), at) = self.pointer(*from)? else {
+                    return Err(KernelTrap::Unsupported(
+                        "a peer of a pointer that is not into a Shared allocation",
+                    ));
+                };
+                let r = self.ptr_int(rank)?;
+                let rank = u32::try_from(r).map_err(|_| KernelTrap::ClusterRankOutOfRange {
+                    rank: i128::from(r),
+                })?;
+                (PtrBase::Peer { alloc, rank }, at)
+            }
             PtrExpr::Select { cond, then, els } => {
                 let from = if self.truthy(cond)? { then } else { els };
                 self.pointer(*from)?
@@ -220,6 +232,12 @@ impl Machine<'_> {
         match base {
             PtrBase::Buffer(b) => self.root(b),
             PtrBase::Alloc(a) => super::kernel_eval::ALLOC_BIND + a as usize,
+            // another block's copy is another memory: the allocation and the block together
+            PtrBase::Peer { alloc, rank } => {
+                super::kernel_eval::ALLOC_BIND
+                    + (1usize << 32) * (1 + rank as usize)
+                    + alloc as usize
+            }
         }
     }
 
@@ -254,6 +272,8 @@ impl Machine<'_> {
         let slot = match base {
             PtrBase::Buffer(b) => u64::from(b),
             PtrBase::Alloc(a) => self.alloc_k.params.len() as u64 + u64::from(a),
+            // no integer address of a peer pointer exists (the checker refuses the conversion)
+            PtrBase::Peer { .. } => return Err(no_memory()),
         };
         let region = 1 + slot + self.address_slots() * self.owner(base);
         let bytes = at
@@ -320,7 +340,7 @@ impl Machine<'_> {
                 },
                 _ => true,
             },
-            PtrBase::Alloc(a) => {
+            PtrBase::Alloc(a) | PtrBase::Peer { alloc: a, .. } => {
                 !write || self.alloc_k.allocs[a as usize].space != MemorySpace::Constant
             }
         };
@@ -347,6 +367,11 @@ impl Machine<'_> {
         Ok(match base {
             PtrBase::Alloc(alloc) => Place::Alloc {
                 alloc,
+                index: ScalarExpr::ConstInt(i128::from(at), I64),
+            },
+            PtrBase::Peer { alloc, rank } => Place::ClusterPeer {
+                alloc,
+                block: ScalarExpr::ConstInt(i128::from(rank), I64),
                 index: ScalarExpr::ConstInt(i128::from(at), I64),
             },
             PtrBase::Buffer(buffer) => {

@@ -325,6 +325,14 @@ pub enum PtrBase {
     Buffer(u32),
     /// Allocation by index.
     Alloc(u32),
+    /// The `Shared` allocation `alloc` of the block of the cluster with rank `rank` (space [`MemorySpace::ClusterShared`]). Only the
+    /// interpreter holds one, made by [`PtrExpr::Peer`]; a program names none, and the checker sees the allocation alone.
+    Peer {
+        /// Index into [`KernelFn::allocs`]; a `Shared` allocation.
+        alloc: u32,
+        /// The block's rank in the cluster, `x` fastest.
+        rank: u32,
+    },
 }
 
 /// The comparison a [`Stmt::PtrCompare`] makes between two pointers.
@@ -372,6 +380,16 @@ pub enum PtrExpr {
         then: u32,
         /// A set pointer local.
         els: u32,
+    },
+    /// The same element and offset as the `Shared` pointer `from`, **in the block of this cluster with rank `rank`** (`x` fastest, as
+    /// [`Place::ClusterPeer`]'s `block`); the destination local is declared in [`MemorySpace::ClusterShared`]. The launch must name
+    /// cluster dimensions. The rank is a run-time value the checker does not track and the interpreter keeps beside the base and
+    /// offset; no integer address of the result exists, and no pass or emitter derives one from the rank (ROADMAP U19, piece 5a).
+    Peer {
+        /// A set pointer local into a `Shared` allocation.
+        from: u32,
+        /// An integer expression: the rank of the block that owns the memory.
+        rank: ScalarExpr,
     },
     /// The pointer stored at `index` of the pointer array `array` (ROADMAP U104).
     Element {

@@ -279,7 +279,7 @@ impl<'a> Machine<'a> {
         let (base, at) = self.pointer(l)?;
         let (base, root) = match base {
             PtrBase::Buffer(b) => (PtrBase::Buffer(slot), self.root(b)),
-            PtrBase::Alloc(_) => (base, usize::MAX),
+            PtrBase::Alloc(_) | PtrBase::Peer { .. } => (base, usize::MAX),
         };
         Ok((super::Val::Ptr(base, at), root))
     }

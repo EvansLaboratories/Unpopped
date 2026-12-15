@@ -23,7 +23,7 @@ array parameter, and both pointer/integer conversions. A pointer cannot cross a 
    writes of an element are ordinary accesses for the race detector; the bases an element may hold are the join of
    every store to the array. The interpreter stores (base, offset) beside the allocation, never bytes, so no
    reinterpreting access to that allocation is admitted.
-5. **A cluster-shared space for a pointer (Mojo 6).** A space only, after 2 and 4.
+5. **A cluster-shared space for a pointer (Mojo 6).** A space only, after 2 and 4. *(Built for a stated pointer space: `MemorySpace::ClusterShared`, made only by `PtrExpr::Peer` from a `Shared` pointer and a block rank; the checker keeps the allocation, the interpreter keeps the rank, no integer address exists, no allocation is declared in it, and a `Generic` pointer never takes it; `tests/kernel_ptr_cluster_space.rs`.)*
 
 ## Rules that do not move
 
