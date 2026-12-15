@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.142.4` — test: a GEMM epilogue that keeps the top two of each row (CUTLASS 38)
+
+`tests/kernel_gemm_topk.rs` runs a kernel-layer GEMM whose epilogue keeps the two largest values of each output row with their column indices, ties to the lower column. The reference sorts each row; two mutants (a tie won by the later column, a new best that does not demote the old one) fail by value or index. No new IR.
+
+— lane: unpopped-leaves
+
+---
+
 ## `0.142.3` — docs: a design note for lane facts (U50b)
 
 `docs/design-lane-facts.md` weighs a hint field against a checked cross-lane fact statement for `max_contiguous` and `max_constancy`, recommends the checked statement with no result, and says what an emitter may and may not do with it. Nothing is built.
