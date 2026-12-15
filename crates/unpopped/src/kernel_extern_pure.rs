@@ -100,7 +100,8 @@ macro_rules! address_exprs {
                     out.push(value);
                     out
                 }
-                Stmt::AtomicCas { place, expected, desired, .. } => {
+                Stmt::AtomicCas { place, expected, desired, .. }
+                | Stmt::AtomicCasWeak { place, expected, desired, .. } => {
                     let mut out = $place(place);
                     out.extend([expected, desired]);
                     out

@@ -72,6 +72,7 @@ fn written(s: &Stmt) -> Vec<u32> {
         | Stmt::MaskedCollective { result, .. }
         | Stmt::MbarTestWait { result, .. } => vec![*result],
         Stmt::AtomicRmw { old, .. } | Stmt::AtomicCas { old, .. } => old.iter().copied().collect(),
+        Stmt::AtomicCasWeak { old, stored, .. } => old.iter().copied().chain([*stored]).collect(),
         Stmt::StreamKShare { first, count, .. } => vec![*first, *count],
         _ => Vec::new(),
     }

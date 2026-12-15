@@ -646,16 +646,27 @@ fn check_atomic_stmt(
             scope,
             ..
         } => {
-            if matches!(place, Place::Multicast { .. }) {
-                return Err(KernelError::MulticastUnsupported {
-                    what: "an AtomicCas on a multicast place (multimem has no compare-and-swap)",
-                });
-            }
             let site = AtomicSite {
                 old: *old,
                 scope: *scope,
             };
             check_cas(k, place, [expected, desired], site, sc, declared_here)?;
+        }
+        Stmt::AtomicCasWeak {
+            place,
+            expected,
+            desired,
+            old,
+            stored,
+            scope,
+            ..
+        } => {
+            let site = AtomicSite {
+                old: *old,
+                scope: *scope,
+            };
+            check_cas(k, place, [expected, desired], site, sc, declared_here)?;
+            declare(k, *stored, Ty::Scalar(ElementKind::Bool), sc, declared_here)?;
         }
         _ => unreachable!("check_atomic_stmt is called for atomic statements only"),
     }
@@ -670,7 +681,7 @@ fn check_sync_stmt(
     declared_here: &mut Vec<usize>,
 ) -> Result<(), KernelError> {
     match st {
-        Stmt::AtomicRmw { .. } | Stmt::AtomicCas { .. } => {
+        Stmt::AtomicRmw { .. } | Stmt::AtomicCas { .. } | Stmt::AtomicCasWeak { .. } => {
             check_atomic_stmt(k, st, sc, declared_here)?;
         }
         Stmt::Fence { scope, order } => {
@@ -1173,6 +1184,7 @@ fn check_stmt(
         }
         Stmt::AtomicRmw { .. }
         | Stmt::AtomicCas { .. }
+        | Stmt::AtomicCasWeak { .. }
         | Stmt::Fence { .. }
         | Stmt::ProxyFence { .. }
         | Stmt::Collective { .. }
@@ -1795,6 +1807,11 @@ fn check_cas(
     sc: &mut Scope,
     declared_here: &mut Vec<usize>,
 ) -> Result<(), KernelError> {
+    if matches!(place, Place::Multicast { .. }) {
+        return Err(KernelError::MulticastUnsupported {
+            what: "an AtomicCas on a multicast place (multimem has no compare-and-swap)",
+        });
+    }
     let elem = check_atomic_site(k, place, site, sc)?;
     if crate::types::int_range(elem).is_none() && !wide_atomic(place, elem) {
         return Err(KernelError::AtomicUnsupported {

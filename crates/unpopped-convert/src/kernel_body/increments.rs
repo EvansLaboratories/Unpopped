@@ -68,6 +68,7 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(m) = self.resolve_member(arg)? {
             return match m {
                 Sym::Scalar(local, ty, Fixed::No) => Ok(self.local_target(local, ty)),
+                Sym::Element(place, ty) => Ok(self.memory_target((*place).clone(), ty)),
                 _ => self.not_yet(
                     arg,
                     "an increment of a struct member that is not an assignable scalar",

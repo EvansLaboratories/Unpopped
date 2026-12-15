@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! `DimExpr::ceil_div`, `floor_mod` and `min`: built from the existing nodes, checked against integer arithmetic.
+//! `DimExpr::ceil_div`, `floor_mod`, `min` and `max`: built from the existing nodes, checked against integer arithmetic.
 
 use unpopped_vocab::shape_expr::{
     DimExpr, DimValue, Extent, ShapeDecline, decode_dim, encode_dim, eval_dim,
@@ -40,6 +40,21 @@ fn min_is_the_smaller_extent() {
             }
         }
     }
+}
+
+#[test]
+fn max_is_the_larger_extent() {
+    for a in EXTENTS {
+        for b in EXTENTS {
+            if (a, b) != (i64::MAX, 0) {
+                let e = DimExpr::max(DimExpr::Const(a), DimExpr::Const(b));
+                assert_eq!(run(&e), Ok(DimValue::Known(a.max(b))), "{a} {b}");
+                assert_eq!(decode_dim(&encode_dim(&e)), Ok(e));
+            }
+        }
+    }
+    let p = DimExpr::max(DimExpr::Param(0), DimExpr::Const(4));
+    assert_eq!(eval_dim(&p, &[], &[Extent::Symbolic]), Ok(DimValue::Gap));
 }
 
 #[test]

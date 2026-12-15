@@ -122,6 +122,7 @@ mod returns;
 mod roles;
 mod scalars;
 mod statements;
+mod struct_arrays;
 mod struct_copy;
 mod struct_params;
 mod structs;
@@ -376,6 +377,11 @@ enum Sym {
     /// A vector local whose address is taken (`&tmp`): backed by a `Private` allocation of `lanes` elements so a pointer can
     /// reinterpret it (`(half2*)&tmp`); the allocation's index, lane type and lane count.
     VecAlloc(u32, E, u8),
+    /// A local array of structs (`struct_arrays.rs`): one allocation per field.
+    StructArray(std::rc::Rc<struct_arrays::StructArray>),
+    /// An array field of one element of an array of structs: the field's allocation, its element type and the element's first
+    /// index in it.
+    Row(u32, E, Box<ScalarExpr>),
     /// A static `__shared__` array: its index in `KernelFn::allocs` and element type.
     Alloc(u32, E),
     /// An array field of a by-value struct **parameter** (`DimsI32 shape` with `int32_t v[8]`): one scalar local per element, in

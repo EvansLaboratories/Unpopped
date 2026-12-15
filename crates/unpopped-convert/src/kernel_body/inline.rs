@@ -697,6 +697,14 @@ impl<'s, 't> Walker<'s, 't> {
             return self.not_yet(d, "a struct parameter of an unexpected shape");
         };
         let pname = text(id, self.src).to_string();
+        if by_ref
+            && arg.kind() == "subscript_expression"
+            && let Some(element) = self.struct_element(arg)?
+            && self.shape_of(&element) == self.shape_named(sname)
+        {
+            self.flush(out);
+            return Ok((pname, Sym::Struct(element)));
+        }
         let from = self.struct_value(arg, sname)?;
         if by_ref {
             return Ok((pname, Sym::Struct(from)));

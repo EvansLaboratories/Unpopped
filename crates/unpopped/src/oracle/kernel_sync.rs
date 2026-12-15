@@ -104,6 +104,8 @@ pub(super) struct Edges {
     pub(super) cluster_epoch: Vec<u32>,
     /// Whether any acquire-class atomic has run: a block that then runs away may be waiting on a later block.
     pub(super) acquired: bool,
+    /// While releases are held: each record published since, with the publisher's earlier record it replaced.
+    held_releases: Option<Vec<(ElemKey, Tid, Option<Record>)>>,
 }
 
 pub(super) fn tid(s: Stamp) -> Tid {
@@ -242,12 +244,36 @@ impl Edges {
         if let Some((scope, clock)) = leave {
             // a later release by one thread knows at least what its earlier one did, so it replaces it
             let recs = self.records.entry(key).or_default();
-            recs.retain(|r| r.from != me);
+            let prior = recs
+                .iter()
+                .position(|r| r.from == me)
+                .map(|i| recs.remove(i));
             recs.push(Record {
                 from: me,
                 scope,
                 clock,
             });
+            if let Some(held) = &mut self.held_releases {
+                held.push((key, me, prior));
+            }
+        }
+    }
+
+    /// Start noting what releases publish.
+    pub(super) fn hold_releases(&mut self) {
+        self.held_releases = Some(Vec::new());
+    }
+
+    /// Keep what was published since [`Edges::hold_releases`], or put each publisher's earlier record back.
+    pub(super) fn settle_releases(&mut self, keep: bool) {
+        let held = self.held_releases.take().unwrap_or_default();
+        if keep {
+            return;
+        }
+        for (key, me, prior) in held.into_iter().rev() {
+            let recs = self.records.entry(key).or_default();
+            recs.retain(|r| r.from != me);
+            recs.extend(prior);
         }
     }
 
