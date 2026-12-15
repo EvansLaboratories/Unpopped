@@ -573,6 +573,7 @@ impl Walk<'_> {
             | Stmt::SetPtr { .. }
             | Stmt::StorePtr { .. }
             | Stmt::PtrToInt { .. }
+            | Stmt::PtrCompare { .. }
             | Stmt::LaunchGrid { .. }
             | Stmt::MaskedStore { .. }
             | Stmt::Assume { .. }

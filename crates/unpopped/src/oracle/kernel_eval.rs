@@ -501,6 +501,7 @@ impl<'a> Machine<'a> {
             | Stmt::SetPtr { .. }
             | Stmt::StorePtr { .. }
             | Stmt::PtrToInt { .. }
+            | Stmt::PtrCompare { .. }
             | Stmt::AtomicRmw { .. }
             | Stmt::AtomicCas { .. }
             | Stmt::AtomicCasWeak { .. }
@@ -707,6 +708,12 @@ impl<'a> Machine<'a> {
             Stmt::SetPtr { local, value } => self.set_ptr(*local, value)?,
             Stmt::StorePtr { array, index, from } => self.store_ptr(*array, index, *from)?,
             Stmt::PtrToInt { local, from } => self.ptr_to_int(*local, *from)?,
+            Stmt::PtrCompare {
+                local,
+                op,
+                lhs,
+                rhs,
+            } => self.ptr_compare(*local, *op, *lhs, *rhs)?,
             Stmt::Let { local, init } => {
                 let v = self.eval_value(*local, init)?;
                 self.locals[*local as usize] = Some(self.settle(*local, v));
@@ -948,7 +955,17 @@ impl<'a> Machine<'a> {
                 shape,
                 pack,
                 red,
-            } => self.tcgen05_ld(*src, col, *count, *dst, *shape, *pack, red.as_ref())?,
+                compress,
+            } => self.tcgen05_ld(
+                *src,
+                col,
+                *count,
+                *dst,
+                *shape,
+                *pack,
+                red.as_ref(),
+                compress.as_ref(),
+            )?,
             Stmt::Tcgen05St {
                 dst,
                 col,

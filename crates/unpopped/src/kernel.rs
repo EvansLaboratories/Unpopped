@@ -267,6 +267,17 @@ pub enum PtrBase {
     Alloc(u32),
 }
 
+/// The comparison a [`Stmt::PtrCompare`] makes between two pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum PtrCompareOp {
+    /// Whether the two pointers name the same element. Two pointers into different memories are never equal.
+    Eq,
+    /// Whether the first pointer names an earlier element than the second. Defined only when both point into the same
+    /// memory: the interpreter traps on two different memories.
+    Lt,
+}
+
 /// The right-hand side of a [`Stmt::SetPtr`]. Offsets count elements. There is no null. The one way a program observes
 /// how a pointer is represented is [`Stmt::PtrToInt`], whose integer is meaningful only in the launch that made it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -675,6 +686,9 @@ pub enum GridRegisterOp {
 pub enum HardwareCounter {
     /// The id of the streaming multiprocessor the thread is on, a `U32` (PTX `%smid`). It may change while a thread runs.
     SmId,
+    /// The number of streaming multiprocessors on the device, a `U32` (PTX `%nsmid`). The same for every thread. It is a bare
+    /// number: nothing in Unpopped derives a grid, slice or iteration count from it.
+    SmCount,
     /// The per-multiprocessor cycle counter, a `U64` (PTX `%clock64`).
     Clock,
     /// The device-wide nanosecond timer, a `U64` (PTX `%globaltimer`).
@@ -685,7 +699,7 @@ impl HardwareCounter {
     /// The type of the value read.
     pub fn result_type(self) -> unpopped_vocab::ElementKind {
         match self {
-            Self::SmId => unpopped_vocab::ElementKind::U32,
+            Self::SmId | Self::SmCount => unpopped_vocab::ElementKind::U32,
             Self::Clock | Self::GlobalTimer => unpopped_vocab::ElementKind::U64,
         }
     }
@@ -871,6 +885,28 @@ pub struct Tcgen05Reduce {
     pub nan: bool,
     /// The `Private` allocation whose element 0 receives the result.
     pub dst: u32,
+}
+
+/// The `.spcompress` of a [`Stmt::Tcgen05Ld`] (PTX ISA 9.5 9.7.18.8.3): `tcgen05.ld.spcompress.sync.aligned.32x32b
+/// .x<count>.{min,max}.sp::2:4{.abs}.f32.b2`. Each thread cuts the `count` `f32` values it loads into groups of four
+/// consecutive columns and keeps two of each group: the two largest (`max`) or smallest (`min`), by magnitude with
+/// `abs`. The kept values go to `dst` of the load in the order of their column, `count / 2` of them, and for each kept
+/// value a 2-bit index (its position 0 to 3 in the group) to `mdata`, kept value `j` in the two bits from bit
+/// `2 (j % 16)` of element `j / 16`, so `ceil(count / 32)` words. `-0.0` orders below `+0.0`; a NaN is always kept, and with
+/// more than two NaNs in a group the first two. **PTX leaves which of tied values is kept
+/// implementation-specific; the oracle keeps the lower column, so do not rely on it.** PTX gives the placement of a
+/// 4-bit index (Figure 43) and not of a 2-bit one; the 2-bit packing here is that figure's order with the field
+/// narrowed. Only an NVIDIA emitter lowers it, and none does yet: the interpreter models it, every other target
+/// refuses it by name. A sparse MMA consuming the result is not modelled.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Tcgen05Compress {
+    /// `.max` (`true`) or `.min`: which two of four are kept.
+    pub max: bool,
+    /// `.abs`: compare magnitudes. The kept values are stored as loaded.
+    #[serde(default)]
+    pub abs: bool,
+    /// The `Private` allocation of `U32` elements receiving the indices (at least `ceil(count / 32)`).
+    pub mdata: u32,
 }
 
 /// The `.shape`, with the `.multicast` it requires, of a [`Stmt::Tcgen05Cp`] (PTX ISA 9.5 9.7.18.9.2). A shape is
@@ -1177,6 +1213,19 @@ pub enum Stmt {
         local: u32,
         /// A set pointer local.
         from: u32,
+    },
+    /// Declare `local` (a `Bool` scalar) as the comparison `op` of the pointer locals `lhs` and `rhs`, which point to the same
+    /// element type (ROADMAP pointer group, piece 1). The result says nothing about either pointer's address space and no
+    /// pass reads it to change a pointer.
+    PtrCompare {
+        /// The local id.
+        local: u32,
+        /// The comparison.
+        op: PtrCompareOp,
+        /// A set pointer local.
+        lhs: u32,
+        /// A set pointer local of the same pointee type.
+        rhs: u32,
     },
     /// Declare `local` as the element at `place`.
     Load {
@@ -2494,8 +2543,9 @@ pub enum Stmt {
     /// which cell register `r` (element `r` of `dst`) takes, for `r` in `0 .. shape.registers() * count`. Warp `w` of
     /// the block reaches lanes `32 * (w % 4)` .. `+ 32`; with the default `.32x32b` its lane `l` reads `count`
     /// consecutive columns from `col` of lane `32 * (w % 4) + l`. Not a rendezvous in the oracle (the reads are logged
-    /// accesses, ordered by the barrier the consumer waited on); `.spcompress` is not modelled. With `red` it is
-    /// `tcgen05.ld.red`: the loaded values also reduce to one per thread.
+    /// accesses, ordered by the barrier the consumer waited on). With `red` it is
+    /// `tcgen05.ld.red`: the loaded values also reduce to one per thread. With `compress` it is
+    /// `tcgen05.ld.spcompress` (a [`Tcgen05Compress`]): `dst` then receives `count / 2` kept values.
     ///
     /// The load is asynchronous: until this thread's [`Stmt::Tcgen05WaitLd`], a write of a cell it read is a
     /// `KernelTrap::WriteToInFlightAsyncRead`. Reading `dst` needs no wait (PTX ISA 9.5 9.7.18.6.4.5: a true register
@@ -2524,6 +2574,10 @@ pub enum Stmt {
         /// `.red`: also reduce this thread's loaded values to one (`.32x32b` and `.16x32bx2` only).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         red: Option<Tcgen05Reduce>,
+        /// `.spcompress`: keep two of every four loaded values and index them (`.32x32b`, `f32`, `count` at least 4,
+        /// no `pack`); `dst` is then the compressed values. With `red`, the same operator and `.abs`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compress: Option<Tcgen05Compress>,
     },
     /// `tcgen05.st` (union rows CuTe 46, Triton 59, CUTLASS 67): each thread writes its `Private` allocation `src`
     /// into the cells [`Stmt::Tcgen05Ld`] of the same `shape` reads. Two threads that write one cell race, so do two

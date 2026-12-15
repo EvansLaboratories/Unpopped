@@ -17,7 +17,9 @@ use super::kernel_wgmma::ReadMark;
 use super::{Val, store_val};
 use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
-use crate::kernel::{Place, Stmt, Tcgen05BlockScale, Tcgen05Reduce, Tcgen05ScaleKind, TmemShape};
+use crate::kernel::{
+    Place, Stmt, Tcgen05BlockScale, Tcgen05Compress, Tcgen05Reduce, Tcgen05ScaleKind, TmemShape,
+};
 use unpopped_vocab::ElementKind;
 
 /// Lanes of tensor memory, rows of `A` and of `D`.
@@ -496,6 +498,7 @@ impl Machine<'_> {
         shape: TmemShape,
         pack: bool,
         red: Option<&Tcgen05Reduce>,
+        compress: Option<&Tcgen05Compress>,
     ) -> Result<(), KernelTrap> {
         let mut seen = Vec::new();
         for (r, at) in self.tmem_cells(src, col, count, shape, pack)? {
@@ -506,11 +509,24 @@ impl Machine<'_> {
             if pack {
                 v = self.low_half_as(v, src, dst);
             }
-            self.alloc_store(dst, &cell(r), v)?;
+            if compress.is_none() {
+                self.alloc_store(dst, &cell(r), v)?;
+            }
             self.ctx
                 .as_mut()
                 .expect("tmem_cells found a launch context")
                 .mark_tmem_load(src, at);
+        }
+        if let Some(c) = compress {
+            let (kept, words) = spcompress_bits(&seen, c);
+            for (i, bits) in kept.into_iter().enumerate() {
+                let v = Val::Raw(u128::from(bits), ElementKind::F32);
+                self.alloc_store(dst, &cell(i), v)?;
+            }
+            for (i, w) in words.into_iter().enumerate() {
+                let v = Val::Raw(u128::from(w), ElementKind::U32);
+                self.alloc_store(c.mdata, &cell(i), v)?;
+            }
         }
         if let Some(red) = red {
             let dt = self.alloc_k.allocs[src as usize].elem;
@@ -584,6 +600,36 @@ impl Machine<'_> {
             })
             .collect())
     }
+}
+
+/// The `.spcompress` of `values` (`f32` bit patterns): the kept values in column order and the packed 2-bit indices.
+fn spcompress_bits(values: &[u32], c: &Tcgen05Compress) -> (Vec<u32>, Vec<u32>) {
+    let key = |b: u32| {
+        let f = f32::from_bits(b);
+        let f = if c.abs { f.abs() } else { f };
+        if c.max { f } else { -f }
+    };
+    // larger is kept first; a NaN outranks everything; `-0.0` below `+0.0`; a tie keeps the lower column
+    let rank = |b: u32| {
+        let k = key(b);
+        (k.is_nan(), f64::from(k))
+    };
+    let (mut kept, mut words) = (Vec::new(), vec![0u32; values.len().div_ceil(32)]);
+    for group in values.chunks(4) {
+        let mut order: Vec<usize> = (0..group.len()).collect();
+        order.sort_by(|&a, &b| {
+            let (ra, rb) = (rank(group[a]), rank(group[b]));
+            rb.0.cmp(&ra.0).then(rb.1.total_cmp(&ra.1)).then(a.cmp(&b))
+        });
+        let mut pick = order[..2].to_vec();
+        pick.sort_unstable();
+        for i in pick {
+            let j = kept.len();
+            words[j / 16] |= (i as u32) << (2 * (j % 16));
+            kept.push(group[i]);
+        }
+    }
+    (kept, words)
 }
 
 /// The `.red` result of `values` (32-bit patterns of `dt`): see [`Tcgen05Reduce`].

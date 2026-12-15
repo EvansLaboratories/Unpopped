@@ -1273,6 +1273,12 @@ fn check_stmt(
             pointer::check_ptr_to_int(k, *from, sc)?;
             declare(k, *local, Ty::Scalar(ElementKind::U64), sc, declared_here)?;
         }
+        Stmt::PtrCompare {
+            local, lhs, rhs, ..
+        } => {
+            pointer::check_ptr_compare(k, *lhs, *rhs, sc)?;
+            declare(k, *local, Ty::Scalar(ElementKind::Bool), sc, declared_here)?;
+        }
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
         Stmt::Trap => {}
         Stmt::Sleep { nanos } => check_sleep(k, nanos, sc)?,

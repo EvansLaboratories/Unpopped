@@ -208,6 +208,7 @@ impl<'a> Machine<'a> {
             | Stmt::SetPtr { .. }
             | Stmt::StorePtr { .. }
             | Stmt::PtrToInt { .. }
+            | Stmt::PtrCompare { .. }
             | Stmt::MulticastLoadReduce { .. }
             | Stmt::CopyAsync { .. }
             | Stmt::CopyBulk { .. }

@@ -257,6 +257,11 @@ impl Emitter<'_> {
             Stmt::SetPtr { local, value } => self.set_ptr(*local, value)?,
             Stmt::StorePtr { array, index, from } => self.store_ptr(*array, index, *from)?,
             Stmt::PtrToInt { local, from } => self.ptr_to_int(*local, *from)?,
+            Stmt::PtrCompare { .. } => {
+                return Err(refuse(
+                    "a PtrCompare (this emitter spells no Bool local for its result)",
+                ));
+            }
             Stmt::Break | Stmt::Continue => self.escape(matches!(s, Stmt::Break))?,
             Stmt::Return => self.ret()?,
             Stmt::Trap => self.line("return 3;"),

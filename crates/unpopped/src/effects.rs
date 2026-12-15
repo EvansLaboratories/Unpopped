@@ -401,6 +401,7 @@ impl<'a> Walk<'a> {
             | Stmt::SetPtr { .. }
             | Stmt::StorePtr { .. }
             | Stmt::PtrToInt { .. }
+            | Stmt::PtrCompare { .. }
             | Stmt::Assign { .. }
             | Stmt::Break
             | Stmt::Continue
@@ -640,11 +641,20 @@ impl<'a> Walk<'a> {
                 self.read_alloc(*d);
                 self.write_alloc(*d);
             }
-            Stmt::Tcgen05Ld { src, dst, red, .. } => {
+            Stmt::Tcgen05Ld {
+                src,
+                dst,
+                red,
+                compress,
+                ..
+            } => {
                 self.read_alloc(*src);
                 self.write_alloc(*dst);
                 if let Some(r) = red {
                     self.write_alloc(r.dst);
+                }
+                if let Some(c) = compress {
+                    self.write_alloc(c.mdata);
                 }
             }
             Stmt::Tcgen05St { dst, src, .. } => {
