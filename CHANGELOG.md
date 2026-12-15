@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.133.2` — Added
+
+`launch_cases()` has a params-block case (`params_block_i32`): two scalars passed as one struct parameter. A runner of the corpus must bind `KernelArg::Struct`, or decline that case by name.
+
+---
+
 ## `0.133.1` — a local array of structs `S a[N]` (`unpopped-convert`)
 
 The C-family walker lifts a local array of structs of scalars and one-dimensional scalar arrays as one private allocation per
