@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.136.1` — docs: the MMA atom coverage table and the U7 row at origin/main ba848267
+
+Refreshes `docs/mma-atom-coverage.md` (it still said the 2:4 sparse `m16n8k16` atoms, wgmma mixed types, f16 accumulators, `.b1`, block-scaled tcgen05 and the tcgen05 data movement were not built) and rewrites the stacked ROADMAP U7 row as built, refused, declined, blocked and held. Two findings are recorded: block-scaled K = 256 is not a shape (PTX 9.5 Table 50 lists no dense K = 256 for a block-scaled kind), and `.kind::mxf8f6f4` at K = 64 stays refused because PTX 9.5 (`scale_vec::1X`) and CUTLASS `mma_traits_sm107.hpp` (a 32-element scale block over K = 64) disagree on its scale count. The refusal test now names that conflict. No code change.
+
+---
+
 ## `0.136.0` — **BREAKING**: `Stmt::Tcgen05Fence`, `tcgen05.fence::before_thread_sync` and `::after_thread_sync` (CUDA 24, CuTe 53)
 
 A new `Stmt` variant `Tcgen05Fence { after }`: an ordering statement between a thread's asynchronous tcgen05 operations and its thread synchronization. It takes no count and waits for nothing. The checker needs a warp-multiple launch, the oracle treats it as an ordering edge that changes no state and traps nothing, and the serial C emitter declines it by name. NVIDIA only; other emitters decline it. Verified by a fixture and by `tests/kernel_tcgen05_fence.rs`.
