@@ -2483,8 +2483,12 @@ pub enum Stmt {
     /// which cell register `r` (element `r` of `dst`) takes, for `r` in `0 .. shape.registers() * count`. Warp `w` of
     /// the block reaches lanes `32 * (w % 4)` .. `+ 32`; with the default `.32x32b` its lane `l` reads `count`
     /// consecutive columns from `col` of lane `32 * (w % 4) + l`. Not a rendezvous in the oracle (the reads are logged
-    /// accesses, ordered by the barrier the consumer waited on); `tcgen05.wait::ld`, `.pack::16b` and `.spcompress`
-    /// are not modelled. With `red` it is `tcgen05.ld.red`: the loaded values also reduce to one per thread.
+    /// accesses, ordered by the barrier the consumer waited on); `.spcompress` is not modelled. With `red` it is
+    /// `tcgen05.ld.red`: the loaded values also reduce to one per thread.
+    ///
+    /// The load is asynchronous: until this thread's [`Stmt::Tcgen05WaitLd`], a write of a cell it read is a
+    /// `KernelTrap::WriteToInFlightAsyncRead`. Reading `dst` needs no wait (PTX ISA 9.5 9.7.18.6.4.5: a true register
+    /// dependency is respected).
     ///
     /// **NVIDIA only:** emitters for other manufacturers decline it.
     Tcgen05Ld {
@@ -2500,13 +2504,22 @@ pub enum Stmt {
         /// Which cells each thread moves.
         #[serde(default, skip_serializing_if = "TmemShape::is_default")]
         shape: TmemShape,
+        /// `.pack::16b`: every register is two 16-bit elements, the low halves of two adjacent columns, so the
+        /// access is twice as wide. `dst` then has a 16-bit element type and at least `2 * shape.registers() *
+        /// count` elements; element `2 r` is the first column of register `r`'s pair, `2 r + 1` the second. PTX does
+        /// not say which half of the hardware register each takes, and neither does this model.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pack: bool,
         /// `.red`: also reduce this thread's loaded values to one (`.32x32b` and `.16x32bx2` only).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         red: Option<Tcgen05Reduce>,
     },
     /// `tcgen05.st` (union rows CuTe 46, Triton 59, CUTLASS 67): each thread writes its `Private` allocation `src`
     /// into the cells [`Stmt::Tcgen05Ld`] of the same `shape` reads. Two threads that write one cell race, so do two
-    /// warps of one block that reach the same lane. `tcgen05.wait::st` and `.unpack::16b` are not modelled.
+    /// warps of one block that reach the same lane.
+    ///
+    /// The store is asynchronous: until this thread's [`Stmt::Tcgen05WaitSt`], any access of a cell it wrote (by any
+    /// thread) is a `KernelTrap::TensorStoreUnwaited`, and an access not ordered after that wait is a `DataRace`.
     ///
     /// **NVIDIA only:** emitters for other manufacturers decline it.
     Tcgen05St {
@@ -2522,7 +2535,22 @@ pub enum Stmt {
         /// Which cells each thread moves.
         #[serde(default, skip_serializing_if = "TmemShape::is_default")]
         shape: TmemShape,
+        /// `.unpack::16b`: the reverse of [`Stmt::Tcgen05Ld`]'s `pack`. `src` has a 16-bit element type, and each
+        /// element goes to the low half of its own cell (PTX ISA 9.5 9.7.18.10.4.1: a 16-bit element of tensor memory
+        /// is in the lower 16 bits). PTX does not state the upper half; the oracle writes zero, so do not rely on it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pack: bool,
     },
+    /// `tcgen05.wait::ld`: this thread's earlier [`Stmt::Tcgen05Ld`]s have completed, so the cells they read may be
+    /// written by an access ordered after this point. PTX also makes the warp rendezvous here; the oracle does not.
+    ///
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
+    Tcgen05WaitLd,
+    /// `tcgen05.wait::st`: this thread's earlier [`Stmt::Tcgen05St`]s have completed. The stored cells are visible to
+    /// an access ordered after this point. PTX also makes the warp rendezvous here; the oracle does not.
+    ///
+    /// **NVIDIA only:** emitters for other manufacturers decline it.
+    Tcgen05WaitSt,
     /// An asynchronous copy of `elems` contiguous elements from the global buffer place `src` to the `Shared`
     /// allocation place `dst`, issued by one thread (`cp.async`; ROADMAP U8 S1, `docs/options-u8-copy-atoms.md`). It
     /// lands only when a later [`Stmt::AsyncWait`] covers its group: `elems` times the element size is 4, 8 or 16

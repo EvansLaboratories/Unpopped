@@ -73,7 +73,9 @@ fn kernel(
             count: n,
             src: 1,
             shape: TmemShape::L32B32,
+            pack: false,
         },
+        Stmt::Tcgen05WaitSt,
         Stmt::barrier(Scope::Block),
         Stmt::Tcgen05Ld {
             src: 0,
@@ -81,6 +83,7 @@ fn kernel(
             count: n,
             dst: 2,
             shape,
+            pack: false,
             red,
         },
         Stmt::Load {
@@ -250,6 +253,7 @@ fn an_unreduced_load_stores_no_red_in_its_text() {
         count: 1,
         dst: 1,
         shape: TmemShape::L32B32,
+        pack: false,
         red,
     };
     assert!(!serde_json::to_string(&ld(None)).unwrap().contains("red"));

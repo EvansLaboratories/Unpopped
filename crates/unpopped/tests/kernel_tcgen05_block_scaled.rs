@@ -337,6 +337,7 @@ fn body(sc: Sc) -> Vec<Stmt> {
             dst: 4,
             shape: Default::default(),
             red: None,
+            pack: false,
         });
         out.push(counted(
             0,
