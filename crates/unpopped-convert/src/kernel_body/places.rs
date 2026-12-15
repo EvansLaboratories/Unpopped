@@ -25,6 +25,9 @@ impl<'s, 't> Walker<'s, 't> {
         if matches!(sym, Some(Sym::ParamArray(..))) {
             return self.not_yet(arg, "an element of a struct parameter's array used as a place (a parameter is read-only)");
         }
+        if let Some(Sym::Row(alloc, elem, base)) = sym {
+            return self.row_place((alloc, elem, *base), idx);
+        }
         let Some(Sym::Buffer(_, elem) | Sym::Alloc(_, elem)) = sym else {
             if let Some(r) = self.pointer_index_place(arg, idx, n)? {
                 return Ok(r);
@@ -197,6 +200,12 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(m) = self.resolve_member(n)? {
             return match m {
                 Sym::Scalar(l, t, _) => Ok((ScalarExpr::Local(l), t)),
+                Sym::Element(place, t) => {
+                    let local = self.new_local(t);
+                    let place = (*place).clone();
+                    self.hoisted.push(Stmt::Load { local, place });
+                    Ok((ScalarExpr::Local(local), t))
+                }
                 Sym::Struct(i) => self.struct_as_value(&i, n),
                 _ => self.not_yet(
                     n,
@@ -327,5 +336,24 @@ impl<'s, 't> Walker<'s, 't> {
             Scope::Device
         };
         Ok((place, elem, scope))
+    }
+
+    /// `a[i].f[k]`: element `k` of the row of field `f` that element `i` holds.
+    fn row_place(
+        &mut self,
+        (alloc, elem, base): (u32, E, ScalarExpr),
+        idx: Node<'_>,
+    ) -> R<(Place, E)> {
+        let one = idx.named_child(0).filter(|_| idx.named_child_count() == 1);
+        let Some(one) = one else {
+            return self.not_yet(idx, "an index with other than one subscript");
+        };
+        let (ie, it) = self.expr(one)?;
+        if int_range(it).is_none() {
+            return self.outside(one, "a floating-point index");
+        }
+        let ie = self.convert(ie, it, E::I64, one)?;
+        let index = ScalarExpr::Add(Box::new(base), Box::new(ie));
+        Ok((Place::Alloc { alloc, index }, elem))
     }
 }

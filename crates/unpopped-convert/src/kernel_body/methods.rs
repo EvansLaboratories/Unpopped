@@ -81,7 +81,7 @@ fn method_key(f: Node<'_>, src: &str) -> Option<String> {
 
 impl<'s, 't> Walker<'s, 't> {
     /// The struct instance a call's object expression names (`a`, `a.b`).
-    fn object_of(&self, n: Node<'_>) -> R<Option<Rc<StructInst>>> {
+    fn object_of(&mut self, n: Node<'_>) -> R<Option<Rc<StructInst>>> {
         let sym = match n.kind() {
             "identifier" => self.lookup(text(n, self.src)),
             "field_expression" => self.resolve_member(n)?,

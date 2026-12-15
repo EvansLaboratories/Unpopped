@@ -7,8 +7,8 @@
 //! bytes the launch interpreter ([`run_launch`]) leaves in every buffer: the expected result.
 //!
 //! The corpus is the first slice: launched elementwise kernels over `F32`, `I32` and `U32`, grid-strided so the launch is
-//! smaller than the data. It grows with the emitters (a params block and strided views are the next slice); a case is
-//! only ever added, never changed, so a pinned consumer's list does not move under it.
+//! smaller than the data, then strided views and a params block. It grows with the emitters; a case is only ever added,
+//! never changed, so a pinned consumer's list does not move under it.
 //!
 //! # The rounding model the corpus assumes
 //!
@@ -40,7 +40,7 @@
 
 use crate::exec::SubgroupSize;
 use crate::ir::{Expr, OpDef, ScalarExpr, UnaryOp, input};
-use crate::kernel::KernelFn;
+use crate::kernel::{KernelFn, LocalDecl, Param, Stmt, StructField};
 use crate::kernel_lift::lift_elementwise_opdef_launched;
 use crate::oracle::TypedBuffer;
 use crate::oracle::kernel_eval::KernelArg;
@@ -286,7 +286,59 @@ pub fn launch_cases() -> Vec<LaunchCase> {
             ScalarExpr::Add(bx(a), bx(b)),
             (8, 32),
         ),
+        // ---- the third slice: a params block ----
+        params_block_case(),
     ]
+}
+
+/// `out[i] = (a[i] - b[i]) * cfg.scale + cfg.bias`: two scalars passed as one struct parameter. The two values differ and
+/// the operations do not commute with each other, so fields bound in the wrong order give other bytes.
+fn params_block_case() -> LaunchCase {
+    let (a, b) = (input(0).0, input(1).0);
+    let mut c = case(
+        "params_block",
+        I32,
+        ScalarExpr::Sub(bx(a), bx(b)),
+        &[29],
+        (8, 2),
+        0,
+    );
+    let k = &mut c.kernel;
+    let first = u32::try_from(k.locals.len()).expect("few locals");
+    k.locals
+        .extend([LocalDecl::scalar(I32), LocalDecl::scalar(I32)]);
+    k.params.push(Param::structure(
+        "cfg",
+        vec![
+            StructField::new("scale", I32, first),
+            StructField::new("bias", I32, first + 1),
+        ],
+    ));
+    let Some(Stmt::For { body, .. }) = k.body.0.first_mut() else {
+        unreachable!("a launched elementwise kernel is one loop")
+    };
+    let Some(Stmt::Store { value, .. }) = body.0.last_mut() else {
+        unreachable!("a rank-1 elementwise loop ends in its store")
+    };
+    *value = ScalarExpr::Add(
+        bx(ScalarExpr::Mul(
+            bx(value.clone()),
+            bx(ScalarExpr::Local(first)),
+        )),
+        bx(ScalarExpr::Local(first + 1)),
+    );
+    c.args.push(KernelArg::Struct(vec![
+        KernelArg::Int(7),
+        KernelArg::Int(-3),
+    ]));
+    let mut run = c.args.clone();
+    run_launch(&c.kernel, &mut run).expect("the oracle runs the corpus's kernels");
+    let out = 2;
+    let KernelArg::Buffer(result) = run.swap_remove(out) else {
+        unreachable!("parameter {out} is the output buffer")
+    };
+    c.expected = vec![(out, result)];
+    c
 }
 
 /// A one-operation `F32` case over `[64]` (block 64, grid 2) whose launch requires a subgroup size in `range`.
