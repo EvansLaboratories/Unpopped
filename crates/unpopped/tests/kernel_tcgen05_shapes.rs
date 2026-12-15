@@ -254,6 +254,7 @@ fn kernel(shape: TmemShape, count: u32, registers: u32, back: bool) -> KernelFn 
             shape: ld_shape,
             red: None,
             pack: false,
+            compress: None,
         },
         copy_out(dst, n),
         Stmt::barrier(Scope::Block),
@@ -392,6 +393,7 @@ fn the_default_shape_is_left_out_of_stored_kernels() {
         shape,
         red: None,
         pack: false,
+        compress: None,
     };
     let plain = serde_json::to_string(&ld(TmemShape::L32B32)).unwrap();
     assert!(!plain.contains("shape"), "{plain}");
@@ -424,6 +426,7 @@ fn load_one() -> Stmt {
         shape: TmemShape::L32B32,
         pack: false,
         red: None,
+        compress: None,
     }
 }
 
@@ -509,6 +512,7 @@ fn packed_kernel(shape: TmemShape, registers: u32) -> KernelFn {
             shape,
             pack: true,
             red: None,
+            compress: None,
         },
         Stmt::Tcgen05WaitLd,
         store(4, 16),
@@ -522,6 +526,7 @@ fn packed_kernel(shape: TmemShape, registers: u32) -> KernelFn {
             shape: TmemShape::L32B32,
             pack: false,
             red: None,
+            compress: None,
         },
         copy_out(1, COLS),
     ]);
