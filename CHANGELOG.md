@@ -15,6 +15,20 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.137.1` — `HardwareCounter::SmCount`, the multiprocessor count (ThunderKittens 44)
+
+A new `HardwareCounter` variant `SmCount`: a `U32` read of the number of streaming multiprocessors (PTX `%nsmid`), the same for every thread. It is a bare number: Unpopped derives no grid, slice or iteration count from it. The checker types it as `U32`; the reference interpreter and the serial C emitter refuse it by name, like the other counters. NVIDIA only. Verified by `tests/kernel_hardware_counters.rs`.
+
+— lane: unpopped-leaves
+
+---
+
+## `0.137.0` — **BREAKING**: `Stmt::Tcgen05Ld::compress`, `tcgen05.ld.spcompress`
+
+Adds `Tcgen05Compress` and the field `compress` to `Stmt::Tcgen05Ld` (every literal of the statement names it): a load that keeps two of every four `f32` values by `max`/`min`, optionally `.abs`, and writes the kept values in column order to `dst` and a 2-bit index per kept value to a `U32` word allocation, with `.red` taking the same operator. Interpreter and checker only, NVIDIA only; no emitter lowers it and the sparse MMA that would consume the result stays held. PTX 9.5 states the selection, NaN and `-0.0` rules and the 4-bit index placement (Figure 43) but not the 2-bit one, and leaves ties implementation-specific; the model narrows the figure's order and keeps the lower column on a tie, both documented as not to be relied on. Ten tests in `tests/kernel_tcgen05_compress.rs` (hand-worked values; five seeded oracle mutants each fail at least one).
+
+---
+
 ## `0.136.1` — docs: the MMA atom coverage table and the U7 row at origin/main ba848267
 
 Refreshes `docs/mma-atom-coverage.md` (it still said the 2:4 sparse `m16n8k16` atoms, wgmma mixed types, f16 accumulators, `.b1`, block-scaled tcgen05 and the tcgen05 data movement were not built) and rewrites the stacked ROADMAP U7 row as built, refused, declined, blocked and held. Two findings are recorded: block-scaled K = 256 is not a shape (PTX 9.5 Table 50 lists no dense K = 256 for a block-scaled kind), and `.kind::mxf8f6f4` at K = 64 stays refused because PTX 9.5 (`scale_vec::1X`) and CUTLASS `mma_traits_sm107.hpp` (a 32-element scale block over K = 64) disagree on its scale count. The refusal test now names that conflict. No code change.

@@ -1683,6 +1683,7 @@ fn tcgen05_ld() -> KernelFn {
             dst: 1,
             shape: TmemShape::default(),
             red: None,
+            compress: None,
             pack: false,
         }],
     )
