@@ -2,7 +2,8 @@
 //! A struct read through a pointer into a byte buffer, with the layout the CALLER stated (ROADMAP U38d,
 //! `docs/options-u38-struct-buffers.md`; `LiftContext::with_struct_layout`). `(const block_q4_0*)vx` is a byte pointer whose stride
 //! is the layout's size; `x[i].d` and `x[i].qs[k]` read the byte-offset place `i * size + offset(field) + k * width`. **The walker
-//! derives no layout**: a struct with none supplied, a field the layout lacks, and a struct read whole all decline by name.
+//! derives no layout**: a struct with none supplied and a field the layout lacks decline by name. Whole structs and stores through a
+//! layout are `layout_structs.rs`.
 
 use super::context::FieldLayout;
 use super::pointer::{PBase, PtrVal, byte_size};

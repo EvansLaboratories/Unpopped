@@ -25,6 +25,10 @@ struct Site {
 impl<'s, 't> Walker<'s, 't> {
     /// `y[i]` or `*y` where `y` points at a laid-out struct: the pointer and the element index, if any.
     fn layout_element<'n>(&mut self, n: Node<'n>) -> R<Option<(PtrVal, Option<Node<'n>>)>> {
+        // an element expression that writes (`*(p + i++)`) is never probed: reading it as a pointer would run its effect twice
+        if self.may_write(n) {
+            return Ok(None);
+        }
         let deref = n.kind() == "pointer_expression"
             && n.child(0).is_some_and(|c| text(c, self.src) == "*");
         let obj = match (n.kind(), deref) {
