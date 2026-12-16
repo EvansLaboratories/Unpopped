@@ -14,6 +14,7 @@ type Typed = (ScalarExpr, E);
 impl<'s, 't> Walker<'s, 't> {
     pub(super) fn block_of(&mut self, n: Node<'_>) -> R<Block> {
         self.scopes.push(HashMap::new());
+        let alias_mark = self.alias_log.len();
         let mut out = Vec::new();
         let r = if n.kind() == "compound_statement" {
             let mut c = n.walk();
@@ -29,6 +30,7 @@ impl<'s, 't> Walker<'s, 't> {
             self.stmt(n, &mut out)
         };
         self.scopes.pop();
+        self.undo_aliases(alias_mark);
         r.map(|()| Block(out))
     }
 
