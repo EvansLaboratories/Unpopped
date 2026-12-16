@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! A counted loop whose bound is above its counter's range runs as many iterations as C does. Each loop here leaves early at
-//! `i == 3`, so C's count is small and known whatever the bound: `min(bound, 3)`. A bound converted to the counter's type
-//! first (`0x80000000` as an `int` is negative; `2^32` as an `int` is zero) would run none. The accepted control beside
-//! each is a bound that fits.
+//! `i == 3`, so C's count is `min(bound, 3)` whatever the bound. A bound that fits is the accepted control beside each.
 
 use unpopped::exec::LaunchShape;
 use unpopped::kernel::KernelFn;
