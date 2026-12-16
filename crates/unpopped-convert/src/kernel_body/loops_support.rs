@@ -156,7 +156,11 @@ impl<'s, 't> Walker<'s, 't> {
         if n.kind() == "sizeof_expression" {
             return Ok(());
         }
-        if n.kind() == "subscript_expression" || n.kind() == "call_expression" {
+        let is_cast = n.kind() == "call_expression"
+            && n.child_by_field_name("function")
+                .is_some_and(|f| text(f, self.src).starts_with("static_cast<"));
+        // a `static_cast<T>(x)` is a conversion of its operand, which is checked below like any other
+        if n.kind() == "subscript_expression" || (n.kind() == "call_expression" && !is_cast) {
             return self.not_yet(n, "a loop bound that reads memory or calls a function");
         }
         let named = match n.kind() {
