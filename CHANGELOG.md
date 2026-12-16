@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.16` — test: independent checks of block-scoped aliases, loop bounds above the counter's range and pointer-derived barrier uniformity
+
+Oracle-value tests of a block alias in an `if`, an `else`, a loop body, three nested blocks, a struct alias's static members and an inlined callee; of counted loops whose bound is above the counter's maximum (each leaves early, so C's count is known); and of barriers under an integer or comparison made from an offset or selected pointer.
+
+The spaces a launch can bind (Global and Constant), the element type and role of the buffer a binding names, the pointer's own local, and a `restrict` buffer named by a pointer or by a struct's pointer field.
+
+Sources of one-, two- and four-byte elements read as the same bytes; the narrow shape fills four columns and no more; the destination's column bound is exact; the source index moves the walk; the source needs its proxy fence and is in flight until the commit; a source of elements wider than 32 bits and a two-block copy are refused by name.
+
+The interpreter's unicast `tcgen05.cp` copies a source of two-byte elements (`u16`, `f16`, `bf16`) as the same bytes as a source of one-byte or four-byte elements.
+
+---
+
 ## `0.143.15` — test: a struct parameter of 320 fields lowers to serial C and agrees with the interpreter
 
 The serial C emitter has no size limit of its own on a struct parameter, so the walker's array bound (320) is not narrowed by it; a test pins that the first, middle and last fields are all spelled, and compares the compiled C with the interpreter where a C compiler is present.
