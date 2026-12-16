@@ -13,7 +13,7 @@ use unpopped::kernel::{Place, Stmt};
 use unpopped_vocab::ElementKind as E;
 
 /// `x.f` / `x->f` as `(that, None)` and `x.f[k]` as `(x.f, Some(k))`; `None` for any other node.
-fn member_access(n: Node<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
+pub(super) fn member_access(n: Node<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
     match n.kind() {
         "subscript_expression" => {
             let a = n.child_by_field_name("argument")?;
@@ -76,7 +76,7 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// The pointer a member access reads through, and the element index when the object is `x[i]`; `None` if the object is not a
     /// pointer to a laid-out struct.
-    fn struct_object<'n>(&mut self, obj: Node<'n>) -> R<Option<(PtrVal, Option<Node<'n>>)>> {
+    pub(super) fn struct_object<'n>(&mut self, obj: Node<'n>) -> R<Option<(PtrVal, Option<Node<'n>>)>> {
         let (base, element) = if obj.kind() == "subscript_expression" {
             let (Some(a), Some(i)) = (
                 obj.child_by_field_name("argument"),
@@ -96,7 +96,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// The struct's size, its field `field` as the layout gives it, and that field's lane element type and lane count.
-    fn layout_field(
+    pub(super) fn layout_field(
         &mut self,
         n: Node<'_>,
         sname: &str,
@@ -126,7 +126,7 @@ impl<'s, 't> Walker<'s, 't> {
     /// The byte offset, lane element type and lane count of the field `field` of the struct `p` points at (the element `element`
     /// of an array of structs when given, the element `index` of an array field when given). A scalar field has one lane; a
     /// vector-typed field (`half2 dm`) has its lane count.
-    fn field_location(
+    pub(super) fn field_location(
         &mut self,
         n: Node<'_>,
         p: &PtrVal,
@@ -181,7 +181,7 @@ impl<'s, 't> Walker<'s, 't> {
         Ok((off, elem, lanes))
     }
 
-    fn raw_place(p: &PtrVal, off: ScalarExpr, elem: E) -> Place {
+    pub(super) fn raw_place(p: &PtrVal, off: ScalarExpr, elem: E) -> Place {
         match p.base {
             PBase::Buffer(buffer) => Place::Raw {
                 buffer,
@@ -202,7 +202,7 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
-    fn load_at(&mut self, place: Place, elem: E) -> ScalarExpr {
+    pub(super) fn load_at(&mut self, place: Place, elem: E) -> ScalarExpr {
         let local = self.new_local(elem);
         // a laid-out field is never `bool`: a `bool*` used just before must not decide for it
         self.bools.through_pointer = false;
