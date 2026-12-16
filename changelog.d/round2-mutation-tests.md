@@ -7,3 +7,5 @@ The pointer group's checker rules (pointer arguments, pointer parameters, the cl
 The integer source C (`Reduced(0) + Input(i)`) now has tests for its index bounds, its left-hand side and a rank-1 `[N]` C, and a `static_cast` in a loop bound is pinned against calls whose names merely begin like it and calls inside a cast.
 
 The block-level tile program (lowering and checker) is pinned for subtraction, a masked load's fill value, and the refusals of a non-`f32` store, non-`u32` offsets and a mask that is not a predicate.
+
+The 1-bit tile multiply (`B1` `TileMma`) is pinned for its atom picker (shape, operation, name, operand shapes) and for 32-bit wrap of the accumulated sum.
