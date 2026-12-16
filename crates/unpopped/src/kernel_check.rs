@@ -117,6 +117,7 @@ pub(crate) fn check_kernel_with(
                     match f.pointer {
                         None => declare_param_local(k, &mut sc, f.ty, f.local)?,
                         Some((space, _)) => {
+                            entry_space(entry, space)?;
                             pointer::declare_param(k, &mut sc, (f.ty, space), f.local)?;
                         }
                     }
@@ -125,6 +126,7 @@ pub(crate) fn check_kernel_with(
             ParamKind::Pointer {
                 elem, space, local, ..
             } => {
+                entry_space(entry, *space)?;
                 pointer::declare_param(k, &mut sc, (*elem, *space), *local)?;
             }
             ParamKind::Buffer { .. } | ParamKind::PtrArray { .. } => {}
@@ -139,6 +141,17 @@ pub(crate) fn check_kernel_with(
     participants::check_split_cluster(&k.body, &barrier_callees, &sc.externs)?;
     let cross_callees: Vec<bool> = sc.callees.iter().map(|c| c.cross_block).collect();
     crate::kernel_uniform::check_barriers(k, &barrier_callees, &cross_callees, &sc.externs, entry)
+}
+
+/// A pointer a launch binds (a function nothing calls) is in a stated `Global` or `Constant` space: it names a buffer parameter,
+/// which no other space has.
+fn entry_space(entry: bool, space: MemorySpace) -> Result<(), KernelError> {
+    if entry && !matches!(space, MemorySpace::Global | MemorySpace::Constant) {
+        return Err(KernelError::TypeMismatch {
+            what: "a pointer parameter on a function nothing calls, in a space a launch cannot bind (only Global and Constant)",
+        });
+    }
+    Ok(())
 }
 
 /// The stored-only floats are no compute type: `F8E3M4` (ROADMAP U68), `F8UE4M3` (U47, the NVFP4 scale), `F8UE5M3` (U47) and `F8E8M0` (the MX

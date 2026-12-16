@@ -207,10 +207,10 @@ fn a_generic_pointer_field_is_refused_by_name() {
 }
 
 #[test]
-fn a_function_nothing_calls_may_not_have_a_pointer_field() {
+fn a_function_nothing_calls_takes_a_stated_space_pointer_field_bound_at_launch() {
+    // the launch binds it to a named buffer and offset (`kernel_entry_pointer.rs`); a space no launch can bind is still refused
     let m = Module::new(vec![fill(BufferRole::ReadWrite, BufferRole::Read, G)]);
-    let err = check_module(&m, 0).expect_err("refused");
-    assert!(matches!(err, KernelError::TypeMismatch { .. }), "{err:?}");
+    check_module(&m, 0).expect("accepted");
 }
 
 #[test]
