@@ -1,3 +1,3 @@
-feat!: `Place::PtrBytes`, a typed read through a byte pointer, and a `void*` field of a struct parameter (U107)
+kind: **BREAKING**: `Place::PtrBytes`, a typed read through a byte pointer, and a `void*` field of a struct parameter (U107)
 ---
 **Breaking (IR):** a new `Place` variant, `PtrBytes { local, byte_offset, elem }`, is the `elem`-typed value at a byte offset past the pointer in `local`. Only a plain `Load` takes it; a store, a masked access, an atomic and a copy through it are refused by name, and every emitter declines it by name. The offset is added as written, never masked, rounded or aligned: a misaligned or out-of-range read is a typed trap. `unpopped-convert` lifts a `void*` field of a by-value struct parameter as a byte pointer the launch binds to a byte buffer and an offset (`KernelArg::Ptr`), and a read of it through a cast (`(const float*)s.src`) as that place.
