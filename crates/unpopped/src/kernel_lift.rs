@@ -1239,7 +1239,31 @@ pub fn lift_contraction_opdef_with(
     dtype: ElementKind,
     extra: ContractionExtra,
 ) -> Result<KernelFn, LiftDecline> {
+    lift_contraction_opdef_with_c(op, dtype, extra, dtype)
+}
+
+/// [`lift_contraction_opdef_with`] where the extra inputs (the bias or the full C) are stored in `c_dtype`, a float other
+/// than the compute dtype (CUTLASS 31, CUDA 44; board 521 B: C is an ordinary extra input, so the op and the key are
+/// unchanged). Each is loaded in `c_dtype` and cast to the compute dtype where the epilogue reads it, the oracle's rule.
+///
+/// # Errors
+///
+/// A [`LiftDecline`]; `c_dtype` not a float is [`LiftDecline::UnsupportedForm`].
+pub fn lift_contraction_opdef_with_c(
+    op: &OpDef,
+    dtype: ElementKind,
+    extra: ContractionExtra,
+    c_dtype: ElementKind,
+) -> Result<KernelFn, LiftDecline> {
     let (batched, epilogue) = check_contraction(op, dtype)?;
+    if !matches!(
+        c_dtype,
+        ElementKind::F16 | ElementKind::Bf16 | ElementKind::F32 | ElementKind::F64
+    ) {
+        return Err(LiftDecline::UnsupportedForm(
+            "a non-float extra input on a float contraction",
+        ));
+    }
     let Access::Contraction { axes, .. } = &op.access else {
         return Err(LiftDecline::NotContraction);
     };
@@ -1249,6 +1273,7 @@ pub fn lift_contraction_opdef_with(
         batched,
         op.n_inputs.saturating_sub(2),
         extra == ContractionExtra::FullC,
+        c_dtype,
     );
     let k_loop = sh.k_loop();
     let mut body = Block(vec![Stmt::Let {
@@ -1270,7 +1295,7 @@ pub fn lift_contraction_opdef_with(
     let (params, mut locals) = sh.signature();
     if epilogue.is_some() {
         locals.push(LocalDecl::scalar(dtype)); // red: the K-sum rounded to the compute dtype
-        locals.extend((0..sh.biases).map(|_| LocalDecl::scalar(dtype))); // one loaded bias each
+        locals.extend((0..sh.biases).map(|_| LocalDecl::scalar(c_dtype))); // one loaded bias each
     }
     Ok(KernelFn::new(op.name.clone(), dtype, params, locals, body))
 }
@@ -1357,6 +1382,8 @@ struct ContractionShape {
     biases: u32,
     /// The extra inputs are full `[M,N]` C buffers rather than `[N]` biases.
     full_c: bool,
+    /// The dtype the extra inputs are stored in (the compute dtype unless a source C says otherwise).
+    c_dtype: ElementKind,
 }
 
 impl ContractionShape {
@@ -1366,6 +1393,7 @@ impl ContractionShape {
         batched: bool,
         biases: u8,
         full_c: bool,
+        c_dtype: ElementKind,
     ) -> Self {
         let axes = if batched { 4 } else { 3 };
         let off = u32::from(batched);
@@ -1383,6 +1411,7 @@ impl ContractionShape {
             red: 2 * axes + 3,
             biases: u32::from(biases),
             full_c,
+            c_dtype,
         }
     }
 
@@ -1501,7 +1530,14 @@ impl ContractionShape {
         }
         post::bind(epilogue, &|leaf| match leaf {
             ScalarExpr::Reduced(_) => Some(ScalarExpr::Local(self.red)),
-            ScalarExpr::Input(i) => Some(ScalarExpr::Local(self.red + u32::from(*i) - 1)),
+            ScalarExpr::Input(i) => {
+                let c = ScalarExpr::Local(self.red + u32::from(*i) - 1);
+                Some(if self.c_dtype == self.dtype {
+                    c
+                } else {
+                    ScalarExpr::Cast(Box::new(c), widen(self.dtype))
+                })
+            }
             _ => None,
         })
     }
@@ -1517,7 +1553,7 @@ impl ContractionShape {
         params.extend((0..self.biases).map(|j| {
             Param::buffer(
                 format!("bias{j}"),
-                self.dtype,
+                self.c_dtype,
                 BufferRole::Read,
                 Some(if self.full_c { 2 } else { 1 }),
             )

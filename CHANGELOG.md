@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.4` — a float source C of another dtype than D (CUTLASS 31, CUDA 44)
+
+`lift_contraction_opdef_with_c(op, dtype, extra, c_dtype)` lifts a float contraction whose extra inputs (the `[N]` bias or the `[M,N]` C) are stored in `F16`, `BF16`, `F32` or `F64` while the compute dtype is `F32`/`F64`: each is loaded in its own dtype and cast to the compute dtype where the epilogue reads it. The oracle already read an extra input in its own dtype and the structure key already carries each operand's dtype, so the op, the plan, the key and `OpAttrs` are unchanged (board 521 B: C is an ordinary extra input). `lift_contraction_opdef_with` is the `c_dtype == dtype` case. Verified by `tests/contraction_float_source_c.rs`: an `F32` contraction with an `F16`, `BF16` and `F64` C, the oracle against a reference written from the `half` codec, and the lifted kernel against the oracle (tolerance mode, 4 ulp). A compute dtype distinct from the accumulator and output stays open.
+
+---
+
 ## `0.143.3` — an `I32` source C on an integer-policy contraction (CUTLASS 31, CUDA 44)
 
 An `I8`/`U8` contraction under `AccumSpec::Int32` or `Int32Sat` now takes the epilogue `Reduced(0) + Input(i)`, with `Input(i)` an ordinary `[M, N]` `I32` extra input: no role hint, no key coordinate, no `OpAttrs` field, no key change. `Int32` wraps the sum to 32 bits, `Int32Sat` clamps it. A C of another dtype or any other epilogue is still `IntegerPolicyMismatch`, now naming which. `tests/contraction_int32_source_c.rs` pins it; the float case (`contraction_full_c.rs`) and the kernel layer (`kernel_gemm_mixed_dtype.rs`) were already covered.
