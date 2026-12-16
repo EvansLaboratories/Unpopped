@@ -130,9 +130,9 @@ struct Build {
     after: Vec<Stmt>,
 }
 
-fn build(cp: Stmt, read_col: i64, cols: u32, b: &Build) -> KernelFn {
-    let es = bytes_of(b.elem);
-    let ld = Stmt::Tcgen05Ld {
+/// `cols` columns of tensor memory from `read_col` into the private fragment.
+fn read_back(read_col: i64, cols: u32) -> Stmt {
+    Stmt::Tcgen05Ld {
         src: 1,
         col: u(read_col),
         count: cols,
@@ -141,7 +141,12 @@ fn build(cp: Stmt, read_col: i64, cols: u32, b: &Build) -> KernelFn {
         red: None,
         compress: None,
         pack: false,
-    };
+    }
+}
+
+fn build(cp: Stmt, read_col: i64, cols: u32, b: &Build) -> KernelFn {
+    let es = bytes_of(b.elem);
+    let ld = read_back(read_col, cols);
     let mut at_thread0 = vec![cp];
     at_thread0.extend(b.after.clone());
     at_thread0.push(Stmt::Tcgen05Commit {
@@ -179,18 +184,23 @@ fn build(cp: Stmt, read_col: i64, cols: u32, b: &Build) -> KernelFn {
     ];
     let mut k = KernelFn::new("cp_rules", U32, params, locals, Block(body))
         .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
-    k.allocs = vec![
+    k.allocs = declarations(b.elem, es);
+    k
+}
+
+/// The source (of `elem` elements, `es` bytes each), 32 columns of tensor memory, the barrier and the read-back fragment.
+fn declarations(elem: ElementKind, es: i64) -> Vec<AllocDecl> {
+    vec![
         AllocDecl::new(
             "src",
             MemorySpace::Shared,
-            b.elem,
+            elem,
             Extent::Static((WORDS as i64 * 4 / es) as u32),
         ),
         AllocDecl::new("tmem", MemorySpace::Tensor, U32, Extent::Static(128 * 32)),
         AllocDecl::new("bar", MemorySpace::Shared, U64, Extent::Static(1)),
         AllocDecl::new("frag", MemorySpace::Private, U32, Extent::Static(8)),
-    ];
-    k
+    ]
 }
 
 fn cp_at(shape: Tcgen05CpShape, layout: OperandLayout, src_index: i64, d_col: i64) -> Stmt {
@@ -376,56 +386,50 @@ fn a_source_of_elements_wider_than_32_bits_is_refused_by_name() {
     }
 }
 
+/// One copy over a two-block cluster, on thread 0, with a source and 32 columns of tensor memory.
+fn two_block_kernel(two_block: bool) -> KernelFn {
+    let cp = Stmt::Tcgen05Cp {
+        shape: NARROW,
+        unpack: None,
+        src: alloc(0, u(0)),
+        layout: layout(Some(16), 128),
+        d: 1,
+        d_col: u(0),
+        two_block,
+    };
+    let thread0 = ScalarExpr::Binary(BinaryOp::CmpEq, Box::new(tid()), Box::new(u(0)));
+    let decl =
+        |name, space, len| AllocDecl::new(name, space, ElementKind::F32, Extent::Static(len));
+    KernelFn::new(
+        "cp2",
+        ElementKind::F32,
+        vec![],
+        vec![],
+        Block(vec![Stmt::If {
+            cond: thread0,
+            then: Block(vec![cp]),
+            els: Block(vec![]),
+        }]),
+    )
+    .with_launch(
+        LaunchShape::new([128, 1, 1], [2, 1, 1])
+            .with_subgroup(32, 32)
+            .with_cluster([2, 1, 1]),
+    )
+    .with_allocs(vec![
+        decl("source", MemorySpace::Shared, 512),
+        decl("tmem", MemorySpace::Tensor, 128 * 32),
+    ])
+}
+
 #[test]
 fn a_two_block_copy_is_refused_by_name() {
-    let thread0 = ScalarExpr::Binary(BinaryOp::CmpEq, Box::new(tid()), Box::new(u(0)));
-    let two_block = |two_block| {
-        let cp = Stmt::Tcgen05Cp {
-            shape: NARROW,
-            unpack: None,
-            src: alloc(0, u(0)),
-            layout: layout(Some(16), 128),
-            d: 1,
-            d_col: u(0),
-            two_block,
-        };
-        KernelFn::new(
-            "cp2",
-            ElementKind::F32,
-            vec![],
-            vec![],
-            Block(vec![Stmt::If {
-                cond: thread0.clone(),
-                then: Block(vec![cp]),
-                els: Block(vec![]),
-            }]),
-        )
-        .with_launch(
-            LaunchShape::new([128, 1, 1], [2, 1, 1])
-                .with_subgroup(32, 32)
-                .with_cluster([2, 1, 1]),
-        )
-        .with_allocs(vec![
-            AllocDecl::new(
-                "source",
-                MemorySpace::Shared,
-                ElementKind::F32,
-                Extent::Static(512),
-            ),
-            AllocDecl::new(
-                "tmem",
-                MemorySpace::Tensor,
-                ElementKind::F32,
-                Extent::Static(128 * 32),
-            ),
-        ])
-    };
-    match run_launch(&two_block(true), &mut []) {
+    match run_launch(&two_block_kernel(true), &mut []) {
         Err(KernelTrap::Unsupported(why)) => assert!(why.contains("cta_group::2"), "{why}"),
         other => panic!("want a refusal by name, got {other:?}"),
     }
     // control: the same kernel with one block is not refused for that
-    let one = run_launch(&two_block(false), &mut []);
+    let one = run_launch(&two_block_kernel(false), &mut []);
     assert!(
         !matches!(&one, Err(KernelTrap::Unsupported(w)) if w.contains("cta_group::2")),
         "{one:?}"
