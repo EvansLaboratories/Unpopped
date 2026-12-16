@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.12` — fix: a type alias ends at the end of the block, or the inlined function, that declares it
+
+A `using X = T;` or `typedef T X;` in a block, a loop body or an inlined callee is now given back at the closing brace, so a later use of `X` means what it meant before the block.
+
+`for (int i = 0; i < n; ++i)` with an unsigned or wider `n`, and `for (unsigned i = 0; i < n; ++i)` with a 64-bit `n`, now compare in the common type as C does; a bound of the counter's own range, and a constant that fits, keep the counted form.
+
+A pointer local is as thread-dependent as the expression that set it, and the integer `PtrToInt` makes of it and the predicate `PtrCompare` makes of two are as thread-dependent as the pointers; a barrier under control that tests one is refused like any other.
+
+---
+
 ## `0.143.11` — feat: the oracle interprets the unicast `tcgen05.cp` shapes (U61)
 
 `Stmt::Tcgen05Cp` was checked and never interpreted. The oracle now gives `.128x256b` and `.128x128b` (one block, no decompression, an unswizzled K-major `Canonical` source) the meaning read in design note 5m: lane `8 i + r` receives the 16-byte words at byte offsets `16 r + i*SBO + c*LBO`. Source reads are proxy-fenced and marked as a `Tcgen05Mma`'s are; the destination cells are logged writes, so a reader needs the commit acquire. The swizzled walk, `.cta_group::2`, decompression, `.4x256b` and the multicast shapes are refused by name. Verified in `tests/kernel_tcgen05_cp_meaning.rs` against values computed from the formula, with a different-offsets control.
