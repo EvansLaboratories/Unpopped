@@ -295,7 +295,7 @@ impl<'a> Walk<'a> {
             Place::Alloc { alloc, .. }
             | Place::AllocRaw { alloc, .. }
             | Place::ClusterPeer { alloc, .. } => vec![Storage::Alloc(*alloc)],
-            Place::Ptr { local, .. } => bases(&self.pointers, *local),
+            Place::Ptr { local, .. } | Place::PtrBytes { local, .. } => bases(&self.pointers, *local),
             // a view element is rewritten into its allocation element before this walk; one that was not is refused by
             // `check_kernel`
             Place::View { .. } => Vec::new(),

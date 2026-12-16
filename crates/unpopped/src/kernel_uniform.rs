@@ -450,6 +450,7 @@ impl Walk<'_> {
             | Place::AllocRaw { .. }
             // which base a pointer names may differ between threads: conservative
             | Place::Ptr { .. }
+            | Place::PtrBytes { .. }
             | Place::View { .. }
             | Place::Multicast { .. } => true,
             // A buffer the kernel never writes holds one value per element for the whole launch, so every thread reading the

@@ -473,6 +473,22 @@ pub enum Place {
         /// An integer expression: elements past the pointer.
         offset: ScalarExpr,
     },
+    /// The `elem`-typed value at **byte** `byte_offset` past the pointer in local `local` (ROADMAP U107): a typed **read** through a
+    /// byte pointer, the `*(const elem*)((const char*)p + byte_offset)` of C. Taken by `Load` only: a store, a masked access, an atomic and
+    /// a copy through it are refused by name. The offset is never masked, rounded or aligned: it is added to the pointer's own byte
+    /// position as written, and an access that is not a multiple of `elem`'s size from its buffer's start (misaligned) or that
+    /// leaves the buffer is a typed trap, never UB. `elem` is a scalar of a whole number of bytes and need not be the pointer's
+    /// own pointee type. The pointer must name a readable base; the host's naming of that base stays host-side
+    /// ([`KernelArg::Ptr`](crate::oracle::kernel_eval::KernelArg)). No emitter lowers it yet: each declines by name.
+    PtrBytes {
+        /// A pointer local.
+        local: u32,
+        /// An integer expression: bytes past the pointer.
+        byte_offset: ScalarExpr,
+        /// The type of the value read.
+        #[serde(with = "crate::text::ek")]
+        elem: ElementKind,
+    },
     /// Element `index` (an `I32`) of the view `view` ([`KernelFn::views`]): rewritten into its allocation element
     /// before the kernel is checked or run. A `Load` or a `Store` only. See [`crate::kernel_view`].
     View {

@@ -623,6 +623,27 @@ fn role_of(k: &KernelFn, local: u32, bases: &[PtrBase]) -> Result<BufferRole, Ke
     }
 }
 
+/// A `Place::PtrBytes`: a set pointer local, an integer byte offset, and a whole-byte scalar to read there (a `Load` only).
+pub(super) fn check_ptr_bytes_place(
+    k: &KernelFn,
+    local: u32,
+    byte_offset: &ScalarExpr,
+    elem: ElementKind,
+    sc: &Scope,
+) -> Result<(ElementKind, BufferRole), KernelError> {
+    pointee(k, local)?;
+    in_scope(k, local, sc)?;
+    integer(k, local, byte_offset, sc)?;
+    if crate::types::raw_access_bytes(elem).is_none() {
+        return refuse(
+            local,
+            "a PtrBytes read of a type that is not a scalar of a whole number of bytes",
+        );
+    }
+    let role = role_of(k, local, &sc.ptr_bases[local as usize])?;
+    Ok((elem, role))
+}
+
 /// A `Place::Ptr`: a set pointer local and an integer element offset.
 pub(super) fn check_ptr_place(
     k: &KernelFn,

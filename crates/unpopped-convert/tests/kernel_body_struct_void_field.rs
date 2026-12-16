@@ -57,5 +57,81 @@ fn a_void_field_read_as_a_4_byte_element() {
         d.extend_from_slice(&v.to_le_bytes());
     }
     assert_eq!(run(&k, KernelArg::Ptr(1, 0), &d).expect("runs"), 23.0);
-    assert_eq!(run(&k, KernelArg::Ptr(1, 8), &d).expect("runs"), 43.0, "byte offset 8");
+    assert_eq!(
+        run(&k, KernelArg::Ptr(1, 8), &d).expect("runs"),
+        43.0,
+        "byte offset 8"
+    );
+}
+
+const HEAD: &str =
+    "struct S { const void* src; int n; };\nvoid k(float* out, const unsigned char* data, S s) { ";
+
+fn data() -> Vec<u8> {
+    (0u8..16).collect()
+}
+
+#[test]
+fn a_void_field_read_as_a_2_byte_element() {
+    let k = lift(&format!(
+        "{HEAD}const unsigned short* h = (const unsigned short*)s.src; out[0] = (float)h[3] + (float)s.n; }}"
+    ))
+    .expect("lifts");
+    // bytes 6 and 7 are 6 and 7: 0x0706 = 1798
+    assert_eq!(
+        run(&k, KernelArg::Ptr(1, 0), &data()).expect("runs"),
+        1801.0
+    );
+    // the field names byte 2, so element 3 is bytes 8 and 9: 0x0908 = 2312
+    assert_eq!(
+        run(&k, KernelArg::Ptr(1, 2), &data()).expect("runs"),
+        2315.0
+    );
+}
+
+#[test]
+fn a_nibble_of_a_wider_read_is_the_sub_byte_case() {
+    let k = lift(&format!(
+        "{HEAD}const unsigned int* w = (const unsigned int*)s.src; unsigned int v = w[1]; out[0] = (float)((v >> 12) & 15u); }}"
+    ))
+    .expect("lifts");
+    // byte 5 is 0xA5, so word 1 is 0x0706A504 and bits 12..16 are that byte's high nibble, 0xA
+    let mut d = data();
+    d[5] = 0xA5;
+    assert_eq!(run(&k, KernelArg::Ptr(1, 0), &d).expect("runs"), 10.0);
+}
+
+#[test]
+fn a_misaligned_read_is_a_trap_not_a_rounded_offset() {
+    let k = lift(&format!(
+        "{HEAD}const unsigned int* w = (const unsigned int*)s.src; out[0] = (float)w[0]; }}"
+    ))
+    .expect("lifts");
+    // control: byte 4 is a multiple of 4
+    assert!(run(&k, KernelArg::Ptr(1, 4), &data()).is_ok());
+    let r = run(&k, KernelArg::Ptr(1, 2), &data());
+    assert!(r.is_err(), "a 4-byte read at byte 2 is misaligned: {r:?}");
+}
+
+#[test]
+fn a_read_past_the_buffer_is_a_trap() {
+    let k = lift(&format!(
+        "{HEAD}const unsigned int* w = (const unsigned int*)s.src; out[0] = (float)w[4]; }}"
+    ))
+    .expect("lifts");
+    assert!(
+        run(&k, KernelArg::Ptr(1, 0), &data()).is_err(),
+        "bytes 16..20 of 16"
+    );
+}
+
+#[test]
+fn a_store_through_the_cast_is_refused() {
+    let r = lift(
+        "struct S { void* dst; int n; };\nvoid k(float* out, unsigned char* data, S s) { float* f = (float*)s.dst; f[0] = 1.0f; out[0] = 0.0f; }",
+    );
+    assert!(
+        r.is_err(),
+        "a store through a byte pointer cast lifted: {r:?}"
+    );
 }

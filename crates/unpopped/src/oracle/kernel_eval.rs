@@ -1372,6 +1372,15 @@ impl<'a> Machine<'a> {
             let at = self.ptr_place(*local, offset, false)?;
             return self.load(&at);
         }
+        if let Place::PtrBytes {
+            local,
+            byte_offset,
+            elem,
+        } = place
+        {
+            let at = self.ptr_bytes_place(*local, byte_offset, *elem)?;
+            return self.load(&at);
+        }
         if let Some(at) = self.bound_raw(place) {
             return self.alloc_raw_load(&at);
         }

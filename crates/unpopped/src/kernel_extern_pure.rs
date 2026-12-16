@@ -71,6 +71,7 @@ macro_rules! address_exprs {
                     vec![byte_offset]
                 }
                 Place::Ptr { offset, .. } => vec![offset],
+                Place::PtrBytes { byte_offset, .. } => vec![byte_offset],
                 Place::ClusterPeer { block, index, .. } => vec![block, index],
             }
         }

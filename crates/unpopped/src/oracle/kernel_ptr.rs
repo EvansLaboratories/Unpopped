@@ -353,6 +353,44 @@ impl Machine<'_> {
         }
     }
 
+    /// The place `elem` bytes names `byte_offset` bytes past the pointer in `local`: the pointer's own byte position plus the offset as
+    /// written (never masked, rounded or aligned), as the byte-addressed place of the storage it names. A misaligned or an
+    /// out-of-range access is that place's own typed trap. Reads only.
+    pub(super) fn ptr_bytes_place(
+        &mut self,
+        local: u32,
+        byte_offset: &ScalarExpr,
+        elem: ElementKind,
+    ) -> Result<Place, KernelTrap> {
+        let (base, at) = self.pointer(local)?;
+        self.require_role(base, false)?;
+        let by = self.ptr_int(byte_offset)?;
+        let Ty::Scalar(pointee) = self.local_tys[local as usize] else {
+            return Err(KernelTrap::Unsupported("a packed pointer"));
+        };
+        let size = i64::from(types::raw_access_bytes(pointee).ok_or_else(overflow)?);
+        let bytes = at
+            .checked_mul(size)
+            .and_then(|b| b.checked_add(by))
+            .ok_or_else(overflow)?;
+        let byte_offset = ScalarExpr::ConstInt(i128::from(bytes), I64);
+        match base {
+            PtrBase::Buffer(buffer) => Ok(Place::Raw {
+                buffer,
+                byte_offset,
+                elem,
+            }),
+            PtrBase::Alloc(alloc) => Ok(Place::AllocRaw {
+                alloc,
+                byte_offset,
+                elem,
+            }),
+            PtrBase::Peer { .. } => Err(KernelTrap::Unsupported(
+                "a PtrBytes read of a pointer into another block's memory",
+            )),
+        }
+    }
+
     /// The place `offset` elements past the pointer in `local`.
     pub(super) fn ptr_place(
         &mut self,
