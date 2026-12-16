@@ -176,10 +176,7 @@ fn a_drop_publishes_what_the_dropping_thread_wrote() {
 #[test]
 fn the_control_that_reads_without_waiting_races() {
     assert!(
-        matches!(
-            publish_through_a_drop(false),
-            Err(KernelTrap::DataRace)
-        ),
+        matches!(publish_through_a_drop(false), Err(KernelTrap::DataRace)),
         "{:?}",
         publish_through_a_drop(false)
     );
