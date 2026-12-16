@@ -107,6 +107,7 @@ mod groups;
 mod increments;
 mod inline;
 mod lambdas;
+mod layout_structs;
 mod layouts;
 mod loop_writes;
 mod loops;
@@ -350,7 +351,7 @@ fn lift_preprocessed(
     w.unary_fn = fe.unary_fn;
     w.binary_fn = fe.binary_fn;
     let k = w.function(func, name)?;
-    roles::refuse_layout_writes(&k, &w.layout_read)
+    roles::refuse_layout_writes(&k, &w.layout_read, &w.layout_stores)
         .map_err(|construct| KernelLiftError::NotYetLifted { construct, line: 0 })?;
     check_kernel(&k).map_err(KernelLiftError::Invalid)?;
     Ok(k)
@@ -460,6 +461,8 @@ struct Walker<'s, 't> {
     struct_layouts: HashMap<String, context::StructLayout>,
     /// The buffers read through a struct layout: none of them may be written.
     layout_read: std::collections::BTreeSet<u32>,
+    /// The stores the layout route itself emitted, per buffer: a buffer read through a layout may be written only by these.
+    layout_stores: std::collections::BTreeMap<u32, usize>,
     /// Names of block groups in scope (`cg::thread_block b = cg::this_thread_block();`): handles with no IR of their own.
     groups: HashSet<String>,
     /// Warp tiles in scope (`cg::thread_block_tile<32> w = cg::tiled_partition<32>(block);`) with their width.
@@ -526,6 +529,7 @@ impl<'s, 't> Walker<'s, 't> {
             macros: HashMap::new(),
             struct_layouts: HashMap::new(),
             layout_read: std::collections::BTreeSet::new(),
+            layout_stores: std::collections::BTreeMap::new(),
             entry: None,
             type_aliases: HashMap::new(),
             alias_log: Vec::new(),
@@ -613,4 +617,7 @@ enum PShape {
     Vector(E, u8),
     /// A struct passed by value (its type name).
     Struct(String),
+    /// A pointer to a struct the caller gave a layout (type name, `const`): a byte buffer read and written through the layout.
+    /// Its first float field type, if any, which counts toward the kernel's compute type as a float parameter does.
+    Laid(String, bool, Option<E>),
 }

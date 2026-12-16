@@ -2,7 +2,8 @@
 //! A struct read through a pointer into a byte buffer, with the layout the CALLER stated (ROADMAP U38d,
 //! `docs/options-u38-struct-buffers.md`; `LiftContext::with_struct_layout`). `(const block_q4_0*)vx` is a byte pointer whose stride
 //! is the layout's size; `x[i].d` and `x[i].qs[k]` read the byte-offset place `i * size + offset(field) + k * width`. **The walker
-//! derives no layout**: a struct with none supplied, a field the layout lacks, and a struct read whole all decline by name.
+//! derives no layout**: a struct with none supplied and a field the layout lacks decline by name. Whole structs and stores through a
+//! layout are `layout_structs.rs`.
 
 use super::context::FieldLayout;
 use super::pointer::{PBase, PtrVal, byte_size};
@@ -13,7 +14,7 @@ use unpopped::kernel::{Place, Stmt};
 use unpopped_vocab::ElementKind as E;
 
 /// `x.f` / `x->f` as `(that, None)` and `x.f[k]` as `(x.f, Some(k))`; `None` for any other node.
-fn member_access(n: Node<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
+pub(super) fn member_access(n: Node<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
     match n.kind() {
         "subscript_expression" => {
             let a = n.child_by_field_name("argument")?;
@@ -76,7 +77,10 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// The pointer a member access reads through, and the element index when the object is `x[i]`; `None` if the object is not a
     /// pointer to a laid-out struct.
-    fn struct_object<'n>(&mut self, obj: Node<'n>) -> R<Option<(PtrVal, Option<Node<'n>>)>> {
+    pub(super) fn struct_object<'n>(
+        &mut self,
+        obj: Node<'n>,
+    ) -> R<Option<(PtrVal, Option<Node<'n>>)>> {
         let (base, element) = if obj.kind() == "subscript_expression" {
             let (Some(a), Some(i)) = (
                 obj.child_by_field_name("argument"),
@@ -96,7 +100,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// The struct's size, its field `field` as the layout gives it, and that field's lane element type and lane count.
-    fn layout_field(
+    pub(super) fn layout_field(
         &mut self,
         n: Node<'_>,
         sname: &str,
@@ -123,10 +127,24 @@ impl<'s, 't> Walker<'s, 't> {
         Ok((layout.size, f.clone(), elem, lanes))
     }
 
+    /// Note the buffer `p` reads through a layout (it may then be written only by the layout's own stores); other bases decline.
+    fn layout_buffer(&mut self, n: Node<'_>, p: &PtrVal) -> R<()> {
+        match p.base {
+            PBase::Buffer(buffer) => {
+                self.layout_read.insert(buffer);
+                Ok(())
+            }
+            PBase::Alloc(_) => self.not_yet(n, "a struct layout over a local or shared array"),
+            PBase::Loaded(_) => {
+                self.not_yet(n, "a struct layout over a pointer from a pointer array")
+            }
+        }
+    }
+
     /// The byte offset, lane element type and lane count of the field `field` of the struct `p` points at (the element `element`
     /// of an array of structs when given, the element `index` of an array field when given). A scalar field has one lane; a
     /// vector-typed field (`half2 dm`) has its lane count.
-    fn field_location(
+    pub(super) fn field_location(
         &mut self,
         n: Node<'_>,
         p: &PtrVal,
@@ -135,15 +153,7 @@ impl<'s, 't> Walker<'s, 't> {
         index: Option<Node<'_>>,
         decay: bool,
     ) -> R<(ScalarExpr, E, u8)> {
-        match p.base {
-            PBase::Buffer(buffer) => self.layout_read.insert(buffer),
-            PBase::Alloc(_) => {
-                return self.not_yet(n, "a struct layout over a local or shared array");
-            }
-            PBase::Loaded(_) => {
-                return self.not_yet(n, "a struct layout over a pointer from a pointer array");
-            }
-        };
+        self.layout_buffer(n, p)?;
         let sname = p.strukt.clone().unwrap_or_default();
         let (size, f, elem, lanes) = self.layout_field(n, &sname, field)?;
         let width = byte_size(elem).unwrap_or(1) * i64::from(lanes);
@@ -181,7 +191,7 @@ impl<'s, 't> Walker<'s, 't> {
         Ok((off, elem, lanes))
     }
 
-    fn raw_place(p: &PtrVal, off: ScalarExpr, elem: E) -> Place {
+    pub(super) fn raw_place(p: &PtrVal, off: ScalarExpr, elem: E) -> Place {
         match p.base {
             PBase::Buffer(buffer) => Place::Raw {
                 buffer,
@@ -202,7 +212,7 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
-    fn load_at(&mut self, place: Place, elem: E) -> ScalarExpr {
+    pub(super) fn load_at(&mut self, place: Place, elem: E) -> ScalarExpr {
         let local = self.new_local(elem);
         // a laid-out field is never `bool`: a `bool*` used just before must not decide for it
         self.bools.through_pointer = false;

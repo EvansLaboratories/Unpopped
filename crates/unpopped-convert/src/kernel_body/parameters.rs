@@ -201,6 +201,7 @@ impl<'s, 't> Walker<'s, 't> {
                 Sym::Scalar(local, ty, Fixed::Param)
             }
             PShape::Struct(sname) => self.bind_struct_param(&name, &sname, at)?,
+            PShape::Laid(sname, is_const, _) => self.bind_laid_param(index, &name, sname, is_const),
             PShape::Vector(..) => {
                 return self.not_yet(at, "a parameter of a vector type passed by value");
             }
@@ -244,6 +245,9 @@ impl<'s, 't> Walker<'s, 't> {
     pub(super) fn struct_parameter(&self, p: Node<'_>) -> Option<R<(String, PShape)>> {
         let sname = self.struct_named(p.child_by_field_name("type")?)?;
         let d = p.child_by_field_name("declarator")?;
+        if d.kind() == "pointer_declarator" {
+            return Some(self.laid_out_parameter(p, d, sname));
+        }
         if d.kind() != "identifier" {
             return Some(self.not_yet(
                 d,
@@ -254,5 +258,45 @@ impl<'s, 't> Walker<'s, 't> {
             text(d, self.src).to_string(),
             PShape::Struct(sname.to_string()),
         )))
+    }
+
+    /// A pointer to a struct (`const S* p`, `S* p`): a byte buffer the caller's layout of `S` reads and writes. No layout, no lift.
+    fn laid_out_parameter(&self, p: Node<'_>, d: Node<'_>, sname: &str) -> R<(String, PShape)> {
+        let id = d.child_by_field_name("declarator");
+        let Some(id) = id.filter(|i| i.kind() == "identifier") else {
+            return self.not_yet(d, "a pointer to a struct that is not a plain `S* name`");
+        };
+        if !self.struct_layouts.contains_key(sname) {
+            return self.not_yet(
+                d,
+                format!("a pointer to the struct `{sname}`, for which the caller stated no layout (`LiftContext::with_struct_layout`)"),
+            );
+        }
+        let float = self.struct_layouts[sname].fields.iter().find_map(|f| {
+            self.ctype(&f.elem)
+                .ok()
+                .filter(|e| matches!(e, E::F32 | E::F64 | E::F16 | E::Bf16))
+        });
+        let shape = PShape::Laid(sname.to_string(), has_const(p, self.src), float);
+        Ok((text(id, self.src).to_string(), shape))
+    }
+
+    /// The buffer behind a [`PShape::Laid`] parameter and the pointer that reads it through the layout.
+    fn bind_laid_param(&mut self, index: usize, name: &str, sname: String, is_const: bool) -> Sym {
+        let role = if is_const {
+            BufferRole::Read
+        } else {
+            BufferRole::ReadWrite
+        };
+        self.params
+            .push(Param::buffer(name.to_string(), E::U8, role, Some(1)));
+        Sym::Pointer(pointer::PtrVal {
+            base: pointer::PBase::Buffer(u32::try_from(index).unwrap_or(u32::MAX)),
+            pointee: E::U8,
+            boolean: false,
+            lanes: 1,
+            off: ScalarExpr::ConstInt(0, E::I64),
+            strukt: Some(sname),
+        })
     }
 }

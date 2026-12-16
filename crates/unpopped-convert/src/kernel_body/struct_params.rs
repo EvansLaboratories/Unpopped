@@ -281,7 +281,7 @@ impl<'s, 't> Walker<'s, 't> {
         let Some(sname) = sname else {
             return self.not_yet(rhs, "an assignment to a struct of an unknown type");
         };
-        let src = self.struct_value(rhs, &sname)?;
+        let src = self.struct_value(rhs, &sname, out)?;
         self.copy_struct(dst, &src, out)
     }
 }

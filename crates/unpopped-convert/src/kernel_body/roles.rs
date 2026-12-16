@@ -53,12 +53,38 @@ fn writes(b: &Block, out: &mut BTreeSet<u32>) -> bool {
     known
 }
 
-/// Struct stores stay parked (U38d): a kernel that reads a buffer through a caller-stated struct layout
-/// must not write that buffer by **any** route (a field subscripted, a pointer decayed from a field, a helper, a `memcpy`). A
-/// statement the scan does not know refuses too.
+/// The stores to each buffer parameter in `b`, all routes counted (`None` entry never: an unknown statement is the caller's).
+fn store_counts(b: &Block, out: &mut std::collections::BTreeMap<u32, usize>) {
+    for s in &b.0 {
+        match s {
+            Stmt::Store { place, .. }
+            | Stmt::MarkedStore { place, .. }
+            | Stmt::AtomicStore { place, .. }
+            | Stmt::AtomicRmw { place, .. }
+            | Stmt::AtomicCas { place, .. }
+            | Stmt::AtomicCasWeak { place, .. } => {
+                if let Place::Logical { buffer, .. } | Place::Raw { buffer, .. } = place {
+                    *out.entry(*buffer).or_default() += 1;
+                }
+            }
+            Stmt::If { then, els, .. } => {
+                store_counts(then, out);
+                store_counts(els, out);
+            }
+            Stmt::For { body, .. } | Stmt::While { body, .. } => store_counts(body, out),
+            _ => {}
+        }
+    }
+}
+
+/// A kernel that reads a buffer through a caller-stated struct layout may write it only through the layout's own stores
+/// (a field, a field's array element, a whole struct; `layout_stores` counts what the walker emitted that way), never by any
+/// other route (a pointer decayed from a field, a raw cast pointer into the same bytes, an atomic, a helper, a `memcpy`): the
+/// scan cannot tell whether those overlap a field. A statement the scan does not know refuses too.
 pub(super) fn refuse_layout_writes(
     k: &KernelFn,
     layout_read: &BTreeSet<u32>,
+    layout_stores: &std::collections::BTreeMap<u32, usize>,
 ) -> Result<(), String> {
     if layout_read.is_empty() {
         return Ok(());
@@ -69,10 +95,15 @@ pub(super) fn refuse_layout_writes(
             "a struct layout in a kernel with a statement whose writes are not known".into(),
         );
     }
-    match layout_read.intersection(&written).next() {
+    let mut counts = std::collections::BTreeMap::new();
+    store_counts(&k.body, &mut counts);
+    let stray = layout_read.intersection(&written).find(|b| {
+        counts.get(*b).copied().unwrap_or(0) != layout_stores.get(*b).copied().unwrap_or(0)
+    });
+    match stray {
         None => Ok(()),
         Some(i) => Err(format!(
-            "a write to the buffer `{}`, which is read through a struct layout (struct stores are not lifted)",
+            "a write to the buffer `{}`, which is read through a struct layout, by a route other than a field or whole-struct store through that layout (struct stores are not lifted)",
             k.params.get(*i as usize).map_or("?", |p| p.name.as_str())
         )),
     }
