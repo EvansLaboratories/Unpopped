@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.20` — docs: ROADMAP rows U117-U120 record the held and declined tcgen05 forms
+
+Four ROADMAP rows name the tcgen05 forms that are not built and the wait on each: `.ws` (declined by name), `.kind::ti16` and `.decompress::lut::b` (held, PM decision) and `.4x256b` in the interpreter (no source read places the rows). No code changes.
+
+---
+
 ## `0.143.19` — feat: the half and bf16 atomic max, min and multiply helpers of the Baracuda kernels lift (U19)
 
 `max`, `min` and `mul` on `__half` and `__nv_bfloat16`, the compare-and-swap helpers beside the add helper, lift as a loop on the element's own 16 bits: read it, combine in `f32` as the helper does (`fmaxf`, `fminf`, the product), round once to the element type, stop if nothing changes, else compare-and-swap. A NaN operand is dropped by `max` and `min` as `fmaxf` and `fminf` drop it, unlike the IR's float atomic `Max` and `Min`, which keep it. Only the helper's own bodies are recognised.
