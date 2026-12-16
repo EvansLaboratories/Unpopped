@@ -18,7 +18,7 @@ use super::{Val, store_val};
 use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
 use crate::kernel::{
-    Place, Stmt, Tcgen05BlockScale, Tcgen05Compress, Tcgen05Reduce, Tcgen05ScaleKind, TmemShape,
+    Place, Stmt, Tcgen05BlockScale, Tcgen05Compress, Tcgen05CpShape, Tcgen05Reduce, Tcgen05ScaleKind, TmemShape,
 };
 use unpopped_vocab::ElementKind;
 
@@ -422,6 +422,88 @@ impl Machine<'_> {
                     Val::Float(f64::from(sum as f32))
                 };
                 self.alloc_store(d, &at, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Run a unicast `Tcgen05Cp` (ROADMAP U61): `.128x256b` or `.128x128b`, `.cta_group::1`, no decompression, an
+    /// unswizzled K-major `Canonical` source (design-wgmma-descriptors.md 5m). Lane `l = 8 i + r` of the destination
+    /// receives the 16-byte words at byte offsets `16 r + i SBO + c LBO` of the source, `c` in `0..2` (`.128x128b`:
+    /// `c = 0` only), as the 32-bit cells `col + 4 c .. col + 4 c + 4` of that lane. The source bytes are logged
+    /// `Shared` reads by the issuer (proxy-fenced as `Tcgen05Mma`'s are), the cells logged writes by the issuer, so a
+    /// reader needs the `Tcgen05Commit` acquire as it does after a `Tcgen05Mma`. Every other form is refused by name.
+    pub(super) fn tcgen05_cp(&mut self, st: &Stmt) -> Result<(), KernelTrap> {
+        let Stmt::Tcgen05Cp {
+            shape,
+            unpack,
+            src,
+            layout,
+            d,
+            d_col,
+            two_block,
+        } = st
+        else {
+            unreachable!("tcgen05_cp is called for a Tcgen05Cp");
+        };
+        let refuse = |what| Err(KernelTrap::Unsupported(what));
+        let words_per_lane = match shape {
+            Tcgen05CpShape::L128B256 => 2usize,
+            Tcgen05CpShape::L128B128 => 1,
+            _ => return refuse("tcgen05.cp: only the unicast .128x256b and .128x128b shapes are interpreted"),
+        };
+        if *two_block {
+            return refuse("tcgen05.cp: .cta_group::2 is not interpreted");
+        }
+        if unpack.is_some() {
+            return refuse("tcgen05.cp: decompression is not interpreted");
+        }
+        let crate::kernel::OperandLayout::Canonical {
+            major: crate::kernel::Major::K,
+            swizzle: crate::kernel::Swizzle::None,
+            lbo,
+            sbo,
+        } = layout
+        else {
+            return refuse("tcgen05.cp: only an unswizzled K-major canonical source is interpreted");
+        };
+        let Place::Alloc { alloc, index } = src else {
+            return refuse("tcgen05.cp: the source is not an allocation place");
+        };
+        let lbo = lbo.unwrap_or(0) as usize;
+        let sbo = *sbo as usize;
+        self.require_tmem(*d)?;
+        let cols = self.tmem_columns(*d);
+        let col0 = usize::try_from(self.wgmma_int(d_col)?)
+            .ok()
+            .filter(|c| c + 4 * words_per_lane <= cols)
+            .ok_or(KernelTrap::AllocOutOfBounds { alloc: *d })?;
+        let first = self.wgmma_int(index)?;
+        let es = (crate::types::elem_bits(self.alloc_k.allocs[*alloc as usize].elem) / 8).max(1);
+        if es > 4 {
+            return refuse("tcgen05.cp: a source element wider than 32 bits is not interpreted");
+        }
+        let dst_elem = self.alloc_k.allocs[*d as usize].elem;
+        for lane in 0..M {
+            let (i, r) = (lane / 8, lane % 8);
+            for c in 0..words_per_lane {
+                let row = 16 * r + i * sbo + c * lbo;
+                for w in 0..4usize {
+                    // the 32-bit word `w` of this 16-byte word, as `4 / es` source elements
+                    let mut bytes = [0u8; 4];
+                    for e in 0..4 / es {
+                        let at_i = first + ((row + 4 * w) / es + e) as i128;
+                        let at = ScalarExpr::ConstInt(at_i, ElementKind::I64);
+                        let v = self.alloc_load(*alloc, &at)?;
+                        self.require_proxy_fenced(*alloc, at_i as usize)?;
+                        self.mark_tcgen05_read(*alloc, at_i as usize);
+                        let ty = self.alloc_k.allocs[*alloc as usize].elem;
+                        store_val(v, ty, &mut bytes, e * es);
+                    }
+                    let bits = u128::from(u32::from_le_bytes(bytes));
+                    let cell_at = cell(lane * cols + col0 + 4 * c + w);
+                    self.alloc_store(*d, &cell_at, Val::Raw(bits, dst_elem))?;
+                }
             }
         }
         Ok(())

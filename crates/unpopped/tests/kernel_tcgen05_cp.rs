@@ -206,13 +206,18 @@ fn the_cta_group_of_two_copies_must_agree() {
     }
 }
 
+/// The interpreter models the two unicast shapes (`kernel_tcgen05_cp_meaning.rs`); the others it refuses by name.
 #[test]
-fn the_interpreter_refuses_it_by_name() {
-    match run_launch(
-        &kernel(vec![copy(Tcgen05CpShape::L128B128, false)]),
-        &mut [],
-    ) {
-        Err(KernelTrap::Unsupported(why)) => assert!(why.contains("Tcgen05Cp"), "{why}"),
-        other => panic!("want a refusal by name, got {other:?}"),
+fn the_interpreter_refuses_the_other_forms_by_name() {
+    for shape in [
+        Tcgen05CpShape::L4B256,
+        Tcgen05CpShape::L64B128Pairs02And13,
+        Tcgen05CpShape::L64B128Pairs01And23,
+        Tcgen05CpShape::L32B128Warpx4,
+    ] {
+        match run_launch(&kernel(vec![copy(shape, false)]), &mut []) {
+            Err(KernelTrap::Unsupported(why)) => assert!(why.contains("tcgen05.cp"), "{why}"),
+            other => panic!("want a refusal by name, got {other:?}"),
+        }
     }
 }

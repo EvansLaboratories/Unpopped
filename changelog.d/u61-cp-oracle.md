@@ -1,0 +1,3 @@
+kind: feat: the oracle interprets the unicast `tcgen05.cp` shapes (U61)
+---
+`Stmt::Tcgen05Cp` was checked and never interpreted. The oracle now gives `.128x256b` and `.128x128b` (one block, no decompression, an unswizzled K-major `Canonical` source) the meaning read in design note 5m: lane `8 i + r` receives the 16-byte words at byte offsets `16 r + i*SBO + c*LBO`. Source reads are proxy-fenced and marked as a `Tcgen05Mma`'s are; the destination cells are logged writes, so a reader needs the commit acquire. The swizzled walk, `.cta_group::2`, decompression, `.4x256b` and the multicast shapes are refused by name. Verified in `tests/kernel_tcgen05_cp_meaning.rs` against values computed from the formula, with a different-offsets control.
