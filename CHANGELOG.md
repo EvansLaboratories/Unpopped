@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.144.5` — test: conformance round 7 (mutation passes over #845, #836, #822, #812, #823, #825)
+
+Tests only; no source change. Mutation passes over six merged forms, each mutant applied alone and the named test files run: the typed read through a byte pointer (#845: 14 run, 13 killed, 1 behind the checker), the tcgen05.cp unicast walk (#836: 12 run, 8 killed, 2 equivalent, 2 open on a destination of other than 32 columns and a non-Tensor destination), the weak compare-exchange failure order and the standalone mbarrier arrive-drop (#822 and #812: 16 of 16), the bulk-store read wait (#823: 11 of 11) and the 1-D bulk prefetch (#825: 7 of 7). The gaps found are now pinned: a byte read through a pointer to a wider pointee, through a shared allocation and through a cluster peer (refused by name), and each pointer rule refused in its own words; a spurious weak compare-exchange failure taking the failure order rather than the success order; a second read wait not ending an already released source again; a prefetch size counted in bytes for every element width; and a prefetch source naming no buffer or the wrong rank.
+
+---
+
 ## `0.144.4` — feat: a pointer-to-struct kernel parameter with a caller-stated layout is a byte buffer read and written in place
 
 `S* p` (or `const S* p`) for a struct `S` whose layout the caller gave with `LiftContext::with_struct_layout` becomes a byte buffer. `p[i].f`, `p[i].f[k]`, `*p`, a whole struct read into a local (`S v = p[i];`), a whole struct stored (`p[i] = v;`, `d[i] = s[j];`) and a field or array-element store (`p[i].f = e;`, `p[i].f += e;`) lift. The walker derives no layout: a struct pointer with none, a field the layout lacks, a vector field moved whole and a compound assignment to a whole struct decline by name. Padding bytes are not moved. A buffer written through its layout is written only that way: a store by any other route into the same buffer (a cast pointer, a pointer decayed from an array field) is refused.

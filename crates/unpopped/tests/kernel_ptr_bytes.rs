@@ -142,8 +142,101 @@ fn only_a_load_takes_the_place() {
     }
 }
 
+/// A refusal is the pointer rule that names it, not whichever error the kernel meets first.
+fn pointer_refusal(k: &KernelFn) -> &'static str {
+    match check_kernel(k) {
+        Err(KernelError::Pointer { why, .. }) => why,
+        other => panic!("want a pointer refusal, got {other:?}"),
+    }
+}
+
 #[test]
 fn an_element_that_is_not_a_whole_number_of_bytes_is_refused() {
-    let k = kernel(0, vec![read(1, 0, unpopped_vocab::ElementKind::I4)]);
-    assert!(check_kernel(&k).is_err());
+    // the read lands in a local the element fits, so no other rule is in the way
+    let mut k = kernel(0, vec![read(1, 0, unpopped_vocab::ElementKind::I4)]);
+    k.locals[1] = LocalDecl::scalar(unpopped_vocab::ElementKind::I4);
+    assert!(
+        pointer_refusal(&k).contains("whole number of bytes"),
+        "{k:?}"
+    );
+    // the control: a whole-byte element through the same kernel shape is admitted
+    assert_eq!(
+        check_kernel(&kernel(0, vec![read(1, 0, U32), store_local(1)])),
+        Ok(())
+    );
+}
+
+/// The pointer's own position is in elements of its pointee: a `U32` pointer at element 1 is at byte 4, and a 2-byte read 2
+/// bytes on is bytes 6..8, where a byte-pointer at the same start would read bytes 3..5.
+#[test]
+fn a_wider_pointee_scales_the_pointers_own_position() {
+    let mut k = kernel(
+        1,
+        vec![
+            Stmt::Load {
+                local: 2,
+                place: Place::PtrBytes {
+                    local: 0,
+                    byte_offset: c(2),
+                    elem: U16,
+                },
+            },
+            store_local(2),
+        ],
+    );
+    k.locals[0] = LocalDecl::pointer(U32, MemorySpace::Global);
+    k.params[1] = Param::buffer("data", U32, BufferRole::Read, Some(1));
+    assert_eq!(check_kernel(&k), Ok(()));
+    // sixteen bytes 0..16 as four u32 words
+    let data: Vec<u8> = (0u8..16).collect();
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::from_f32(&[1], &[0.0])),
+        KernelArg::Buffer(TypedBuffer::new(U32, vec![4], vec![1], data)),
+    ];
+    run_launch(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    assert_eq!(o.to_f64_vec()[0], f64::from(0x0706u16));
+}
+
+#[test]
+fn the_pointer_the_offset_and_the_scope_are_each_checked() {
+    let at_zero = |local: u32, byte_offset: ScalarExpr| Stmt::Load {
+        local: 1,
+        place: Place::PtrBytes {
+            local,
+            byte_offset,
+            elem: U32,
+        },
+    };
+    // the control: a set pointer, an integer offset
+    assert_eq!(check_kernel(&kernel(0, vec![at_zero(0, c(0))])), Ok(()));
+    // a local that is not a pointer
+    assert!(
+        pointer_refusal(&kernel(0, vec![at_zero(1, c(0))])).contains("not declared as a pointer")
+    );
+    // a pointer read before it is declared by its first set
+    let mut early = kernel(0, vec![]);
+    early.body.0 = vec![at_zero(0, c(0))];
+    assert_eq!(
+        check_kernel(&early),
+        Err(KernelError::UseBeforeLet { local: 0 })
+    );
+    // an offset that is not an integer
+    assert!(
+        pointer_refusal(&kernel(0, vec![at_zero(0, ScalarExpr::Const(1.0))])).contains("integer")
+    );
+}
+
+#[test]
+fn a_read_of_a_write_only_buffer_through_the_pointer_is_refused() {
+    let mut k = kernel(0, vec![read(1, 0, U32), store_local(1)]);
+    k.params[1] = Param::buffer("data", U8, BufferRole::Write, Some(1));
+    assert!(
+        pointer_refusal(&k).contains("write-only base"),
+        "{:?}",
+        check_kernel(&k)
+    );
+    assert!(run(&k).is_err(), "and the launch does not run it");
 }

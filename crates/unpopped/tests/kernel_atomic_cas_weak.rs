@@ -430,3 +430,80 @@ fn a_failure_order_that_releases_is_refused() {
         assert_eq!(check_kernel(&k), Ok(()), "{failure:?}");
     }
 }
+
+/// Block 1 spins on a weak compare-exchange of the flag (`Acquire` on success, `failure` on failure) and reads `data` after
+/// every attempt, the failed ones included; block 0 publishes `data` with a `Release` exchange. The first attempt that finds
+/// the flag set fails spuriously, once per thread and statement, so a read after it has only what the failure order gave.
+fn spin_reading_each_attempt(failure: MemoryOrder) -> Stmt {
+    Stmt::While {
+        cond: c(1),
+        body: Block(vec![
+            Stmt::AtomicCasWeak {
+                place: at(1),
+                expected: c(1),
+                desired: c(1),
+                old: Some(0),
+                stored: 2,
+                order: Acquire,
+                failure,
+                scope: DEV,
+            },
+            Stmt::Load {
+                local: 1,
+                place: at(0),
+            },
+            when(
+                ScalarExpr::Local(2),
+                vec![
+                    Stmt::Store {
+                        place: at(2),
+                        value: ScalarExpr::Local(1),
+                    },
+                    Stmt::Break,
+                ],
+            ),
+        ]),
+    }
+}
+
+fn weak_spin_reading_each_attempt(failure: MemoryOrder) -> KernelFn {
+    let consume = vec![spin_reading_each_attempt(failure)];
+    let params = vec![
+        Param::buffer("data", I32, BufferRole::ReadWrite, Some(1)),
+        Param::buffer("flag", I32, BufferRole::ReadWrite, Some(1)),
+        Param::buffer("out", I32, BufferRole::ReadWrite, Some(1)),
+    ];
+    let locals = vec![
+        LocalDecl::scalar(I32),
+        LocalDecl::scalar(I32),
+        LocalDecl::scalar(ElementKind::Bool),
+    ];
+    let launch = LaunchShape::new([1, 1, 1], [2, 1, 1]).with_subgroup(4, 4);
+    KernelFn::new(
+        "weak_spin",
+        I32,
+        params,
+        locals,
+        Block(vec![
+            when(block_is(0), produce(Release)),
+            when(block_is(1), consume),
+        ]),
+    )
+    .with_launch(launch)
+}
+
+/// A spurious failure is a failure: it takes the failure order's acquire effect, not the statement's. With a `Relaxed`
+/// failure order the read after it races the publisher; with `Acquire` it does not, and the retry then stores.
+#[test]
+fn a_spurious_failure_takes_the_failure_order_not_the_success_order() {
+    assert_eq!(
+        run(&weak_spin_reading_each_attempt(Relaxed)),
+        Err(KernelTrap::DataRace),
+        "a Relaxed failure acquires nothing"
+    );
+    assert_eq!(
+        run(&weak_spin_reading_each_attempt(Acquire)),
+        Ok(42),
+        "an Acquire failure acquires what the Release exchange published"
+    );
+}
