@@ -1,3 +1,0 @@
-kind: a struct parameter's array field flattens up to 320 elements (U19, U107)
----
-The C walker flattened an array field of a by-value struct kernel parameter up to 64 elements; the limit is now 320, the size of the block tables of the multi-tensor optimiser kernels. A runtime index selects the element through a balanced `Select` tree (depth the log of the length) in place of a linear ladder, so a 320-element array lifts in about 70 ms (a linear ladder took about 360 ms and overflowed a 2 MB stack when evaluated). An index outside `0..n` still reads zero. An array past the bound still declines by name. Covered by `kernel_body_param_array_large.rs`; `kernel_body_param_arrays.rs` moves its boundary test to 320/321.
