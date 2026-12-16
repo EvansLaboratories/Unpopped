@@ -15,7 +15,7 @@ use unpopped::kernel::{Block, Place, Stmt, Unroll};
 use unpopped_vocab::ElementKind as E;
 
 /// The most elements of a struct parameter's array field that are flattened to scalar fields (`Select` ladders grow with it).
-pub(super) const MAX_PARAM_ARRAY: u32 = 64;
+pub(super) const MAX_PARAM_ARRAY: u32 = 320;
 
 /// The size of an array field, as written.
 #[derive(Clone, Debug)]
@@ -125,25 +125,39 @@ pub(super) fn array_extent(s: Node<'_>, src: &str) -> Option<ArrSize> {
     }
 }
 
-/// `Select(i == 0, v0, Select(i == 1, v1, ... zero))` over a struct parameter array's element locals.
+/// The element of a struct parameter's array that index `ie` names, over the element locals: a balanced tree of
+/// `Select(i < mid, lower half, upper half)` down to `Select(i == k, vk, zero)` leaves, so its depth is the log of the length
+/// (a linear ladder of 320 elements overflows the stack of a consumer that recurses over it). **An index outside `0..n`
+/// reaches a leaf it does not equal and reads `zero`**, a negative one of an unsigned type being a huge one.
 pub(super) fn index_ladder(ie: &ScalarExpr, it: E, locals: &[u32], zero: ScalarExpr) -> ScalarExpr {
-    let mut ladder = zero;
-    for (k, l) in locals.iter().enumerate().rev() {
-        let hit = ScalarExpr::Binary(
-            unpopped::ir::BinaryOp::CmpEq,
-            Box::new(ie.clone()),
-            Box::new(ScalarExpr::ConstInt(
-                i128::from(i64::try_from(k).unwrap_or(i64::MAX)),
-                it,
-            )),
-        );
-        ladder = ScalarExpr::Select(
-            Box::new(hit),
+    ladder_range(ie, it, locals, 0, &zero)
+}
+
+fn ladder_range(
+    ie: &ScalarExpr,
+    it: E,
+    locals: &[u32],
+    first: usize,
+    zero: &ScalarExpr,
+) -> ScalarExpr {
+    let int = |k: usize| ScalarExpr::ConstInt(i128::from(i64::try_from(k).unwrap_or(i64::MAX)), it);
+    let cmp = |op, rhs: ScalarExpr| ScalarExpr::Binary(op, Box::new(ie.clone()), Box::new(rhs));
+    match locals {
+        [] => zero.clone(),
+        [l] => ScalarExpr::Select(
+            Box::new(cmp(unpopped::ir::BinaryOp::CmpEq, int(first))),
             Box::new(ScalarExpr::Local(*l)),
-            Box::new(ladder),
-        );
+            Box::new(zero.clone()),
+        ),
+        _ => {
+            let mid = locals.len() / 2;
+            ScalarExpr::Select(
+                Box::new(cmp(unpopped::ir::BinaryOp::CmpLt, int(first + mid))),
+                Box::new(ladder_range(ie, it, &locals[..mid], first, zero)),
+                Box::new(ladder_range(ie, it, &locals[mid..], first + mid, zero)),
+            )
+        }
     }
-    ladder
 }
 
 /// A field the walker cannot model, kept with the reason it declines.

@@ -191,12 +191,12 @@ fn the_flattened_fields_are_the_c_layout_of_the_array() {
 }
 
 #[test]
-fn sixty_four_elements_flatten_and_sixty_five_decline() {
-    let ok = lift("struct B { int v[64]; };\nvoid k(float* out, B b) { out[0] = (float)b.v[63]; }");
+fn the_bound_elements_flatten_and_one_more_declines() {
+    let ok = lift("struct B { int v[320]; };\nvoid k(float* out, B b) { out[0] = (float)b.v[319]; }");
     assert!(ok.is_ok(), "{ok:?}");
     not_yet(
-        lift("struct B { int v[65]; };\nvoid k(float* out, B b) { out[0] = (float)b.v[0]; }"),
-        "at most 64",
+        lift("struct B { int v[321]; };\nvoid k(float* out, B b) { out[0] = (float)b.v[0]; }"),
+        "at most 320",
     );
 }
 
