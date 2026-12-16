@@ -197,6 +197,8 @@ Open point (1) of 5l, "the position of a shared-memory byte inside the descripto
 
 What this changes in the build: `Stmt::Tcgen05Cp` stays checked and never interpreted (ROADMAP U86). An interpreter for the two unicast shapes would now need no further source, only the design decision to give the statement a meaning in the oracle; that decision, and any placement that depends on a figure or claim read for `tcgen05.cp`, goes through the review the row names before any code.
 
+**Built 2026-12-16 (ROADMAP U61).** The interpreter now gives the two unicast shapes (`.128x256b`, `.128x128b`) the meaning above, for one block, no decompression and an unswizzled K-major `Canonical` source: lane `8 i + r` receives the 16-byte words at byte offsets `16 r + i*SBO + c*LBO` as the 32-bit cells `col + 4c ..` of that lane. The issuer's source reads are proxy-fenced and marked as a `Tcgen05Mma`'s are, and the cells are logged writes by the issuer (a reader needs the `Tcgen05Commit` acquire), so the destination column is the statement's own `d_col`, not a further source. Refused by name: the swizzled walk (not built), `.cta_group::2`, decompression, `.4x256b` and every multicast shape. Expected values in `tests/kernel_tcgen05_cp_meaning.rs` come from the formula, not from the oracle.
+
 ## 6. Slices (each red-first, gate alone, U38d absent)
 
 0. **`Stmt::ProxyFence` and the `MissingProxyFence` trap** (small, BREAKING: a new `Stmt`). Tests: a generic `Shared` store then `Wgmma` (or `CopyBulk` source) without the fence traps; with the fence it runs; a store by another thread is not fenced by this thread's fence; bytes written by a completed `CopyBulk` need none.

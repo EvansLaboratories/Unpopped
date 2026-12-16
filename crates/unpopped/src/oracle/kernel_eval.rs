@@ -988,7 +988,7 @@ impl<'a> Machine<'a> {
             Stmt::TensorMapCopyFence { .. } => {
                 return Err(KernelTrap::Unsupported(MAP_COPY_FENCE_REFUSAL));
             }
-            Stmt::Tcgen05Cp { .. } => return Err(KernelTrap::Unsupported(CP_REFUSAL)),
+            Stmt::Tcgen05Cp { .. } => self.tcgen05_cp(st)?,
             Stmt::Tcgen05CommitMulticast { .. } => {
                 return Err(KernelTrap::Unsupported(COMMIT_MULTICAST_REFUSAL));
             }
