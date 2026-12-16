@@ -496,7 +496,7 @@ impl Machine<'_> {
             let v = self.alloc_load(alloc, &at)?;
             self.require_proxy_fenced(alloc, at_i as usize)?;
             self.mark_tcgen05_read(alloc, at_i as usize);
-            store_val(v, ty, &mut bytes, e * es);
+            store_val(v, ty, &mut bytes, e);
         }
         Ok(u32::from_le_bytes(bytes))
     }
