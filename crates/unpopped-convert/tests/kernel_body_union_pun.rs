@@ -107,7 +107,7 @@ fn a_float_is_the_32_bit_pattern() {
          out[0] = (double)b; }}"
     ))
     .expect("lifts");
-    for x in [1.5f32, -0.1, 3.14159274, 1.0e-3] {
+    for x in [1.5f32, -0.1, 3.141_592_7, 1.0e-3] {
         assert_eq!(
             run_f64(&k, f64::from(x), 1),
             vec![f64::from(x.to_bits())],
