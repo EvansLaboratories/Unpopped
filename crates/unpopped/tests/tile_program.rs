@@ -270,6 +270,68 @@ fn dot_and_trans_decline_by_name_and_a_malformed_program_is_refused_by_rule() {
         &|p| p.body[0] = TileStmt::Let(0, X::Add(b(X::Arange), b(X::ConstF(1.0)))),
         "different kinds",
     );
+    bad(
+        &|p| {
+            p.body[4] = TileStmt::Store {
+                buffer: 1,
+                offsets: X::Var(0),
+                value: X::Var(1),
+                mask: None,
+            }
+        },
+        "not `f32`",
+    );
+    let store = |offsets: u32, mask: Option<u32>| TileStmt::Store {
+        buffer: 1,
+        offsets: X::Var(offsets),
+        value: X::Var(3),
+        mask: mask.map(X::Var),
+    };
+    bad(
+        &|p| p.body[4] = store(2, Some(1)),
+        "offsets that are not `u32`",
+    );
+    bad(&|p| p.body[4] = store(0, Some(0)), "not a predicate");
+}
+
+/// `out[i] = x[i] - 1` where `i < n`, and the fill `7.5` minus 1 elsewhere: a subtraction and a masked load's fill value,
+/// neither of which the other programs use. The values are written out, not only compared with the interpreter.
+#[test]
+fn a_subtraction_and_a_masked_loads_fill_are_the_stated_values() {
+    let mut p = TileProgram::new(
+        "sub_fill",
+        vec![
+            buf("x", BufferRole::Read),
+            buf("out", BufferRole::Write),
+            TileParam::Scalar { name: "n".into() },
+        ],
+        4,
+        4,
+    );
+    p.body = vec![
+        TileStmt::Let(0, X::Arange),
+        TileStmt::Let(1, X::Lt(b(X::Var(0)), b(X::Scalar(2)))),
+        TileStmt::Let(
+            2,
+            X::Load {
+                buffer: 0,
+                offsets: b(X::Var(0)),
+                mask: Some(b(X::Var(1))),
+                other: 7.5,
+            },
+        ),
+        TileStmt::Store {
+            buffer: 1,
+            offsets: X::Var(0),
+            value: X::Sub(b(X::Var(2)), b(X::ConstF(1.0))),
+            mask: None,
+        },
+    ];
+    assert_eq!(check_tile_program(&p), Ok(()));
+    let x = vec![10.0f32, 20.0, 30.0, 40.0];
+    let (t, k) = both(&p, 1, &[Some(x), Some(vec![0.0; 4]), None], &[2]);
+    assert_eq!(bits(&t), bits(&k));
+    assert_eq!(t[1], [9.0, 19.0, 6.5, 6.5]);
 }
 
 #[test]

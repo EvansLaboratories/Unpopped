@@ -167,6 +167,10 @@ fn the_lifted_kernel_agrees_with_the_oracle_for_each_c_dtype() {
 #[test]
 fn a_c_of_the_compute_dtype_lifts_to_the_kernel_it_always_did() {
     let (op, f32k) = (op(), ElementKind::F32);
+    assert!(
+        lift_contraction_opdef_with_c(&op, f32k, ContractionExtra::FullC, f32k).is_ok(),
+        "an F32 C on an F32 contraction lifts"
+    );
     assert_eq!(
         lift_contraction_opdef_with_c(&op, f32k, ContractionExtra::FullC, f32k),
         unpopped::kernel_lift::lift_contraction_opdef_with(&op, f32k, ContractionExtra::FullC)
