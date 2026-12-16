@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.17` — test: the half-atomic helper recogniser and the struct-parameter array ladder
+
+A block comment inside the helper keeps it recognised, and the same text as a member function is not recognised; the 320-element bound and the index ladder (split point, upper-half base, leaf, out-of-range read) are each pinned by a test. An F32 source C on an F32 contraction is checked to lift.
+
+---
+
 ## `0.143.16` — test: independent checks of block-scoped aliases, loop bounds above the counter's range and pointer-derived barrier uniformity
 
 Oracle-value tests of a block alias in an `if`, an `else`, a loop body, three nested blocks, a struct alias's static members and an inlined callee; of counted loops whose bound is above the counter's maximum (each leaves early, so C's count is known); and of barriers under an integer or comparison made from an offset or selected pointer.
