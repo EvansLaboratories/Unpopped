@@ -148,3 +148,52 @@ fn eight_and_twenty_four_bytes_are_refused() {
         );
     }
 }
+
+/// The size is a multiple of 16 *bytes* whatever the element width: 16 one-byte, 8 two-byte or 4 four-byte elements make 16
+/// bytes (and so do their multiples), while the same counts of another width (8 one-byte, 4 two-byte, 2 four-byte) do not.
+#[test]
+fn the_size_is_counted_in_bytes_for_every_element_width() {
+    let with = |elem: unpopped_vocab::ElementKind, elems: u32| {
+        let mut k = kernel(BufferRole::Read, prefetch(at(0, 0), elems));
+        k.params[0] = Param::buffer("src", elem, BufferRole::Read, Some(1));
+        check_kernel(&k)
+    };
+    for (elem, ok, bad) in [
+        (unpopped_vocab::ElementKind::U8, [16u32, 32], [4u32, 8, 24]),
+        (unpopped_vocab::ElementKind::U16, [8, 16], [4, 12, 2]),
+        (unpopped_vocab::ElementKind::U32, [4, 8], [1, 2, 6]),
+    ] {
+        for elems in ok {
+            assert_eq!(with(elem, elems), Ok(()), "{elem:?} x {elems}");
+        }
+        for elems in bad {
+            assert!(
+                matches!(
+                    with(elem, elems),
+                    Err(KernelError::BulkCopyUnsupported { .. })
+                ),
+                "{elem:?} x {elems}"
+            );
+        }
+    }
+}
+
+/// The source is a place the checker accepts as any access: a buffer that exists, with one coordinate for a one-dimensional
+/// buffer. (Each refusal here is `BadPlace`; the control beside them is the same prefetch of buffer 0 at one coordinate.)
+#[test]
+fn a_source_place_that_names_no_buffer_or_the_wrong_rank_is_refused() {
+    let at_buffer = |buffer: u32, coords: usize| Place::Logical {
+        buffer,
+        coords: vec![ScalarExpr::ConstInt(0, U32); coords],
+    };
+    let check = |p: Place| check_kernel(&kernel(BufferRole::Read, prefetch(p, 4)));
+    assert_eq!(check(at_buffer(0, 1)), Ok(()));
+    assert_eq!(
+        check(at_buffer(7, 1)),
+        Err(KernelError::BadPlace { buffer: 7 })
+    );
+    assert_eq!(
+        check(at_buffer(0, 2)),
+        Err(KernelError::BadPlace { buffer: 0 })
+    );
+}
