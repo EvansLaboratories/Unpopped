@@ -3,7 +3,7 @@
 //! its operand shapes and its bit operation. A shape no atom has picks none.
 
 use unpopped::mma::BitOp;
-use unpopped::mma_b1::b1_tile_atom;
+use unpopped::mma_b1::{b1_tile_atom, b1_word_popc_dot};
 
 #[test]
 fn each_shape_picks_its_own_atom_and_each_operation_its_own_name() {
@@ -34,4 +34,29 @@ fn each_shape_picks_its_own_atom_and_each_operation_its_own_name() {
     ] {
         assert!(b1_tile_atom(m, n, k, BitOp::And).is_none(), "{m}x{n}x{k}");
     }
+}
+
+/// A row count no atom has picks none, whatever `n` and `k` say: each atom is its own exact triple.
+#[test]
+fn a_row_count_no_atom_has_picks_none() {
+    for (m, n, k) in [
+        (4, 8, 128),
+        (32, 8, 128),
+        (24, 8, 256),
+        (8, 8, 512),
+        (1, 8, 128),
+        (16, 8, 192),
+    ] {
+        for op in [BitOp::And, BitOp::Xor] {
+            assert!(b1_tile_atom(m, n, k, op).is_none(), "{m}x{n}x{k} {op:?}");
+        }
+    }
+}
+
+/// The two sides of a word-form dot product are the same length; a pair that is not one is a caller's error, not a count
+/// over the shorter side.
+#[test]
+#[should_panic(expected = "equal lengths")]
+fn unequal_sides_are_refused() {
+    let _ = b1_word_popc_dot(&[true; 40], &[true; 32], BitOp::And);
 }
