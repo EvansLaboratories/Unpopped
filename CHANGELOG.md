@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.9` — test: a float or double buffer read and written through a `cuFloatComplex*` or `cuDoubleComplex*` pins its values
+
+The four census instantiations that once declined at a `reinterpret_cast` to `cuFloatComplex*` lift; three oracle tests pin that element `i` of such a pointer is the lane pair `(2i, 2i+1)`, for a `reinterpret_cast`, a C cast and a const read.
+
+Section 5m of `docs/design-wgmma-descriptors.md` records how a copy source in shared memory is walked as a K-major canonical layout, with line citations into the pinned CUTLASS commit; ROADMAP U61 no longer says it is blocked on that read.
+
+---
+
 ## `0.143.8` — feat: a block-level `TileProgram` and its lowering to a thread kernel (U65 option B, first slice)
 
 `unpopped::tile_program` adds a block's program over tiles of one length (element-wise operations, `where`, masked load and store, a whole-tile `sum` with a stated tree order), a checker, an array interpreter, and `lower_block_spmd`, which returns an ordinary `KernelFn`; the lowered kernel on the launch oracle equals the interpreter. `dot` and `trans` decline by name. Additive: no existing type or emitter changes.
