@@ -214,6 +214,13 @@ impl<'s, 't> Walker<'s, 't> {
             out.append(&mut self.hoisted);
             return Ok(None);
         }
+        // the same helpers for max, min and multiply: the loop each stands for (`half_atomic_cas.rs`)
+        if this.is_none()
+            && let Some(op) = self.half_cas_op(func)
+        {
+            self.half_cas_call(call, op, out)?;
+            return Ok(None);
+        }
         let lambda = func.kind() == "lambda_expression";
         let plist = callee_params(func);
         let Some(body) = func.child_by_field_name("body") else {

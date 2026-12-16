@@ -19,7 +19,7 @@ const HALF: &str = "(__half*addr,__halfval){uintptr_taddr_int=reinterpret_cast<u
 const BF16: &str = "(__nv_bfloat16*addr,__nv_bfloat16val){uintptr_taddr_int=reinterpret_cast<uintptr_t>(addr);unsignedint*aligned=reinterpret_cast<unsignedint*>(addr_int&~uintptr_t(3));boolis_high=(addr_int&2)!=0;floatvf=__bfloat162float(val);unsignedintold=*aligned;unsignedintassumed;do{assumed=old;unsignedshortbf_bits=is_high?static_cast<unsignedshort>((assumed>>16)&0xFFFFu):static_cast<unsignedshort>(assumed&0xFFFFu);__nv_bfloat16cur;unsignedshortcur_bits_le=bf_bits;memcpy(&cur,&cur_bits_le,sizeof(cur));floatsum_f=__bfloat162float(cur)+vf;__nv_bfloat16sum=__float2bfloat16(sum_f);unsignedshortsum_bits;memcpy(&sum_bits,&sum,sizeof(sum));unsignedintnew_word=is_high?((assumed&0x0000FFFFu)|(static_cast<unsignedint>(sum_bits)<<16)):((assumed&0xFFFF0000u)|static_cast<unsignedint>(sum_bits));old=atomicCAS(aligned,assumed,new_word);}while(assumed!=old);}";
 
 /// `s` without comments and white space.
-fn squeeze(s: &str) -> String {
+pub(super) fn squeeze(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {

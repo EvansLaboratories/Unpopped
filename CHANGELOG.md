@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.19` — feat: the half and bf16 atomic max, min and multiply helpers of the Baracuda kernels lift (U19)
+
+`max`, `min` and `mul` on `__half` and `__nv_bfloat16`, the compare-and-swap helpers beside the add helper, lift as a loop on the element's own 16 bits: read it, combine in `f32` as the helper does (`fmaxf`, `fminf`, the product), round once to the element type, stop if nothing changes, else compare-and-swap. A NaN operand is dropped by `max` and `min` as `fmaxf` and `fminf` drop it, unlike the IR's float atomic `Max` and `Min`, which keep it. Only the helper's own bodies are recognised.
+
+---
+
 ## `0.143.18` — additive: `Stmt::Tcgen05Cp` decompression (`unpack`) is interpreted
 
 The oracle now runs `Tcgen05Cp` with `unpack: Some(From4Bit | From6Bit)` for the unicast `.128x256b` and `.128x128b` shapes at `.cta_group::1`, through the unswizzled and the swizzled K-major walk. Each packed 16-byte shared-memory word expands to one 16-byte tensor-memory word (PTX ISA 9.5 Figures 197-201): a 4-bit element `S E2 M1` becomes the byte `00 S E2 M1 00`, a 6-bit element becomes `00` followed by its six bits; element 0 is the lowest bits (the repo's reading of the figures, `docs/design-wgmma-descriptors.md` 5n). `Tcgen05CpUnpack` gains `element_bits` and `data_bytes`. `.4x256b`, every multicast shape, `.cta_group::2` and every `.ws` form stay refused or declined by name. Verified by tests whose expected cells are computed bit by bit from the figures, including a swizzled-source case; a mutation of the 4-bit shift turns the test red.
