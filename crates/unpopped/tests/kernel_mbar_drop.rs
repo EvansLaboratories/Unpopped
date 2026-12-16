@@ -178,7 +178,7 @@ fn the_control_that_reads_without_waiting_races() {
     assert!(
         matches!(
             publish_through_a_drop(false),
-            Err(KernelTrap::DataRace { .. })
+            Err(KernelTrap::DataRace)
         ),
         "{:?}",
         publish_through_a_drop(false)
