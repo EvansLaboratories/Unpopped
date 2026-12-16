@@ -194,14 +194,7 @@ fn kind_of(p: &TileProgram, vars: &Kinds, e: &TileExpr) -> Result<TileKind, Tile
         X::Lt(a, b) => {
             same(a, b, "a comparison of tiles of different kinds").map(|_| TileKind::Bool)
         }
-        X::Where(c, a, b) => {
-            if kind_of(p, vars, c)? != TileKind::Bool {
-                return Err(TileError::Malformed(
-                    "a `where` condition that is not a predicate",
-                ));
-            }
-            same(a, b, "a `where` over tiles of different kinds")
-        }
+        X::Where(c, a, b) => where_kind(p, vars, [c, a, b]),
         X::Load {
             buffer,
             offsets,
@@ -218,6 +211,20 @@ fn kind_of(p: &TileProgram, vars: &Kinds, e: &TileExpr) -> Result<TileKind, Tile
         },
         X::Dot(..) | X::Trans(_) => Err(declined(e)),
     }
+}
+
+/// A `where` over a predicate and two tiles of one kind.
+fn where_kind(
+    p: &TileProgram,
+    vars: &Kinds,
+    [c, a, b]: [&TileExpr; 3],
+) -> Result<TileKind, TileError> {
+    if kind_of(p, vars, c)? != TileKind::Bool {
+        return Err(TileError::Malformed(
+            "a `where` condition that is not a predicate",
+        ));
+    }
+    same_kind(p, vars, a, b, "a `where` over tiles of different kinds")
 }
 
 /// The kind both operands share (`f32` or `u32`), or `why`.
