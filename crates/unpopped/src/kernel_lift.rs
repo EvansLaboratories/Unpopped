@@ -1255,6 +1255,7 @@ pub fn lift_contraction_opdef_with_c(
     extra: ContractionExtra,
     c_dtype: ElementKind,
 ) -> Result<KernelFn, LiftDecline> {
+    let (batched, epilogue) = check_contraction(op, dtype)?;
     if !matches!(
         c_dtype,
         ElementKind::F16 | ElementKind::Bf16 | ElementKind::F32 | ElementKind::F64
@@ -1263,7 +1264,6 @@ pub fn lift_contraction_opdef_with_c(
             "a non-float extra input on a float contraction",
         ));
     }
-    let (batched, epilogue) = check_contraction(op, dtype)?;
     let Access::Contraction { axes, .. } = &op.access else {
         return Err(LiftDecline::NotContraction);
     };
