@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.6` — docs: stale ROADMAP rows brought up to date, and the U19 census wall list
+
+Rows that built work had left stale (U37 `__tanf`, U70, U104, U107, the header read note) now say what is built; the pointer-group design note marks its built pieces; a row U116 records the multiprocessor-count read and its scope; `docs/census-cuda-walls-2026-12-16.md` records what still declines in the CUDA corpus census, with its ref.
+
+---
+
 ## `0.143.5` — a pointer parameter of a launched entry function, bound at launch (U19, U23)
 
 A `ParamKind::Pointer`, or a pointer field of a struct parameter, in a stated `Global` or `Constant` space is now accepted on a function nothing calls. The launch binds it with the new `KernelArg::Ptr(parameter, element_offset)`: the buffer parameter it names and an element offset into it, which must be a buffer of the pointer's element type whose role allows the pointer's role. Nothing is placed or chosen from the space, and a `Generic` pointer is still refused. The oracle builds the pointer value from the pair; a pointer to a `restrict` parameter is refused like a pointer-array element. Covered by `kernel_entry_pointer.rs`.
