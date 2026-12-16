@@ -173,3 +173,63 @@ fn a_near_miss_of_the_helper_is_not_recognised() {
     let looped = matches!(&r, Ok(k) if format!("{:?}", k.body).contains("While") && format!("{:?}", k.body).contains("AtomicCas"));
     assert!(!looped, "a near miss lifted as the helper: {r:?}");
 }
+
+/// The operand is converted to the element type first, as the helper's parameter is, and only then widened: an `f32` operand
+/// that a half cannot hold is rounded to the half before it is combined. `1.0004` is `1.0` as a half, so `2000 * 1.0004` is
+/// `2000`, where the product of the unrounded operand rounds to `2001`.
+#[test]
+fn a_wider_operand_is_rounded_to_the_element_type_before_it_is_combined() {
+    let src = format!(
+        "{MACROS}\n{PRIMARIES}BARACUDA_ATOMIC_HALF_(mul, cur_f * val_f)\nvoid k(__half* out, const float* in) {{ mul<__half>(out + 1, in[0]); }}"
+    );
+    let k = lift_kernel_launched(&C, &src, "k", LaunchShape::new([1, 1, 1], [1, 1, 1]))
+        .expect("an f32 operand to a half helper lifts");
+    let half = |bits: &[u16]| {
+        let bytes = bits.iter().flat_map(|b| b.to_le_bytes()).collect();
+        TypedBuffer::new(
+            unpopped_vocab::ElementKind::F16,
+            vec![bits.len() as i64],
+            vec![1],
+            bytes,
+        )
+    };
+    let operand = TypedBuffer::new(
+        unpopped_vocab::ElementKind::F32,
+        vec![1],
+        vec![1],
+        1.0004f32.to_le_bytes().to_vec(),
+    );
+    // element 1 holds 2000.0 (0x67d0)
+    let mut args = vec![
+        KernelArg::Buffer(half(&[0x4000, 0x67d0])),
+        KernelArg::Buffer(operand),
+    ];
+    run_launch(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    assert_eq!(o.to_f64_vec(), vec![2.0, 2000.0]);
+}
+
+/// What the lifted loop says of its own compare-and-swap: the helper calls `atomicCAS`, which is relaxed, on a device-wide
+/// address of a global buffer, and it returns before the swap when the combined bits are the bits already there (so a result
+/// equal to memory stores nothing). The oracle runs one thread at a time and cannot show any of these, so the statement is
+/// read.
+#[test]
+fn the_loop_compare_and_swap_is_relaxed_at_the_scope_of_its_address_after_a_no_change_exit() {
+    for (ty, op) in [("__half", "max"), ("__nv_bfloat16", "mul")] {
+        let k = lift(MACROS, ty, op).expect("lifts");
+        let body = format!("{:?}", k.body);
+        assert_eq!(body.matches("AtomicCas").count(), 1, "{ty} {op}: {body}");
+        assert!(
+            body.contains("order: Relaxed, scope: Device"),
+            "{ty} {op}: {body}"
+        );
+        let swap = body.find("AtomicCas").expect("the swap");
+        assert_eq!(body.matches("Break").count(), 2, "{ty} {op}: {body}");
+        assert!(
+            body.find("Break").is_some_and(|b| b < swap),
+            "{ty} {op}: the no-change exit comes before the swap: {body}"
+        );
+    }
+}

@@ -354,3 +354,40 @@ fn an_unmasked_out_of_range_access_is_refused_by_both_sides() {
         "the oracle refuses it too"
     );
 }
+
+/// `out[(T - 1) - i] = x[i]`: an unsigned subtraction in the offsets, run both ways. A subtraction read as an addition
+/// reaches past the buffer, and a reversed copy is not a forward one.
+#[test]
+fn an_unsigned_subtraction_in_the_offsets_reverses_the_tile() {
+    for (block, tile) in [(4, 4), (4, 8), (1, 3)] {
+        let mut p = TileProgram::new(
+            "reverse",
+            vec![buf("x", BufferRole::Read), buf("out", BufferRole::Write)],
+            block,
+            tile,
+        );
+        let rev = X::Sub(b(X::ConstU(tile - 1)), b(X::Arange));
+        p.body = vec![
+            TileStmt::Let(
+                0,
+                X::Load {
+                    buffer: 0,
+                    offsets: b(X::Arange),
+                    mask: None,
+                    other: 0.0,
+                },
+            ),
+            TileStmt::Store {
+                buffer: 1,
+                offsets: rev,
+                value: X::Var(0),
+                mask: None,
+            },
+        ];
+        let x: Vec<f32> = (0..tile).map(|i| i as f32 + 1.0).collect();
+        let want: Vec<f32> = x.iter().rev().copied().collect();
+        let (t, k) = both(&p, 1, &[Some(x), Some(vec![0.0; tile as usize])], &[]);
+        assert_eq!(t[1], want, "interpreter {block}x{tile}");
+        assert_eq!(bits(&t), bits(&k), "{block}x{tile}");
+    }
+}
