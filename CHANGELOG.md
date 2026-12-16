@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.144.4` — feat: a pointer-to-struct kernel parameter with a caller-stated layout is a byte buffer read and written in place
+
+`S* p` (or `const S* p`) for a struct `S` whose layout the caller gave with `LiftContext::with_struct_layout` becomes a byte buffer. `p[i].f`, `p[i].f[k]`, `*p`, a whole struct read into a local (`S v = p[i];`), a whole struct stored (`p[i] = v;`, `d[i] = s[j];`) and a field or array-element store (`p[i].f = e;`, `p[i].f += e;`) lift. The walker derives no layout: a struct pointer with none, a field the layout lacks, a vector field moved whole and a compound assignment to a whole struct decline by name. Padding bytes are not moved. A buffer written through its layout is written only that way: a store by any other route into the same buffer (a cast pointer, a pointer decayed from an array field) is refused.
+
+---
+
 ## `0.144.3` — fix: field 8 of a token takes only `x` and two lowercase hex digits, and a further K axis of extent 0 declines as ContractionAxisInvalid
 
 The reader accepted `x3`, `x003`, `x+3`, `xA` and `x0A` for a reduced-axis set and re-spelled them on output, so one set had several accepted spellings and a token did not round-trip byte for byte. It now declines each as unrecognized (KISS-CLASSIFY-6.7-0005). A further K axis of extent 0 declined as out of scope; it now declines with the clause's named decline (KISS-CLASSIFY-6.6-0023a).
