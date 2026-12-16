@@ -1,6 +1,6 @@
 # Design note: the rest of the pointer group (union rows CUDA 76, Slang 6, Triton 8, Mojo 6)
 
-Status: proposed, nothing built. Builds on `design-u9c-place-ptr.md` sections 3, 11, 12 and 13.
+Status: pieces 1, 2a, 3a, 4a and 5a are built (stated spaces only, 0.143); an entry-function pointer and a struct pointer field bound at launch is built too (0.143.5). The generic (space-less) forms 2b-5b are not built and stay held. Builds on `design-u9c-place-ptr.md` sections 3, 11, 12 and 13.
 
 ## What holds today
 
