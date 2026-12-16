@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.10` — feat: b1 `TileMma` lowering via the `.b1` atom and scalar-word popc (U75)
+
+`TileMma` on `b1` operands now lowers through the `mma.sync` `.b1` atom (`.and.popc` and `.xor.popc`), the wgmma `.b1` atom, and the scalar-word popcount sum per C element (`mma_b1::b1_tile_atom`, `b1_word_popc_dot`). Forms the ISA does not name stay refused by name. Verified by the oracle against the bit-serial sum (`mma_b1` unit test, `tests/kernel_tile_b1.rs`).
+
+---
+
 ## `0.143.9` — test: a float or double buffer read and written through a `cuFloatComplex*` or `cuDoubleComplex*` pins its values
 
 The four census instantiations that once declined at a `reinterpret_cast` to `cuFloatComplex*` lift; three oracle tests pin that element `i` of such a pointer is the lane pair `(2i, 2i+1)`, for a `reinterpret_cast`, a C cast and a const read.

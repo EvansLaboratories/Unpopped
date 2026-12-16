@@ -17,6 +17,7 @@ use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
 use crate::kernel::{Place, Stmt, TileShapeOp};
 use crate::mma::BitOp;
+use crate::mma_b1::b1_word_popc_dot;
 use crate::types::{self, Ty};
 use unpopped_vocab::ElementKind;
 
@@ -309,12 +310,14 @@ impl Machine<'_> {
         );
         let acc = self.tile_elem(d)?;
         // `and` of two bits is their product; only `xor` differs
-        let xor = self
+        let tile_op = self
             .alloc_k
             .allocs
             .get(a as usize)
             .and_then(|x| x.tile)
-            .is_some_and(|t| t.bit_op == Some(BitOp::Xor));
+            .and_then(|t| t.bit_op);
+        let (b1, bit_op) = (tile_op.is_some(), tile_op.unwrap_or(BitOp::And));
+        let xor = bit_op == BitOp::Xor;
         // A and B are both TF32 or neither (`check_kernel`)
         let narrow = self
             .alloc_k
@@ -326,10 +329,22 @@ impl Machine<'_> {
         let mut out = Vec::with_capacity((m * n) as usize);
         for i in 0..m as usize {
             for j in 0..n as usize {
+                if b1 {
+                    // a `B1` pair counts with one scalar `popc` per 32-bit word (`mma_b1::b1_word_popc_dot`)
+                    let ab: Vec<bool> = (0..k as usize)
+                        .map(|l| av[i * k as usize + l].i128() != 0)
+                        .collect();
+                    let bb: Vec<bool> = (0..k as usize)
+                        .map(|l| bv[l * n as usize + j].i128() != 0)
+                        .collect();
+                    let sum = cv[i * n as usize + j].i128()
+                        + i128::from(b1_word_popc_dot(&ab, &bb, bit_op));
+                    out.push(int_val(wrap(acc, sum), acc));
+                    continue;
+                }
                 if types::int_range(acc).is_some() {
                     let sum = (0..k as usize).fold(cv[i * n as usize + j].i128(), |s, l| {
                         let (x, y) = (av[i * k as usize + l].i128(), bv[l * n as usize + j].i128());
-                        // a `B1` pair adds the one bit `x op y`, one pair at a time (no popcount: held, U75)
                         s + match xor {
                             true => x ^ y,
                             false => x * y,
