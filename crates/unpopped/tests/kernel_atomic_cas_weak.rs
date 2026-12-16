@@ -434,8 +434,8 @@ fn a_failure_order_that_releases_is_refused() {
 /// Block 1 spins on a weak compare-exchange of the flag (`Acquire` on success, `failure` on failure) and reads `data` after
 /// every attempt, the failed ones included; block 0 publishes `data` with a `Release` exchange. The first attempt that finds
 /// the flag set fails spuriously, once per thread and statement, so a read after it has only what the failure order gave.
-fn weak_spin_reading_each_attempt(failure: MemoryOrder) -> KernelFn {
-    let spin = Stmt::While {
+fn spin_reading_each_attempt(failure: MemoryOrder) -> Stmt {
+    Stmt::While {
         cond: c(1),
         body: Block(vec![
             Stmt::AtomicCasWeak {
@@ -463,8 +463,11 @@ fn weak_spin_reading_each_attempt(failure: MemoryOrder) -> KernelFn {
                 ],
             ),
         ]),
-    };
-    let consume = vec![spin];
+    }
+}
+
+fn weak_spin_reading_each_attempt(failure: MemoryOrder) -> KernelFn {
+    let consume = vec![spin_reading_each_attempt(failure)];
     let params = vec![
         Param::buffer("data", I32, BufferRole::ReadWrite, Some(1)),
         Param::buffer("flag", I32, BufferRole::ReadWrite, Some(1)),

@@ -30,6 +30,27 @@ fn k(v: i128) -> ScalarExpr {
 /// One thread: `t[0] = 0xDDDDCCCC; t[1] = 0xBBBBAAAA`, a `U32` pointer at `t[start]`, a `U16` read `byte_offset` bytes past
 /// it, written to `out[0]`.
 fn shared_kernel(start: i128, byte_offset: i128) -> KernelFn {
+    let mut kernel = KernelFn::new(
+        "ptr_bytes_shared",
+        U32,
+        vec![Param::buffer("out", U16, BufferRole::Write, Some(1))],
+        vec![
+            LocalDecl::pointer(U32, MemorySpace::Shared),
+            LocalDecl::scalar(U16),
+        ],
+        Block(shared_body(start, byte_offset)),
+    )
+    .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    kernel.allocs = vec![AllocDecl::new(
+        "t",
+        MemorySpace::Shared,
+        U32,
+        Extent::Static(4),
+    )];
+    kernel
+}
+
+fn shared_body(start: i128, byte_offset: i128) -> Vec<Stmt> {
     let word = |i: i128, v: i128| Stmt::Store {
         place: Place::Alloc {
             alloc: 0,
@@ -37,7 +58,7 @@ fn shared_kernel(start: i128, byte_offset: i128) -> KernelFn {
         },
         value: ScalarExpr::ConstInt(v, U32),
     };
-    let body = vec![
+    vec![
         word(0, 0xDDDD_CCCC),
         word(1, 0xBBBB_AAAA),
         Stmt::SetPtr {
@@ -62,25 +83,7 @@ fn shared_kernel(start: i128, byte_offset: i128) -> KernelFn {
             },
             value: ScalarExpr::Local(1),
         },
-    ];
-    let mut kernel = KernelFn::new(
-        "ptr_bytes_shared",
-        U32,
-        vec![Param::buffer("out", U16, BufferRole::Write, Some(1))],
-        vec![
-            LocalDecl::pointer(U32, MemorySpace::Shared),
-            LocalDecl::scalar(U16),
-        ],
-        Block(body),
-    )
-    .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
-    kernel.allocs = vec![AllocDecl::new(
-        "t",
-        MemorySpace::Shared,
-        U32,
-        Extent::Static(4),
-    )];
-    kernel
+    ]
 }
 
 fn run_shared(start: i128, byte_offset: i128) -> Result<u32, KernelTrap> {
