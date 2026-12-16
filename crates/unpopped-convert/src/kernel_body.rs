@@ -132,6 +132,7 @@ mod switch;
 mod template_alias;
 mod templates;
 mod tree;
+mod union_pun;
 mod unrolled;
 mod vecmem;
 mod vector_values;

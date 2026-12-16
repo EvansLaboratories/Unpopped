@@ -1029,6 +1029,21 @@ pub enum Tcgen05CpUnpack {
     From6Bit,
 }
 
+impl Tcgen05CpUnpack {
+    /// Bits of one packed element: 4 or 6.
+    pub const fn element_bits(self) -> usize {
+        match self {
+            Self::From4Bit => 4,
+            Self::From6Bit => 6,
+        }
+    }
+
+    /// Bytes of data in one packed 16-byte source word (the rest is padding): 8 or 12.
+    pub const fn data_bytes(self) -> usize {
+        16 * self.element_bits() / 8
+    }
+}
+
 /// Which block-scaled `.kind` a [`Stmt::Tcgen05Mma`] runs (PTX ISA 9.5 9.7.18.10.7, Tables 70 and 71).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tcgen05ScaleKind {
@@ -2500,7 +2515,7 @@ pub enum Stmt {
     /// and every `tcgen05` instruction of the kernel with the same `.cta_group`.
     ///
     /// **Only an NVIDIA emitter lowers this**; every other emitter refuses it by name. The interpreter models the unicast
-    /// `.128x256b` and `.128x128b` shapes, `.cta_group::1`, no decompression, an unswizzled K-major `Canonical` source (ROADMAP U61,
+    /// `.128x256b` and `.128x128b` shapes, `.cta_group::1`, with or without decompression (`unpack`), a K-major `Canonical` source, swizzled or not (ROADMAP U61,
     /// `docs/design-wgmma-descriptors.md` 5m): lane `8 i + r` receives the 16-byte words at byte offsets `16 r + i * sbo + c * lbo`.
     /// It refuses every other form by name: PTX does not say what the multicast forms place where, and nothing here claims it.
     Tcgen05Cp {

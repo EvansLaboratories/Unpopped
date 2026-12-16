@@ -15,6 +15,38 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.18` — additive: `Stmt::Tcgen05Cp` decompression (`unpack`) is interpreted
+
+The oracle now runs `Tcgen05Cp` with `unpack: Some(From4Bit | From6Bit)` for the unicast `.128x256b` and `.128x128b` shapes at `.cta_group::1`, through the unswizzled and the swizzled K-major walk. Each packed 16-byte shared-memory word expands to one 16-byte tensor-memory word (PTX ISA 9.5 Figures 197-201): a 4-bit element `S E2 M1` becomes the byte `00 S E2 M1 00`, a 6-bit element becomes `00` followed by its six bits; element 0 is the lowest bits (the repo's reading of the figures, `docs/design-wgmma-descriptors.md` 5n). `Tcgen05CpUnpack` gains `element_bits` and `data_bytes`. `.4x256b`, every multicast shape, `.cta_group::2` and every `.ws` form stay refused or declined by name. Verified by tests whose expected cells are computed bit by bit from the figures, including a swizzled-source case; a mutation of the 4-bit shift turns the test red.
+
+---
+
+## `0.143.17` — test: the half-atomic helper recogniser and the struct-parameter array ladder
+
+A block comment inside the helper keeps it recognised, and the same text as a member function is not recognised; the 320-element bound and the index ladder (split point, upper-half base, leaf, out-of-range read) are each pinned by a test. An F32 source C on an F32 contraction is checked to lift.
+
+---
+
+## `0.143.16` — test: independent checks of block-scoped aliases, loop bounds above the counter's range and pointer-derived barrier uniformity
+
+Oracle-value tests of a block alias in an `if`, an `else`, a loop body, three nested blocks, a struct alias's static members and an inlined callee; of counted loops whose bound is above the counter's maximum (each leaves early, so C's count is known); and of barriers under an integer or comparison made from an offset or selected pointer.
+
+The spaces a launch can bind (Global and Constant), the element type and role of the buffer a binding names, the pointer's own local, and a `restrict` buffer named by a pointer or by a struct's pointer field.
+
+Sources of one-, two- and four-byte elements read as the same bytes; the narrow shape fills four columns and no more; the destination's column bound is exact; the source index moves the walk; the source needs its proxy fence and is in flight until the commit; a source of elements wider than 32 bits and a two-block copy are refused by name.
+
+The interpreter's unicast `tcgen05.cp` copies a source of two-byte elements (`u16`, `f16`, `bf16`) as the same bytes as a source of one-byte or four-byte elements.
+
+---
+
+## `0.143.15` — test: a struct parameter of 320 fields lowers to serial C and agrees with the interpreter
+
+The serial C emitter has no size limit of its own on a struct parameter, so the walker's array bound (320) is not narrowed by it; a test pins that the first, middle and last fields are all spelled, and compares the compiled C with the interpreter where a C compiler is present.
+
+`U<A, B>{ .a = v }.b` over a union whose members are scalars of one size is the bits of `v` read as `b`, so the `reinterpret_as_uint` and `reinterpret_as_fp` helpers lift, deduced or explicit. A union variable, unequal sizes and non-scalar members still decline by name. A class or union template's argument list in a function body no longer stops deduction of the function template (only function-template argument lists name specialisations).
+
+---
+
 ## `0.143.14` — test
 
 Kernels the converter lifts from C (a vector local from `auto`, a helper returning a vector, a braced scalar, a vector kernel parameter, a local array of structs) now also run through the serial C emitter and must leave the interpreter's bytes. A vector element of a pointer parameter lifts to a byte-offset access, which that emitter declines by name; that decline is pinned.

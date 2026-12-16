@@ -252,10 +252,12 @@ impl<'s, 't> Walker<'s, 't> {
     /// Whether a template argument list in `func` names one of the deduced parameters (`helper<T>(x)`). A keyword cast's
     /// (`static_cast<T>`) does not count: it has no specialisations, and the walker reads its type through the binding.
     fn body_names_parameter(&self, func: Node<'_>, found: &[(String, String)]) -> bool {
-        let mut stack = vec![func];
+        // the BODY only: a trait in the signature (`typename same_size_uint<T>::type`) is read through the binding
+        let mut stack: Vec<_> = func.child_by_field_name("body").into_iter().collect();
         while let Some(n) = stack.pop() {
             if n.kind() == "template_argument_list"
                 && !n.parent().is_some_and(|p| self.is_keyword_cast(p))
+                && !self.is_union_temporary_type(n)
                 && found
                     .iter()
                     .any(|(t, _)| words(text(n, self.src)).any(|w| w == t))
