@@ -1029,6 +1029,21 @@ pub enum Tcgen05CpUnpack {
     From6Bit,
 }
 
+impl Tcgen05CpUnpack {
+    /// Bits of one packed element: 4 or 6.
+    pub const fn element_bits(self) -> usize {
+        match self {
+            Self::From4Bit => 4,
+            Self::From6Bit => 6,
+        }
+    }
+
+    /// Bytes of data in one packed 16-byte source word (the rest is padding): 8 or 12.
+    pub const fn data_bytes(self) -> usize {
+        16 * self.element_bits() / 8
+    }
+}
+
 /// Which block-scaled `.kind` a [`Stmt::Tcgen05Mma`] runs (PTX ISA 9.5 9.7.18.10.7, Tables 70 and 71).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tcgen05ScaleKind {

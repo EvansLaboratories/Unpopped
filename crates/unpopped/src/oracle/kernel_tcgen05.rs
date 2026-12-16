@@ -18,8 +18,8 @@ use super::{Val, store_val};
 use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
 use crate::kernel::{
-    Place, Stmt, Tcgen05BlockScale, Tcgen05Compress, Tcgen05CpShape, Tcgen05Reduce,
-    Tcgen05ScaleKind, TmemShape,
+    Place, Stmt, Tcgen05BlockScale, Tcgen05Compress, Tcgen05CpShape, Tcgen05CpUnpack,
+    Tcgen05Reduce, Tcgen05ScaleKind, TmemShape,
 };
 use unpopped_vocab::ElementKind;
 
@@ -448,7 +448,7 @@ impl Machine<'_> {
         else {
             unreachable!("tcgen05_cp is called for a Tcgen05Cp");
         };
-        let words_per_lane = cp_form(shape, unpack.is_some(), *two_block, layout)?;
+        let words_per_lane = cp_form(shape, *two_block, layout)?;
         let refuse = |what| Err(KernelTrap::Unsupported(what));
         let Place::Alloc { alloc, index } = src else {
             return refuse("tcgen05.cp: the source is not an allocation place");
@@ -463,20 +463,42 @@ impl Machine<'_> {
         let dst_elem = self.alloc_k.allocs[*d as usize].elem;
         for lane in 0..M {
             for c in 0..words_per_lane {
-                for w in 0..4usize {
-                    // byte `16 c + 4 w` of the lane's row, through the descriptor's K-major walk and swizzle
-                    let byte = layout.element_offset_sized(lane, 16 * c + 4 * w, 1).ok_or(
-                        KernelTrap::Unsupported(
-                            "tcgen05.cp: the source layout lacks an offset the walk needs",
-                        ),
-                    )?;
-                    let bits = self.cp_source_word(*alloc, first, byte)?;
+                let words = self.cp_dest_words(*alloc, first, layout, (lane, c), *unpack)?;
+                for (w, bits) in words.into_iter().enumerate() {
                     let cell_at = cell(lane * cols + col0 + 4 * c + w);
                     self.alloc_store(*d, &cell_at, Val::Raw(u128::from(bits), dst_elem))?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// The four 32-bit cells destination word `c` of `lane` receives: source bytes `16 c .. 16 c + 16` of the lane's row
+    /// (through the descriptor's K-major walk), or, with `unpack`, the 16 bytes the packed data of that source word
+    /// decompresses to (PTX ISA 9.5 9.7.18.9.1). Only the data bytes of a packed word are read, never its padding.
+    fn cp_dest_words(
+        &mut self,
+        alloc: u32,
+        first: i128,
+        layout: &crate::kernel::OperandLayout,
+        (lane, c): (usize, usize),
+        unpack: Option<Tcgen05CpUnpack>,
+    ) -> Result<[u32; 4], KernelTrap> {
+        let read = unpack.map_or(4, |u| u.data_bytes() / 4);
+        let mut src = [0u32; 4];
+        for (w, slot) in src.iter_mut().enumerate().take(read) {
+            // byte `16 c + 4 w` of the lane's row, through the descriptor's K-major walk and swizzle
+            let byte = layout.element_offset_sized(lane, 16 * c + 4 * w, 1).ok_or(
+                KernelTrap::Unsupported(
+                    "tcgen05.cp: the source layout lacks an offset the walk needs",
+                ),
+            )?;
+            *slot = self.cp_source_word(alloc, first, byte)?;
+        }
+        Ok(match unpack {
+            None => src,
+            Some(u) => unpack_word(u, src),
+        })
     }
 
     /// The 32-bit word at byte `byte` of the `Shared` allocation `alloc`, counted from element `first`, as the
@@ -680,7 +702,6 @@ impl Machine<'_> {
 /// form.
 fn cp_form(
     shape: &Tcgen05CpShape,
-    unpack: bool,
     two_block: bool,
     layout: &crate::kernel::OperandLayout,
 ) -> Result<usize, KernelTrap> {
@@ -697,9 +718,6 @@ fn cp_form(
     if two_block {
         return refuse("tcgen05.cp: .cta_group::2 is not interpreted");
     }
-    if unpack {
-        return refuse("tcgen05.cp: decompression is not interpreted");
-    }
     if !matches!(
         layout,
         crate::kernel::OperandLayout::Canonical {
@@ -710,6 +728,28 @@ fn cp_form(
         return refuse("tcgen05.cp: only a K-major canonical source is interpreted");
     }
     Ok(words_per_lane)
+}
+
+/// The 16 bytes one packed source word decompresses to, as four little-endian 32-bit cells (PTX ISA 9.5 Figures 197-201):
+/// element `i` is bits `[4 i, 4 i + 4)` (4-bit) or `[6 i, 6 i + 6)` (6-bit) of the data bytes, low bits first (the
+/// repo's reading of the figures, design-wgmma-descriptors.md 5j). A 4-bit element `S E2 M1` becomes the byte
+/// `0 0 S E2 M1 0 0` (the value shifted left by two); a 6-bit element becomes the byte `0 0` followed by its six bits,
+/// for both E3M2 and E2M3. `data` holds the data words (2 for 4-bit, 3 for 6-bit); the rest is ignored.
+fn unpack_word(u: Tcgen05CpUnpack, data: [u32; 4]) -> [u32; 4] {
+    let bits_per = u.element_bits();
+    let (lo, hi) = (
+        u64::from(data[0]) | u64::from(data[1]) << 32,
+        u64::from(data[2]),
+    );
+    let stream = u128::from(lo) | u128::from(hi) << 64;
+    let mut out = [0u8; 16];
+    for (i, byte) in out.iter_mut().enumerate() {
+        let v = ((stream >> (bits_per * i)) & ((1u128 << bits_per) - 1)) as u8;
+        *byte = if bits_per == 4 { v << 2 } else { v };
+    }
+    std::array::from_fn(|w| {
+        u32::from_le_bytes([out[4 * w], out[4 * w + 1], out[4 * w + 2], out[4 * w + 3]])
+    })
 }
 
 /// The `.spcompress` of `values` (`f32` bit patterns): the kept values in column order and the packed 2-bit indices.

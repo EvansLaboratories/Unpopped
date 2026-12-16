@@ -299,11 +299,6 @@ fn the_forms_it_does_not_model_are_refused_by_name() {
     ] {
         assert!(refused(cp(shape, layout(128, 256), 0)).contains("tcgen05.cp"));
     }
-    let mut unpack = cp(Tcgen05CpShape::L128B128, layout(128, 256), 0);
-    if let Stmt::Tcgen05Cp { unpack: u, .. } = &mut unpack {
-        *u = Some(Tcgen05CpUnpack::From4Bit);
-    }
-    assert!(refused(unpack).contains("decompression"));
     let mn_major = OperandLayout::Canonical {
         major: Major::MN,
         swizzle: Swizzle::None,
@@ -311,6 +306,80 @@ fn the_forms_it_does_not_model_are_refused_by_name() {
         sbo: 128,
     };
     assert!(refused(cp(Tcgen05CpShape::L128B128, mn_major, 0)).contains("K-major"));
+}
+
+fn cp_unpack(shape: Tcgen05CpShape, from: Tcgen05CpUnpack, layout: OperandLayout) -> Stmt {
+    let mut st = cp(shape, layout, 0);
+    if let Stmt::Tcgen05Cp { unpack, .. } = &mut st {
+        *unpack = Some(from);
+    }
+    st
+}
+
+/// Byte `b` of the source (little-endian words of `word`).
+fn source_byte(b: usize) -> u8 {
+    word(b / 4).to_le_bytes()[b % 4]
+}
+
+/// Cell `(lane, j)` of a decompressing copy, bit by bit from PTX ISA 9.5 Figures 197-201: the 16 elements of
+/// `bits` bits each are the first `2 bits` bytes of the 16-byte source word at `at`, lowest bit first; a 4-bit element
+/// lands in bits 5..2 of its byte, a 6-bit one in bits 5..0.
+fn expected_unpacked(at: usize, j: usize, bits: usize) -> u32 {
+    let src_bit = |n: usize| (source_byte(at + n / 8) >> (n % 8)) & 1;
+    let mut cell = 0u32;
+    for b in 0..4 {
+        let e = 4 * (j % 4) + b;
+        let v = (0..bits).fold(0u8, |v, k| v | (src_bit(bits * e + k) << k));
+        let byte = if bits == 4 { v << 2 } else { v };
+        cell |= u32::from(byte) << (8 * b);
+    }
+    cell
+}
+
+#[test]
+fn decompression_expands_each_packed_word_to_sixteen_bytes() {
+    for (from, bits) in [
+        (Tcgen05CpUnpack::From4Bit, 4),
+        (Tcgen05CpUnpack::From6Bit, 6),
+    ] {
+        let k = kernel(
+            cp_unpack(Tcgen05CpShape::L128B256, from, layout(128, 256)),
+            0,
+            8,
+        );
+        let out = run(&k).expect("the decompressing copy runs");
+        for lane in 0..128 {
+            let (i, r) = (lane / 8, lane % 8);
+            for j in 0..8 {
+                let at = 16 * r + i * 256 + (j / 4) * 128;
+                assert_eq!(
+                    out[lane * 8 + j],
+                    expected_unpacked(at, j % 4, bits),
+                    "{from:?} lane {lane} column {j}"
+                );
+            }
+        }
+    }
+}
+
+/// The control: the plain copy of the same source differs from the decompressing one, and the two packed formats
+/// differ from each other.
+#[test]
+fn decompression_changes_the_result() {
+    let go = |st| run(&kernel(st, 0, 4)).unwrap();
+    let plain = go(cp(Tcgen05CpShape::L128B128, layout(128, 256), 0));
+    let four = go(cp_unpack(
+        Tcgen05CpShape::L128B128,
+        Tcgen05CpUnpack::From4Bit,
+        layout(128, 256),
+    ));
+    let six = go(cp_unpack(
+        Tcgen05CpShape::L128B128,
+        Tcgen05CpUnpack::From6Bit,
+        layout(128, 256),
+    ));
+    assert_ne!(plain, four);
+    assert_ne!(four, six);
 }
 
 /// The byte offset of the 4-byte word `w` of the `c`-th 16-byte word of `lane`, for a swizzled K-major source, as PTX
