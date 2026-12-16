@@ -15,6 +15,10 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## Unreleased — an `I32` source C on an integer-policy contraction (CUTLASS 31, CUDA 44)
+
+An `I8`/`U8` contraction under `AccumSpec::Int32` or `Int32Sat` now takes the epilogue `Reduced(0) + Input(i)`, with `Input(i)` an ordinary `[M, N]` `I32` extra input: no role hint, no key coordinate, no `OpAttrs` field, no key change. `Int32` wraps the sum to 32 bits, `Int32Sat` clamps it. A C of another dtype or any other epilogue is still `IntegerPolicyMismatch`, now naming which. `tests/contraction_int32_source_c.rs` pins it; the float case (`contraction_full_c.rs`) and the kernel layer (`kernel_gemm_mixed_dtype.rs`) were already covered.
+
 ## `0.143.1` — a buffer access clamped to a record count is already expressible (Mojo 11)
 
 The record-count range of an AMD-style buffer resource (a load past the count reads zero, a store past it is dropped, no fault, the count may be less than the buffer) is `Stmt::MaskedLoad` with a zero fill and `Stmt::MaskedStore` under the mask `index < records`. No statement is added. `tests/kernel_buffer_record_range.rs` pins it with controls, and `docs/design-u113-opaque-descriptor.md` records what stays unbuilt: the descriptor as a stored or selected value, and its flags.

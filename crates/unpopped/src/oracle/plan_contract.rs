@@ -4,7 +4,7 @@
 //! A section of the oracle (ROADMAP U30): `oracle.rs` glob-imports it, so every path it had is unchanged.
 
 use super::*;
-use crate::ir::AxisRole;
+use crate::ir::{AccumSpec, AxisRole};
 
 // ===========================================================================
 
@@ -88,6 +88,35 @@ pub(super) fn eval_contraction(
                 };
                 // an integer policy stores its i32 accumulator directly (the epilogue is the identity, checked by the gate)
                 if let Some(v) = accum_policy::contract_int(accum, k, pair) {
+                    // a source C (`Reduced(0) + Input(i)`, I32, the gate checked the shape) is added in the accumulator's
+                    // own model: `Int32` wraps to 32 bits, `Int32Sat` clamps into the i32 range
+                    let v = match epilogue {
+                        ScalarExpr::Add(_, c) => {
+                            let ScalarExpr::Input(i) = **c else {
+                                unreachable!("the gate admits Reduced(0) + Input(i)")
+                            };
+                            let extra = &operands[i as usize];
+                            let at: &[i64] = if extra.rank == 1 { &[ni] } else { &[mi, ni] };
+                            assert!(
+                                extra.rank == 1 || (extra.shape[0] == m && extra.shape[1] == n),
+                                "oracle: a full C is [M,N] = [{m},{n}], got {:?}",
+                                extra.shape
+                            );
+                            let c = read_strided(
+                                inputs,
+                                operands,
+                                i as usize,
+                                at,
+                                input_read(plan, i as usize),
+                            )
+                            .i128();
+                            match accum {
+                                AccumSpec::Int32 => i128::from((v + c) as i32),
+                                _ => (v + c).clamp(i128::from(i32::MIN), i128::from(i32::MAX)),
+                            }
+                        }
+                        _ => v,
+                    };
                     let off = if batched {
                         bi * out.strides[0] + mi * out.strides[1] + ni * out.strides[2]
                     } else {

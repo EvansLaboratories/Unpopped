@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! A source `C` on an integer-policy contraction (CUTLASS 31, CUDA 44): `D = A.B + C` with `A`, `B` of `I8` and an `I32`
+//! accumulator, `C` and `D` both `I32`. `C` is an ordinary `[M, N]` extra input, `Input(2)`, named by no role hint, no key
+//! coordinate and no `OpAttrs` field; the epilogue is `Reduced(0) + Input(2)`. `Int32` wraps the sum to 32 bits;
+//! `Int32Sat` clamps it into the `i32` range. The expected values are written out below without the oracle: every `C` cell
+//! is distinct, so a read at `[n]`, `[m]` or the wrong stride is a different number, and two cells sit at the `i32` edge so
+//! the wrap and the clamp differ.
+
+use unpopped::ir::{AccumSpec, OpDef, input, reduced};
+use unpopped::oracle::{TypedBuffer, evaluate};
+use unpopped::plan::{ContractionDecline, PlanError, try_build_plan};
+use unpopped_vocab::{
+    ArchSku, CellFacts, ContractionRoles, ElementKind as E, OperandDesc, derive_structure_key,
+};
+
+const M: usize = 2;
+const K: usize = 4;
+const N: usize = 3;
+
+fn a(m: usize, k: usize) -> i8 {
+    [1, -2, 3, 127, -128, 5, -6, 7][(m * K + k) % 8]
+}
+
+fn b(k: usize, n: usize) -> i8 {
+    [4, -5, 6, -128, 127, 9, 2, -3][(k * N + n) % 8]
+}
+
+/// The `[M, N]` addend: distinct per cell, two cells at the `i32` edge.
+fn c(m: usize, n: usize) -> i32 {
+    match (m, n) {
+        (0, 2) => i32::MAX,
+        (1, 0) => i32::MIN,
+        _ => 1000 + (m * N + n) as i32 * 37,
+    }
+}
+
+fn dot(m: usize, n: usize) -> i64 {
+    (0..K)
+        .map(|k| i64::from(a(m, k)) * i64::from(b(k, n)))
+        .sum()
+}
+
+fn cell(accum: AccumSpec, c_dtype: E, epilogue: unpopped::ir::Expr) -> Result<Vec<i32>, PlanError> {
+    let lhs = TypedBuffer::new(
+        E::I8,
+        vec![M as i64, K as i64],
+        vec![K as i64, 1],
+        (0..M * K).map(|i| a(i / K, i % K) as u8).collect(),
+    );
+    let rhs = TypedBuffer::new(
+        E::I8,
+        vec![K as i64, N as i64],
+        vec![N as i64, 1],
+        (0..K * N).map(|i| b(i / N, i % N) as u8).collect(),
+    );
+    let cb = TypedBuffer::new(
+        E::I32,
+        vec![M as i64, N as i64],
+        vec![N as i64, 1],
+        (0..M * N)
+            .flat_map(|i| c(i / N, i % N).to_le_bytes())
+            .collect(),
+    );
+    let (m, k, n) = (M as i64, K as i64, N as i64);
+    let ops = [
+        OperandDesc::new(2, &[m, k], &[k, 1], E::I8, 256),
+        OperandDesc::new(2, &[k, n], &[n, 1], E::I8, 256),
+        OperandDesc::new(2, &[m, n], &[n, 1], c_dtype, 256),
+        OperandDesc::new(2, &[m, n], &[n, 1], E::I32, 256),
+    ];
+    let mut facts = CellFacts::new();
+    facts.contraction_declared = true;
+    facts.weight_operand = Some(1);
+    facts.contraction_roles = Some(ContractionRoles::gemm(2, 0));
+    facts.accumulator = Some(E::I32);
+    let mut op =
+        OpDef::contraction_bias("mm_c", &[E::I8, E::I8, c_dtype], epilogue).with_accum(accum);
+    op.out_dtype = Some(E::I32);
+    let key = derive_structure_key(&ops, &facts, ArchSku::Sm89).expect("a key");
+    let plan = try_build_plan(&op, &key)?;
+    let out = evaluate(&plan, &ops, &[lhs, rhs, cb], &[]).remove(0);
+    assert_eq!(out.dtype, E::I32, "D is stored as i32");
+    Ok(out
+        .bytes
+        .chunks(4)
+        .map(|w| i32::from_le_bytes(w.try_into().unwrap()))
+        .collect())
+}
+
+fn reference(f: impl Fn(i64, i64) -> i32) -> Vec<i32> {
+    (0..M)
+        .flat_map(|m| (0..N).map(move |n| (m, n)))
+        .map(|(m, n)| f(dot(m, n), i64::from(c(m, n))))
+        .collect()
+}
+
+#[test]
+fn int32_adds_the_source_c_at_its_own_cell_and_wraps() {
+    let got = cell(AccumSpec::Int32, E::I32, reduced(0) + input(2)).expect("plans");
+    assert_eq!(got, reference(|d, c| (d + c) as i32));
+    // the control: the edge cells really wrap (a clamp would give i32::MAX and i32::MIN)
+    assert_ne!(got[2], i32::MAX);
+    assert_eq!(got[2], i32::MAX.wrapping_add(dot(0, 2) as i32));
+    // and the same cell with no C is only the dot product, so the addend moved the value
+    let plain = cell(AccumSpec::Int32, E::I32, reduced(0)).expect("plans");
+    assert_eq!(plain, reference(|d, _| d as i32));
+    assert_ne!(plain, got);
+}
+
+#[test]
+fn int32_sat_clamps_the_sum_with_c() {
+    let got = cell(
+        AccumSpec::Int32Sat { k_step: 2 },
+        E::I32,
+        reduced(0) + input(2),
+    )
+    .expect("plans");
+    let clamp = |x: i64| x.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    assert_eq!(got, reference(|d, c| clamp(d + c)));
+    // the two edge cells sit at the clamp, which differs from the wrapped value
+    assert_eq!(dot(0, 2) > 0, got[2] == i32::MAX);
+    assert_eq!(dot(1, 0) < 0, got[3] == i32::MIN);
+}
+
+#[test]
+fn a_source_c_that_is_not_i32_or_not_an_added_input_is_a_typed_decline() {
+    let declined = |r: Result<Vec<i32>, PlanError>, needle: &str| match r {
+        Err(PlanError::UnservableContraction(ContractionDecline::IntegerPolicyMismatch {
+            detail,
+        })) => assert!(detail.contains(needle), "{detail}"),
+        other => panic!("expected a decline mentioning {needle:?}, got {other:?}"),
+    };
+    declined(
+        cell(AccumSpec::Int32, E::F32, reduced(0) + input(2)),
+        "source C must be I32",
+    );
+    declined(
+        cell(AccumSpec::Int32, E::I32, reduced(0) * input(2)),
+        "Reduced(0) + Input(i)",
+    );
+    declined(
+        cell(AccumSpec::Int32, E::I32, input(2) + reduced(0)),
+        "Reduced(0) + Input(i)",
+    );
+}
