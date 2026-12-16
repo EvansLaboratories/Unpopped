@@ -66,14 +66,32 @@ impl<'s, 't> Walker<'s, 't> {
         op: CasOp,
         out: &mut Vec<Stmt>,
     ) -> R<()> {
+        let (target, operand) = self.half_cas_target(call)?;
+        let val_f = self.new_local(E::F32);
+        let widened = self.widened_operand(operand, target.elem)?;
+        out.append(&mut self.hoisted);
+        out.push(Stmt::Let {
+            local: val_f,
+            init: widened,
+        });
+        let body = self.half_cas_body(call, op, target, val_f)?;
+        out.push(Stmt::While {
+            cond: ScalarExpr::ConstInt(1, E::I32),
+            body,
+        });
+        Ok(())
+    }
+
+    /// The element, its 16-bit place and scope for the helper's address argument, and the operand's node.
+    fn half_cas_target<'n>(&mut self, call: Node<'n>) -> R<(Target, Node<'n>)> {
         let args = self.call_args(call);
-        if args.len() != 2 {
+        let [address, operand] = args[..] else {
             return self.not_yet(
                 call,
                 format!("an atomic helper with {} argument(s)", args.len()),
             );
-        }
-        let (place, elem, scope) = self.address_of(args[0])?;
+        };
+        let (place, elem, scope) = self.address_of(address)?;
         let Place::Raw {
             buffer,
             byte_offset,
@@ -85,42 +103,24 @@ impl<'s, 't> Walker<'s, 't> {
                 "a half-precision atomic helper on an element that is not a buffer's",
             );
         };
-        let (value, vt) = self.expr(args[1])?;
-        let value = self.convert(value, vt, elem, args[1])?;
-        let val_f = self.new_local(E::F32);
-        let widened = self.convert(value, elem, E::F32, args[1])?;
-        out.append(&mut self.hoisted);
-        out.push(Stmt::Let {
-            local: val_f,
-            init: widened,
-        });
         let bits = Place::Raw {
             buffer,
             byte_offset,
             elem: E::U16,
         };
-        let target = Target {
-            elem,
-            val_f,
-            bits,
-            scope,
-        };
-        let body = self.half_cas_body(call, op, target)?;
-        out.push(Stmt::While {
-            cond: ScalarExpr::ConstInt(1, E::I32),
-            body,
-        });
-        Ok(())
+        Ok((Target { elem, bits, scope }, operand))
+    }
+
+    /// The operand `arg` converted to the element type `elem` (as the helper's parameter is) and then widened to `f32`.
+    fn widened_operand(&mut self, arg: Node<'_>, elem: E) -> R<ScalarExpr> {
+        let (value, vt) = self.expr(arg)?;
+        let value = self.convert(value, vt, elem, arg)?;
+        self.convert(value, elem, E::F32, arg)
     }
 
     /// The body of the loop: read the element's bits, combine, stop if unchanged, compare-and-swap, stop if it took.
-    fn half_cas_body(&mut self, call: Node<'_>, op: CasOp, target: Target) -> R<Block> {
-        let Target {
-            elem,
-            val_f,
-            bits,
-            scope,
-        } = target;
+    fn half_cas_body(&mut self, call: Node<'_>, op: CasOp, target: Target, val_f: u32) -> R<Block> {
+        let Target { elem, bits, scope } = target;
         let [cur, cur_f, res, got] = [E::U16, E::F32, E::U16, E::U16].map(|t| self.new_local(t));
         let (cur_e, val_e) = (ScalarExpr::Local(cur_f), ScalarExpr::Local(val_f));
         let combined = match op {
@@ -158,10 +158,9 @@ impl<'s, 't> Walker<'s, 't> {
     }
 }
 
-/// What the loop works on: the element type, the local holding the operand widened to `f32`, the 16-bit place and the scope.
+/// What the loop works on: the element type, the 16-bit place and the scope.
 struct Target {
     elem: E,
-    val_f: u32,
     bits: Place,
     scope: Scope,
 }
