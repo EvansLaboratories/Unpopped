@@ -77,7 +77,7 @@ impl<'s, 't> Walker<'s, 't> {
         let Place::Raw {
             buffer,
             byte_offset,
-            elem: _,
+            ..
         } = place
         else {
             return self.not_yet(
@@ -99,9 +99,24 @@ impl<'s, 't> Walker<'s, 't> {
             byte_offset,
             elem: E::U16,
         };
+        let body = self.half_cas_body(call, op, (elem, val_f), (bits, scope))?;
+        out.push(Stmt::While {
+            cond: ScalarExpr::ConstInt(1, E::I32),
+            body,
+        });
+        Ok(())
+    }
+
+    /// The body of the loop: read the element's bits, combine, stop if unchanged, compare-and-swap, stop if it took.
+    fn half_cas_body(
+        &mut self,
+        call: Node<'_>,
+        op: CasOp,
+        (elem, val_f): (E, u32),
+        (bits, scope): (Place, Scope),
+    ) -> R<Block> {
         let [cur, cur_f, res, got] = [E::U16, E::F32, E::U16, E::U16].map(|t| self.new_local(t));
-        let cur_e = ScalarExpr::Local(cur_f);
-        let val_e = ScalarExpr::Local(val_f);
+        let (cur_e, val_e) = (ScalarExpr::Local(cur_f), ScalarExpr::Local(val_f));
         let combined = match op {
             CasOp::Max => ScalarExpr::Binary(BinaryOp::FmaxIeee, Box::new(cur_e), Box::new(val_e)),
             CasOp::Min => ScalarExpr::Binary(BinaryOp::FminIeee, Box::new(cur_e), Box::new(val_e)),
@@ -109,46 +124,43 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let as_elem = ScalarExpr::Bitcast(Box::new(ScalarExpr::Local(cur)), elem);
         let rounded = self.convert(combined, E::F32, elem, call)?;
-        let same = |a: u32, b: u32| {
-            ScalarExpr::Binary(
-                BinaryOp::CmpEq,
-                Box::new(ScalarExpr::Local(a)),
-                Box::new(ScalarExpr::Local(b)),
-            )
-        };
-        let stop = |cond: ScalarExpr| Stmt::If {
-            cond,
-            then: Block(vec![Stmt::Break]),
-            els: Block(vec![]),
-        };
         let widened_cur = self.convert(as_elem, elem, E::F32, call)?;
-        out.push(Stmt::While {
-            cond: ScalarExpr::ConstInt(1, E::I32),
-            body: Block(vec![
-                Stmt::Load {
-                    local: cur,
-                    place: bits.clone(),
-                },
-                Stmt::Let {
-                    local: cur_f,
-                    init: widened_cur,
-                },
-                Stmt::Let {
-                    local: res,
-                    init: ScalarExpr::Bitcast(Box::new(rounded), E::U16),
-                },
-                stop(same(res, cur)),
-                Stmt::AtomicCas {
-                    place: bits,
-                    expected: ScalarExpr::Local(cur),
-                    desired: ScalarExpr::Local(res),
-                    old: Some(got),
-                    order: MemoryOrder::Relaxed,
-                    scope,
-                },
-                stop(same(got, cur)),
-            ]),
-        });
-        Ok(())
+        Ok(Block(vec![
+            Stmt::Load {
+                local: cur,
+                place: bits.clone(),
+            },
+            Stmt::Let {
+                local: cur_f,
+                init: widened_cur,
+            },
+            Stmt::Let {
+                local: res,
+                init: ScalarExpr::Bitcast(Box::new(rounded), E::U16),
+            },
+            stop_if_same(res, cur),
+            Stmt::AtomicCas {
+                place: bits,
+                expected: ScalarExpr::Local(cur),
+                desired: ScalarExpr::Local(res),
+                old: Some(got),
+                order: MemoryOrder::Relaxed,
+                scope,
+            },
+            stop_if_same(got, cur),
+        ]))
+    }
+}
+
+/// `if (a == b) break;` on two locals.
+fn stop_if_same(a: u32, b: u32) -> Stmt {
+    Stmt::If {
+        cond: ScalarExpr::Binary(
+            BinaryOp::CmpEq,
+            Box::new(ScalarExpr::Local(a)),
+            Box::new(ScalarExpr::Local(b)),
+        ),
+        then: Block(vec![Stmt::Break]),
+        els: Block(vec![]),
     }
 }
