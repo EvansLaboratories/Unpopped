@@ -277,6 +277,21 @@ impl<'s, 't> Walker<'s, 't> {
         let Some(elem) = elem else {
             return Err(self.invalid("a loaded pointer without a local"));
         };
+        // a BYTE pointer (`void*`, `char*`) cast to another pointee type (a `void*` field read as `float`); any other pointer keeps
+        // its own pointee type: a typed read at the byte offset as written, never
+        // masked, rounded or aligned (`Place::PtrBytes`, which only a `Load` takes)
+        if elem == E::U8
+            && p.pointee != elem
+            && p.lanes == 1
+            && p.strukt.is_none()
+            && byte_size(p.pointee).is_some()
+        {
+            return Ok(Place::PtrBytes {
+                local,
+                byte_offset: off.clone(),
+                elem: p.pointee,
+            });
+        }
         let size = self.array_step(p, elem, at)?;
         let Some(offset) = self.elements(off, size) else {
             return self.not_yet(at, "a pointer from an array moved by part of an element");

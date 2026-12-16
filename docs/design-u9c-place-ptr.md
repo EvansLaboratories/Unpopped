@@ -167,3 +167,16 @@ observe a pointer's representation; arrays of local or shared pointers in the in
   space with an inference pass.
 
 — lane: unpopped
+
+## 14. A typed read through a byte pointer (ROADMAP U107, 2026-12-16)
+
+`Place::PtrBytes { local, byte_offset, elem }` is the `elem`-typed value `byte_offset` bytes past the pointer in `local`: the
+`*(const elem*)((const char*)p + byte_offset)` of C, for a pointer whose own pointee type is not `elem` (a `void*` field of a struct
+parameter, read through a cast). **A `Load` only** (a plain one: a masked load, a store, an atomic and a copy are refused by name by the
+checker), and every emitter declines it by name. The offset is the pointer's own byte position plus the offset as written: it is never
+masked, rounded or aligned, so a read that is not a multiple of `elem`'s size from its buffer's start is the byte-addressed place's own
+typed trap, as is a read outside the buffer. `elem` is a scalar of a whole number of bytes. The interpreter resolves the place to
+`Place::Raw` (a buffer base) or `Place::AllocRaw` (an allocation base) at the run-time pointer value; a pointer into another block's
+memory is refused. The host still only names a buffer and an element offset (`KernelArg::Ptr`); nothing here hands it an address.
+Stores through the place are not built.
+

@@ -1240,6 +1240,12 @@ fn check_stmt(
             mask,
             fill,
         } => {
+            if let Place::PtrBytes { local, .. } = place {
+                return Err(KernelError::Pointer {
+                    local: *local,
+                    why: "a PtrBytes place in a MaskedLoad (only a plain Load takes one)",
+                });
+            }
             check_mask(k, mask, sc)?;
             let elem = check_load_elem(k, place, sc)?;
             if check_expr(k, fill, sc)? != Ty::Scalar(elem) {
@@ -1482,7 +1488,14 @@ fn check_load_elem(k: &KernelFn, place: &Place, sc: &Scope) -> Result<ElementKin
             what: "a Load of a multicast place (a reducing read is a MulticastLoadReduce)",
         });
     }
-    let (elem, role) = check_place_raw_ok(k, place, sc)?;
+    let (elem, role) = match place {
+        Place::PtrBytes {
+            local,
+            byte_offset,
+            elem,
+        } => pointer::check_ptr_bytes_place(k, *local, byte_offset, *elem, sc)?,
+        _ => check_place_raw_ok(k, place, sc)?,
+    };
     if !role.reads() {
         return Err(match place {
             Place::Logical { buffer, .. }
@@ -1493,7 +1506,7 @@ fn check_load_elem(k: &KernelFn, place: &Place, sc: &Scope) -> Result<ElementKin
             | Place::AllocRaw { alloc, .. }
             | Place::ClusterPeer { alloc, .. } => KernelError::BadPlace { buffer: *alloc },
             Place::View { view, .. } => KernelError::BadPlace { buffer: *view },
-            Place::Ptr { local, .. } => KernelError::Pointer {
+            Place::Ptr { local, .. } | Place::PtrBytes { local, .. } => KernelError::Pointer {
                 local: *local,
                 why: "a Load through a pointer that may name a write-only base",
             },
@@ -1617,7 +1630,7 @@ fn check_store(
             | Place::AllocRaw { alloc, .. }
             | Place::ClusterPeer { alloc, .. } => KernelError::WriteToConstant { alloc: *alloc },
             Place::View { view, .. } => KernelError::BadPlace { buffer: *view },
-            Place::Ptr { local, .. } => KernelError::Pointer {
+            Place::Ptr { local, .. } | Place::PtrBytes { local, .. } => KernelError::Pointer {
                 local: *local,
                 why: "a Store through a pointer that may name a read-only base",
             },
@@ -2120,7 +2133,7 @@ fn check_place(
     p: &Place,
     sc: &Scope,
 ) -> Result<(ElementKind, BufferRole), KernelError> {
-    if let Place::Ptr { local, .. } = p {
+    if let Place::Ptr { local, .. } | Place::PtrBytes { local, .. } = p {
         return Err(KernelError::Pointer {
             local: *local,
             why: "a Ptr place here (only Load, Store, MaskedLoad and MaskedStore take one)",
@@ -2161,6 +2174,13 @@ fn check_place_raw_ok(
         }
         Place::Alloc { alloc, index } => return check_alloc_place(k, *alloc, index, sc),
         Place::Ptr { local, offset } => return pointer::check_ptr_place(k, *local, offset, sc),
+        // a typed read through a byte pointer is a `Load` only: `check_load_elem` takes it before this function does
+        Place::PtrBytes { local, .. } => {
+            return Err(KernelError::Pointer {
+                local: *local,
+                why: "a PtrBytes place here (only a Load takes one)",
+            });
+        }
         Place::Raw {
             buffer,
             byte_offset,
