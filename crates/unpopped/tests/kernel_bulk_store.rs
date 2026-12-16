@@ -393,3 +393,24 @@ fn a_full_wait_after_a_read_wait_does_not_read_the_source_again() {
     ]);
     assert_eq!(run(&k), landed());
 }
+
+/// The same for a second read wait: a source whose read an earlier read wait ended is not read again by a later one that
+/// still counts its group among the older ones.
+#[test]
+fn a_second_read_wait_does_not_read_the_source_again() {
+    let mut body = fill();
+    body.extend([fence(), copy(4), Stmt::BulkCommit, wait_read(0)]);
+    let k = kernel(vec![
+        on(0, body),
+        Stmt::barrier(Scope::Block),
+        on(
+            1,
+            vec![Stmt::Store {
+                place: tile(0),
+                value: u(99),
+            }],
+        ),
+        on(0, vec![wait_read(0), wait(0)]),
+    ]);
+    assert_eq!(run(&k), landed());
+}
