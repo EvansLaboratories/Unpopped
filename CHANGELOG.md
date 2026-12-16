@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.144.3` — fix: field 8 of a token takes only `x` and two lowercase hex digits, and a further K axis of extent 0 declines as ContractionAxisInvalid
+
+The reader accepted `x3`, `x003`, `x+3`, `xA` and `x0A` for a reduced-axis set and re-spelled them on output, so one set had several accepted spellings and a token did not round-trip byte for byte. It now declines each as unrecognized (KISS-CLASSIFY-6.7-0005). A further K axis of extent 0 declined as out of scope; it now declines with the clause's named decline (KISS-CLASSIFY-6.6-0023a).
+
+---
+
+## `0.144.2` — test: conformance round 6 (mutation passes over #834, #824, #840, #842, #839)
+
+Tests only; no source change. Mutation passes over five merged features, each mutant applied alone and the named test files run: the block-SPMD tile program lowering and interpreter (#834: 38 of 39 killed, 1 equivalent), the 1-bit tile atom picker and word popcount (#824: 24 of 27, 3 equivalent), tcgen05.cp with and without decompression (#840: 30 of 30), the half-precision atomic max, min and multiply helpers (#842: 24 of 24), and the union temporary as a bit cast (#839: 11 of 17, 6 equivalent or unobservable). The gaps found are now pinned: an unsigned subtraction in tile-program offsets, an atom picked for an unlisted row count, unequal dot-product sides, tcgen05.cp over 1-, 2- and 4-byte sources with a start index counted in elements and a decompression that never reads a packed word's padding, a wider operand rounded to the element type before a half atomic combine, the loop's swap being relaxed and device-scoped behind the no-change exit, and a union write of another type or with two designators declining by name. The oracle's byte-offset and element-index handling was read on every sized path of tcgen05.cp and found correct.
+
+---
+
 ## `0.144.1` — feat: a multi-output elementwise op may carry a layout view, a runtime base offset, a gather or a scatter (the four plan gates are lifted)
 
 The plan gates at `plan/views.rs` refused a second output on an op with a viewed input, a runtime base offset, a gathered input or a scattered write. The reference evaluator already walks every output over one set of reads, so the refusals are removed and the evaluator is covered by tests: a transposed view, a runtime offset, a gather and a scatter, each with a second output stated on the op, in 2-byte and 4-bit elements as well as 4-byte ones. One index is resolved per iteration and every output reads or stores at that address; the out-of-range policy is unchanged. The kernel lift and the serial C emitter keep declining a multi-output op by name.

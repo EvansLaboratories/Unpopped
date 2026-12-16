@@ -139,3 +139,42 @@ fn what_is_not_the_temporary_form_of_equal_size_scalars_declines_by_name() {
         "the type `m<double, unsigned long long>`",
     );
 }
+
+/// The read is usable directly as an operand of the member's own type: the bits shift as an unsigned integer, and the double
+/// read back adds as a double. (The type the walker reports for the read does not reach a value here: binding it to a typed
+/// local does the conversion, so a wrong report is not observable, and no test claims to pin it.)
+#[test]
+fn the_expression_has_the_type_of_the_member_read() {
+    let k = lift(&format!(
+        "{HDR} void k(double* out, const double* in) {{ out[0] = (double)(reinterpret_as_uint(in[0]) >> 52); }}"
+    ))
+    .expect("an unsigned operand shifts");
+    for x in [1.5f64, -0.1, 6.02e23, 0.0] {
+        assert_eq!(run_f64(&k, x, 1), vec![(x.to_bits() >> 52) as f64], "{x}");
+    }
+    let k = lift(&format!(
+        "{HDR} void k(double* out, const double* in) {{ unsigned long long b = reinterpret_as_uint(in[0]); \
+         out[0] = reinterpret_as_fp(b) + 0.5; }}"
+    ))
+    .expect("a double operand adds");
+    for x in [1.5f64, -0.1, 123456.789] {
+        assert_eq!(run_f64(&k, x, 1), vec![x + 0.5], "{x}");
+    }
+}
+
+/// The member written is written with a value of its own type, and with one member only; each has the accepted control beside it.
+#[test]
+fn a_member_written_with_another_type_or_two_members_decline_by_name() {
+    let union = "template <class A, class B> union m { A a; B b; };\n";
+    let with = |init: &str| {
+        format!(
+            "{union}void k(double* out, const double* in) {{ out[0] = (double)(m<double, unsigned long long>{{ {init} }}.b); }}"
+        )
+    };
+    assert!(
+        lift(&with(".a = in[0]")).is_ok(),
+        "the control: a double into the double member"
+    );
+    declines(&with(".a = (float)in[0]"), "another type");
+    declines(&with(".a = in[0], .b = 0ull"), "exactly one member");
+}
