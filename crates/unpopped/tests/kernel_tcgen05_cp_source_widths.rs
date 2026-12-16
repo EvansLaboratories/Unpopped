@@ -181,7 +181,7 @@ fn store_out(cols: u32) -> Stmt {
 }
 
 /// Thread 0 allocates and copies; every thread reads `cols` columns back.
-fn body(cp: Stmt, fill: Stmt, cols: u32) -> Vec<Stmt> {
+fn body(cp: Stmt, fill: Stmt, cols: u32, tm_cols: u32) -> Vec<Stmt> {
     let read_back = Stmt::Tcgen05Ld {
         src: 1,
         col: u(0),
@@ -194,7 +194,10 @@ fn body(cp: Stmt, fill: Stmt, cols: u32) -> Vec<Stmt> {
     };
     vec![
         on_thread0(vec![
-            Stmt::Tcgen05Alloc { d: 1, ncols: 32 },
+            Stmt::Tcgen05Alloc {
+                d: 1,
+                ncols: tm_cols,
+            },
             Stmt::MbarInit {
                 bar: alloc(2, u(0)),
                 count: u(1),
@@ -215,15 +218,23 @@ fn body(cp: Stmt, fill: Stmt, cols: u32) -> Vec<Stmt> {
         read_back,
         store_out(cols),
         Stmt::barrier(Scope::Block),
-        on_thread0(vec![Stmt::Tcgen05Dealloc { d: 1, ncols: 32 }]),
+        on_thread0(vec![Stmt::Tcgen05Dealloc {
+            d: 1,
+            ncols: tm_cols,
+        }]),
     ]
 }
 
-fn declarations(h: Held) -> Vec<AllocDecl> {
+fn declarations(h: Held, tm_cols: u32) -> Vec<AllocDecl> {
     let elems = (BYTES / h.width) as u32;
     vec![
         AllocDecl::new("src", MemorySpace::Shared, h.alloc, Extent::Static(elems)),
-        AllocDecl::new("tmem", MemorySpace::Tensor, U32, Extent::Static(128 * 32)),
+        AllocDecl::new(
+            "tmem",
+            MemorySpace::Tensor,
+            U32,
+            Extent::Static(128 * tm_cols),
+        ),
         AllocDecl::new(
             "bar",
             MemorySpace::Shared,
@@ -234,8 +245,14 @@ fn declarations(h: Held) -> Vec<AllocDecl> {
     ]
 }
 
-/// `data` is how many bytes of each 16-byte source word the fill writes (16: all of them).
+/// `data` is how many bytes of each 16-byte source word the fill writes (16: all of them); the tensor allocation is 32
+/// columns wide.
 fn kernel(cp: Stmt, h: Held, cols: u32, data: usize) -> KernelFn {
+    kernel_in(cp, h, cols, data, 32)
+}
+
+/// The same with a tensor allocation of `tm_cols` columns, which is the stride between one lane's cells and the next's.
+fn kernel_in(cp: Stmt, h: Held, cols: u32, data: usize, tm_cols: u32) -> KernelFn {
     let params = vec![
         Param::buffer("src_in", h.input, BufferRole::Read, Some(1)),
         Param::buffer("out", U32, BufferRole::ReadWrite, Some(1)),
@@ -246,10 +263,10 @@ fn kernel(cp: Stmt, h: Held, cols: u32, data: usize) -> KernelFn {
         LocalDecl::scalar(h.input),
         LocalDecl::scalar(U32),
     ];
-    let stmts = body(cp, fill_loop(h, data), cols);
+    let stmts = body(cp, fill_loop(h, data), cols, tm_cols);
     let mut k = KernelFn::new("cp_widths", U32, params, locals, Block(stmts))
         .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
-    k.allocs = declarations(h);
+    k.allocs = declarations(h, tm_cols);
     k
 }
 
@@ -315,12 +332,17 @@ const LBO: usize = 128;
 const SBO: usize = 256;
 
 fn check_plain(h: Held, start_bytes: usize) {
+    check_plain_in(h, start_bytes, 32);
+}
+
+fn check_plain_in(h: Held, start_bytes: usize, tm_cols: u32) {
     let first_elems = (start_bytes / h.width) as i64;
-    let k = kernel(
+    let k = kernel_in(
         cp(None, first_elems, layout(LBO as u32, SBO as u32)),
         h,
         8,
         16,
+        tm_cols,
     );
     let out = run(&k, h).unwrap_or_else(|e| panic!("{h:?} first {first_elems}: {e:?}"));
     let src = source(h);
@@ -441,4 +463,45 @@ fn decompression_never_reads_the_padding_of_a_packed_word() {
             }
         }
     }
+}
+
+/// One lane's cells are `tm_cols` columns on from the previous lane's: a wider tensor allocation moves where every lane
+/// after the first is written and read, and a copy still reads back what it wrote.
+#[test]
+fn a_wider_tensor_allocation_moves_each_lane_to_its_own_columns() {
+    for tm_cols in [64, 128] {
+        for h in HELD {
+            check_plain_in(h, 0, tm_cols);
+        }
+    }
+}
+
+/// A copy needs the tensor memory allocated at that moment: before the allocation and after the release it is a misuse,
+/// and nothing else (the source is never written here, so a copy that got past the check would trap on that instead).
+#[test]
+fn a_copy_outside_the_tensor_allocation_is_a_misuse() {
+    let h = HELD[0];
+    let copy = || on_thread0(vec![cp(None, 0, layout(LBO as u32, SBO as u32))]);
+    let alloc = || Stmt::Tcgen05Alloc { d: 1, ncols: 32 };
+    let dealloc = || Stmt::Tcgen05Dealloc { d: 1, ncols: 32 };
+    let misuse = Err(KernelTrap::TmemMisuse {
+        what: "tensor memory used before tcgen05.alloc or after tcgen05.dealloc",
+    });
+    for body in [
+        vec![copy()],
+        vec![on_thread0(vec![alloc(), dealloc()]), copy()],
+    ] {
+        let mut k = kernel(cp(None, 0, layout(LBO as u32, SBO as u32)), h, 8, 16);
+        k.body = Block(body);
+        assert_eq!(run(&k, h), misuse);
+    }
+    let mut ok = kernel(cp(None, 0, layout(LBO as u32, SBO as u32)), h, 8, 16);
+    ok.body = Block(vec![
+        on_thread0(vec![alloc()]),
+        fill_loop(h, 16),
+        Stmt::barrier(Scope::Block),
+        copy(),
+        on_thread0(vec![dealloc()]),
+    ]);
+    assert_eq!(run(&ok, h).map(|_| ()), Ok(()));
 }
