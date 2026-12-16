@@ -447,38 +447,11 @@ impl Machine<'_> {
         else {
             unreachable!("tcgen05_cp is called for a Tcgen05Cp");
         };
+        let (words_per_lane, lbo, sbo) = cp_form(shape, unpack.is_some(), *two_block, layout)?;
         let refuse = |what| Err(KernelTrap::Unsupported(what));
-        let words_per_lane = match shape {
-            Tcgen05CpShape::L128B256 => 2usize,
-            Tcgen05CpShape::L128B128 => 1,
-            _ => {
-                return refuse(
-                    "tcgen05.cp: only the unicast .128x256b and .128x128b shapes are interpreted",
-                );
-            }
-        };
-        if *two_block {
-            return refuse("tcgen05.cp: .cta_group::2 is not interpreted");
-        }
-        if unpack.is_some() {
-            return refuse("tcgen05.cp: decompression is not interpreted");
-        }
-        let crate::kernel::OperandLayout::Canonical {
-            major: crate::kernel::Major::K,
-            swizzle: crate::kernel::Swizzle::None,
-            lbo,
-            sbo,
-        } = layout
-        else {
-            return refuse(
-                "tcgen05.cp: only an unswizzled K-major canonical source is interpreted",
-            );
-        };
         let Place::Alloc { alloc, index } = src else {
             return refuse("tcgen05.cp: the source is not an allocation place");
         };
-        let lbo = lbo.unwrap_or(0) as usize;
-        let sbo = *sbo as usize;
         self.require_tmem(*d)?;
         let cols = self.tmem_columns(*d);
         let col0 = usize::try_from(self.wgmma_int(d_col)?)
@@ -486,34 +459,41 @@ impl Machine<'_> {
             .filter(|c| c + 4 * words_per_lane <= cols)
             .ok_or(KernelTrap::AllocOutOfBounds { alloc: *d })?;
         let first = self.wgmma_int(index)?;
-        let es = (crate::types::elem_bits(self.alloc_k.allocs[*alloc as usize].elem) / 8).max(1);
-        if es > 4 {
-            return refuse("tcgen05.cp: a source element wider than 32 bits is not interpreted");
-        }
         let dst_elem = self.alloc_k.allocs[*d as usize].elem;
         for lane in 0..M {
             let (i, r) = (lane / 8, lane % 8);
             for c in 0..words_per_lane {
                 let row = 16 * r + i * sbo + c * lbo;
                 for w in 0..4usize {
-                    // the 32-bit word `w` of this 16-byte word, as `4 / es` source elements
-                    let mut bytes = [0u8; 4];
-                    for e in 0..4 / es {
-                        let at_i = first + ((row + 4 * w) / es + e) as i128;
-                        let at = ScalarExpr::ConstInt(at_i, ElementKind::I64);
-                        let v = self.alloc_load(*alloc, &at)?;
-                        self.require_proxy_fenced(*alloc, at_i as usize)?;
-                        self.mark_tcgen05_read(*alloc, at_i as usize);
-                        let ty = self.alloc_k.allocs[*alloc as usize].elem;
-                        store_val(v, ty, &mut bytes, e * es);
-                    }
-                    let bits = u128::from(u32::from_le_bytes(bytes));
+                    let bits = self.cp_source_word(*alloc, first, row + 4 * w)?;
                     let cell_at = cell(lane * cols + col0 + 4 * c + w);
-                    self.alloc_store(*d, &cell_at, Val::Raw(bits, dst_elem))?;
+                    self.alloc_store(*d, &cell_at, Val::Raw(u128::from(bits), dst_elem))?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// The 32-bit word at byte `byte` of the `Shared` allocation `alloc`, counted from element `first`, as the
+    /// `4 / es` source elements it spans: each a proxy-fenced, marked `Tcgen05` read of the issuer.
+    fn cp_source_word(&mut self, alloc: u32, first: i128, byte: usize) -> Result<u32, KernelTrap> {
+        let ty = self.alloc_k.allocs[alloc as usize].elem;
+        let es = (crate::types::elem_bits(ty) / 8).max(1);
+        if es > 4 {
+            return Err(KernelTrap::Unsupported(
+                "tcgen05.cp: a source element wider than 32 bits is not interpreted",
+            ));
+        }
+        let mut bytes = [0u8; 4];
+        for e in 0..4 / es {
+            let at_i = first + (byte / es + e) as i128;
+            let at = ScalarExpr::ConstInt(at_i, ElementKind::I64);
+            let v = self.alloc_load(alloc, &at)?;
+            self.require_proxy_fenced(alloc, at_i as usize)?;
+            self.mark_tcgen05_read(alloc, at_i as usize);
+            store_val(v, ty, &mut bytes, e * es);
+        }
+        Ok(u32::from_le_bytes(bytes))
     }
 
     /// Run a one-block `Tcgen05Shift`: every cell it reads or writes is a logged access of the issuing thread.
@@ -689,6 +669,42 @@ impl Machine<'_> {
             })
             .collect())
     }
+}
+
+/// The form of a `Tcgen05Cp` the oracle interprets: `(32-bit words per lane / 4, lbo, sbo)` in bytes, or a refusal by
+/// name for every other form.
+fn cp_form(
+    shape: &Tcgen05CpShape,
+    unpack: bool,
+    two_block: bool,
+    layout: &crate::kernel::OperandLayout,
+) -> Result<(usize, usize, usize), KernelTrap> {
+    let refuse = |what| Err(KernelTrap::Unsupported(what));
+    let words_per_lane = match shape {
+        Tcgen05CpShape::L128B256 => 2usize,
+        Tcgen05CpShape::L128B128 => 1,
+        _ => {
+            return refuse(
+                "tcgen05.cp: only the unicast .128x256b and .128x128b shapes are interpreted",
+            );
+        }
+    };
+    if two_block {
+        return refuse("tcgen05.cp: .cta_group::2 is not interpreted");
+    }
+    if unpack {
+        return refuse("tcgen05.cp: decompression is not interpreted");
+    }
+    let crate::kernel::OperandLayout::Canonical {
+        major: crate::kernel::Major::K,
+        swizzle: crate::kernel::Swizzle::None,
+        lbo,
+        sbo,
+    } = layout
+    else {
+        return refuse("tcgen05.cp: only an unswizzled K-major canonical source is interpreted");
+    };
+    Ok((words_per_lane, lbo.unwrap_or(0) as usize, *sbo as usize))
 }
 
 /// The `.spcompress` of `values` (`f32` bit patterns): the kept values in column order and the packed 2-bit indices.

@@ -65,19 +65,23 @@ fn word(k: usize) -> u32 {
     (k as u32).wrapping_mul(0x0100_0193).wrapping_add(7)
 }
 
-/// 128 threads: all fill the 4 KiB source (word `k` = `word(k)`), thread 0 allocates 32 columns, copies into column
-/// its column and commits, every thread waits, then reads 8 columns from `read_col` of its lane into `out[t*8..]`.
-fn kernel(cp: Stmt, read_col: i64, cols: u32) -> KernelFn {
-    let fill = counted(
+/// `t * stride + local(0)`.
+fn thread_index(stride: i64) -> ScalarExpr {
+    ScalarExpr::Add(
+        Box::new(ScalarExpr::Mul(Box::new(tid()), Box::new(u(stride)))),
+        Box::new(local(0)),
+    )
+}
+
+/// Every thread copies 8 words of the input into the source allocation, each followed by a proxy fence.
+fn fill_source() -> Stmt {
+    counted(
         0,
         8,
         vec![
             Stmt::Let {
                 local: 1,
-                init: ScalarExpr::Add(
-                    Box::new(ScalarExpr::Mul(Box::new(tid()), Box::new(u(8)))),
-                    Box::new(local(0)),
-                ),
+                init: thread_index(8),
             },
             Stmt::Load {
                 local: 2,
@@ -91,8 +95,12 @@ fn kernel(cp: Stmt, read_col: i64, cols: u32) -> KernelFn {
                 space: MemorySpace::Shared,
             },
         ],
-    );
-    let store_out = counted(
+    )
+}
+
+/// Every thread writes its `cols` read cells to `out[t * 8 ..]`.
+fn store_out(cols: u32) -> Stmt {
+    counted(
         0,
         i64::from(cols),
         vec![
@@ -101,67 +109,15 @@ fn kernel(cp: Stmt, read_col: i64, cols: u32) -> KernelFn {
                 place: alloc(3, local(0)),
             },
             Stmt::Store {
-                place: buf(
-                    1,
-                    ScalarExpr::Add(
-                        Box::new(ScalarExpr::Mul(Box::new(tid()), Box::new(u(8)))),
-                        Box::new(local(0)),
-                    ),
-                ),
+                place: buf(1, thread_index(8)),
                 value: local(3),
             },
         ],
-    );
-    let mut k = KernelFn::new(
-        "cp_meaning",
-        U32,
-        vec![
-            Param::buffer("src_in", U32, BufferRole::Read, Some(1)),
-            Param::buffer("out", U32, BufferRole::ReadWrite, Some(1)),
-        ],
-        vec![
-            LocalDecl::scalar(U32),
-            LocalDecl::scalar(U32),
-            LocalDecl::scalar(U32),
-            LocalDecl::scalar(U32),
-        ],
-        Block(vec![
-            on_thread0(vec![
-                Stmt::Tcgen05Alloc { d: 1, ncols: 32 },
-                Stmt::MbarInit {
-                    bar: alloc(2, u(0)),
-                    count: u(1),
-                },
-            ]),
-            fill,
-            Stmt::barrier(Scope::Block),
-            on_thread0(vec![
-                cp,
-                Stmt::Tcgen05Commit {
-                    bar: alloc(2, u(0)),
-                },
-            ]),
-            Stmt::MbarWait {
-                bar: alloc(2, u(0)),
-                parity: u(0),
-            },
-            Stmt::Tcgen05Ld {
-                src: 1,
-                col: u(read_col),
-                count: cols,
-                dst: 3,
-                shape: Default::default(),
-                red: None,
-                compress: None,
-                pack: false,
-            },
-            store_out,
-            Stmt::barrier(Scope::Block),
-            on_thread0(vec![Stmt::Tcgen05Dealloc { d: 1, ncols: 32 }]),
-        ]),
     )
-    .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
-    k.allocs = vec![
+}
+
+fn declarations() -> Vec<AllocDecl> {
+    vec![
         AllocDecl::new(
             "src",
             MemorySpace::Shared,
@@ -176,7 +132,55 @@ fn kernel(cp: Stmt, read_col: i64, cols: u32) -> KernelFn {
             Extent::Static(1),
         ),
         AllocDecl::new("frag", MemorySpace::Private, U32, Extent::Static(8)),
+    ]
+}
+
+/// 128 threads: all fill the 4 KiB source (word `k` = `word(k)`), thread 0 allocates 32 columns, copies and commits,
+/// every thread waits, then reads `cols` columns from `read_col` of its lane into `out[t*8..]`.
+fn kernel(cp: Stmt, read_col: i64, cols: u32) -> KernelFn {
+    let ld = Stmt::Tcgen05Ld {
+        src: 1,
+        col: u(read_col),
+        count: cols,
+        dst: 3,
+        shape: Default::default(),
+        red: None,
+        compress: None,
+        pack: false,
+    };
+    let body = vec![
+        on_thread0(vec![
+            Stmt::Tcgen05Alloc { d: 1, ncols: 32 },
+            Stmt::MbarInit {
+                bar: alloc(2, u(0)),
+                count: u(1),
+            },
+        ]),
+        fill_source(),
+        Stmt::barrier(Scope::Block),
+        on_thread0(vec![
+            cp,
+            Stmt::Tcgen05Commit {
+                bar: alloc(2, u(0)),
+            },
+        ]),
+        Stmt::MbarWait {
+            bar: alloc(2, u(0)),
+            parity: u(0),
+        },
+        ld,
+        store_out(cols),
+        Stmt::barrier(Scope::Block),
+        on_thread0(vec![Stmt::Tcgen05Dealloc { d: 1, ncols: 32 }]),
     ];
+    let params = vec![
+        Param::buffer("src_in", U32, BufferRole::Read, Some(1)),
+        Param::buffer("out", U32, BufferRole::ReadWrite, Some(1)),
+    ];
+    let locals = vec![LocalDecl::scalar(U32); 4];
+    let mut k = KernelFn::new("cp_meaning", U32, params, locals, Block(body))
+        .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
+    k.allocs = declarations();
     k
 }
 
