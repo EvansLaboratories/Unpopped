@@ -4,7 +4,8 @@
 use super::structs::{ArrSize, MAX_PARAM_ARRAY, StructInst, index_ladder};
 use super::*;
 use std::rc::Rc;
-use unpopped::kernel::StructField;
+use unpopped::exec::MemorySpace;
+use unpopped::kernel::{BufferRole, LocalDecl, StructField};
 
 impl<'s, 't> Walker<'s, 't> {
     /// `a.b.c`: the member a field-access chain names, if its root is a struct instance (`None` otherwise, so `threadIdx.x`
@@ -57,7 +58,8 @@ impl<'s, 't> Walker<'s, 't> {
         let mut fields = Vec::new();
         for f in defs {
             let path = format!("{label}.{}", f.name);
-            let sym = if self.is_struct(&f.ty) && f.array.is_none() {
+            // a `Q* q` field is a pointer, not a nested `Q` by value (it falls through to the decline below)
+            let sym = if self.is_struct(&f.ty) && f.array.is_none() && !f.pointer {
                 Sym::Struct(self.param_struct(&f.ty, &path, at, flat)?)
             } else if let (Ok(e), None, None, false) =
                 (self.ctype(&f.ty), &f.array, &f.unsupported, f.pointer)
@@ -70,8 +72,16 @@ impl<'s, 't> Walker<'s, 't> {
                 && f.more.is_empty()
             {
                 self.param_array(&path, e, size, at, flat)?
+            } else if let (Ok(e), None, None, true, false) = (
+                self.ctype(&f.ty),
+                &f.array,
+                &f.unsupported,
+                f.pointer,
+                self.is_bool_name(&f.ty),
+            ) {
+                self.param_pointer(&path, e, f.read_only, flat)
             } else {
-                return self.not_yet(at, format!("the field `{path}` of a struct parameter: only scalar fields, arrays of scalars and nested structs of them are allowed"));
+                return self.not_yet(at, format!("the field `{path}` of a struct parameter: only scalar fields, arrays of scalars and nested structs of them, and pointers to scalars, are allowed"));
             };
             fields.push((f.name, sym));
         }
@@ -79,6 +89,38 @@ impl<'s, 't> Walker<'s, 't> {
             sname: sname.to_string(),
             fields,
         }))
+    }
+
+    /// A pointer field `T* path` of a struct parameter: a pointer local in the stated `Global` space, which the launch binds to a named
+    /// buffer and an element offset (`KernelArg::Ptr`). `const T*` is read-only, any other pointer read-write; the launch must name a buffer that allows that.
+    fn param_pointer(
+        &mut self,
+        path: &str,
+        e: E,
+        read_only: bool,
+        flat: &mut Vec<StructField>,
+    ) -> Sym {
+        let role = if read_only {
+            BufferRole::Read
+        } else {
+            BufferRole::ReadWrite
+        };
+        self.locals.push(LocalDecl::pointer(e, MemorySpace::Global));
+        let local = u32::try_from(self.locals.len() - 1).unwrap_or(u32::MAX);
+        flat.push(StructField::pointer(
+            path,
+            e,
+            (MemorySpace::Global, role),
+            local,
+        ));
+        Sym::Pointer(super::pointer::PtrVal {
+            base: super::pointer::PBase::Loaded(local),
+            pointee: e,
+            boolean: false,
+            lanes: 1,
+            off: ScalarExpr::ConstInt(0, E::I64),
+            strukt: None,
+        })
     }
 
     /// An array field of a struct parameter, **flattened** to `n` scalar fields `path[0]` .. `path[n-1]` (option A of

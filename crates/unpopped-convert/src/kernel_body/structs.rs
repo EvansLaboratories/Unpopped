@@ -38,6 +38,8 @@ pub(super) struct FieldDef {
     pub(super) more: Vec<ArrSize>,
     /// A pointer field (`T* name`): held in an instance as a symbolic pointer, so only a brace list or a copy can build it.
     pub(super) pointer: bool,
+    /// A `const T*` pointer field: what a launch binds it to need only be readable.
+    pub(super) read_only: bool,
     /// Why this field cannot be scalarized, if it cannot (a bit-field, ...).
     pub(super) unsupported: Option<String>,
 }
@@ -88,7 +90,15 @@ fn struct_fields(body: Node<'_>, src: &str) -> Vec<FieldDef> {
             if d.kind() == "function_declarator" {
                 continue;
             }
-            out.push(field_of(d, &ty, src));
+            // `const T* p`: the qualifier is a sibling of the type, and says what the pointer may be used for
+            let read_only = d.kind() == "pointer_declarator" && {
+                let mut qc = f.walk();
+                f.children(&mut qc)
+                    .any(|q| q.kind() == "type_qualifier" && text(q, src) == "const")
+            };
+            let mut field = field_of(d, &ty, src);
+            field.read_only = read_only;
+            out.push(field);
         }
     }
     out
@@ -144,6 +154,7 @@ fn bad_field(ty: &str, name: &str, why: &str) -> FieldDef {
         array: None,
         more: Vec::new(),
         pointer: false,
+        read_only: false,
         unsupported: Some(why.to_string()),
     }
 }
@@ -176,6 +187,7 @@ fn array_field_of(d: Node<'_>, ty: &str, src: &str) -> FieldDef {
             array: Some(n),
             more: extents.unwrap_or_default(),
             pointer: false,
+            read_only: false,
             unsupported: None,
         },
         _ => bad_field(
@@ -198,6 +210,7 @@ fn pointer_field_of(d: Node<'_>, ty: &str, src: &str) -> FieldDef {
             array: None,
             more: Vec::new(),
             pointer: true,
+            read_only: false,
             unsupported: None,
         },
         None => bad_field(ty, text(d, src), "a pointer field that is not `T* name`"),
@@ -212,6 +225,7 @@ fn field_of(d: Node<'_>, ty: &str, src: &str) -> FieldDef {
             array: None,
             more: Vec::new(),
             pointer: false,
+            read_only: false,
             unsupported: None,
         },
         "array_declarator" => array_field_of(d, ty, src),

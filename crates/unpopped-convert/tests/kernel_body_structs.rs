@@ -144,9 +144,10 @@ fn what_cannot_be_scalarized_declines_by_name() {
         "struct parameter",
     );
     // an array of scalars is a struct parameter's flattened field since census slice 5 (tests/kernel_body_param_arrays.rs);
-    // a pointer field is still not a parameter
+    // a pointer to a scalar is a parameter's pointer field since entry pointers (tests/kernel_body_struct_pointer_field.rs);
+    // a pointer to a struct is still not one
     not_yet(
-        "struct P { float* v; };\nvoid k(float* out, const P p) { out[0] = 1.0f; }",
+        "struct Q { float a; };\nstruct P { Q* v; };\nvoid k(float* out, const P p) { out[0] = 1.0f; }",
         "only scalar fields",
     );
     // Control: the plain spelling lifts.
