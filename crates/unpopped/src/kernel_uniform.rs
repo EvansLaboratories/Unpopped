@@ -25,7 +25,8 @@
 use crate::exec::{ExecId, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ScalarExpr};
 use crate::kernel::{
-    BarrierKind, Block, CallArg, GridRegisterOp, KernelError, KernelFn, Place, Stmt, TileShapeOp,
+    BarrierKind, Block, CallArg, GridRegisterOp, KernelError, KernelFn, Place, PtrExpr, Stmt,
+    TileShapeOp,
 };
 use crate::kernel_extern::ExternSig;
 use crate::types::operands;
@@ -266,6 +267,28 @@ impl Walk<'_> {
     }
 
     /// Mark `local` as block-divergent when `block`, and also lane-divergent when `lane`.
+    /// May the local `l` (any kind, a pointer included) differ between threads (`lane`: between the lanes of one subgroup)?
+    fn local_at(&self, l: u32, lane: bool) -> bool {
+        self.expr_at(&ScalarExpr::Local(l), lane)
+    }
+
+    /// May the pointer `value` names differ between threads (`lane`: between the lanes of one subgroup)? Exhaustive on purpose: a
+    /// new way to make a pointer must say whether it is divergent.
+    fn ptr_expr(&self, value: &PtrExpr, lane: bool) -> bool {
+        let at = |e: &ScalarExpr| self.expr_at(e, lane);
+        match value {
+            PtrExpr::Base { index, .. }
+            | PtrExpr::FromArray { index, .. }
+            | PtrExpr::FromInt { value: index } => at(index),
+            PtrExpr::Offset { from, by } => self.local_at(*from, lane) || at(by),
+            PtrExpr::Select { cond, then, els } => {
+                at(cond) || self.local_at(*then, lane) || self.local_at(*els, lane)
+            }
+            PtrExpr::Peer { from, rank } => self.local_at(*from, lane) || at(rank),
+            PtrExpr::Element { array, index } => self.local_at(*array, lane) || at(index),
+        }
+    }
+
     fn mark_by(&mut self, local: u32, block: bool, lane: bool) {
         if lane {
             self.mark(local);
@@ -560,7 +583,12 @@ impl Walk<'_> {
             | Stmt::GridRegisters { .. }
             | Stmt::Call { .. }
             | Stmt::CallTuple { .. }
-            | Stmt::ExternCall { .. } => self.defines(st, div, *poisoned)?,
+            | Stmt::ExternCall { .. }
+            // a pointer local is as divergent as what it is set from, and an integer or a predicate made of one is too
+            | Stmt::SetPtr { .. }
+            | Stmt::StorePtr { .. }
+            | Stmt::PtrToInt { .. }
+            | Stmt::PtrCompare { .. } => self.defines(st, div, *poisoned)?,
             Stmt::If { .. } | Stmt::For { .. } | Stmt::While { .. } => {
                 self.control(st, div, poisoned)?;
             }
@@ -570,10 +598,6 @@ impl Walk<'_> {
             Stmt::Store { .. }
             | Stmt::MarkedStore { .. }
             | Stmt::AtomicStore { .. }
-            | Stmt::SetPtr { .. }
-            | Stmt::StorePtr { .. }
-            | Stmt::PtrToInt { .. }
-            | Stmt::PtrCompare { .. }
             | Stmt::LaunchGrid { .. }
             | Stmt::MaskedStore { .. }
             | Stmt::Assume { .. }
@@ -856,6 +880,33 @@ impl Walk<'_> {
             }
             // whether the phase has completed depends on when this thread asks
             Stmt::MbarTestWait { result, .. } => self.mark(*result),
+            Stmt::SetPtr { local, value } => {
+                self.mark_by(
+                    *local,
+                    self.ptr_expr(value, false),
+                    self.ptr_expr(value, true),
+                );
+            }
+            // the array local stands for every pointer stored in it: it is as divergent as the index or the pointer stored
+            Stmt::StorePtr { array, index, from } => {
+                let block = self.expr(index) || self.local_at(*from, false);
+                let lane = self.expr_lane(index) || self.local_at(*from, true);
+                self.mark_by(*array, block, lane);
+            }
+            Stmt::PtrToInt { local, from } => {
+                self.mark_by(
+                    *local,
+                    self.local_at(*from, false),
+                    self.local_at(*from, true),
+                );
+            }
+            Stmt::PtrCompare {
+                local, lhs, rhs, ..
+            } => {
+                let block = self.local_at(*lhs, false) || self.local_at(*rhs, false);
+                let lane = self.local_at(*lhs, true) || self.local_at(*rhs, true);
+                self.mark_by(*local, block, lane);
+            }
             _ => unreachable!("defines is called for local-defining statements only"),
         }
         Ok(())
