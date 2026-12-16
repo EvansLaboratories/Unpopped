@@ -69,6 +69,28 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(Some((bits, to_read)))
     }
 
+    /// Whether the template argument list `args` lies inside the type of a union temporary (`U<T, typename X<T>::type>{ .a = v }`)
+    /// of a union the file defines: its parameters are read through the binding, as `union_pun` does, so it does not stop deduction.
+    pub(super) fn is_union_temporary_type(&self, args: Node<'_>) -> bool {
+        let mut up = args.parent();
+        while let Some(n) = up {
+            if n.kind() == "template_type"
+                && n.parent()
+                    .is_some_and(|p| p.kind() == "compound_literal_expression")
+            {
+                let mut root = n;
+                while let Some(p) = root.parent() {
+                    root = p;
+                }
+                return n
+                    .child_by_field_name("name")
+                    .is_some_and(|i| self.find_union_in(root, text(i, self.src)).is_some());
+            }
+            up = n.parent();
+        }
+        false
+    }
+
     /// The name and the template arguments (as text) of a type node: `medium<double, unsigned long long>` or `U`.
     fn type_head(&self, t: Node<'_>) -> (String, Vec<String>) {
         if t.kind() != "template_type" {
@@ -108,7 +130,12 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// The definition of the union called `name` (a template or not), found in the tree being walked.
     fn find_union(&self, name: &str) -> Option<UnionDef> {
-        let mut stack = vec![self.root?];
+        self.find_union_in(self.root?, name)
+    }
+
+    /// The same, searching the tree under `root`.
+    fn find_union_in(&self, root: Node<'_>, name: &str) -> Option<UnionDef> {
+        let mut stack = vec![root];
         while let Some(n) = stack.pop() {
             if n.kind() == "union_specifier"
                 && n.child_by_field_name("name")
