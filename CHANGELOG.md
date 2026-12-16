@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.11` — feat: the oracle interprets the unicast `tcgen05.cp` shapes (U61)
+
+`Stmt::Tcgen05Cp` was checked and never interpreted. The oracle now gives `.128x256b` and `.128x128b` (one block, no decompression, an unswizzled K-major `Canonical` source) the meaning read in design note 5m: lane `8 i + r` receives the 16-byte words at byte offsets `16 r + i*SBO + c*LBO`. Source reads are proxy-fenced and marked as a `Tcgen05Mma`'s are; the destination cells are logged writes, so a reader needs the commit acquire. The swizzled walk, `.cta_group::2`, decompression, `.4x256b` and the multicast shapes are refused by name. Verified in `tests/kernel_tcgen05_cp_meaning.rs` against values computed from the formula, with a different-offsets control.
+
+---
+
 ## `0.143.10` — feat: b1 `TileMma` lowering via the `.b1` atom and scalar-word popc (U75)
 
 `TileMma` on `b1` operands now lowers through the `mma.sync` `.b1` atom (`.and.popc` and `.xor.popc`), the wgmma `.b1` atom, and the scalar-word popcount sum per C element (`mma_b1::b1_tile_atom`, `b1_word_popc_dot`). Forms the ISA does not name stay refused by name. Verified by the oracle against the bit-serial sum (`mma_b1` unit test, `tests/kernel_tile_b1.rs`).

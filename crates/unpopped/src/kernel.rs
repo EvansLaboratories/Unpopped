@@ -2499,8 +2499,10 @@ pub enum Stmt {
     /// their own tensor memory. It follows the rules of [`Stmt::Tcgen05MmaPair`]: clusters of an even number of blocks,
     /// and every `tcgen05` instruction of the kernel with the same `.cta_group`.
     ///
-    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
-    /// emulation. PTX does not say which source byte lands on which lane and word, and nothing here claims it.
+    /// **Only an NVIDIA emitter lowers this**; every other emitter refuses it by name. The interpreter models the unicast
+    /// `.128x256b` and `.128x128b` shapes, `.cta_group::1`, no decompression, an unswizzled K-major `Canonical` source (ROADMAP U61,
+    /// `docs/design-wgmma-descriptors.md` 5m): lane `8 i + r` receives the 16-byte words at byte offsets `16 r + i * sbo + c * lbo`.
+    /// It refuses every other form by name: PTX does not say what the multicast forms place where, and nothing here claims it.
     Tcgen05Cp {
         /// What is copied and how it is multicast.
         shape: Tcgen05CpShape,
