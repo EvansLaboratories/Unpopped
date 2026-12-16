@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.144.1` — feat: a multi-output elementwise op may carry a layout view, a runtime base offset, a gather or a scatter (the four plan gates are lifted)
+
+The plan gates at `plan/views.rs` refused a second output on an op with a viewed input, a runtime base offset, a gathered input or a scattered write. The reference evaluator already walks every output over one set of reads, so the refusals are removed and the evaluator is covered by tests: a transposed view, a runtime offset, a gather and a scatter, each with a second output stated on the op, in 2-byte and 4-bit elements as well as 4-byte ones. One index is resolved per iteration and every output reads or stores at that address; the out-of-range policy is unchanged. The kernel lift and the serial C emitter keep declining a multi-output op by name.
+
+---
+
 ## `0.144.0` — **BREAKING**: `Place::PtrBytes`, a typed read through a byte pointer, and a `void*` field of a struct parameter (U107)
 
 **Breaking (IR):** a new `Place` variant, `PtrBytes { local, byte_offset, elem }`, is the `elem`-typed value at a byte offset past the pointer in `local`. Only a plain `Load` takes it; a store, a masked access, an atomic and a copy through it are refused by name, and every emitter declines it by name. The offset is added as written, never masked, rounded or aligned: a misaligned or out-of-range read is a typed trap. `unpopped-convert` lifts a `void*` field of a by-value struct parameter as a byte pointer the launch binds to a byte buffer and an offset (`KernelArg::Ptr`), and a read of it through a cast (`(const float*)s.src`) as that place.
