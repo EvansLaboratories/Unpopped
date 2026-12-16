@@ -127,6 +127,20 @@ impl<'s, 't> Walker<'s, 't> {
         Ok((layout.size, f.clone(), elem, lanes))
     }
 
+    /// Note the buffer `p` reads through a layout (it may then be written only by the layout's own stores); other bases decline.
+    fn layout_buffer(&mut self, n: Node<'_>, p: &PtrVal) -> R<()> {
+        match p.base {
+            PBase::Buffer(buffer) => {
+                self.layout_read.insert(buffer);
+                Ok(())
+            }
+            PBase::Alloc(_) => self.not_yet(n, "a struct layout over a local or shared array"),
+            PBase::Loaded(_) => {
+                self.not_yet(n, "a struct layout over a pointer from a pointer array")
+            }
+        }
+    }
+
     /// The byte offset, lane element type and lane count of the field `field` of the struct `p` points at (the element `element`
     /// of an array of structs when given, the element `index` of an array field when given). A scalar field has one lane; a
     /// vector-typed field (`half2 dm`) has its lane count.
@@ -139,15 +153,7 @@ impl<'s, 't> Walker<'s, 't> {
         index: Option<Node<'_>>,
         decay: bool,
     ) -> R<(ScalarExpr, E, u8)> {
-        match p.base {
-            PBase::Buffer(buffer) => self.layout_read.insert(buffer),
-            PBase::Alloc(_) => {
-                return self.not_yet(n, "a struct layout over a local or shared array");
-            }
-            PBase::Loaded(_) => {
-                return self.not_yet(n, "a struct layout over a pointer from a pointer array");
-            }
-        };
+        self.layout_buffer(n, p)?;
         let sname = p.strukt.clone().unwrap_or_default();
         let (size, f, elem, lanes) = self.layout_field(n, &sname, field)?;
         let width = byte_size(elem).unwrap_or(1) * i64::from(lanes);
