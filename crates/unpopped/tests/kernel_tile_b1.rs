@@ -166,3 +166,29 @@ fn the_forms_ptx_does_not_name_are_refused() {
     let got = why(&stored);
     assert!(got.contains("sub-byte tile"), "{got}");
 }
+
+/// The accumulator is 32 bits: a `C` near the top of `i32` plus the bit count wraps, as the hardware's does.
+#[test]
+fn the_sum_wraps_to_thirty_two_bits() {
+    let ones = vec![1u8; 8 * 128];
+    let c = vec![i32::MAX - 5; 64];
+    let kernel = mma(8, 128, tiles(8, 8, 128, BitOp::And, BitOp::And));
+    let mut args = vec![
+        KernelArg::Buffer(bits(&ones)),
+        KernelArg::Buffer(bits(&ones)),
+        KernelArg::Buffer(ints(&c)),
+        KernelArg::Buffer(ints(&[0; 64])),
+    ];
+    run_launch(&kernel, &mut args).unwrap();
+    let KernelArg::Buffer(out) = &args[3] else {
+        unreachable!("d is a buffer")
+    };
+    let got: Vec<i32> = out
+        .bytes
+        .chunks(4)
+        .map(|w| i32::from_le_bytes(w.try_into().unwrap()))
+        .collect();
+    // every bit is set, so each cell adds 128 to `i32::MAX - 5` and wraps
+    assert_eq!(got, vec![(i32::MAX - 5).wrapping_add(128); 64]);
+    assert!(got[0] < 0, "the sum really wrapped");
+}

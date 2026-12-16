@@ -146,3 +146,61 @@ fn a_comparison_needs_two_set_pointers_of_one_element_type() {
     let k = kernel(vec![set(0, 0, 0), compare(3, PtrCompareOp::Eq, 0, 1)]);
     assert!(check_kernel(&k).is_err());
 }
+
+/// Each refusal in its own words: the element types, and either side not yet set (the left one is as much a read as the
+/// right one).
+#[test]
+fn each_comparison_rule_refuses_in_its_own_words() {
+    let mut k = kernel(vec![set(0, 0, 0), compare(3, PtrCompareOp::Eq, 0, 2)]);
+    k.locals[2] = LocalDecl::pointer(ElementKind::F32, MemorySpace::Global);
+    assert!(
+        matches!(
+            check_kernel(&k),
+            Err(KernelError::Pointer { local: 2, why }) if why.contains("another element type")
+        ),
+        "{:?}",
+        check_kernel(&k)
+    );
+    let unset_left = kernel(vec![set(0, 0, 0), compare(3, PtrCompareOp::Eq, 1, 0)]);
+    assert_eq!(
+        check_kernel(&unset_left),
+        Err(KernelError::UseBeforeLet { local: 1 })
+    );
+    let unset_right = kernel(vec![set(0, 0, 0), compare(3, PtrCompareOp::Eq, 0, 1)]);
+    assert_eq!(
+        check_kernel(&unset_right),
+        Err(KernelError::UseBeforeLet { local: 1 })
+    );
+}
+
+/// Pointers into two allocations never compare equal, at any offset; into one, by offset.
+#[test]
+fn pointers_into_two_allocations_are_not_equal() {
+    use unpopped::exec::{AllocDecl, Extent};
+    use unpopped::kernel::{PtrBase as B, PtrExpr as E};
+    let at_alloc = |local, alloc| Stmt::SetPtr {
+        local,
+        value: E::Base {
+            base: B::Alloc(alloc),
+            index: n(0),
+        },
+    };
+    let body = vec![
+        at_alloc(0, 0),
+        at_alloc(1, 1),
+        at_alloc(2, 0),
+        compare(3, PtrCompareOp::Eq, 0, 1),
+        compare(4, PtrCompareOp::Eq, 0, 2),
+        flag(0, 3),
+        flag(1, 4),
+    ];
+    let mut k = kernel(body);
+    for l in 0..3 {
+        k.locals[l] = LocalDecl::pointer(U32, MemorySpace::Shared);
+    }
+    k.allocs = vec![
+        AllocDecl::new("a", MemorySpace::Shared, U32, Extent::Static(4)),
+        AllocDecl::new("b", MemorySpace::Shared, U32, Extent::Static(4)),
+    ];
+    assert_eq!(run(&k), Ok(vec![0, 1, 0, 0, 0]));
+}

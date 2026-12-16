@@ -165,3 +165,28 @@ fn a_called_function_may_not_use_a_shared_array() {
     let err = unpopped::kernel::check_module(&m, 0).expect_err("refused");
     assert!(matches!(err, KernelError::Pointer { .. }), "{err:?}");
 }
+
+fn names(k: &KernelFn, fragment: &str) {
+    match check_kernel(k) {
+        Err(KernelError::Pointer { why, .. }) => {
+            assert!(why.contains(fragment), "{why:?} lacks {fragment:?}");
+        }
+        other => panic!("expected a pointer error naming {fragment:?}, got {other:?}"),
+    }
+}
+
+/// Each rule of the shared-array listing refuses in its own words, beside the listing that checks.
+#[test]
+fn each_listing_rule_names_itself() {
+    assert_eq!(check_kernel(&wrap(vec![], G)), Ok(()));
+    names(&wrap(vec![], MemorySpace::Generic), "Generic");
+    names(&wrap(vec![], MemorySpace::Private), "Private pointers");
+    names(
+        &wrap(vec![], G).with_shared_pointer_array(0),
+        "listed twice",
+    );
+    names(
+        &wrap(vec![], G).with_shared_pointer_array(1),
+        "not a pointer array",
+    );
+}

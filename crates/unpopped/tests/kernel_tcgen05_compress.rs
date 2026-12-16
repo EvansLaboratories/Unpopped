@@ -6,8 +6,8 @@
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::{
-    Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt, Tcgen05Compress, Tcgen05Reduce,
-    TmemShape, check_kernel,
+    Block, BufferRole, KernelError, KernelFn, LocalDecl, Param, Place, Stmt, Tcgen05Compress,
+    Tcgen05Reduce, TmemShape, check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
@@ -360,4 +360,87 @@ fn an_uncompressed_load_stores_no_compress_in_its_text() {
     assert!(text.contains("compress"), "{text}");
     let back: Stmt = serde_json::from_str(&text).unwrap();
     assert_eq!(back, ld(comp(true, true)));
+}
+
+/// A bare load of `count` columns of `elem` with the given shape, pack and compress: the tensor allocation, a `dst` of
+/// ample size, and the index side `mdata` (a `Private` `U32` word unless the caller edits it).
+fn bare_load(
+    elem: ElementKind,
+    count: u32,
+    edit: impl Fn(&mut Stmt, &mut Vec<AllocDecl>),
+) -> KernelFn {
+    let d = |name, space, e, n| AllocDecl::new(name, space, e, Extent::Static(n));
+    let mut allocs = vec![
+        d("tmem", MemorySpace::Tensor, elem, 128 * 64),
+        d("dst", MemorySpace::Private, elem, 64),
+        d("mdata", MemorySpace::Private, U32, 4),
+    ];
+    let mut ld = Stmt::Tcgen05Ld {
+        src: 0,
+        col: u(0),
+        count,
+        dst: 1,
+        shape: TmemShape::L32B32,
+        pack: false,
+        red: None,
+        compress: Some(Tcgen05Compress {
+            max: true,
+            abs: false,
+            mdata: 2,
+        }),
+    };
+    edit(&mut ld, &mut allocs);
+    let launch = LaunchShape::new([THREADS, 1, 1], [1, 1, 1]).with_subgroup(32, 32);
+    let mut k = KernelFn::new(
+        "bare",
+        F32,
+        vec![Param::buffer("out", U32, BufferRole::ReadWrite, Some(1))],
+        vec![],
+        Block(vec![
+            thread0(vec![Stmt::Tcgen05Alloc { d: 0, ncols: 64 }]),
+            ld,
+        ]),
+    )
+    .with_launch(launch);
+    k.allocs = allocs;
+    k
+}
+
+/// The checker refuses the load, and the refusal is the `.spcompress` rule's (not some other rule's).
+fn names_spcompress(k: &KernelFn) -> bool {
+    matches!(
+        check_kernel(k),
+        Err(KernelError::Tcgen05Unsupported { what }) if what.contains(".spcompress")
+    )
+}
+
+/// Each rule of the `.spcompress` load is the checker's own refusal, shown by the message and not only by an error.
+#[test]
+fn each_spcompress_rule_refuses_in_its_own_words() {
+    let nothing = |_: &mut Stmt, _: &mut Vec<AllocDecl>| {};
+    assert_eq!(check_kernel(&bare_load(F32, 8, nothing)), Ok(()));
+    // the shape
+    let shape = |s: &mut Stmt, _: &mut Vec<AllocDecl>| {
+        if let Stmt::Tcgen05Ld { shape, .. } = s {
+            *shape = TmemShape::L16B64 { upper: false };
+        }
+    };
+    assert!(names_spcompress(&bare_load(F32, 8, shape)));
+    // the element type
+    assert!(names_spcompress(&bare_load(U32, 8, nothing)));
+    // `.num`
+    assert!(names_spcompress(&bare_load(F32, 2, nothing)));
+    // the index side: another space, another type
+    let shared = |_: &mut Stmt, a: &mut Vec<AllocDecl>| a[2].space = MemorySpace::Shared;
+    assert!(names_spcompress(&bare_load(F32, 8, shared)));
+    let typed = |_: &mut Stmt, a: &mut Vec<AllocDecl>| a[2].elem = I32;
+    assert!(names_spcompress(&bare_load(F32, 8, typed)));
+    // `.pack::16b`: the 16-bit destination makes the rest of the load valid, so only this rule is left to refuse
+    let pack = |s: &mut Stmt, a: &mut Vec<AllocDecl>| {
+        if let Stmt::Tcgen05Ld { pack, .. } = s {
+            *pack = true;
+        }
+        a[1].elem = ElementKind::F16;
+    };
+    assert!(names_spcompress(&bare_load(F32, 8, pack)));
 }

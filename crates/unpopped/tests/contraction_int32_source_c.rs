@@ -40,7 +40,53 @@ fn dot(m: usize, n: usize) -> i64 {
         .sum()
 }
 
+/// The source `C` buffer: the `[N]` row `c(0, n)`, or the `[M, N]` matrix.
+fn c_buffer(rank1: bool) -> TypedBuffer {
+    if rank1 {
+        TypedBuffer::new(
+            E::I32,
+            vec![N as i64],
+            vec![1],
+            (0..N).flat_map(|n| c(0, n).to_le_bytes()).collect(),
+        )
+    } else {
+        TypedBuffer::new(
+            E::I32,
+            vec![M as i64, N as i64],
+            vec![N as i64, 1],
+            (0..M * N)
+                .flat_map(|i| c(i / N, i % N).to_le_bytes())
+                .collect(),
+        )
+    }
+}
+
+/// The four operand descriptions: `A`, `B`, the source `C` and `D`.
+fn operands(c_dtype: E, rank1: bool) -> [OperandDesc; 4] {
+    let (m, k, n) = (M as i64, K as i64, N as i64);
+    [
+        OperandDesc::new(2, &[m, k], &[k, 1], E::I8, 256),
+        OperandDesc::new(2, &[k, n], &[n, 1], E::I8, 256),
+        if rank1 {
+            OperandDesc::new(1, &[n], &[1], c_dtype, 256)
+        } else {
+            OperandDesc::new(2, &[m, n], &[n, 1], c_dtype, 256)
+        },
+        OperandDesc::new(2, &[m, n], &[n, 1], E::I32, 256),
+    ]
+}
+
 fn cell(accum: AccumSpec, c_dtype: E, epilogue: unpopped::ir::Expr) -> Result<Vec<i32>, PlanError> {
+    cell_with(accum, c_dtype, epilogue, false)
+}
+
+/// `rank1`: `C` is the `[N]` row `c(0, n)` instead of the `[M, N]` matrix.
+fn cell_with(
+    accum: AccumSpec,
+    c_dtype: E,
+    epilogue: unpopped::ir::Expr,
+    rank1: bool,
+) -> Result<Vec<i32>, PlanError> {
     let lhs = TypedBuffer::new(
         E::I8,
         vec![M as i64, K as i64],
@@ -53,21 +99,8 @@ fn cell(accum: AccumSpec, c_dtype: E, epilogue: unpopped::ir::Expr) -> Result<Ve
         vec![N as i64, 1],
         (0..K * N).map(|i| b(i / N, i % N) as u8).collect(),
     );
-    let cb = TypedBuffer::new(
-        E::I32,
-        vec![M as i64, N as i64],
-        vec![N as i64, 1],
-        (0..M * N)
-            .flat_map(|i| c(i / N, i % N).to_le_bytes())
-            .collect(),
-    );
-    let (m, k, n) = (M as i64, K as i64, N as i64);
-    let ops = [
-        OperandDesc::new(2, &[m, k], &[k, 1], E::I8, 256),
-        OperandDesc::new(2, &[k, n], &[n, 1], E::I8, 256),
-        OperandDesc::new(2, &[m, n], &[n, 1], c_dtype, 256),
-        OperandDesc::new(2, &[m, n], &[n, 1], E::I32, 256),
-    ];
+    let cb = c_buffer(rank1);
+    let ops = operands(c_dtype, rank1);
     let mut facts = CellFacts::new();
     facts.contraction_declared = true;
     facts.weight_operand = Some(1);
@@ -142,4 +175,46 @@ fn a_source_c_that_is_not_i32_or_not_an_added_input_is_a_typed_decline() {
         cell(AccumSpec::Int32, E::I32, input(2) + reduced(0)),
         "Reduced(0) + Input(i)",
     );
+}
+
+/// A rank-1 `C` is the `[N]` row broadcast down the rows: `D[m, n] = dot(m, n) + C[n]`.
+#[test]
+fn a_rank_one_source_c_is_added_along_the_columns() {
+    let got = cell_with(AccumSpec::Int32, E::I32, reduced(0) + input(2), true).expect("plans");
+    assert_eq!(
+        got,
+        reference_with(|d, _, n| (d + i64::from(c(0, n))) as i32)
+    );
+    // the control: the rows differ in the dot product, and a full-matrix read would give another number
+    assert_ne!(
+        got,
+        cell(AccumSpec::Int32, E::I32, reduced(0) + input(2)).expect("plans")
+    );
+}
+
+fn reference_with(f: impl Fn(i64, i64, usize) -> i32) -> Vec<i32> {
+    (0..M)
+        .flat_map(|m| (0..N).map(move |n| (m, n)))
+        .map(|(m, n)| f(dot(m, n), i64::from(c(m, n)), n))
+        .collect()
+}
+
+/// The source `C` is an extra input past `A` and `B` and inside the operand list: `Input(0)`, `Input(1)` and `Input(3)` (one
+/// past the three inputs), and a sum that does not begin with `Reduced(0)`, are each refused in the epilogue rule's words.
+#[test]
+fn the_source_c_must_be_an_extra_input_added_to_the_reduction() {
+    let words = "Reduced(0) + Input(i)";
+    for (what, e) in [
+        ("Input(0)", reduced(0) + input(0)),
+        ("Input(1)", reduced(0) + input(1)),
+        ("Input(3), one past the inputs", reduced(0) + input(3)),
+        ("a C added to itself", input(2) + input(2)),
+    ] {
+        match cell(AccumSpec::Int32, E::I32, e) {
+            Err(PlanError::UnservableContraction(ContractionDecline::IntegerPolicyMismatch {
+                detail,
+            })) => assert!(detail.contains(words), "{what}: {detail}"),
+            other => panic!("{what}: expected the epilogue decline, got {other:?}"),
+        }
+    }
 }

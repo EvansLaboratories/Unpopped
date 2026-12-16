@@ -296,3 +296,58 @@ fn the_interpreter_refuses_each_by_name() {
         }
     }
 }
+
+/// A cluster copy whose source (`Shared`, element type `src_t`, 8 elements) and `ClusterPeer` destination (element type
+/// `U32`, allocation 2) are chosen by the caller.
+fn cluster_between(src_t: ElementKind, elems: u32) -> KernelFn {
+    let st = Stmt::CopyBulkCluster {
+        dst: Place::ClusterPeer {
+            alloc: 2,
+            block: int(1),
+            index: int(0),
+        },
+        src: at(0),
+        elems,
+        op: None,
+        bar: at(1),
+    };
+    KernelFn::new(
+        "bulk_peer",
+        F32,
+        vec![Param::buffer("dst", U32, BufferRole::Read, Some(1))],
+        vec![],
+        Block(vec![st]),
+    )
+    .with_launch(clustered())
+    .with_allocs(vec![
+        AllocDecl::new("tile", MemorySpace::Shared, src_t, Extent::Static(8)),
+        AllocDecl::new("bar", MemorySpace::Shared, U64, Extent::Static(1)),
+        AllocDecl::new("peer", MemorySpace::Shared, U32, Extent::Static(8)),
+    ])
+}
+
+/// The size is a multiple of 16 bytes and not empty: 8 `U32` are 32 bytes (admitted), 4 are 16 (admitted), 2 are 8 and 0
+/// are none (refused).
+#[test]
+fn a_cluster_copy_is_a_whole_number_of_sixteen_bytes_and_not_empty() {
+    for (elems, ok) in [(8, true), (4, true), (2, false), (6, false), (0, false)] {
+        let k = cluster_between(U32, elems);
+        assert_eq!(check_kernel(&k).is_ok(), ok, "{elems} elements");
+        if !ok {
+            assert!(matches!(
+                check_kernel(&k),
+                Err(KernelError::BulkCopyUnsupported { .. })
+            ));
+        }
+    }
+}
+
+/// The source and the destination hold the same element type.
+#[test]
+fn a_cluster_copy_needs_one_element_type_on_both_sides() {
+    assert_eq!(check_kernel(&cluster_between(U32, 4)), Ok(()));
+    assert!(matches!(
+        check_kernel(&cluster_between(F32, 4)),
+        Err(KernelError::TypeMismatch { .. })
+    ));
+}

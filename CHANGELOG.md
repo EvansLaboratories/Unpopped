@@ -15,6 +15,48 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.14` — test
+
+Kernels the converter lifts from C (a vector local from `auto`, a helper returning a vector, a braced scalar, a vector kernel parameter, a local array of structs) now also run through the serial C emitter and must leave the interpreter's bytes. A vector element of a pointer parameter lifts to a byte-offset access, which that emitter declines by name; that decline is pinned.
+
+The three host-compiler helpers the lifted-kernel differential uses are copies in `unpopped-convert/tests/support/`, so no test reads a file outside its crate.
+
+The serial C emitter's refusals of the newer statements (weak compare-exchange, pointer comparison, hardware counters, `mbarrier.arrive_drop`, the bulk-store group, every tensor-memory form, a shared pointer array) are now tested on the checker-admitted fixture of each statement, so the refusal is the emitter's own. Pointer comparison and the weak compare-exchange are refused for their `Bool` result local, before the statement itself is reached.
+
+`permlanex16` on 64 lanes is pinned row by row (0 with 1, 2 with 3) in the lane-map tests. The pairing is still the table's inference, not something a device was asked.
+
+A mutation pass over the checker and interpreter rules added since the first audit (pointer comparison, `.spcompress`, `mbarrier.arrive_drop`, the bulk prefetch) found rules no test depended on. Each now has a test whose failure names the rule: the spcompress refusals are matched by their own message instead of "any error", a dropped arrival is shown to publish what its thread wrote and to complete a phase, and the prefetch's source space and size are pinned.
+
+The pointer group's checker rules (pointer arguments, pointer parameters, the cluster-shared `Peer` expression, shared pointer arrays, struct pointer fields) had tests that accepted any error; each rule is now pinned by its own message on a kernel that otherwise checks, and pointer equality is pinned across allocations and across blocks.
+
+The integer source C (`Reduced(0) + Input(i)`) now has tests for its index bounds, its left-hand side and a rank-1 `[N]` C, and a `static_cast` in a loop bound is pinned against calls whose names merely begin like it and calls inside a cast.
+
+The block-level tile program (lowering and checker) is pinned for subtraction, a masked load's fill value, and the refusals of a non-`f32` store, non-`u32` offsets and a mask that is not a predicate.
+
+The 1-bit tile multiply (`B1` `TileMma`) is pinned for its atom picker (shape, operation, name, operand shapes) and for 32-bit wrap of the accumulated sum.
+
+A mutation pass over the U94 bulk-copy checker and the bulk-store oracle found rules no test depended on: a cluster copy's size (a whole number of 16 bytes, not empty), its matching element types, and the end of a bulk store's destination run. Each now has a test that fails when the rule is removed or shifted by one.
+
+The same pass over the memory operands of `ExternCall` (U105) found that a read operand's buffer role was not held by any test; it is now, and so is a read wait followed by a full wait on a bulk store.
+
+---
+
+## `0.143.13` — feat: the oracle interprets the swizzled K-major source of `tcgen05.cp` (U61)
+
+The unicast `tcgen05.cp` meaning (`.128x256b`, `.128x128b`) now takes a swizzled K-major `Canonical` source (32, 64 and 128 byte), through the same walk and `Swizzle<B,4,3>` XOR as the matrix descriptors of `Wgmma` and `Tcgen05Mma` (design notes 5c, 5m). An MN-major source is refused by name. Verified in `tests/kernel_tcgen05_cp_meaning.rs` against offsets computed independently from the formula, with a control that a swizzle changes the result.
+
+---
+
+## `0.143.12` — fix: a type alias ends at the end of the block, or the inlined function, that declares it
+
+A `using X = T;` or `typedef T X;` in a block, a loop body or an inlined callee is now given back at the closing brace, so a later use of `X` means what it meant before the block.
+
+`for (int i = 0; i < n; ++i)` with an unsigned or wider `n`, and `for (unsigned i = 0; i < n; ++i)` with a 64-bit `n`, now compare in the common type as C does; a bound of the counter's own range, and a constant that fits, keep the counted form.
+
+A pointer local is as thread-dependent as the expression that set it, and the integer `PtrToInt` makes of it and the predicate `PtrCompare` makes of two are as thread-dependent as the pointers; a barrier under control that tests one is refused like any other.
+
+---
+
 ## `0.143.11` — feat: the oracle interprets the unicast `tcgen05.cp` shapes (U61)
 
 `Stmt::Tcgen05Cp` was checked and never interpreted. The oracle now gives `.128x256b` and `.128x128b` (one block, no decompression, an unswizzled K-major `Canonical` source) the meaning read in design note 5m: lane `8 i + r` receives the 16-byte words at byte offsets `16 r + i*SBO + c*LBO`. Source reads are proxy-fenced and marked as a `Tcgen05Mma`'s are; the destination cells are logged writes, so a reader needs the commit acquire. The swizzled walk, `.cta_group::2`, decompression, `.4x256b` and the multicast shapes are refused by name. Verified in `tests/kernel_tcgen05_cp_meaning.rs` against values computed from the formula, with a different-offsets control.

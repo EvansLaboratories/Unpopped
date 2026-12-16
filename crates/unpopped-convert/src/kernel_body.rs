@@ -470,6 +470,8 @@ struct Walker<'s, 't> {
     entry: Option<crate::EntryModel>,
     /// Type aliases in scope (`using X = T;`, `typedef T X;`): file-scope ones from the source, function-local ones as they are met.
     type_aliases: HashMap<String, String>,
+    /// What each `using X = T;` replaced, innermost last, so a block gives its aliases back at its end ([`aliases::AliasUndo`]).
+    alias_log: Vec<aliases::AliasUndo<'t>>,
     /// The member types of the source's struct templates (`typename Trait<T>::type`).
     traits: aliases::Traits,
     /// File-scope `constexpr`/`const` constants by name: the declared type text and the initialiser.
@@ -525,6 +527,7 @@ impl<'s, 't> Walker<'s, 't> {
             layout_read: std::collections::BTreeSet::new(),
             entry: None,
             type_aliases: HashMap::new(),
+            alias_log: Vec::new(),
             traits: HashMap::new(),
             consts: HashMap::new(),
             globals: HashMap::new(),

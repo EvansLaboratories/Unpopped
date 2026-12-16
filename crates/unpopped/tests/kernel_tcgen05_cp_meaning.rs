@@ -14,7 +14,7 @@ use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
 use unpopped::oracle::kernel_launch::run_launch;
 use unpopped_vocab::ElementKind::{self, U32};
 
-const WORDS: usize = 1024;
+const WORDS: usize = 4096;
 
 fn u(v: i64) -> ScalarExpr {
     ScalarExpr::ConstInt(i128::from(v), U32)
@@ -73,15 +73,15 @@ fn thread_index(stride: i64) -> ScalarExpr {
     )
 }
 
-/// Every thread copies 8 words of the input into the source allocation, each followed by a proxy fence.
+/// Every thread copies 32 words of the input into the source allocation, each followed by a proxy fence.
 fn fill_source() -> Stmt {
     counted(
         0,
-        8,
+        32,
         vec![
             Stmt::Let {
                 local: 1,
-                init: thread_index(8),
+                init: thread_index(32),
             },
             Stmt::Load {
                 local: 2,
@@ -135,7 +135,7 @@ fn declarations() -> Vec<AllocDecl> {
     ]
 }
 
-/// 128 threads: all fill the 4 KiB source (word `k` = `word(k)`), thread 0 allocates 32 columns, copies and commits,
+/// 128 threads: all fill the 16 KiB source (word `k` = `word(k)`), thread 0 allocates 32 columns, copies and commits,
 /// every thread waits, then reads `cols` columns from `read_col` of its lane into `out[t*8..]`.
 fn kernel(cp: Stmt, read_col: i64, cols: u32) -> KernelFn {
     let ld = Stmt::Tcgen05Ld {
@@ -304,11 +304,69 @@ fn the_forms_it_does_not_model_are_refused_by_name() {
         *u = Some(Tcgen05CpUnpack::From4Bit);
     }
     assert!(refused(unpack).contains("decompression"));
-    let swizzled = OperandLayout::Canonical {
+    let mn_major = OperandLayout::Canonical {
+        major: Major::MN,
+        swizzle: Swizzle::None,
+        lbo: Some(16),
+        sbo: 128,
+    };
+    assert!(refused(cp(Tcgen05CpShape::L128B128, mn_major, 0)).contains("K-major"));
+}
+
+/// The byte offset of the 4-byte word `w` of the `c`-th 16-byte word of `lane`, for a swizzled K-major source, as PTX
+/// 9.7.17.5.1.2 gives it (design note 5m, 5c): the row is `16 s` bytes, `s = 2^B`, then `Swizzle<B,4,3>` on the address.
+fn swizzled_offset(lane: usize, c: usize, w: usize, b: usize, sbo: usize) -> usize {
+    let s = 1usize << b;
+    let (i, r) = (lane / 8, lane % 8);
+    let addr = 16 * s * r + i * sbo + 16 * c + 4 * w;
+    addr ^ (((addr >> 7) & (s - 1)) << 4)
+}
+
+#[test]
+fn the_swizzled_walks_follow_the_xor_of_the_address() {
+    for (swizzle, b) in [
+        (Swizzle::B32, 1usize),
+        (Swizzle::B64, 2),
+        (Swizzle::B128, 3),
+    ] {
+        // a group of 8 rows is `128 s` bytes; 16 groups fill `2048 s` bytes (at most 16 KiB for 128B)
+        let sbo = 128usize << b;
+        let l = OperandLayout::Canonical {
+            major: Major::K,
+            swizzle,
+            lbo: None,
+            sbo: sbo as u32,
+        };
+        let out = run(&kernel(cp(Tcgen05CpShape::L128B256, l, 0), 0, 8)).expect("the copy runs");
+        for lane in 0..128 {
+            for j in 0..8 {
+                let at = swizzled_offset(lane, j / 4, j % 4, b, sbo) / 4;
+                assert_eq!(
+                    out[lane * 8 + j],
+                    word(at),
+                    "{swizzle:?} lane {lane} column {j}"
+                );
+            }
+        }
+    }
+}
+
+/// The control: a swizzle changes where the words come from (the 128B XOR moves rows 1..8), so an unswizzled read of the
+/// same bytes differs.
+#[test]
+fn a_swizzle_changes_the_result() {
+    let plain = run(&kernel(
+        cp(Tcgen05CpShape::L128B256, layout(16, 1024), 0),
+        0,
+        8,
+    ))
+    .unwrap();
+    let sw = OperandLayout::Canonical {
         major: Major::K,
         swizzle: Swizzle::B128,
         lbo: None,
         sbo: 1024,
     };
-    assert!(refused(cp(Tcgen05CpShape::L128B128, swizzled, 0)).contains("unswizzled"));
+    let swizzled = run(&kernel(cp(Tcgen05CpShape::L128B256, sw, 0), 0, 8)).unwrap();
+    assert_ne!(plain, swizzled);
 }

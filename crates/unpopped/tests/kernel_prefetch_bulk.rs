@@ -104,3 +104,47 @@ fn a_source_that_is_not_a_global_buffer_place_is_refused() {
     let k = kernel(BufferRole::Read, prefetch(alloc, 4));
     assert!(check_kernel(&k).is_err());
 }
+
+/// The source is refused for being another space, not for the missing allocation of the test above.
+#[test]
+fn a_shared_source_is_refused_as_not_a_global_buffer() {
+    let mut k = kernel(
+        BufferRole::Read,
+        prefetch(
+            Place::Alloc {
+                alloc: 0,
+                index: ScalarExpr::ConstInt(0, U32),
+            },
+            4,
+        ),
+    );
+    k.allocs = vec![unpopped::exec::AllocDecl::new(
+        "tile",
+        unpopped::exec::MemorySpace::Shared,
+        U32,
+        unpopped::exec::Extent::Static(4),
+    )];
+    assert!(
+        matches!(
+            check_kernel(&k),
+            Err(KernelError::BulkCopyUnsupported { what }) if what.contains("global buffer")
+        ),
+        "{:?}",
+        check_kernel(&k)
+    );
+}
+
+/// 16 bytes is four `u32`: two (8 bytes) and six (24 bytes) are whole words and still not a 16-byte multiple.
+#[test]
+fn eight_and_twenty_four_bytes_are_refused() {
+    for elems in [2, 6, 10] {
+        let k = kernel(BufferRole::Read, prefetch(at(0, 0), elems));
+        assert!(
+            matches!(
+                check_kernel(&k),
+                Err(KernelError::BulkCopyUnsupported { .. })
+            ),
+            "{elems}"
+        );
+    }
+}
