@@ -179,7 +179,10 @@ impl<'s, 't> Walker<'s, 't> {
             std::mem::replace(&mut self.scopes, vec![bound])
         };
         let saved_exit = std::mem::replace(&mut self.callee_exits_kernel, exits);
+        // an alias the callee declares is in scope in the callee only
+        let alias_mark = self.alias_log.len();
         let r = self.callee_body(body, ret_ty, out);
+        self.undo_aliases(alias_mark);
         self.callee_exits_kernel = saved_exit;
         if lambda {
             self.scopes.pop();
