@@ -137,3 +137,28 @@ fn a_near_miss_of_the_helper_is_not_recognised() {
         "a near miss lifted as the helper: {r:?}"
     );
 }
+
+#[test]
+fn a_block_comment_inside_the_helper_does_not_make_it_a_near_miss() {
+    let commented = HALF.replace(
+        "unsigned int assumed;",
+        "/* the previous word */ unsigned int assumed;",
+    );
+    assert_ne!(commented, HALF, "the edit applied");
+    let k = lift(&commented, "__half").expect("lifts");
+    assert_eq!(atomics(&k), 1, "{:?}", k.body);
+}
+
+#[test]
+fn the_helper_body_as_a_member_function_is_not_recognised() {
+    // the same text as a member `add` of a struct: a call through an object is lifted as written, not as the one atomic
+    let member = HALF
+        .replace("template <>\n", "")
+        .replace("__device__ __forceinline__ void add<__half>", "void add");
+    assert_ne!(member, HALF, "the edit applied");
+    let src = format!(
+        "struct H {{ {member} }};\nvoid k(__half* out, const __half* in) {{ H h; h.add(out + 1, in[0]); }}"
+    );
+    let r = lift_kernel_launched(&C, &src, "k", LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    assert!(!matches!(&r, Ok(k) if atomics(k) == 1), "{r:?}");
+}
