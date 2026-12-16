@@ -111,12 +111,27 @@ fn source(h: Held) -> Vec<u8> {
         .collect()
 }
 
-fn kernel(cp: Stmt, h: Held, cols: u32) -> KernelFn {
+/// `data` is how many bytes of each 16-byte source word the fill writes (16: all of them); the rest stays unwritten, so a
+/// read of it traps.
+fn kernel(cp: Stmt, h: Held, cols: u32, data: usize) -> KernelFn {
     let per_thread = (BYTES / h.width / 128) as i64;
     let elems = (BYTES / h.width) as u32;
     let index = ScalarExpr::Add(
         Box::new(ScalarExpr::Mul(Box::new(tid()), Box::new(u(per_thread)))),
         Box::new(local(0)),
+    );
+    // the byte offset of an element within its 16-byte word is below `data`
+    let in_data = ScalarExpr::Binary(
+        BinaryOp::CmpLt,
+        Box::new(ScalarExpr::Binary(
+            BinaryOp::BitAnd,
+            Box::new(ScalarExpr::Mul(
+                Box::new(local(1)),
+                Box::new(u(h.width as i64)),
+            )),
+            Box::new(u(15)),
+        )),
+        Box::new(u(data as i64)),
     );
     let fill = counted(
         0,
@@ -126,16 +141,22 @@ fn kernel(cp: Stmt, h: Held, cols: u32) -> KernelFn {
                 local: 1,
                 init: index,
             },
-            Stmt::Load {
-                local: 2,
-                place: buf(0, local(1)),
-            },
-            Stmt::Store {
-                place: alloc(0, local(1)),
-                value: local(2),
-            },
-            Stmt::ProxyFence {
-                space: MemorySpace::Shared,
+            Stmt::If {
+                cond: in_data,
+                then: Block(vec![
+                    Stmt::Load {
+                        local: 2,
+                        place: buf(0, local(1)),
+                    },
+                    Stmt::Store {
+                        place: alloc(0, local(1)),
+                        value: local(2),
+                    },
+                    Stmt::ProxyFence {
+                        space: MemorySpace::Shared,
+                    },
+                ]),
+                els: Block(vec![]),
             },
         ],
     );
@@ -282,7 +303,12 @@ const SBO: usize = 256;
 
 fn check_plain(h: Held, start_bytes: usize) {
     let first_elems = (start_bytes / h.width) as i64;
-    let k = kernel(cp(None, first_elems, layout(LBO as u32, SBO as u32)), h, 8);
+    let k = kernel(
+        cp(None, first_elems, layout(LBO as u32, SBO as u32)),
+        h,
+        8,
+        16,
+    );
     let out = run(&k, h).unwrap_or_else(|e| panic!("{h:?} first {first_elems}: {e:?}"));
     let src = source(h);
     let base = start_bytes;
@@ -323,7 +349,12 @@ fn decompression_reads_the_same_bytes_at_every_source_width() {
         ] {
             for start in [0usize, 16] {
                 let first = (start / h.width) as i64;
-                let k = kernel(cp(Some(from), first, layout(LBO as u32, SBO as u32)), h, 8);
+                let k = kernel(
+                    cp(Some(from), first, layout(LBO as u32, SBO as u32)),
+                    h,
+                    8,
+                    16,
+                );
                 let out = run(&k, h).unwrap_or_else(|e| panic!("{h:?} {from:?}: {e:?}"));
                 let src = source(h);
                 let base = start;
@@ -348,7 +379,7 @@ fn decompression_reads_the_same_bytes_at_every_source_width() {
 fn a_four_bit_source_is_never_readable_because_nothing_can_write_it() {
     let h = NIBBLE;
     for unpack in [None, Some(Tcgen05CpUnpack::From4Bit)] {
-        let mut k = kernel(cp(unpack, 0, layout(LBO as u32, SBO as u32)), h, 8);
+        let mut k = kernel(cp(unpack, 0, layout(LBO as u32, SBO as u32)), h, 8, 16);
         let fill = k
             .body
             .0
@@ -363,5 +394,38 @@ fn a_four_bit_source_is_never_readable_because_nothing_can_write_it() {
             ),
             "{unpack:?}"
         );
+    }
+}
+
+/// Decompression reads only the data bytes of each packed word (8 for 4-bit, 12 for 6-bit); the padding is never read. Here
+/// the padding is never written, so a read of it would trap as an uninitialised read, and the result is still the
+/// expansion of the data.
+#[test]
+fn decompression_never_reads_the_padding_of_a_packed_word() {
+    for h in HELD {
+        for (from, bits) in [
+            (Tcgen05CpUnpack::From4Bit, 4),
+            (Tcgen05CpUnpack::From6Bit, 6),
+        ] {
+            let data = bits * 2;
+            let k = kernel(
+                cp(Some(from), 0, layout(LBO as u32, SBO as u32)),
+                h,
+                8,
+                data,
+            );
+            let out = run(&k, h).unwrap_or_else(|e| panic!("{h:?} {from:?}: {e:?}"));
+            let src = source(h);
+            for lane in 0..128 {
+                for j in 0..8 {
+                    let at = word_at(lane, j / 4, LBO, SBO);
+                    assert_eq!(
+                        out[lane * 8 + j],
+                        unpacked_cell(&src, at, j % 4, bits),
+                        "{h:?} {from:?} lane {lane} column {j}"
+                    );
+                }
+            }
+        }
     }
 }
