@@ -206,7 +206,8 @@ fn a_gather_with_a_stated_second_output_reads_once_and_stores_twice() {
 
 #[test]
 fn a_scatter_add_with_a_stated_second_output_stores_both_at_one_address() {
-    for dtype in [ElementKind::I32] {
+    {
+        let dtype = ElementKind::I32;
         let (src, dst) = ([6, 2], [4, 2]);
         let single = OpDef::scatter_add("s", &[dtype], 0, ElementKind::I32);
         let multi = with_double(single.clone());
@@ -313,7 +314,7 @@ fn a_sub_byte_element_flows_to_both_outputs() {
     let ops = [d([2, 2]), d([2, 2]), d([2, 2])];
     // four nibbles 1,2,3,4 packed low nibble first
     let x = TypedBuffer::new(ElementKind::I4, vec![2, 2], vec![2, 1], vec![0x21, 0x43]);
-    let out = run(&op, &ops, &[x.clone()]);
+    let out = run(&op, &ops, std::slice::from_ref(&x));
     eprintln!(
         "sub-byte out bytes: {:x?} {:x?}",
         out[0].bytes, out[1].bytes
