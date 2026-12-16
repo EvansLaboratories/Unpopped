@@ -381,7 +381,7 @@ fn decompression_reads_through_the_swizzle() {
             (Tcgen05CpUnpack::From4Bit, 4),
             (Tcgen05CpUnpack::From6Bit, 6),
         ] {
-            let k = kernel(cp_unpack(Tcgen05CpShape::L128B256, from, l.clone()), 0, 8);
+            let k = kernel(cp_unpack(Tcgen05CpShape::L128B256, from, l), 0, 8);
             let out = run(&k).expect("the swizzled decompressing copy runs");
             for lane in 0..128 {
                 for j in 0..8 {
