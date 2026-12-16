@@ -281,6 +281,17 @@ fn dot_and_trans_decline_by_name_and_a_malformed_program_is_refused_by_rule() {
         },
         "not `f32`",
     );
+    let store = |offsets: u32, mask: Option<u32>| TileStmt::Store {
+        buffer: 1,
+        offsets: X::Var(offsets),
+        value: X::Var(3),
+        mask: mask.map(X::Var),
+    };
+    bad(
+        &|p| p.body[4] = store(2, Some(1)),
+        "offsets that are not `u32`",
+    );
+    bad(&|p| p.body[4] = store(0, Some(0)), "not a predicate");
 }
 
 /// `out[i] = x[i] - 1` where `i < n`, and the fill `7.5` minus 1 elsewhere: a subtraction and a masked load's fill value,
