@@ -172,3 +172,35 @@ fn each_comparison_rule_refuses_in_its_own_words() {
         Err(KernelError::UseBeforeLet { local: 1 })
     );
 }
+
+/// Pointers into two allocations never compare equal, at any offset; into one, by offset.
+#[test]
+fn pointers_into_two_allocations_are_not_equal() {
+    use unpopped::exec::{AllocDecl, Extent};
+    use unpopped::kernel::{PtrBase as B, PtrExpr as E};
+    let at_alloc = |local, alloc| Stmt::SetPtr {
+        local,
+        value: E::Base {
+            base: B::Alloc(alloc),
+            index: n(0),
+        },
+    };
+    let body = vec![
+        at_alloc(0, 0),
+        at_alloc(1, 1),
+        at_alloc(2, 0),
+        compare(3, PtrCompareOp::Eq, 0, 1),
+        compare(4, PtrCompareOp::Eq, 0, 2),
+        flag(0, 3),
+        flag(1, 4),
+    ];
+    let mut k = kernel(body);
+    for l in 0..3 {
+        k.locals[l] = LocalDecl::pointer(U32, MemorySpace::Shared);
+    }
+    k.allocs = vec![
+        AllocDecl::new("a", MemorySpace::Shared, U32, Extent::Static(4)),
+        AllocDecl::new("b", MemorySpace::Shared, U32, Extent::Static(4)),
+    ];
+    assert_eq!(run(&k), Ok(vec![0, 1, 0, 0, 0]));
+}
