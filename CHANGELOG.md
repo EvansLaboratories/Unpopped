@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.13` — feat: the oracle interprets the swizzled K-major source of `tcgen05.cp` (U61)
+
+The unicast `tcgen05.cp` meaning (`.128x256b`, `.128x128b`) now takes a swizzled K-major `Canonical` source (32, 64 and 128 byte), through the same walk and `Swizzle<B,4,3>` XOR as the matrix descriptors of `Wgmma` and `Tcgen05Mma` (design notes 5c, 5m). An MN-major source is refused by name. Verified in `tests/kernel_tcgen05_cp_meaning.rs` against offsets computed independently from the formula, with a control that a swizzle changes the result.
+
+---
+
 ## `0.143.12` — fix: a type alias ends at the end of the block, or the inlined function, that declares it
 
 A `using X = T;` or `typedef T X;` in a block, a loop body or an inlined callee is now given back at the closing brace, so a later use of `X` means what it meant before the block.
