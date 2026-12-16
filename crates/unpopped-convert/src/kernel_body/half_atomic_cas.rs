@@ -99,7 +99,13 @@ impl<'s, 't> Walker<'s, 't> {
             byte_offset,
             elem: E::U16,
         };
-        let body = self.half_cas_body(call, op, (elem, val_f), (bits, scope))?;
+        let target = Target {
+            elem,
+            val_f,
+            bits,
+            scope,
+        };
+        let body = self.half_cas_body(call, op, target)?;
         out.push(Stmt::While {
             cond: ScalarExpr::ConstInt(1, E::I32),
             body,
@@ -108,13 +114,13 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// The body of the loop: read the element's bits, combine, stop if unchanged, compare-and-swap, stop if it took.
-    fn half_cas_body(
-        &mut self,
-        call: Node<'_>,
-        op: CasOp,
-        (elem, val_f): (E, u32),
-        (bits, scope): (Place, Scope),
-    ) -> R<Block> {
+    fn half_cas_body(&mut self, call: Node<'_>, op: CasOp, target: Target) -> R<Block> {
+        let Target {
+            elem,
+            val_f,
+            bits,
+            scope,
+        } = target;
         let [cur, cur_f, res, got] = [E::U16, E::F32, E::U16, E::U16].map(|t| self.new_local(t));
         let (cur_e, val_e) = (ScalarExpr::Local(cur_f), ScalarExpr::Local(val_f));
         let combined = match op {
@@ -150,6 +156,14 @@ impl<'s, 't> Walker<'s, 't> {
             stop_if_same(got, cur),
         ]))
     }
+}
+
+/// What the loop works on: the element type, the local holding the operand widened to `f32`, the 16-bit place and the scope.
+struct Target {
+    elem: E,
+    val_f: u32,
+    bits: Place,
+    scope: Scope,
 }
 
 /// `if (a == b) break;` on two locals.
