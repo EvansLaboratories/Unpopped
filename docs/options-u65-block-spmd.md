@@ -28,6 +28,6 @@ A now (it needs no read: a field), B **after the patent read**, as a sub-lane's 
 
 ## Review
 
-A review is routed (pm-kernels). **No review exists for this row; this note builds nothing.**
+A review is routed (pm-kernels). **Status 2026-12-16: option B slice 1 is built** (`unpopped::tile_program`; ROADMAP U65), after the review this note required (filed privately). It is the slice this note recommends: one layout per tile shape, tiles are values (no operator makes a tile-element type), no layout propagation or conversion, `dot` and `trans` declined by name. Anything past that waits for its own review.
 
 — lane: unpopped-leaves

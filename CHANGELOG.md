@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.8` — feat: a block-level `TileProgram` and its lowering to a thread kernel (U65 option B, first slice)
+
+`unpopped::tile_program` adds a block's program over tiles of one length (element-wise operations, `where`, masked load and store, a whole-tile `sum` with a stated tree order), a checker, an array interpreter, and `lower_block_spmd`, which returns an ordinary `KernelFn`; the lowered kernel on the launch oracle equals the interpreter. `dot` and `trans` decline by name. Additive: no existing type or emitter changes.
+
+---
+
 ## `0.143.7` — the Baracuda half-precision atomic add helper lifts as one atomic add (U19, U115)
 
 The C walker lifts a call of the Baracuda `add<__half>` or `add<__nv_bfloat16>` helper, a 32-bit compare-and-swap loop on the word containing the 16-bit element reached by masking its address, as the one `AtomicRmw` `Add` on the `F16` or `Bf16` element it stands for; the integer address, the mask and the loop do not appear in the lifted kernel. Only those two bodies, word for word with comments and white space aside, are recognised: a near miss is lifted as written, and a general compare-and-swap loop is not recognised. The float-band rule of `AtomicRmw` applies (accumulation order is unspecified). Covered by `kernel_body_half_atomic_add.rs`.

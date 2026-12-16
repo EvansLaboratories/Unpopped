@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! A block-level program and its lowering to the thread layer (ROADMAP U65, option B, slice 1; `docs/options-u65-block-spmd.md`).
+//!
+//! A [`TileProgram`] is one **block's** program: its values are **tiles** of one length (`tile` elements), not per-thread scalars.
+//! [`lower_block_spmd`] turns it into an ordinary [`KernelFn`](crate::kernel::KernelFn) (no new statement, no new expression node, no emitter change), and
+//! [`interpret`] runs it directly on arrays: the lowered kernel on the launch oracle must equal the interpreter.
+//!
+//! **The first slice is deliberately small.** One rank-1 tile shape per program, one blocked layout (element `e` of a tile lives in
+//! slot `e / block` of thread `e % block`, so neighbouring elements sit in neighbouring threads), element-wise operations and
+//! `where`, a masked load and store, and a whole-tile `sum` as a `Shared` tree with a `Barrier`. **The order of that tree is part of
+//! the answer and is stated:** a thread first adds its own slots in order (slot 0, then 1, ...), then the threads add pairwise by
+//! halving (`sh[t] += sh[t + s]` for `s = block / 2, block / 4, ..., 1`), and the result is `sh[0]`, read by every thread.
+//! **A tile is a value**, not a view of a tensor: there is no operator that decomposes a tensor into tiles, and no layout is
+//! assigned, converted or propagated. `dot` and `trans` exist so a front end can say them, and are declined by name.
+//!
+//! **Why every add of the sum is its own statement.** The launch oracle evaluates an expression at `f64` and rounds once per
+//! statement (`kernel_eval`'s `settle`), as serial C does for a `float` variable. A nested `(a + b) + c` is therefore not the same
+//! `f32` answer as `a + b` then `+ c`; the stated order is only the stated order if each step is rounded where it is written, so
+//! the lowering binds each step to a local. A test with data where the two differ guards it.
+
+use crate::kernel::BufferRole;
+use unpopped_vocab::ElementKind;
+
+const F32: ElementKind = ElementKind::F32;
+const U32: ElementKind = ElementKind::U32;
+
+/// The kind of a tile's elements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileKind {
+    /// `f32` data.
+    F32,
+    /// `u32` indices and sizes.
+    U32,
+    /// A predicate (a comparison's result): only a mask or a `where` condition takes one.
+    Bool,
+}
+
+/// A parameter of a [`TileProgram`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TileParam {
+    /// An `f32` buffer.
+    Buffer {
+        /// Name, for diagnostics.
+        name: String,
+        /// What the program does with it.
+        role: BufferRole,
+    },
+    /// A `u32` scalar, the same for every element.
+    Scalar {
+        /// Name, for diagnostics.
+        name: String,
+    },
+}
+
+/// A tile value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TileExpr {
+    /// A tile bound by [`TileStmt::Let`].
+    Var(u32),
+    /// `0, 1, ..., tile - 1` (`u32`).
+    Arange,
+    /// The block's index along the grid's first axis, on every element (`u32`).
+    ProgramId,
+    /// A scalar parameter (by parameter index), on every element (`u32`).
+    Scalar(u32),
+    /// An `f32` constant on every element.
+    ConstF(f32),
+    /// A `u32` constant on every element.
+    ConstU(u32),
+    /// Element-wise sum (both `f32` or both `u32`).
+    Add(Box<TileExpr>, Box<TileExpr>),
+    /// Element-wise difference.
+    Sub(Box<TileExpr>, Box<TileExpr>),
+    /// Element-wise product.
+    Mul(Box<TileExpr>, Box<TileExpr>),
+    /// Element-wise `a < b` (both `f32` or both `u32`), a predicate.
+    Lt(Box<TileExpr>, Box<TileExpr>),
+    /// Element-wise `where(cond, a, b)`.
+    Where(Box<TileExpr>, Box<TileExpr>, Box<TileExpr>),
+    /// `buffer[offsets]` where `mask` holds and `other` elsewhere; where the mask is false the memory is not touched.
+    Load {
+        /// The buffer parameter.
+        buffer: u32,
+        /// `u32` element offsets.
+        offsets: Box<TileExpr>,
+        /// The predicate, if any (every element loads without one).
+        mask: Option<Box<TileExpr>>,
+        /// The value where the mask is false.
+        other: f32,
+    },
+    /// The sum of every element of an `f32` tile, in the stated tree order, on every element of the result.
+    Sum(Box<TileExpr>),
+    /// A matrix product of two tiles. **Declined by name** in this slice.
+    Dot(Box<TileExpr>, Box<TileExpr>),
+    /// A transpose. **Declined by name** in this slice (it needs a layout conversion).
+    Trans(Box<TileExpr>),
+}
+
+/// A statement of a [`TileProgram`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum TileStmt {
+    /// Bind tile `var` to `value`.
+    Let(u32, TileExpr),
+    /// `buffer[offsets] = value` where `mask` holds; where it is false the memory is not touched.
+    Store {
+        /// The buffer parameter.
+        buffer: u32,
+        /// `u32` element offsets.
+        offsets: TileExpr,
+        /// The `f32` value.
+        value: TileExpr,
+        /// The predicate, if any.
+        mask: Option<TileExpr>,
+    },
+}
+
+/// One block's program over tiles of `tile` elements, run by `block` threads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TileProgram {
+    /// Name, for the lowered kernel.
+    pub name: String,
+    /// Buffers and scalars, in launch order.
+    pub params: Vec<TileParam>,
+    /// Threads per block: a power of two.
+    pub block: u32,
+    /// Elements per tile: a positive multiple of `block`.
+    pub tile: u32,
+    /// The statements.
+    pub body: Vec<TileStmt>,
+}
+
+/// Why a program is refused, or an operation declined.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TileError {
+    /// The program is ill-formed (the message names the rule).
+    Malformed(&'static str),
+    /// Well-formed, and an operation this slice does not lower (a named decline, not a defect).
+    Declined(&'static str),
+}
+
+impl TileProgram {
+    /// A program with no statements.
+    #[must_use]
+    pub fn new(name: impl Into<String>, params: Vec<TileParam>, block: u32, tile: u32) -> Self {
+        Self {
+            name: name.into(),
+            params,
+            block,
+            tile,
+            body: Vec::new(),
+        }
+    }
+}
+
+type Kinds = Vec<Option<TileKind>>;
+
+fn var_slot(vars: &mut Kinds, v: u32) -> &mut Option<TileKind> {
+    let i = v as usize;
+    if vars.len() <= i {
+        vars.resize(i + 1, None);
+    }
+    &mut vars[i]
+}
+
+/// The kind of `e`, or why it is refused.
+fn kind_of(p: &TileProgram, vars: &Kinds, e: &TileExpr) -> Result<TileKind, TileError> {
+    use TileExpr as X;
+    let same = |a: &X, b: &X, why: &'static str| same_kind(p, vars, a, b, why);
+    match e {
+        X::Var(v) => vars
+            .get(*v as usize)
+            .copied()
+            .flatten()
+            .ok_or(TileError::Malformed(
+                "a tile variable used before it is bound",
+            )),
+        X::Arange | X::ProgramId | X::ConstU(_) => Ok(TileKind::U32),
+        X::Scalar(i) => match p.params.get(*i as usize) {
+            Some(TileParam::Scalar { .. }) => Ok(TileKind::U32),
+            _ => Err(TileError::Malformed(
+                "a scalar read of a parameter that is not a scalar",
+            )),
+        },
+        X::ConstF(_) => Ok(TileKind::F32),
+        X::Add(a, b) | X::Sub(a, b) | X::Mul(a, b) => same(
+            a,
+            b,
+            "an arithmetic operation on tiles of different kinds, or on a predicate",
+        ),
+        X::Lt(a, b) => {
+            same(a, b, "a comparison of tiles of different kinds").map(|_| TileKind::Bool)
+        }
+        X::Where(c, a, b) => where_kind(p, vars, [c, a, b]),
+        X::Load {
+            buffer,
+            offsets,
+            mask,
+            ..
+        } => {
+            buffer_param(p, *buffer, false)?;
+            offsets_ok(p, vars, offsets, mask.as_deref())?;
+            Ok(TileKind::F32)
+        }
+        X::Sum(a) => match kind_of(p, vars, a)? {
+            TileKind::F32 => Ok(TileKind::F32),
+            _ => Err(TileError::Malformed("a `sum` of a tile that is not `f32`")),
+        },
+        X::Dot(..) | X::Trans(_) => Err(declined(e)),
+    }
+}
+
+/// A `where` over a predicate and two tiles of one kind.
+fn where_kind(
+    p: &TileProgram,
+    vars: &Kinds,
+    [c, a, b]: [&TileExpr; 3],
+) -> Result<TileKind, TileError> {
+    if kind_of(p, vars, c)? != TileKind::Bool {
+        return Err(TileError::Malformed(
+            "a `where` condition that is not a predicate",
+        ));
+    }
+    same_kind(p, vars, a, b, "a `where` over tiles of different kinds")
+}
+
+/// The kind both operands share (`f32` or `u32`), or `why`.
+fn same_kind(
+    p: &TileProgram,
+    vars: &Kinds,
+    a: &TileExpr,
+    b: &TileExpr,
+    why: &'static str,
+) -> Result<TileKind, TileError> {
+    match (kind_of(p, vars, a)?, kind_of(p, vars, b)?) {
+        (TileKind::F32, TileKind::F32) => Ok(TileKind::F32),
+        (TileKind::U32, TileKind::U32) => Ok(TileKind::U32),
+        _ => Err(TileError::Malformed(why)),
+    }
+}
+
+/// The named decline of `dot` and of `trans`.
+pub(super) fn declined(e: &TileExpr) -> TileError {
+    TileError::Declined(match e {
+        TileExpr::Dot(..) => "dot: a matrix product of tiles is not lowered in this slice",
+        _ => "trans: a transpose needs a layout conversion, which this slice does not do",
+    })
+}
+
+fn buffer_param(p: &TileProgram, i: u32, store: bool) -> Result<(), TileError> {
+    match p.params.get(i as usize) {
+        Some(TileParam::Buffer { role, .. }) => {
+            let ok = if store { role.writes() } else { role.reads() };
+            if ok {
+                Ok(())
+            } else {
+                Err(TileError::Malformed(if store {
+                    "a store to a buffer that is not writable"
+                } else {
+                    "a load from a buffer that is not readable"
+                }))
+            }
+        }
+        _ => Err(TileError::Malformed(
+            "a buffer access of a parameter that is not a buffer",
+        )),
+    }
+}
+
+fn offsets_ok(
+    p: &TileProgram,
+    vars: &Kinds,
+    offsets: &TileExpr,
+    mask: Option<&TileExpr>,
+) -> Result<(), TileError> {
+    if kind_of(p, vars, offsets)? != TileKind::U32 {
+        return Err(TileError::Malformed("element offsets that are not `u32`"));
+    }
+    match mask {
+        Some(m) if kind_of(p, vars, m)? != TileKind::Bool => {
+            Err(TileError::Malformed("a mask that is not a predicate"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Check `p`: shape rules, then every statement's kinds. A [`TileError::Declined`] is a well-formed program this slice does not
+/// lower.
+///
+/// # Errors
+/// [`TileError::Malformed`] naming the rule, or [`TileError::Declined`].
+pub fn check_tile_program(p: &TileProgram) -> Result<(), TileError> {
+    if p.block == 0 || !p.block.is_power_of_two() {
+        return Err(TileError::Malformed("the block size is not a power of two"));
+    }
+    if p.tile == 0 || p.tile % p.block != 0 {
+        return Err(TileError::Malformed(
+            "the tile length is not a positive multiple of the block size",
+        ));
+    }
+    let mut vars: Kinds = Vec::new();
+    for s in &p.body {
+        match s {
+            TileStmt::Let(v, e) => {
+                let kind = kind_of(p, &vars, e)?;
+                *var_slot(&mut vars, *v) = Some(kind);
+            }
+            TileStmt::Store {
+                buffer,
+                offsets,
+                value,
+                mask,
+            } => {
+                buffer_param(p, *buffer, true)?;
+                offsets_ok(p, &vars, offsets, mask.as_ref())?;
+                if kind_of(p, &vars, value)? != TileKind::F32 {
+                    return Err(TileError::Malformed("a stored value that is not `f32`"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+mod interp;
+mod lower;
+
+pub use interp::{TileArg, interpret};
+pub use lower::lower_block_spmd;
