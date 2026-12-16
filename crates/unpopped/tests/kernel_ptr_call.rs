@@ -175,9 +175,12 @@ fn a_call_checks_the_space_the_element_type_and_that_the_local_is_set() {
 }
 
 #[test]
-fn a_pointer_parameter_is_for_called_functions_and_is_never_set() {
-    // nothing calls `put`: the host would have to supply the pointer
-    assert!(unpopped::kernel::check_kernel(&put(BufferRole::ReadWrite, G)).is_err());
+fn a_pointer_parameter_is_never_set() {
+    // a launched entry takes a stated-space pointer too (bound at launch, `kernel_entry_pointer.rs`); Generic stays refused
+    assert!(unpopped::kernel::check_kernel(&put(BufferRole::ReadWrite, G)).is_ok());
+    assert!(
+        unpopped::kernel::check_kernel(&put(BufferRole::ReadWrite, MemorySpace::Generic)).is_err()
+    );
     // the callee sets its own pointer parameter
     let mut set = put(BufferRole::ReadWrite, G);
     set.body.0.insert(

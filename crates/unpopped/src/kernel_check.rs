@@ -117,11 +117,6 @@ pub(crate) fn check_kernel_with(
                     match f.pointer {
                         None => declare_param_local(k, &mut sc, f.ty, f.local)?,
                         Some((space, _)) => {
-                            if entry {
-                                return Err(KernelError::TypeMismatch {
-                                    what: "a pointer field on a function nothing calls (the host supplies no pointer)",
-                                });
-                            }
                             pointer::declare_param(k, &mut sc, (f.ty, space), f.local)?;
                         }
                     }
@@ -130,11 +125,6 @@ pub(crate) fn check_kernel_with(
             ParamKind::Pointer {
                 elem, space, local, ..
             } => {
-                if entry {
-                    return Err(KernelError::TypeMismatch {
-                        what: "a pointer parameter on a function nothing calls (the host supplies no pointer)",
-                    });
-                }
                 pointer::declare_param(k, &mut sc, (*elem, *space), *local)?;
             }
             ParamKind::Buffer { .. } | ParamKind::PtrArray { .. } => {}

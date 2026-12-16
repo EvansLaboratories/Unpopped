@@ -45,7 +45,8 @@ use super::{
 use crate::cast_ref::Num;
 use crate::ir::{BinaryOp, CastSpec, Saturation, ScalarExpr, UnaryOp};
 use crate::kernel::{
-    AtomicOp, Block, KernelFn, ParamKind, Place, PrintPart, SpecValue, Stmt, check_kernel,
+    AtomicOp, Block, BufferRole, KernelFn, ParamKind, Place, PrintPart, PtrBase, SpecValue, Stmt,
+    check_kernel,
 };
 use crate::types::{self, Ty, map_children};
 use crate::wide_int::W256;
@@ -122,6 +123,11 @@ pub enum KernelArg {
     /// A pointer-array parameter (ROADMAP U107): per pointer, the buffer parameter it names (by parameter index) and an element
     /// offset into it. Each named parameter must be a buffer of the array's element type whose role allows the array's.
     PtrArray(Vec<(u32, i64)>),
+    /// A pointer parameter of a launched entry function, or a pointer field of a struct parameter: the buffer parameter it
+    /// names (by parameter index) and an element offset into it. That parameter must be a buffer of the pointer's element
+    /// type whose role allows the pointer's role. The binding is a named buffer and an offset; nothing is read from the
+    /// pointer's space.
+    Ptr(u32, i64),
 }
 
 pub(super) enum Flow {
@@ -217,14 +223,51 @@ pub fn run_kernel(k: &KernelFn, args: &mut [KernelArg]) -> Result<(), KernelTrap
 /// Refuse arguments that reach the storage of a `restrict` parameter of `k` by a second binding (a pointer array naming it).
 /// This is the whole check of [`KernelFn::restrict_params`]: it reads the bindings, not the accesses.
 pub(super) fn check_restrict_bindings(k: &KernelFn, args: &[KernelArg]) -> Result<(), KernelTrap> {
+    let restricted = |param: u32| {
+        k.restrict_params
+            .contains(&param)
+            .then_some(KernelTrap::RestrictAliased { param })
+    };
     for a in args {
-        let KernelArg::PtrArray(pointers) = a else {
-            continue;
+        let named: Vec<u32> = match a {
+            KernelArg::PtrArray(pointers) => pointers.iter().map(|(p, _)| *p).collect(),
+            KernelArg::Ptr(p, _) => vec![*p],
+            KernelArg::Struct(vals) => vals
+                .iter()
+                .filter_map(|v| match v {
+                    KernelArg::Ptr(p, _) => Some(*p),
+                    _ => None,
+                })
+                .collect(),
+            _ => continue,
         };
-        if let Some(&(param, _)) = pointers.iter().find(|(p, _)| k.restrict_params.contains(p)) {
-            return Err(KernelTrap::RestrictAliased { param });
+        if let Some(t) = named.into_iter().find_map(restricted) {
+            return Err(t);
         }
     }
+    Ok(())
+}
+
+/// The entry function's pointer `local` (of `elem`, used as `role`) bound to element `at` of buffer parameter `target`.
+fn bind_entry_pointer(
+    k: &KernelFn,
+    locals: &mut [Option<Val>],
+    (local, elem, role): (u32, ElementKind, BufferRole),
+    target: u32,
+    at: i64,
+) -> Result<(), KernelTrap> {
+    let allowed = match k.params.get(target as usize).map(|p| &p.kind) {
+        Some(ParamKind::Buffer {
+            elem: e, role: r, ..
+        }) => *e == elem && (!role.reads() || r.reads()) && (!role.writes() || r.writes()),
+        _ => false,
+    };
+    if !allowed {
+        return Err(KernelTrap::ArgMismatch(
+            "a pointer argument names no buffer parameter of its element type and role",
+        ));
+    }
+    locals[local as usize] = Some(Val::Ptr(PtrBase::Buffer(target), at));
     Ok(())
 }
 
@@ -395,13 +438,8 @@ impl<'a> Machine<'a> {
 
     pub(super) fn bind_args(&mut self) -> Result<(), KernelTrap> {
         let base = self.dev_base();
-        for (i, (p, a)) in self
-            .k
-            .params
-            .iter()
-            .zip(self.args[base..].iter())
-            .enumerate()
-        {
+        let k = self.k;
+        for (i, (p, a)) in k.params.iter().zip(self.args[base..].iter()).enumerate() {
             // a specialization constant is built in: the oracle binds its default whatever the launch slot holds
             if let (Some(sc), ParamKind::Scalar { ty, local }) = (
                 self.k.spec_consts.iter().find(|c| c.param as usize == i),
@@ -418,6 +456,21 @@ impl<'a> Machine<'a> {
                     if fields.len() == vals.len() =>
                 {
                     for (f, v) in fields.iter().zip(vals) {
+                        if let Some((_, role)) = f.pointer {
+                            let KernelArg::Ptr(target, at) = v else {
+                                return Err(KernelTrap::ArgMismatch(
+                                    "a pointer field needs a named buffer and an offset",
+                                ));
+                            };
+                            bind_entry_pointer(
+                                k,
+                                &mut self.locals,
+                                (f.local, f.ty, role),
+                                *target,
+                                *at,
+                            )?;
+                            continue;
+                        }
                         match v {
                             KernelArg::Int(x) if types::int_range(f.ty).is_some() => {
                                 self.locals[f.local as usize] = Some(int_val(*x, f.ty));
@@ -434,6 +487,12 @@ impl<'a> Machine<'a> {
                     }
                 }
                 (ParamKind::Buffer { elem, .. }, KernelArg::Buffer(b)) if b.dtype == *elem => {}
+                (
+                    ParamKind::Pointer {
+                        elem, role, local, ..
+                    },
+                    KernelArg::Ptr(target, at),
+                ) => bind_entry_pointer(k, &mut self.locals, (*local, *elem, *role), *target, *at)?,
                 (ParamKind::PtrArray { len, .. }, KernelArg::PtrArray(v))
                     if v.len() == *len as usize =>
                 {
