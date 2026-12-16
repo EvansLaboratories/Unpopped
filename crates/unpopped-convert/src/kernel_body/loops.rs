@@ -338,6 +338,38 @@ impl<'s, 't> Walker<'s, 't> {
             && (down || !self.launch_fold(start).is_some_and(|v| v >= 0)))
     }
 
+    /// Whether converting the bound to the counter's type can change the comparison C makes. C compares in the common type of the
+    /// counter and the bound; the counted `For` compares in the counter's, so the two agree only if every value the bound can have,
+    /// seen in the common type, is a value of the counter's type. A bound of a wider or an unsigned type (`int i < unsigned n`,
+    /// `unsigned i < unsigned long long n`) can be above the counter's maximum and would wrap, to fewer iterations than C runs
+    /// (none at all for a bound of exactly `2^32`). A constant that fits is exact. Signed with signed is left alone: past the
+    /// counter's maximum the C loop overflows a signed integer, which is the program's own undefined behaviour.
+    fn bound_may_wrap(&mut self, ty: E, bt: E, be: &ScalarExpr, b: Node<'_>) -> R<bool> {
+        let (Some((tlo, thi)), Some((blo, bhi))) = (int_range(ty), int_range(bt)) else {
+            return Ok(false);
+        };
+        if tlo < 0 && blo < 0 {
+            return Ok(false);
+        }
+        if self
+            .launch_fold(be)
+            .is_some_and(|v| (tlo..=thi).contains(&v))
+        {
+            return Ok(false);
+        }
+        let common = self.common_type(ty, bt, b)?;
+        let Some((clo, chi)) = int_range(common) else {
+            return Ok(false);
+        };
+        // the bound's values in the common type: its own range if that fits there, else any value of the common type (a wrap)
+        let (slo, shi) = if blo >= clo && bhi <= chi {
+            (blo, bhi)
+        } else {
+            (clo, chi)
+        };
+        Ok(slo < tlo || shi > thi)
+    }
+
     /// The pieces of `for (T i = a; i < b; i += s) body`, or `None` for any other shape.
     #[allow(
         clippy::type_complexity,
@@ -391,6 +423,9 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(None);
         }
         if self.compares_unsigned(ty, bt, b, down, &a)? {
+            return Ok(None);
+        }
+        if self.bound_may_wrap(ty, bt, &be, b)? {
             return Ok(None);
         }
         let be = self.convert(be, bt, ty, b)?;

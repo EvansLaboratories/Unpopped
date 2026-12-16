@@ -276,7 +276,31 @@ fn alias_of(n: Node<'_>, src: &str) -> Option<(String, String)> {
     Some((text(name, src).to_string(), ty))
 }
 
+/// What one `using X = T;` replaced: the alias `X` had before, and the `X::member` functions it removed.
+pub(super) struct AliasUndo<'t> {
+    name: String,
+    previous: Option<String>,
+    members: Vec<(String, Node<'t>)>,
+}
+
 impl<'s, 't> Walker<'s, 't> {
+    /// Give back every alias declared since the log had `mark` entries, innermost first (a type alias is in scope to the end of its
+    /// block, as in C++; an alias of the same name outside the block is what is seen after it).
+    pub(super) fn undo_aliases(&mut self, mark: usize) {
+        while self.alias_log.len() > mark {
+            let Some(u) = self.alias_log.pop() else {
+                return;
+            };
+            let prefix = format!("{}::", u.name);
+            self.functions.retain(|k, _| !k.starts_with(&prefix));
+            self.functions.extend(u.members);
+            match u.previous {
+                Some(t) => self.type_aliases.insert(u.name, t),
+                None => self.type_aliases.remove(&u.name),
+            };
+        }
+    }
+
     /// The element type a C type name denotes, through the aliases in scope.
     pub(super) fn ctype(&self, t: &str) -> Result<E, String> {
         let mut t = t.to_string();
@@ -426,6 +450,18 @@ impl<'s, 't> Walker<'s, 't> {
                 // an alias of a struct is also a way to call its static members (`using DT = Lse__t0; DT::load(x)`)
                 let target = self.resolve_alias_text(&ty);
                 let prefix = format!("{name}::");
+                // remember what this alias replaces: its block gives it back at the closing brace
+                let members = self
+                    .functions
+                    .iter()
+                    .filter(|(k, _)| k.starts_with(&prefix))
+                    .map(|(k, f)| (k.clone(), *f))
+                    .collect();
+                self.alias_log.push(AliasUndo {
+                    name: name.clone(),
+                    previous: self.type_aliases.get(&name).cloned(),
+                    members,
+                });
                 self.functions.retain(|k, _| !k.starts_with(&prefix));
                 // a struct named through namespaces (`a::b::Acc__t0`) is registered by its own name
                 let own = format!("{}::", target.rsplit("::").next().unwrap_or(&target));
