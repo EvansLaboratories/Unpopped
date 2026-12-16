@@ -248,6 +248,11 @@ fn each_peer_rule_names_itself() {
     ));
     k.locals[2] = LocalDecl::pointer(I32, MemorySpace::Global);
     peer_pointer_error(&k, "not into Shared memory");
+}
+
+/// The source pointer must be set, and the rank an integer.
+#[test]
+fn a_peer_needs_a_set_source_and_an_integer_rank() {
     // the source pointer was never set
     let unset = vec![Stmt::SetPtr {
         local: 3,
