@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.3` — an `I32` source C on an integer-policy contraction (CUTLASS 31, CUDA 44)
+
+An `I8`/`U8` contraction under `AccumSpec::Int32` or `Int32Sat` now takes the epilogue `Reduced(0) + Input(i)`, with `Input(i)` an ordinary `[M, N]` `I32` extra input: no role hint, no key coordinate, no `OpAttrs` field, no key change. `Int32` wraps the sum to 32 bits, `Int32Sat` clamps it. A C of another dtype or any other epilogue is still `IntegerPolicyMismatch`, now naming which. `tests/contraction_int32_source_c.rs` pins it; the float case (`contraction_full_c.rs`) and the kernel layer (`kernel_gemm_mixed_dtype.rs`) were already covered.
+
+---
+
 ## `0.143.2` — added
 
 A `static_cast<T>(x)` in a counted `for` loop's bound or step lifts: it is a conversion of `x`, checked as `x` is, not a function call. A loop whose bound or step calls a function, or casts a variable the loop assigns, is still refused. Verified by `tests/kernel_body_loop_cast_step.rs`.
