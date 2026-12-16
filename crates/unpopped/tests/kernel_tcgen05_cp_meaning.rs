@@ -162,7 +162,12 @@ fn kernel(cp: Stmt, read_col: i64, cols: u32) -> KernelFn {
     )
     .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
     k.allocs = vec![
-        AllocDecl::new("src", MemorySpace::Shared, U32, Extent::Static(WORDS as u32)),
+        AllocDecl::new(
+            "src",
+            MemorySpace::Shared,
+            U32,
+            Extent::Static(WORDS as u32),
+        ),
         AllocDecl::new("tmem", MemorySpace::Tensor, U32, Extent::Static(128 * 32)),
         AllocDecl::new(
             "bar",
@@ -191,12 +196,7 @@ fn run(k: &KernelFn) -> Result<Vec<u32>, KernelTrap> {
     assert_eq!(check_kernel(k), Ok(()));
     let input: Vec<u8> = (0..WORDS).flat_map(|i| word(i).to_le_bytes()).collect();
     let mut args = [
-        KernelArg::Buffer(TypedBuffer::new(
-            U32,
-            vec![WORDS as i64],
-            vec![1],
-            input,
-        )),
+        KernelArg::Buffer(TypedBuffer::new(U32, vec![WORDS as i64], vec![1], input)),
         KernelArg::Buffer(TypedBuffer::new(
             U32,
             vec![128 * 8],
@@ -266,8 +266,18 @@ fn the_destination_column_moves_the_block() {
 
 #[test]
 fn a_different_offset_gives_a_different_result() {
-    let a = run(&kernel(cp(Tcgen05CpShape::L128B256, layout(128, 256), 0), 0, 8)).unwrap();
-    let b = run(&kernel(cp(Tcgen05CpShape::L128B256, layout(2048, 128), 0), 0, 8)).unwrap();
+    let a = run(&kernel(
+        cp(Tcgen05CpShape::L128B256, layout(128, 256), 0),
+        0,
+        8,
+    ))
+    .unwrap();
+    let b = run(&kernel(
+        cp(Tcgen05CpShape::L128B256, layout(2048, 128), 0),
+        0,
+        8,
+    ))
+    .unwrap();
     assert_ne!(a, b);
 }
 

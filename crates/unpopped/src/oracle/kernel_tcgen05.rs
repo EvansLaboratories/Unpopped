@@ -18,7 +18,8 @@ use super::{Val, store_val};
 use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
 use crate::kernel::{
-    Place, Stmt, Tcgen05BlockScale, Tcgen05Compress, Tcgen05CpShape, Tcgen05Reduce, Tcgen05ScaleKind, TmemShape,
+    Place, Stmt, Tcgen05BlockScale, Tcgen05Compress, Tcgen05CpShape, Tcgen05Reduce,
+    Tcgen05ScaleKind, TmemShape,
 };
 use unpopped_vocab::ElementKind;
 
@@ -450,7 +451,11 @@ impl Machine<'_> {
         let words_per_lane = match shape {
             Tcgen05CpShape::L128B256 => 2usize,
             Tcgen05CpShape::L128B128 => 1,
-            _ => return refuse("tcgen05.cp: only the unicast .128x256b and .128x128b shapes are interpreted"),
+            _ => {
+                return refuse(
+                    "tcgen05.cp: only the unicast .128x256b and .128x128b shapes are interpreted",
+                );
+            }
         };
         if *two_block {
             return refuse("tcgen05.cp: .cta_group::2 is not interpreted");
@@ -465,7 +470,9 @@ impl Machine<'_> {
             sbo,
         } = layout
         else {
-            return refuse("tcgen05.cp: only an unswizzled K-major canonical source is interpreted");
+            return refuse(
+                "tcgen05.cp: only an unswizzled K-major canonical source is interpreted",
+            );
         };
         let Place::Alloc { alloc, index } = src else {
             return refuse("tcgen05.cp: the source is not an allocation place");
