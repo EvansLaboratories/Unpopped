@@ -72,6 +72,14 @@ impl<'s, 't> Walker<'s, 't> {
                 && f.more.is_empty()
             {
                 self.param_array(&path, e, size, at, flat)?
+            } else if f.pointer
+                && f.ty.trim() == "void"
+                && f.array.is_none()
+                && f.unsupported.is_none()
+            {
+                // a `void*` field is an untyped byte pointer, as a `void*` kernel parameter is a byte buffer: the launch binds it to a
+                // byte buffer and a byte offset, and the kernel reads it through a cast
+                self.param_pointer(&path, E::U8, f.read_only, flat)
             } else if let (Ok(e), None, None, true, false) = (
                 self.ctype(&f.ty),
                 &f.array,
