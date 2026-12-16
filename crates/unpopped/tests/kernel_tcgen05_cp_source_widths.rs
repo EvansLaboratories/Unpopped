@@ -111,56 +111,60 @@ fn source(h: Held) -> Vec<u8> {
         .collect()
 }
 
-/// `data` is how many bytes of each 16-byte source word the fill writes (16: all of them); the rest stays unwritten, so a
-/// read of it traps.
-fn kernel(cp: Stmt, h: Held, cols: u32, data: usize) -> KernelFn {
+/// The fill loop: each thread copies its share of the input into the source allocation, writing only the first `data` bytes of
+/// every 16-byte source word (16: all of them); the rest stays unwritten, so a read of it traps.
+fn fill_loop(h: Held, data: usize) -> Stmt {
     let per_thread = (BYTES / h.width / 128) as i64;
-    let elems = (BYTES / h.width) as u32;
     let index = ScalarExpr::Add(
         Box::new(ScalarExpr::Mul(Box::new(tid()), Box::new(u(per_thread)))),
         Box::new(local(0)),
     );
     // the byte offset of an element within its 16-byte word is below `data`
+    let byte_in_word = ScalarExpr::Binary(
+        BinaryOp::BitAnd,
+        Box::new(ScalarExpr::Mul(
+            Box::new(local(1)),
+            Box::new(u(h.width as i64)),
+        )),
+        Box::new(u(15)),
+    );
     let in_data = ScalarExpr::Binary(
         BinaryOp::CmpLt,
-        Box::new(ScalarExpr::Binary(
-            BinaryOp::BitAnd,
-            Box::new(ScalarExpr::Mul(
-                Box::new(local(1)),
-                Box::new(u(h.width as i64)),
-            )),
-            Box::new(u(15)),
-        )),
+        Box::new(byte_in_word),
         Box::new(u(data as i64)),
     );
-    let fill = counted(
-        0,
-        per_thread,
-        vec![
-            Stmt::Let {
-                local: 1,
-                init: index,
-            },
-            Stmt::If {
-                cond: in_data,
-                then: Block(vec![
-                    Stmt::Load {
-                        local: 2,
-                        place: buf(0, local(1)),
-                    },
-                    Stmt::Store {
-                        place: alloc(0, local(1)),
-                        value: local(2),
-                    },
-                    Stmt::ProxyFence {
-                        space: MemorySpace::Shared,
-                    },
-                ]),
-                els: Block(vec![]),
-            },
-        ],
+    let copy = vec![
+        Stmt::Load {
+            local: 2,
+            place: buf(0, local(1)),
+        },
+        Stmt::Store {
+            place: alloc(0, local(1)),
+            value: local(2),
+        },
+        Stmt::ProxyFence {
+            space: MemorySpace::Shared,
+        },
+    ];
+    let guarded = Stmt::If {
+        cond: in_data,
+        then: Block(copy),
+        els: Block(vec![]),
+    };
+    let own_index = Stmt::Let {
+        local: 1,
+        init: index,
+    };
+    counted(0, per_thread, vec![own_index, guarded])
+}
+
+/// Every thread writes its `cols` read cells to `out[t * 8 ..]`.
+fn store_out(cols: u32) -> Stmt {
+    let at = ScalarExpr::Add(
+        Box::new(ScalarExpr::Mul(Box::new(tid()), Box::new(u(8)))),
+        Box::new(local(0)),
     );
-    let store_out = counted(
+    counted(
         0,
         i64::from(cols),
         vec![
@@ -169,18 +173,26 @@ fn kernel(cp: Stmt, h: Held, cols: u32, data: usize) -> KernelFn {
                 place: alloc(3, local(0)),
             },
             Stmt::Store {
-                place: buf(
-                    1,
-                    ScalarExpr::Add(
-                        Box::new(ScalarExpr::Mul(Box::new(tid()), Box::new(u(8)))),
-                        Box::new(local(0)),
-                    ),
-                ),
+                place: buf(1, at),
                 value: local(3),
             },
         ],
-    );
-    let body = vec![
+    )
+}
+
+/// Thread 0 allocates and copies; every thread reads `cols` columns back.
+fn body(cp: Stmt, fill: Stmt, cols: u32) -> Vec<Stmt> {
+    let read_back = Stmt::Tcgen05Ld {
+        src: 1,
+        col: u(0),
+        count: cols,
+        dst: 3,
+        shape: Default::default(),
+        red: None,
+        compress: None,
+        pack: false,
+    };
+    vec![
         on_thread0(vec![
             Stmt::Tcgen05Alloc { d: 1, ncols: 32 },
             Stmt::MbarInit {
@@ -200,20 +212,30 @@ fn kernel(cp: Stmt, h: Held, cols: u32, data: usize) -> KernelFn {
             bar: alloc(2, u(0)),
             parity: u(0),
         },
-        Stmt::Tcgen05Ld {
-            src: 1,
-            col: u(0),
-            count: cols,
-            dst: 3,
-            shape: Default::default(),
-            red: None,
-            compress: None,
-            pack: false,
-        },
-        store_out,
+        read_back,
+        store_out(cols),
         Stmt::barrier(Scope::Block),
         on_thread0(vec![Stmt::Tcgen05Dealloc { d: 1, ncols: 32 }]),
-    ];
+    ]
+}
+
+fn declarations(h: Held) -> Vec<AllocDecl> {
+    let elems = (BYTES / h.width) as u32;
+    vec![
+        AllocDecl::new("src", MemorySpace::Shared, h.alloc, Extent::Static(elems)),
+        AllocDecl::new("tmem", MemorySpace::Tensor, U32, Extent::Static(128 * 32)),
+        AllocDecl::new(
+            "bar",
+            MemorySpace::Shared,
+            ElementKind::U64,
+            Extent::Static(1),
+        ),
+        AllocDecl::new("frag", MemorySpace::Private, U32, Extent::Static(8)),
+    ]
+}
+
+/// `data` is how many bytes of each 16-byte source word the fill writes (16: all of them).
+fn kernel(cp: Stmt, h: Held, cols: u32, data: usize) -> KernelFn {
     let params = vec![
         Param::buffer("src_in", h.input, BufferRole::Read, Some(1)),
         Param::buffer("out", U32, BufferRole::ReadWrite, Some(1)),
@@ -224,19 +246,10 @@ fn kernel(cp: Stmt, h: Held, cols: u32, data: usize) -> KernelFn {
         LocalDecl::scalar(h.input),
         LocalDecl::scalar(U32),
     ];
-    let mut k = KernelFn::new("cp_widths", U32, params, locals, Block(body))
+    let stmts = body(cp, fill_loop(h, data), cols);
+    let mut k = KernelFn::new("cp_widths", U32, params, locals, Block(stmts))
         .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
-    k.allocs = vec![
-        AllocDecl::new("src", MemorySpace::Shared, h.alloc, Extent::Static(elems)),
-        AllocDecl::new("tmem", MemorySpace::Tensor, U32, Extent::Static(128 * 32)),
-        AllocDecl::new(
-            "bar",
-            MemorySpace::Shared,
-            ElementKind::U64,
-            Extent::Static(1),
-        ),
-        AllocDecl::new("frag", MemorySpace::Private, U32, Extent::Static(8)),
-    ];
+    k.allocs = declarations(h);
     k
 }
 
