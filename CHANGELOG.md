@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.7` — the Baracuda half-precision atomic add helper lifts as one atomic add (U19, U115)
+
+The C walker lifts a call of the Baracuda `add<__half>` or `add<__nv_bfloat16>` helper, a 32-bit compare-and-swap loop on the word containing the 16-bit element reached by masking its address, as the one `AtomicRmw` `Add` on the `F16` or `Bf16` element it stands for; the integer address, the mask and the loop do not appear in the lifted kernel. Only those two bodies, word for word with comments and white space aside, are recognised: a near miss is lifted as written, and a general compare-and-swap loop is not recognised. The float-band rule of `AtomicRmw` applies (accumulation order is unspecified). Covered by `kernel_body_half_atomic_add.rs`.
+
+The C walker flattened an array field of a by-value struct kernel parameter up to 64 elements; the limit is now 320, the size of the block tables of the multi-tensor optimiser kernels. A runtime index selects the element through a balanced `Select` tree (depth the log of the length) in place of a linear ladder, so a 320-element array lifts in about 70 ms (a linear ladder took about 360 ms and overflowed a 2 MB stack when evaluated). An index outside `0..n` still reads zero. An array past the bound still declines by name. Covered by `kernel_body_param_array_large.rs`; `kernel_body_param_arrays.rs` moves its boundary test to 320/321.
+
+---
+
 ## `0.143.6` — docs: stale ROADMAP rows brought up to date, and the U19 census wall list
 
 Rows that built work had left stale (U37 `__tanf`, U70, U104, U107, the header read note) now say what is built; the pointer-group design note marks its built pieces; a row U116 records the multiprocessor-count read and its scope; `docs/census-cuda-walls-2026-12-16.md` records what still declines in the CUDA corpus census, with its ref.
