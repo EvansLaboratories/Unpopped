@@ -428,8 +428,8 @@ impl Machine<'_> {
         Ok(())
     }
 
-    /// Run a unicast `Tcgen05Cp` (ROADMAP U61): `.128x256b` or `.128x128b`, `.cta_group::1`, no decompression, an
-    /// K-major `Canonical` source, swizzled or not (design-wgmma-descriptors.md 5m, 5c; the walk is
+    /// Run a unicast `Tcgen05Cp` (ROADMAP U61): `.128x256b` or `.128x128b`, `.cta_group::1`, with or without decompression
+    /// (`unpack`: each packed 16-byte source word expands to one 16-byte destination word), a K-major `Canonical` source, swizzled or not (design-wgmma-descriptors.md 5m, 5c; the walk is
     /// `OperandLayout::element_offset_sized`). Lane `l = 8 i + r` of the destination receives the 16-byte words at byte
     /// offsets `16 r + i SBO + c LBO` of the source (swizzled: `16 s r + i SBO + 16 c`, then the XOR), `c` in `0..2` (`.128x128b`:
     /// `c = 0` only), as the 32-bit cells `col + 4 c .. col + 4 c + 4` of that lane. The source bytes are logged
@@ -475,7 +475,7 @@ impl Machine<'_> {
 
     /// The four 32-bit cells destination word `c` of `lane` receives: source bytes `16 c .. 16 c + 16` of the lane's row
     /// (through the descriptor's K-major walk), or, with `unpack`, the 16 bytes the packed data of that source word
-    /// decompresses to (PTX ISA 9.5 9.7.18.9.1). Only the data bytes of a packed word are read, never its padding.
+    /// decompresses to (PTX ISA 9.5 9.7.18.9.1). The expanded values never depend on the padding; the read set is limited to the data words by construction, which no test pins.
     fn cp_dest_words(
         &mut self,
         alloc: u32,

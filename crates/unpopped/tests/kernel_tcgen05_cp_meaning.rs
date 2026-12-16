@@ -362,6 +362,54 @@ fn decompression_expands_each_packed_word_to_sixteen_bytes() {
     }
 }
 
+/// Decompression over a swizzled K-major source: the data bytes of each packed word are read through the swizzle's XOR.
+#[test]
+fn decompression_reads_through_the_swizzle() {
+    for (swizzle, b) in [
+        (Swizzle::B32, 1usize),
+        (Swizzle::B64, 2),
+        (Swizzle::B128, 3),
+    ] {
+        let sbo = 128usize << b;
+        let l = OperandLayout::Canonical {
+            major: Major::K,
+            swizzle,
+            lbo: None,
+            sbo: sbo as u32,
+        };
+        for (from, bits) in [
+            (Tcgen05CpUnpack::From4Bit, 4),
+            (Tcgen05CpUnpack::From6Bit, 6),
+        ] {
+            let k = kernel(cp_unpack(Tcgen05CpShape::L128B256, from, l.clone()), 0, 8);
+            let out = run(&k).expect("the swizzled decompressing copy runs");
+            for lane in 0..128 {
+                for j in 0..8 {
+                    // the 16 source bytes of word `c`, each through the swizzle, in element order
+                    let c = j / 4;
+                    let byte_at = |n: usize| {
+                        let w = swizzled_offset(lane, c, (n % 16) / 4, b, sbo);
+                        w + n % 4
+                    };
+                    let src_bit = |n: usize| (source_byte(byte_at(n / 8)) >> (n % 8)) & 1;
+                    let mut cell = 0u32;
+                    for q in 0..4 {
+                        let e = 4 * (j % 4) + q;
+                        let v = (0..bits).fold(0u8, |v, k| v | (src_bit(bits * e + k) << k));
+                        let byte = if bits == 4 { v << 2 } else { v };
+                        cell |= u32::from(byte) << (8 * q);
+                    }
+                    assert_eq!(
+                        out[lane * 8 + j],
+                        cell,
+                        "{swizzle:?} {from:?} lane {lane} column {j}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The control: the plain copy of the same source differs from the decompressing one, and the two packed formats
 /// differ from each other.
 #[test]
