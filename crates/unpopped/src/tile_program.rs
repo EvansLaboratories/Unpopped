@@ -2,7 +2,7 @@
 //! A block-level program and its lowering to the thread layer (ROADMAP U65, option B, slice 1; `docs/options-u65-block-spmd.md`).
 //!
 //! A [`TileProgram`] is one **block's** program: its values are **tiles** of one length (`tile` elements), not per-thread scalars.
-//! [`lower_block_spmd`] turns it into an ordinary [`KernelFn`] (no new statement, no new expression node, no emitter change), and
+//! [`lower_block_spmd`] turns it into an ordinary [`KernelFn`](crate::kernel::KernelFn) (no new statement, no new expression node, no emitter change), and
 //! [`interpret`] runs it directly on arrays: the lowered kernel on the launch oracle must equal the interpreter.
 //!
 //! **The first slice is deliberately small.** One rank-1 tile shape per program, one blocked layout (element `e` of a tile lives in
