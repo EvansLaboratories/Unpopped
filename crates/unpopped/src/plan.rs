@@ -969,9 +969,8 @@ mod view_gate_validate {
     }
 
     #[test]
-    #[should_panic(expected = "deferred composition")]
-    fn viewed_multi_output_rejected() {
-        // A viewed input on a multi-output op is deferred in v1.
+    fn viewed_multi_output_is_admitted() {
+        // A viewed input may feed a multi-output op (values: tests/plan_multi_output_views_offsets.rs).
         let op = OpDef::elementwise_multi(
             "dual",
             1,

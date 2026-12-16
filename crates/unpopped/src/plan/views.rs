@@ -55,9 +55,8 @@ pub(crate) fn op_has_addressing_view(op: &OpDef) -> bool {
 ///    A reduction/row-reduce/contraction op has its OWN axis machinery (reduced
 ///    axes, K-contraction, feature broadcast) that a per-input read-through would
 ///    double-count; those reject (pass through only a trivially-`Identity` view).
-/// 3. **Single-output**: a viewed input on a multi-output op is a deferred
-///    composition in v1 (the multi-store DAG × the stride remap is unproven) —
-///    reject. A viewed single-output op is the whole item-01 surface.
+/// 3. **Outputs**: a viewed input may feed a multi-output op; every output body
+///    reads the same viewed inputs (the oracle walks all outputs over one set of reads).
 /// 4. **Validity** (every view): [`View::is_valid`] against `key.rank` (a
 ///    `Permute` must be a true permutation of `0..rank`).
 /// 5. **`Permute` ⊥ `Broadcast`**: a permuted input's operand key must have an
@@ -98,13 +97,6 @@ pub(super) fn assert_valid_views(op: &OpDef, key: &StructureKey) {
          (reduced/feature axes) that a per-input read-through would double-count; a \
          view on it must be Identity",
         access_tag(&op.access)
-    );
-    assert!(
-        op.n_outputs() == 1,
-        "OpDef '{name}': a viewed input on a multi-output op ({} outputs) is a \
-         deferred composition in v1 (the multi-store DAG × the per-operand stride \
-         remap is unproven) — miss honestly",
-        op.n_outputs()
     );
     let rank = key.rank;
     for (i, v) in op.views.iter().enumerate() {
@@ -260,8 +252,8 @@ pub(crate) fn op_has_offset(op: &OpDef) -> bool {
 /// 2. **Access**: [`Access::Elementwise`]-only in v1 — a reduction/row-reduce/
 ///    contraction op has its own axis machinery a per-input indexed read would
 ///    double-count.
-/// 3. **Single-output** in v1 (the multi-store DAG × the address substitution is
-///    unproven).
+/// 3. **Outputs**: a multi-output gather is admitted when the extra outputs are stated
+///    on the op; all outputs share the one resolved index and out-of-range policy.
 /// 4. **One gathered input** in v1 — the emitter handles exactly one substituted
 ///    axis; a second data-dependent address (and combining OOB predicates across
 ///    two gathers) is deferred. Every bespoke gather/index_select/embedding
@@ -304,12 +296,6 @@ pub(super) fn assert_valid_gather(op: &OpDef, key: &StructureKey) {
          — a {}-class op has its own axis machinery that a per-input indexed read \
          would double-count",
         access_tag(&op.access)
-    );
-    assert!(
-        op.n_outputs() == 1,
-        "OpDef '{name}': a gathered input on a multi-output op ({} outputs) is a \
-         deferred composition in v1 — miss honestly",
-        op.n_outputs()
     );
     let n_gathered = op.read_index.iter().filter(|r| !r.is_direct()).count();
     assert!(
@@ -420,7 +406,8 @@ pub fn combine_legal_for_dtype(combine: WriteCombine, out_dtype: ElementKind) ->
 ///
 /// 1. **Access**: [`Access::Elementwise`]-only in v1 (a reduction/row-reduce/
 ///    contraction has its own axis machinery a scatter would double-count).
-/// 2. **Single-output** in v1.
+/// 2. **Outputs**: a multi-output scatter is admitted when the extra outputs are stated on
+///    the op; every output is stored at the same redirected address.
 /// 3. **Not also a gather** — a fused gather+scatter (address-in AND address-out)
 ///    is a deferred composition; each ships separately.
 /// 4. For the scatter role `ScatterIndexed { index_operand, axis, combine, oob,
@@ -453,12 +440,6 @@ pub(super) fn assert_valid_scatter(op: &OpDef, key: &StructureKey) {
          in v1 — a {}-class op has its own axis machinery a scattered write would \
          double-count",
         access_tag(&op.access)
-    );
-    assert!(
-        op.n_outputs() == 1,
-        "OpDef '{name}': a scattered multi-output op ({} outputs) is a deferred \
-         composition in v1 — miss honestly",
-        op.n_outputs()
     );
     assert!(
         !op_has_gather(op),
@@ -546,10 +527,8 @@ pub(super) fn assert_valid_scatter(op: &OpDef, key: &StructureKey) {
 ///    reduction/row-reduce/contraction/scan/window/sort op has role-aware
 ///    addressing (RowStreamed/ColBroadcast/RowScalar) that needs per-role offset
 ///    semantics — a single entry-bump is unsound there, so it is de-scoped.
-/// 3. **Single-output (G3)**: any `Runtime` ⇒ `extra_out_bodies` empty. A runtime
-///    offset on a multi-output op is a deferred composition (the multi-store DAG ×
-///    the pointer bump is unproven) — rope uses Option B (one single-output launch
-///    per lane parity).
+/// 3. **Outputs**: a runtime offset may sit on a multi-output op; each output has its
+///    own entry in the operand list, and the offset bumps its base as for any operand.
 ///
 /// The schedule-forcing rule (**G4**: any `Runtime` ⇒ [`Schedule::Strided`]) lives
 /// in the `Access::Elementwise` arm of [`build_plan`] — a runtime offset shifts the
@@ -587,14 +566,5 @@ pub(super) fn assert_valid_offsets(op: &OpDef, _key: &StructureKey) {
          {}-class op has role-aware addressing (RowStreamed/ColBroadcast/RowScalar) \
          that needs per-role offset semantics (a later increment)",
         access_tag(&op.access)
-    );
-    // G3 single-output: a runtime offset on a multi-output op is a deferred
-    // composition (the multi-store DAG × the pointer bump is unproven).
-    assert!(
-        op.n_outputs() == 1,
-        "OpDef '{name}': a runtime BaseOffset on a multi-output op ({} outputs) is a \
-         deferred composition in v1 — rope uses Option B (one single-output launch \
-         per lane parity)",
-        op.n_outputs()
     );
 }
