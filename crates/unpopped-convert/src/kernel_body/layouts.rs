@@ -76,7 +76,10 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// The pointer a member access reads through, and the element index when the object is `x[i]`; `None` if the object is not a
     /// pointer to a laid-out struct.
-    pub(super) fn struct_object<'n>(&mut self, obj: Node<'n>) -> R<Option<(PtrVal, Option<Node<'n>>)>> {
+    pub(super) fn struct_object<'n>(
+        &mut self,
+        obj: Node<'n>,
+    ) -> R<Option<(PtrVal, Option<Node<'n>>)>> {
         let (base, element) = if obj.kind() == "subscript_expression" {
             let (Some(a), Some(i)) = (
                 obj.child_by_field_name("argument"),
