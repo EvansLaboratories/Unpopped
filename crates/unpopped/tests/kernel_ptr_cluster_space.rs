@@ -4,7 +4,10 @@
 //! no rank; the interpreter keeps the rank beside the base and offset. There is no integer address of such a pointer, no
 //! allocation is declared in the space, and a `Generic` pointer never takes it.
 
-#[allow(dead_code)] // the shared fixture also holds the kernels of other tests
+#[allow(
+    dead_code,
+    reason = "the shared fixture also holds the kernels of other tests"
+)]
 #[path = "support/cluster_peer.rs"]
 mod fixture;
 

@@ -4,13 +4,13 @@
 //! lower, compile and leave the same bytes in every buffer: a vector local from `auto`, a helper returning a vector,
 //! a braced scalar, a vector kernel parameter, a local array of structs and a keyword cast to a deduced template.
 
-#[path = "../../unpopped-cpu-c/tests/support/cc.rs"]
+#[path = "support/cc.rs"]
 mod cc;
 #[allow(dead_code, reason = "shared helpers: each test file uses a subset")]
-#[path = "../../unpopped-cpu-c/tests/support/kernel_run.rs"]
+#[path = "support/kernel_run.rs"]
 mod kernel_run;
 #[allow(dead_code, reason = "shared helpers: each test file uses a subset")]
-#[path = "../../unpopped-cpu-c/tests/support/launch_run.rs"]
+#[path = "support/launch_run.rs"]
 mod launch_run;
 
 use unpopped::backend::Backend;
