@@ -159,10 +159,8 @@ pub(super) fn check_contraction(op: &OpDef, key: &StructureKey) -> Result<(), Pl
             ))
         } else if step == Some(0) {
             Some("k_step must be at least 1".to_string())
-        } else if !matches!(epilogue, crate::ir::ScalarExpr::Reduced(0)) {
-            Some("the epilogue must be the identity Reduced(0)".to_string())
         } else {
-            None
+            int_epilogue_decline(epilogue, op.n_inputs, key)
         };
         if let Some(detail) = why {
             return decline(ContractionDecline::IntegerPolicyMismatch { detail });
@@ -188,6 +186,30 @@ pub(super) fn check_contraction(op: &OpDef, key: &StructureKey) -> Result<(), Pl
         }
     }
     Ok(())
+}
+
+/// Why an integer policy's epilogue is refused: it is the identity `Reduced(0)`, or `Reduced(0) + Input(i)` with `Input(i)` an
+/// ordinary `I32` source C (`2 <= i < n_inputs`, no role hint; the oracle reads it at `[m, n]`, or `[n]` for a rank-1 one).
+fn int_epilogue_decline(
+    epilogue: &crate::ir::ScalarExpr,
+    n_inputs: u8,
+    key: &StructureKey,
+) -> Option<String> {
+    use crate::ir::ScalarExpr as E;
+    match epilogue {
+        E::Reduced(0) => None,
+        E::Add(l, r) => match (&**l, &**r) {
+            (E::Reduced(0), E::Input(i)) if *i >= 2 && *i < n_inputs => {
+                let have = key.operands.get(usize::from(*i)).map(|o| o.dtype);
+                (have != Some(ElementKind::I32))
+                    .then(|| format!("the source C must be I32, got {have:?}"))
+            }
+            _ => {
+                Some("the epilogue must be Reduced(0) or Reduced(0) + Input(i), i >= 2".to_string())
+            }
+        },
+        _ => Some("the epilogue must be Reduced(0) or Reduced(0) + Input(i), i >= 2".to_string()),
+    }
 }
 
 /// For an integer accumulation policy: `Some(None)` for [`AccumSpec::Int32`], `Some(Some(k_step))` for
