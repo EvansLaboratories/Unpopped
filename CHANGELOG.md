@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.15` — test: a struct parameter of 320 fields lowers to serial C and agrees with the interpreter
+
+The serial C emitter has no size limit of its own on a struct parameter, so the walker's array bound (320) is not narrowed by it; a test pins that the first, middle and last fields are all spelled, and compares the compiled C with the interpreter where a C compiler is present.
+
+`U<A, B>{ .a = v }.b` over a union whose members are scalars of one size is the bits of `v` read as `b`, so the `reinterpret_as_uint` and `reinterpret_as_fp` helpers lift, deduced or explicit. A union variable, unequal sizes and non-scalar members still decline by name. A class or union template's argument list in a function body no longer stops deduction of the function template (only function-template argument lists name specialisations).
+
+---
+
 ## `0.143.14` — test
 
 Kernels the converter lifts from C (a vector local from `auto`, a helper returning a vector, a braced scalar, a vector kernel parameter, a local array of structs) now also run through the serial C emitter and must leave the interpreter's bytes. A vector element of a pointer parameter lifts to a byte-offset access, which that emitter declines by name; that decline is pinned.
