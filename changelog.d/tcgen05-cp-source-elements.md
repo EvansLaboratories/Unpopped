@@ -1,3 +1,3 @@
 kind: Fixed: the tcgen05.cp oracle with 16-bit sources
 ---
-Fixed: the interpreter's unicast `tcgen05.cp` read a source of 16-bit elements at the wrong offset and stopped with a panic. It now copies the same bytes for a source of two-byte elements as for one of four-byte elements.
+The interpreter's unicast `tcgen05.cp` copies a source of two-byte elements (`u16`, `f16`, `bf16`) as the same bytes as a source of one-byte or four-byte elements.
