@@ -721,10 +721,11 @@ impl<'s, 't> Walker<'s, 't> {
             self.flush(out);
             return Ok((pname, Sym::Struct(element)));
         }
-        let from = self.struct_value(arg, sname)?;
         if by_ref {
+            let from = self.struct_local_value(arg, sname)?;
             return Ok((pname, Sym::Struct(from)));
         }
+        let from = self.struct_value(arg, sname, out)?;
         let copy = self.clone_struct(&from, &pname, arg, out)?;
         Ok((pname, Sym::Struct(copy)))
     }

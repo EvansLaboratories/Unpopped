@@ -234,6 +234,9 @@ impl<'s, 't> Walker<'s, 't> {
                 "an assignment to a member of a target with a side effect",
             );
         }
+        if self.layout_store(lhs, &op, rhs, out)? {
+            return Ok(());
+        }
         match lhs.kind() {
             "identifier" => self.assign_local(lhs, &op, rhs, out),
             "subscript_expression" | "pointer_expression" => {
@@ -352,7 +355,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// A store to a place already resolved, a read-modify-write for `+=`.
-    fn assign_place(
+    pub(super) fn assign_place(
         &mut self,
         (place, elem): (Place, E),
         lhs: Node<'_>,

@@ -32,7 +32,7 @@ impl<'s, 't> Walker<'s, 't> {
             if e.kind() == "initializer_list" {
                 return Ok(Sym::Struct(self.struct_init(&f.ty, path, e, out)?));
             }
-            let from = self.struct_value(e, &f.ty)?;
+            let from = self.struct_value(e, &f.ty, out)?;
             return Ok(Sym::Struct(self.clone_struct(&from, path, e, out)?));
         }
         if f.array.is_some()
@@ -205,7 +205,7 @@ impl<'s, 't> Walker<'s, 't> {
                     self.struct_init(sname, &name, v, out)?
                 }
                 Some(v) => {
-                    let from = self.struct_value(v, sname)?;
+                    let from = self.struct_value(v, sname, out)?;
                     self.clone_struct(&from, &name, v, out)?
                 }
             };
@@ -218,7 +218,21 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// The struct a value expression names (a struct local, parameter or member), which must be of type `sname`.
-    pub(super) fn struct_value(&mut self, v: Node<'_>, sname: &str) -> R<Rc<StructInst>> {
+    pub(super) fn struct_value(
+        &mut self,
+        v: Node<'_>,
+        sname: &str,
+        out: &mut Vec<Stmt>,
+    ) -> R<Rc<StructInst>> {
+        if let Some(read) = self.layout_struct_read(v, sname, out)? {
+            return Ok(read);
+        }
+        self.struct_local_value(v, sname)
+    }
+
+    /// [`Self::struct_value`] for a value that must already be an instance (a reference binds to it, so a copy read out of a
+    /// layout would lose the writes).
+    pub(super) fn struct_local_value(&mut self, v: Node<'_>, sname: &str) -> R<Rc<StructInst>> {
         let sym = match v.kind() {
             "identifier" => self.lookup(text(v, self.src)),
             "field_expression" => self.resolve_member(v)?,
