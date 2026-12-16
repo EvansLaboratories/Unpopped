@@ -248,14 +248,22 @@ pub(super) fn check_restrict_bindings(k: &KernelFn, args: &[KernelArg]) -> Resul
     Ok(())
 }
 
-/// The entry function's pointer `local` (of `elem`, used as `role`) bound to element `at` of buffer parameter `target`.
+/// An entry function's pointer local, with the element type and role it is used as.
+struct EntryPtr {
+    local: u32,
+    elem: ElementKind,
+    role: BufferRole,
+}
+
+/// The entry function's pointer `ptr` bound to element `at.1` of buffer parameter `at.0`.
 fn bind_entry_pointer(
     k: &KernelFn,
     locals: &mut [Option<Val>],
-    (local, elem, role): (u32, ElementKind, BufferRole),
-    target: u32,
-    at: i64,
+    ptr: &EntryPtr,
+    at: (u32, i64),
 ) -> Result<(), KernelTrap> {
+    let (target, offset) = at;
+    let (elem, role) = (ptr.elem, ptr.role);
     let allowed = match k.params.get(target as usize).map(|p| &p.kind) {
         Some(ParamKind::Buffer {
             elem: e, role: r, ..
@@ -267,7 +275,7 @@ fn bind_entry_pointer(
             "a pointer argument names no buffer parameter of its element type and role",
         ));
     }
-    locals[local as usize] = Some(Val::Ptr(PtrBase::Buffer(target), at));
+    locals[ptr.local as usize] = Some(Val::Ptr(PtrBase::Buffer(target), offset));
     Ok(())
 }
 
@@ -465,9 +473,12 @@ impl<'a> Machine<'a> {
                             bind_entry_pointer(
                                 k,
                                 &mut self.locals,
-                                (f.local, f.ty, role),
-                                *target,
-                                *at,
+                                &EntryPtr {
+                                    local: f.local,
+                                    elem: f.ty,
+                                    role,
+                                },
+                                (*target, *at),
                             )?;
                             continue;
                         }
@@ -492,7 +503,16 @@ impl<'a> Machine<'a> {
                         elem, role, local, ..
                     },
                     KernelArg::Ptr(target, at),
-                ) => bind_entry_pointer(k, &mut self.locals, (*local, *elem, *role), *target, *at)?,
+                ) => bind_entry_pointer(
+                    k,
+                    &mut self.locals,
+                    &EntryPtr {
+                        local: *local,
+                        elem: *elem,
+                        role: *role,
+                    },
+                    (*target, *at),
+                )?,
                 (ParamKind::PtrArray { len, .. }, KernelArg::PtrArray(v))
                     if v.len() == *len as usize =>
                 {
