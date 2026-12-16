@@ -17,7 +17,7 @@ numbers; rerun before relying on them.
 
 | Count | Reason | Status |
 |---|---|---|
-| 36 | a pointer built from an integer names no memory the checker knows | one idiom: the half and bf16 atomic add helper (a 32-bit compare-and-swap on the masked address); lifted as one atomic add since the helper change |
+| 36 | a pointer built from an integer names no memory the checker knows | one idiom: the half and bf16 atomic add helper (a 32-bit compare-and-swap on the masked address); lifted as one atomic add since the helper change; the max, min and multiply forms of the same helper lift as a compare-and-swap loop on the element's 16 bits (`kernel_body/half_atomic_cas.rs`: a NaN operand is dropped as `fmaxf` and `fminf` drop it, which the IR's float atomic `Max`/`Min` do not) |
 | 16 | a pointer place used where only Load, Store, MaskedLoad and MaskedStore take one | open |
 | 15 | a template parameter with no value (benchmark probe wrappers) | no instantiation to read; not a walker limit |
 | 13 | a pointer-to-struct kernel parameter | open (element type is a struct) |

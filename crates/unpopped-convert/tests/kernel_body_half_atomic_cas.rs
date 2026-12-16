@@ -5,7 +5,7 @@
 //! move, the NaN rule, and a near miss that must not be recognised.
 
 use unpopped::exec::LaunchShape;
-use unpopped::kernel::{KernelFn, Stmt};
+use unpopped::kernel::KernelFn;
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
 use unpopped::oracle::kernel_launch::run_launch;
@@ -173,6 +173,3 @@ fn a_near_miss_of_the_helper_is_not_recognised() {
     let looped = matches!(&r, Ok(k) if format!("{:?}", k.body).contains("While") && format!("{:?}", k.body).contains("AtomicCas"));
     assert!(!looped, "a near miss lifted as the helper: {r:?}");
 }
-
-#[allow(dead_code)]
-fn _uses(_: &Stmt) {}
