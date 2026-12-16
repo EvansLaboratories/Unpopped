@@ -236,6 +236,9 @@ impl<'s, 't> Walker<'s, 't> {
             self.hoisted.push(Stmt::Load { local, place });
             return Ok((ScalarExpr::Local(local), elem));
         }
+        if let Some(pun) = self.union_pun(n)? {
+            return Ok(pun);
+        }
         if a.kind() != "identifier" || self.lookup(base).is_some() {
             return self.not_yet(
                 n,

@@ -254,7 +254,10 @@ impl<'s, 't> Walker<'s, 't> {
     fn body_names_parameter(&self, func: Node<'_>, found: &[(String, String)]) -> bool {
         let mut stack = vec![func];
         while let Some(n) = stack.pop() {
+            // only a FUNCTION template's argument list: a class or union template named in the body (`medium<T, U>{..}`) has no
+            // function specialisations to pick among, and its parameters are read through the binding
             if n.kind() == "template_argument_list"
+                && n.parent().is_some_and(|p| p.kind() == "template_function")
                 && !n.parent().is_some_and(|p| self.is_keyword_cast(p))
                 && found
                     .iter()
