@@ -146,3 +146,29 @@ fn a_comparison_needs_two_set_pointers_of_one_element_type() {
     let k = kernel(vec![set(0, 0, 0), compare(3, PtrCompareOp::Eq, 0, 1)]);
     assert!(check_kernel(&k).is_err());
 }
+
+/// Each refusal in its own words: the element types, and either side not yet set (the left one is as much a read as the
+/// right one).
+#[test]
+fn each_comparison_rule_refuses_in_its_own_words() {
+    let mut k = kernel(vec![set(0, 0, 0), compare(3, PtrCompareOp::Eq, 0, 2)]);
+    k.locals[2] = LocalDecl::pointer(ElementKind::F32, MemorySpace::Global);
+    assert!(
+        matches!(
+            check_kernel(&k),
+            Err(KernelError::Pointer { local: 2, why }) if why.contains("another element type")
+        ),
+        "{:?}",
+        check_kernel(&k)
+    );
+    let unset_left = kernel(vec![set(0, 0, 0), compare(3, PtrCompareOp::Eq, 1, 0)]);
+    assert_eq!(
+        check_kernel(&unset_left),
+        Err(KernelError::UseBeforeLet { local: 1 })
+    );
+    let unset_right = kernel(vec![set(0, 0, 0), compare(3, PtrCompareOp::Eq, 0, 1)]);
+    assert_eq!(
+        check_kernel(&unset_right),
+        Err(KernelError::UseBeforeLet { local: 1 })
+    );
+}
