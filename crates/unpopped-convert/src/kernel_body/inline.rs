@@ -205,6 +205,12 @@ impl<'s, 't> Walker<'s, 't> {
         // its type parameters deduced, which are bound as aliases for this call only
         let deduced = self.deduce_template(call, func, name)?;
         let func = deduced.specialisation.unwrap_or(func);
+        // the Baracuda half-precision atomic add helper, word for word: the one atomic it stands for (`half_atomic.rs`)
+        if this.is_none() && self.is_half_atomic_add(func) {
+            self.atomic(call, "atomicAdd", false)?;
+            out.append(&mut self.hoisted);
+            return Ok(None);
+        }
         let lambda = func.kind() == "lambda_expression";
         let plist = callee_params(func);
         let Some(body) = func.child_by_field_name("body") else {
