@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.143.5` — a pointer parameter of a launched entry function, bound at launch (U19, U23)
+
+A `ParamKind::Pointer`, or a pointer field of a struct parameter, in a stated `Global` or `Constant` space is now accepted on a function nothing calls. The launch binds it with the new `KernelArg::Ptr(parameter, element_offset)`: the buffer parameter it names and an element offset into it, which must be a buffer of the pointer's element type whose role allows the pointer's role. Nothing is placed or chosen from the space, and a `Generic` pointer is still refused. The oracle builds the pointer value from the pair; a pointer to a `restrict` parameter is refused like a pointer-array element. Covered by `kernel_entry_pointer.rs`.
+
+The C walker lifts a `T*` or `const T*` field of a by-value struct kernel parameter to such a pointer field (`const` is read-only, otherwise read-write; a pointer to a struct still declines, and no longer flattens as a nested struct by value). A pointer in any space but `Global` or `Constant` is refused on an entry function.
+
+---
+
 ## `0.143.4` — a float source C of another dtype than D (CUTLASS 31, CUDA 44)
 
 `lift_contraction_opdef_with_c(op, dtype, extra, c_dtype)` lifts a float contraction whose extra inputs (the `[N]` bias or the `[M,N]` C) are stored in `F16`, `BF16`, `F32` or `F64` while the compute dtype is `F32`/`F64`: each is loaded in its own dtype and cast to the compute dtype where the epilogue reads it. The oracle already read an extra input in its own dtype and the structure key already carries each operand's dtype, so the op, the plan, the key and `OpAttrs` are unchanged (board 521 B: C is an ordinary extra input). `lift_contraction_opdef_with` is the `c_dtype == dtype` case. Verified by `tests/contraction_float_source_c.rs`: an `F32` contraction with an `F16`, `BF16` and `F64` C, the oracle against a reference written from the `half` codec, and the lifted kernel against the oracle (tolerance mode, 4 ulp). A compute dtype distinct from the accumulator and output stays open.
