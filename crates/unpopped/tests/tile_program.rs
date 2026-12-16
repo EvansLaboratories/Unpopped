@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! A block-level program lowered to the thread layer (ROADMAP U65 option B, slice 1): the lowered kernel on the launch oracle
+//! must equal the array interpreter, bit for bit, on every case; and each decline and each refusal is named, with an accepted
+//! control beside it.
+
+use unpopped::kernel::BufferRole;
+use unpopped::oracle::TypedBuffer;
+use unpopped::oracle::kernel_eval::KernelArg;
+use unpopped::oracle::kernel_launch::run_launch;
+use unpopped::tile_program::TileExpr as X;
+use unpopped::tile_program::{
+    TileArg, TileError, TileParam, TileProgram, TileStmt, check_tile_program, interpret,
+    lower_block_spmd,
+};
+use unpopped_vocab::ElementKind::F32;
+
+fn buf(name: &str, role: BufferRole) -> TileParam {
+    TileParam::Buffer {
+        name: name.into(),
+        role,
+    }
+}
+
+fn b(e: X) -> Box<X> {
+    Box::new(e)
+}
+
+fn f32_buffer(v: &[f32]) -> KernelArg {
+    let bytes = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+    KernelArg::Buffer(TypedBuffer::new(F32, vec![v.len() as i64], vec![1], bytes))
+}
+
+fn read_f32(a: &KernelArg) -> Vec<f32> {
+    let KernelArg::Buffer(t) = a else {
+        panic!("not a buffer")
+    };
+    t.bytes
+        .chunks(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect()
+}
+
+/// Run `p` both ways over `grid` blocks and return `(interpreter buffers, lowered-kernel buffers)`; every `f32` buffer argument
+/// is given as data, every scalar as `Some`.
+fn both(
+    p: &TileProgram,
+    grid: u32,
+    data: &[Option<Vec<f32>>],
+    scalars: &[u32],
+) -> (Vec<Vec<f32>>, Vec<Vec<f32>>) {
+    let mut sc = scalars.iter();
+    let mut targs = Vec::new();
+    let mut kargs = Vec::new();
+    for d in data {
+        match d {
+            Some(v) => {
+                targs.push(TileArg::Buffer(v.clone()));
+                kargs.push(f32_buffer(v));
+            }
+            None => {
+                let s = *sc.next().expect("a scalar per None");
+                targs.push(TileArg::Scalar(s));
+                kargs.push(KernelArg::Int(i128::from(s)));
+            }
+        }
+    }
+    interpret(p, grid, &mut targs).unwrap_or_else(|e| panic!("interpret: {e:?}"));
+    let k = lower_block_spmd(p, grid).unwrap_or_else(|e| panic!("lower: {e:?}"));
+    run_launch(&k, &mut kargs).unwrap_or_else(|e| panic!("launch: {e:?}"));
+    let from_t = targs
+        .iter()
+        .filter_map(|a| match a {
+            TileArg::Buffer(v) => Some(v.clone()),
+            TileArg::Scalar(_) => None,
+        })
+        .collect();
+    let from_k = kargs
+        .iter()
+        .filter(|a| matches!(a, KernelArg::Buffer(_)))
+        .map(read_f32)
+        .collect();
+    (from_t, from_k)
+}
+
+fn bits(v: &[Vec<f32>]) -> Vec<Vec<u32>> {
+    v.iter()
+        .map(|r| r.iter().map(|x| x.to_bits()).collect())
+        .collect()
+}
+
+/// `out[pid*T + i] = where(offs < n, x[offs] * 2 + 1, -1)`: element-wise, `where`, a masked load and a masked store, with `n` not a
+/// multiple of the tile so the last block is partly masked.
+fn axpb(block: u32, tile: u32) -> TileProgram {
+    let mut p = TileProgram::new(
+        "axpb",
+        vec![
+            buf("x", BufferRole::Read),
+            buf("out", BufferRole::Write),
+            TileParam::Scalar { name: "n".into() },
+        ],
+        block,
+        tile,
+    );
+    let offs = X::Add(b(X::Mul(b(X::ProgramId), b(X::ConstU(tile)))), b(X::Arange));
+    let live = X::Lt(b(X::Var(0)), b(X::Scalar(2)));
+    p.body = vec![
+        TileStmt::Let(0, offs),
+        TileStmt::Let(1, live),
+        TileStmt::Let(
+            2,
+            X::Load {
+                buffer: 0,
+                offsets: b(X::Var(0)),
+                mask: Some(b(X::Var(1))),
+                other: 0.0,
+            },
+        ),
+        TileStmt::Let(
+            3,
+            X::Where(
+                b(X::Lt(b(X::Var(2)), b(X::ConstF(0.0)))),
+                b(X::ConstF(-1.0)),
+                b(X::Add(
+                    b(X::Mul(b(X::Var(2)), b(X::ConstF(2.0)))),
+                    b(X::ConstF(1.0)),
+                )),
+            ),
+        ),
+        TileStmt::Store {
+            buffer: 1,
+            offsets: X::Var(0),
+            value: X::Var(3),
+            mask: Some(X::Var(1)),
+        },
+    ];
+    p
+}
+
+#[test]
+fn element_wise_where_and_a_masked_load_store_equal_the_interpreter() {
+    for (block, tile) in [(4, 4), (4, 12), (8, 8), (8, 32), (1, 5)] {
+        let p = axpb(block, tile);
+        assert_eq!(check_tile_program(&p), Ok(()), "{block}x{tile}");
+        let n = tile as usize * 3 - 2; // the last block is partly masked
+        let x: Vec<f32> = (0..n).map(|i| (i as f32 - 7.0) * 0.5).collect();
+        let out = vec![1234.5f32; n + 2]; // the two words past `n` must stay 1234.5
+        let (t, k) = both(&p, 3, &[Some(x), Some(out), None], &[n as u32]);
+        assert_eq!(bits(&t), bits(&k), "{block}x{tile}");
+        assert!(
+            t[1][..n].iter().all(|v| *v != 1234.5),
+            "every live element written"
+        );
+        assert_eq!(
+            &t[1][n..],
+            &[1234.5, 1234.5],
+            "masked-off elements untouched"
+        );
+    }
+}
+
+/// `out[pid] = sum(x[pid*T + arange])` broadcast back and stored by element 0 only (a mask on `arange < 1`).
+fn block_sum(block: u32, tile: u32) -> TileProgram {
+    let mut p = TileProgram::new(
+        "bsum",
+        vec![buf("x", BufferRole::Read), buf("out", BufferRole::Write)],
+        block,
+        tile,
+    );
+    let offs = X::Add(b(X::Mul(b(X::ProgramId), b(X::ConstU(tile)))), b(X::Arange));
+    p.body = vec![
+        TileStmt::Let(
+            0,
+            X::Load {
+                buffer: 0,
+                offsets: b(offs),
+                mask: None,
+                other: 0.0,
+            },
+        ),
+        TileStmt::Let(1, X::Sum(b(X::Var(0)))),
+        TileStmt::Store {
+            buffer: 1,
+            offsets: X::ProgramId,
+            value: X::Var(1),
+            mask: Some(X::Lt(b(X::Arange), b(X::ConstU(1)))),
+        },
+    ];
+    p
+}
+
+#[test]
+fn a_sum_follows_the_stated_tree_order_and_equals_the_interpreter() {
+    // magnitudes chosen so the order of additions changes the f32 result
+    let mk = |tile: usize| -> Vec<f32> {
+        (0..tile * 2)
+            .map(|i| match i % 5 {
+                0 => 1.0e8,
+                1 => 1.0,
+                2 => -1.0e8,
+                3 => 0.1,
+                _ => 3.25,
+            })
+            .collect()
+    };
+    let mut saw_order_matters = false;
+    for (block, tile) in [(2u32, 2u32), (4, 4), (4, 16), (8, 24), (16, 16), (1, 7)] {
+        let p = block_sum(block, tile);
+        assert_eq!(check_tile_program(&p), Ok(()), "{block}x{tile}");
+        let x = mk(tile as usize);
+        let (t, k) = both(&p, 2, &[Some(x.clone()), Some(vec![0.0; 2])], &[]);
+        assert_eq!(
+            bits(&t),
+            bits(&k),
+            "{block}x{tile}: lowered kernel vs interpreter"
+        );
+        let naive: f32 = x[..tile as usize].iter().sum();
+        saw_order_matters |= naive.to_bits() != t[1][0].to_bits();
+    }
+    assert!(
+        saw_order_matters,
+        "control: the data must make the stated order differ from a left-to-right sum, or this test could not tell"
+    );
+}
+
+#[test]
+fn dot_and_trans_decline_by_name_and_a_malformed_program_is_refused_by_rule() {
+    let mut p = axpb(4, 4);
+    p.body
+        .push(TileStmt::Let(9, X::Dot(b(X::Var(2)), b(X::Var(2)))));
+    assert!(matches!(check_tile_program(&p), Err(TileError::Declined(m)) if m.starts_with("dot")));
+    assert!(matches!(lower_block_spmd(&p, 1), Err(TileError::Declined(m)) if m.starts_with("dot")));
+    let mut p = axpb(4, 4);
+    p.body.push(TileStmt::Let(9, X::Trans(b(X::Var(2)))));
+    assert!(
+        matches!(check_tile_program(&p), Err(TileError::Declined(m)) if m.starts_with("trans"))
+    );
+
+    // accepted control for each refusal below: the unmodified program checks
+    assert_eq!(check_tile_program(&axpb(4, 4)), Ok(()));
+    let bad = |edit: &dyn Fn(&mut TileProgram), want: &str| {
+        let mut p = axpb(4, 4);
+        edit(&mut p);
+        match check_tile_program(&p) {
+            Err(TileError::Malformed(m)) => assert!(m.contains(want), "{m:?} lacks {want:?}"),
+            other => panic!("expected a refusal naming {want:?}, got {other:?}"),
+        }
+    };
+    bad(&|p| p.block = 3, "power of two");
+    bad(&|p| p.tile = 6, "multiple of the block");
+    bad(
+        &|p| p.body[1] = TileStmt::Let(1, X::Var(7)),
+        "before it is bound",
+    );
+    bad(
+        &|p| p.body[3] = TileStmt::Let(3, X::Where(b(X::Var(2)), b(X::Var(2)), b(X::Var(2)))),
+        "not a predicate",
+    );
+    bad(
+        &|p| {
+            p.body[4] = TileStmt::Store {
+                buffer: 0,
+                offsets: X::Var(0),
+                value: X::Var(3),
+                mask: None,
+            }
+        },
+        "not writable",
+    );
+    bad(
+        &|p| p.body[0] = TileStmt::Let(0, X::Add(b(X::Arange), b(X::ConstF(1.0)))),
+        "different kinds",
+    );
+}
+
+#[test]
+fn an_unmasked_out_of_range_access_is_refused_by_both_sides() {
+    // the lowered kernel's checker-run launch and the interpreter must agree that this is an error, not a silent wrap
+    let mut p = block_sum(4, 4);
+    let TileStmt::Let(_, X::Load { mask, .. }) = &mut p.body[0] else {
+        unreachable!()
+    };
+    *mask = None;
+    let mut targs = vec![TileArg::Buffer(vec![1.0; 3]), TileArg::Buffer(vec![0.0; 1])];
+    assert!(
+        interpret(&p, 1, &mut targs).is_err(),
+        "interpreter refuses a read past the buffer"
+    );
+    let k = lower_block_spmd(&p, 1).unwrap();
+    let mut kargs = vec![f32_buffer(&[1.0; 3]), f32_buffer(&[0.0])];
+    assert!(
+        run_launch(&k, &mut kargs).is_err(),
+        "the oracle refuses it too"
+    );
+}

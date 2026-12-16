@@ -121,6 +121,7 @@ pub mod shape;
 pub mod soft_f128;
 pub mod telemetry;
 mod text;
+pub mod tile_program;
 pub mod types;
 pub mod view_layout;
 pub mod wide_int;
