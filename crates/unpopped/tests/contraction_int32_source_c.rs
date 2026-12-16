@@ -40,6 +40,42 @@ fn dot(m: usize, n: usize) -> i64 {
         .sum()
 }
 
+/// The source `C` buffer: the `[N]` row `c(0, n)`, or the `[M, N]` matrix.
+fn c_buffer(rank1: bool) -> TypedBuffer {
+    if rank1 {
+        TypedBuffer::new(
+            E::I32,
+            vec![N as i64],
+            vec![1],
+            (0..N).flat_map(|n| c(0, n).to_le_bytes()).collect(),
+        )
+    } else {
+        TypedBuffer::new(
+            E::I32,
+            vec![M as i64, N as i64],
+            vec![N as i64, 1],
+            (0..M * N)
+                .flat_map(|i| c(i / N, i % N).to_le_bytes())
+                .collect(),
+        )
+    }
+}
+
+/// The four operand descriptions: `A`, `B`, the source `C` and `D`.
+fn operands(c_dtype: E, rank1: bool) -> [OperandDesc; 4] {
+    let (m, k, n) = (M as i64, K as i64, N as i64);
+    [
+        OperandDesc::new(2, &[m, k], &[k, 1], E::I8, 256),
+        OperandDesc::new(2, &[k, n], &[n, 1], E::I8, 256),
+        if rank1 {
+            OperandDesc::new(1, &[n], &[1], c_dtype, 256)
+        } else {
+            OperandDesc::new(2, &[m, n], &[n, 1], c_dtype, 256)
+        },
+        OperandDesc::new(2, &[m, n], &[n, 1], E::I32, 256),
+    ]
+}
+
 fn cell(accum: AccumSpec, c_dtype: E, epilogue: unpopped::ir::Expr) -> Result<Vec<i32>, PlanError> {
     cell_with(accum, c_dtype, epilogue, false)
 }
@@ -63,34 +99,8 @@ fn cell_with(
         vec![N as i64, 1],
         (0..K * N).map(|i| b(i / N, i % N) as u8).collect(),
     );
-    let cb = if rank1 {
-        TypedBuffer::new(
-            E::I32,
-            vec![N as i64],
-            vec![1],
-            (0..N).flat_map(|n| c(0, n).to_le_bytes()).collect(),
-        )
-    } else {
-        TypedBuffer::new(
-            E::I32,
-            vec![M as i64, N as i64],
-            vec![N as i64, 1],
-            (0..M * N)
-                .flat_map(|i| c(i / N, i % N).to_le_bytes())
-                .collect(),
-        )
-    };
-    let (m, k, n) = (M as i64, K as i64, N as i64);
-    let ops = [
-        OperandDesc::new(2, &[m, k], &[k, 1], E::I8, 256),
-        OperandDesc::new(2, &[k, n], &[n, 1], E::I8, 256),
-        if rank1 {
-            OperandDesc::new(1, &[n], &[1], c_dtype, 256)
-        } else {
-            OperandDesc::new(2, &[m, n], &[n, 1], c_dtype, 256)
-        },
-        OperandDesc::new(2, &[m, n], &[n, 1], E::I32, 256),
-    ];
+    let cb = c_buffer(rank1);
+    let ops = operands(c_dtype, rank1);
     let mut facts = CellFacts::new();
     facts.contraction_declared = true;
     facts.weight_operand = Some(1);
