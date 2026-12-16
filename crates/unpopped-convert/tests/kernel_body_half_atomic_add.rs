@@ -137,3 +137,14 @@ fn a_near_miss_of_the_helper_is_not_recognised() {
         "a near miss lifted as the helper: {r:?}"
     );
 }
+
+#[test]
+fn a_block_comment_inside_the_helper_does_not_make_it_a_near_miss() {
+    let commented = HALF.replace(
+        "unsigned int assumed;",
+        "/* the previous word */ unsigned int assumed;",
+    );
+    assert_ne!(commented, HALF, "the edit applied");
+    let k = lift(&commented, "__half").expect("lifts");
+    assert_eq!(atomics(&k), 1, "{:?}", k.body);
+}
