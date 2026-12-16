@@ -1,6 +1,6 @@
 [package]
 name = "unpopped-convert"
-version = "0.143.13"
+version = "0.143.14"
 description = "The shared tree-sitter walkers that lift C-family kernel source into Unpopped's neutral IR: a `Frontend` value carries what a language contributes (kernel marker, residue list, buffer naming, a `parse` function) and `lift_elementwise`, `lift_reduction`, `lift_scan` and `lift` do the one CST walk for every language. No grammar is bundled: CUDA's parser is `baracuda-cuda-parse`, Slang's is `vulkane-slang-parse`. Split out of `unpopped` (its former `convert` feature) so the stable core no longer names the parser technology."
 readme = "README.md"
 edition.workspace = true
@@ -31,6 +31,8 @@ tree-sitter-slang = "0.3"
 # The OpenCL C idiom tests (ROADMAP E18) parse with the C++ grammar openclownfish uses, because `in` and `out`
 # are keywords in the Slang one.
 tree-sitter-cpp = "0.23"
+# The lifted-kernel differential (tests/kernel_lifted_emit_agrees.rs) runs the serial C emitter on what the walkers lift.
+unpopped-cpu-c = { workspace = true }
 
 [lints]
 workspace = true

@@ -58,3 +58,20 @@ fn a_call_in_a_bound_is_still_refused() {
     );
     assert!(r.is_err(), "{r:?}");
 }
+
+/// A call that is not a `static_cast` is refused for being a call, whatever its name begins with, and a cast does not
+/// excuse a call inside it.
+#[test]
+fn a_call_in_a_bound_is_refused_in_its_own_words_even_inside_a_cast() {
+    for bound in [
+        "sqrt(4)",
+        "static_cast<int>(foo())",
+        "static_cast_x<int>(4)",
+    ] {
+        let src = format!(
+            "void k(float* out, const float* in) {{ for (int i = 0; i < {bound}; ++i) {{ out[i] = in[i]; }} }}"
+        );
+        let e = lift(&src).expect_err(bound);
+        assert!(e.contains("calls a function"), "{bound}: {e}");
+    }
+}

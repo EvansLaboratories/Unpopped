@@ -249,3 +249,34 @@ fn a_struct_with_a_pointer_field_has_no_launch_layout() {
         unpopped::kernel_interface::ParamsBlock::of_struct(&f.params[0]).expect_err("no layout");
     assert!(err.to_string().contains("pointer"), "{err}");
 }
+
+/// A pointer member of the caller's group for a field the callee declares as a plain value, and a group of pointers that
+/// is not a struct, each refused in its own words.
+#[test]
+fn the_group_rules_name_themselves() {
+    let scalar_fields = KernelFn::new(
+        "fill",
+        U32,
+        vec![Param::structure(
+            "s",
+            vec![
+                StructField::new("dst", U32, 0),
+                StructField::new("src", U32, 1),
+                StructField::new("n", U32, 2),
+            ],
+        )],
+        vec![LocalDecl::scalar(U32); 3],
+        Block(vec![]),
+    );
+    match check_module(&module(BufferRole::ReadWrite, scalar_fields), 0) {
+        Err(KernelError::CallArgMismatch { what, .. }) => {
+            assert!(what.contains("not a pointer"), "{what:?}");
+        }
+        other => panic!("expected a mismatch for a pointer member of a value field: {other:?}"),
+    }
+    let mut e = entry(1, BufferRole::ReadWrite, vec![CallArg::Group(0)]);
+    e.groups[0] = LocalGroup::new("o", GroupKind::Optional, vec![0, 1]);
+    let m = Module::new(vec![e, fill(BufferRole::ReadWrite, BufferRole::Read, G)]);
+    let text = format!("{:?}", check_module(&m, 0).expect_err("refused"));
+    assert!(text.contains("not a struct"), "{text}");
+}

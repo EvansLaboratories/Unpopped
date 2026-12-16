@@ -205,6 +205,25 @@ fn the_selects_within_a_row_of_16() {
     }
 }
 
+/// The pairing the table in `docs/amd-lane-permutes.md` assumes, spelled per row on 64 lanes with no formula: row 0 reads
+/// row 1, row 1 reads row 0, row 2 reads row 3 and row 3 reads row 2, each shifted by the rotate-by-one select. This pins
+/// the table's own inference (the source names no pairing); it cannot show what a device does.
+#[test]
+fn permlanex16_on_64_lanes_pairs_row_0_with_1_and_2_with_3() {
+    let ops = vec![shuffle(ShuffleMode::Idx, row_source(16), A, X)];
+    let (got, _) = run(64, ops, local(X), local(X));
+    let row = |r: usize| -> Vec<i32> { (0..16).map(|j| 100 + (16 * r + j) as i32).collect() };
+    let shifted = |r: usize| -> Vec<i32> {
+        let mut v = row(r);
+        v.rotate_left(1);
+        v
+    };
+    let want: Vec<i32> = [1, 0, 3, 2].into_iter().flat_map(shifted).collect();
+    assert_eq!(got, want);
+    // the first lanes spelled out: lane 0 reads lane 17, lane 15 reads lane 16, lane 16 reads lane 1, lane 48 reads lane 33
+    assert_eq!([got[0], got[15], got[16], got[48]], [117, 116, 101, 133]);
+}
+
 /// With 16 lanes there is no other row, and `Idx` wraps the index back into the same one.
 #[test]
 fn permlanex16_needs_two_rows() {

@@ -4,7 +4,7 @@
 //! the argument's local matches and that every base it may name allows that role. Nothing is rewritten by the check.
 
 use unpopped::effects::module_effects;
-use unpopped::exec::{ExecId, LaunchShape, MemorySpace};
+use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace};
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{
     Block, BufferRole, CallArg, KernelError, KernelFn, LocalDecl, Module, Param, Place, PtrBase,
@@ -246,4 +246,157 @@ fn two_pointer_parameters_into_one_buffer_compare_equal() {
     };
     assert_eq!(x.to_f64_vec(), [1.0; 4]);
     let _ = KernelTrap::DataRace;
+}
+
+fn calling(role_of_x: BufferRole, callee: KernelFn) -> Module {
+    Module::new(vec![
+        entry(role_of_x, vec![ptr(0, 0), call(vec![CallArg::Ptr(0)])]),
+        callee,
+    ])
+}
+
+/// `put(p)` with a pointer parameter of `p` and the given local declaration for it.
+fn put_with(p: (ElementKind, MemorySpace), local: LocalDecl) -> KernelFn {
+    KernelFn::new(
+        "put",
+        U32,
+        vec![Param::pointer("p", p, BufferRole::ReadWrite, 0)],
+        vec![local],
+        Block(vec![Stmt::Store {
+            place: via(0),
+            value: ScalarExpr::ConstInt(7, U32),
+        }]),
+    )
+}
+
+fn get(role: BufferRole) -> KernelFn {
+    KernelFn::new(
+        "get",
+        U32,
+        vec![Param::pointer("p", (U32, G), role, 0)],
+        vec![LocalDecl::pointer(U32, G), LocalDecl::scalar(U32)],
+        Block(vec![Stmt::Load {
+            local: 1,
+            place: via(0),
+        }]),
+    )
+}
+
+fn arg_mismatch(m: &Module, fragment: &str) {
+    match check_module(m, 0) {
+        Err(KernelError::CallArgMismatch { what, .. }) => {
+            assert!(what.contains(fragment), "{what:?} lacks {fragment:?}");
+        }
+        other => panic!("expected an argument mismatch naming {fragment:?}, got {other:?}"),
+    }
+}
+
+fn pointer_error(m: &Module, fragment: &str) {
+    match check_module(m, 0) {
+        Err(KernelError::Pointer { why, .. }) => {
+            assert!(why.contains(fragment), "{why:?} lacks {fragment:?}");
+        }
+        other => panic!("expected a pointer error naming {fragment:?}, got {other:?}"),
+    }
+}
+
+/// Each rule of a pointer argument refuses in its own words: the element type, what the callee does with what the base
+/// allows (a read through a write-only base), and a pointer that is not set at the call.
+#[test]
+fn each_pointer_argument_rule_names_itself() {
+    let f32_put = put_with(
+        (ElementKind::F32, G),
+        LocalDecl::pointer(ElementKind::F32, G),
+    );
+    arg_mismatch(
+        &calling(BufferRole::ReadWrite, f32_put),
+        "different element type",
+    );
+    arg_mismatch(
+        &calling(BufferRole::Write, get(BufferRole::Read)),
+        "do not allow what the callee does",
+    );
+    let unset = Module::new(vec![
+        entry(BufferRole::ReadWrite, vec![call(vec![CallArg::Ptr(1)])]),
+        put(BufferRole::ReadWrite, G),
+    ]);
+    arg_mismatch(&unset, "not set here");
+    // the control: a read of a readable base is admitted
+    assert_eq!(
+        check_module(&calling(BufferRole::ReadWrite, get(BufferRole::Read)), 0),
+        Ok(())
+    );
+}
+
+/// An entry whose pointers are declared in `space`, over a four-element `Shared` allocation, calling `put`.
+fn entry_in(space: MemorySpace) -> KernelFn {
+    let base = if space == MemorySpace::Shared {
+        PtrBase::Alloc(0)
+    } else {
+        PtrBase::Buffer(0)
+    };
+    let set = Stmt::SetPtr {
+        local: 0,
+        value: PtrExpr::Base { base, index: tid() },
+    };
+    let mut e = entry(
+        BufferRole::ReadWrite,
+        vec![set, call(vec![CallArg::Ptr(0)])],
+    );
+    e.locals = vec![LocalDecl::pointer(U32, space); 2];
+    e.with_allocs(vec![AllocDecl::new(
+        "s",
+        MemorySpace::Shared,
+        U32,
+        Extent::Static(4),
+    )])
+}
+
+/// The callee's own declaration of a pointer parameter, reached by an argument that matches it.
+#[test]
+fn a_pointer_parameter_is_global_constant_or_cluster_shared_and_matches_its_local() {
+    for (space, fragment) in [
+        (MemorySpace::Generic, "Generic"),
+        (
+            MemorySpace::Shared,
+            "other than Global, Constant or ClusterShared",
+        ),
+    ] {
+        let m = Module::new(vec![entry_in(space), put(BufferRole::ReadWrite, space)]);
+        pointer_error(&m, fragment);
+    }
+    // the local differs from the parameter
+    let other_elem = put_with((U32, G), LocalDecl::pointer(ElementKind::F32, G));
+    pointer_error(
+        &calling(BufferRole::ReadWrite, other_elem),
+        "its local differ",
+    );
+    // a parameter's local is declared once: an array local, or a second parameter on the same local
+    let array = put_with((U32, G), LocalDecl::pointer_array(U32, G, 2));
+    assert_eq!(
+        check_module(&calling(BufferRole::ReadWrite, array), 0),
+        Err(KernelError::Redeclared { local: 0 })
+    );
+    let mut twice = put(BufferRole::ReadWrite, G);
+    twice
+        .params
+        .push(Param::pointer("q", (U32, G), BufferRole::ReadWrite, 0));
+    let m = Module::new(vec![
+        entry(
+            BufferRole::ReadWrite,
+            vec![
+                ptr(0, 0),
+                Stmt::Call {
+                    callee: 1,
+                    args: vec![CallArg::Ptr(0), CallArg::Ptr(0)],
+                    result: None,
+                },
+            ],
+        ),
+        twice,
+    ]);
+    assert_eq!(
+        check_module(&m, 0),
+        Err(KernelError::Redeclared { local: 0 })
+    );
 }

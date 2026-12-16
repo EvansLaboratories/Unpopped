@@ -4,7 +4,10 @@
 //! no rank; the interpreter keeps the rank beside the base and offset. There is no integer address of such a pointer, no
 //! allocation is declared in the space, and a `Generic` pointer never takes it.
 
-#[allow(dead_code)] // the shared fixture also holds the kernels of other tests
+#[allow(
+    dead_code,
+    reason = "the shared fixture also holds the kernels of other tests"
+)]
 #[path = "support/cluster_peer.rs"]
 mod fixture;
 
@@ -145,7 +148,7 @@ fn a_callee_writes_through_a_cluster_shared_pointer_parameter() {
 }
 
 fn refused(k: &KernelFn) -> KernelError {
-    check_kernel(k).expect_err("refused")
+    check_kernel(k).expect_err(&format!("refused {}", k.name))
 }
 
 #[test]
@@ -203,4 +206,114 @@ fn the_pointer_param_alone_is_not_a_launch_argument() {
         Block(vec![]),
     );
     assert!(check_module(&Module::new(vec![put]), 0).is_err());
+}
+
+fn peer_pointer_error(k: &KernelFn, fragment: &str) {
+    match refused(k) {
+        KernelError::Pointer { why, .. } => {
+            assert!(why.contains(fragment), "{why:?} lacks {fragment:?}");
+        }
+        other => panic!("expected a pointer error naming {fragment:?}, got {other:?}"),
+    }
+}
+
+/// Each rule of a `Peer` expression refuses in its own words, on a kernel that is otherwise the one that checks.
+#[test]
+fn each_peer_rule_names_itself() {
+    let control = with_pointers(kernel("peer", launch(), 2, peer_pointers(other())));
+    assert_eq!(check_kernel(&control), Ok(()));
+    // the target pointer is not cluster-shared
+    let mut k = control.clone();
+    k.locals[3] = LocalDecl::pointer(I32, SH);
+    peer_pointer_error(&k, "not in the ClusterShared space");
+    // the source pointer is into Global memory, not Shared (a valid pointer of its own)
+    let mut body = vec![
+        Stmt::SetPtr {
+            local: 2,
+            value: PtrExpr::Base {
+                base: PtrBase::Buffer(0),
+                index: thread(),
+            },
+        },
+        Stmt::SetPtr {
+            local: 3,
+            value: PtrExpr::Peer {
+                from: 2,
+                rank: other(),
+            },
+        },
+    ];
+    let mut k = with_pointers(kernel(
+        "from_global",
+        launch(),
+        2,
+        std::mem::take(&mut body),
+    ));
+    k.locals[2] = LocalDecl::pointer(I32, MemorySpace::Global);
+    peer_pointer_error(&k, "not into Shared memory");
+}
+
+/// The source pointer must be set, and the rank an integer.
+#[test]
+fn a_peer_needs_a_set_source_and_an_integer_rank() {
+    // the source pointer was never set
+    let unset = vec![Stmt::SetPtr {
+        local: 3,
+        value: PtrExpr::Peer {
+            from: 2,
+            rank: other(),
+        },
+    }];
+    let k = with_pointers(kernel("unset", launch(), 2, unset));
+    assert_eq!(refused(&k), KernelError::UseBeforeLet { local: 2 });
+    // the rank is not an integer
+    let mut body = peer_pointers(other());
+    body[1] = Stmt::SetPtr {
+        local: 3,
+        value: PtrExpr::Peer {
+            from: 2,
+            rank: unpopped::ir::ScalarExpr::Bitcast(
+                Box::new(c(1)),
+                unpopped_vocab::ElementKind::F32,
+            ),
+        },
+    };
+    let k = with_pointers(kernel("float_rank", launch(), 2, body));
+    peer_pointer_error(&k, "not an integer");
+}
+
+/// Two cluster-shared pointers at one offset compare equal only when they name the same block.
+#[test]
+fn peer_pointers_of_different_blocks_are_not_equal() {
+    let equal = |rank_b: i64| {
+        let mut body = peer_pointers(c(0));
+        body.push(Stmt::SetPtr {
+            local: 4,
+            value: PtrExpr::Peer {
+                from: 2,
+                rank: c(rank_b),
+            },
+        });
+        body.push(Stmt::PtrCompare {
+            local: 5,
+            op: unpopped::kernel::PtrCompareOp::Eq,
+            lhs: 3,
+            rhs: 4,
+        });
+        body.push(Stmt::If {
+            cond: unpopped::ir::ScalarExpr::Local(5),
+            then: Block(vec![store(at(1, gid()), c(1))]),
+            els: Block(vec![store(at(1, gid()), c(0))]),
+        });
+        let mut k = with_pointers(kernel("peer_eq", launch(), 2, body));
+        k.locals.push(LocalDecl::pointer(I32, CL));
+        k.locals
+            .push(LocalDecl::scalar(unpopped_vocab::ElementKind::Bool));
+        assert_eq!(check_kernel(&k), Ok(()));
+        let mut args = inputs();
+        run_launch(&k, &mut args).expect("runs");
+        out_of(&args)
+    };
+    assert_eq!(equal(0), [1; N], "the same block");
+    assert_eq!(equal(1), [0; N], "another block");
 }
