@@ -429,8 +429,9 @@ impl Machine<'_> {
     }
 
     /// Run a unicast `Tcgen05Cp` (ROADMAP U61): `.128x256b` or `.128x128b`, `.cta_group::1`, no decompression, an
-    /// unswizzled K-major `Canonical` source (design-wgmma-descriptors.md 5m). Lane `l = 8 i + r` of the destination
-    /// receives the 16-byte words at byte offsets `16 r + i SBO + c LBO` of the source, `c` in `0..2` (`.128x128b`:
+    /// K-major `Canonical` source, swizzled or not (design-wgmma-descriptors.md 5m, 5c; the walk is
+    /// `OperandLayout::element_offset_sized`). Lane `l = 8 i + r` of the destination receives the 16-byte words at byte
+    /// offsets `16 r + i SBO + c LBO` of the source (swizzled: `16 s r + i SBO + 16 c`, then the XOR), `c` in `0..2` (`.128x128b`:
     /// `c = 0` only), as the 32-bit cells `col + 4 c .. col + 4 c + 4` of that lane. The source bytes are logged
     /// `Shared` reads by the issuer (proxy-fenced as `Tcgen05Mma`'s are), the cells logged writes by the issuer, so a
     /// reader needs the `Tcgen05Commit` acquire as it does after a `Tcgen05Mma`. Every other form is refused by name.
@@ -447,7 +448,7 @@ impl Machine<'_> {
         else {
             unreachable!("tcgen05_cp is called for a Tcgen05Cp");
         };
-        let (words_per_lane, lbo, sbo) = cp_form(shape, unpack.is_some(), *two_block, layout)?;
+        let words_per_lane = cp_form(shape, unpack.is_some(), *two_block, layout)?;
         let refuse = |what| Err(KernelTrap::Unsupported(what));
         let Place::Alloc { alloc, index } = src else {
             return refuse("tcgen05.cp: the source is not an allocation place");
@@ -461,11 +462,15 @@ impl Machine<'_> {
         let first = self.wgmma_int(index)?;
         let dst_elem = self.alloc_k.allocs[*d as usize].elem;
         for lane in 0..M {
-            let (i, r) = (lane / 8, lane % 8);
             for c in 0..words_per_lane {
-                let row = 16 * r + i * sbo + c * lbo;
                 for w in 0..4usize {
-                    let bits = self.cp_source_word(*alloc, first, row + 4 * w)?;
+                    // byte `16 c + 4 w` of the lane's row, through the descriptor's K-major walk and swizzle
+                    let byte = layout.element_offset_sized(lane, 16 * c + 4 * w, 1).ok_or(
+                        KernelTrap::Unsupported(
+                            "tcgen05.cp: the source layout lacks an offset the walk needs",
+                        ),
+                    )?;
+                    let bits = self.cp_source_word(*alloc, first, byte)?;
                     let cell_at = cell(lane * cols + col0 + 4 * c + w);
                     self.alloc_store(*d, &cell_at, Val::Raw(u128::from(bits), dst_elem))?;
                 }
@@ -671,14 +676,14 @@ impl Machine<'_> {
     }
 }
 
-/// The form of a `Tcgen05Cp` the oracle interprets: `(32-bit words per lane / 4, lbo, sbo)` in bytes, or a refusal by
-/// name for every other form.
+/// The form of a `Tcgen05Cp` the oracle interprets: the 16-byte words per lane, or a refusal by name for every other
+/// form.
 fn cp_form(
     shape: &Tcgen05CpShape,
     unpack: bool,
     two_block: bool,
     layout: &crate::kernel::OperandLayout,
-) -> Result<(usize, usize, usize), KernelTrap> {
+) -> Result<usize, KernelTrap> {
     let refuse = |what| Err(KernelTrap::Unsupported(what));
     let words_per_lane = match shape {
         Tcgen05CpShape::L128B256 => 2usize,
@@ -695,16 +700,16 @@ fn cp_form(
     if unpack {
         return refuse("tcgen05.cp: decompression is not interpreted");
     }
-    let crate::kernel::OperandLayout::Canonical {
-        major: crate::kernel::Major::K,
-        swizzle: crate::kernel::Swizzle::None,
-        lbo,
-        sbo,
-    } = layout
-    else {
-        return refuse("tcgen05.cp: only an unswizzled K-major canonical source is interpreted");
-    };
-    Ok((words_per_lane, lbo.unwrap_or(0) as usize, *sbo as usize))
+    if !matches!(
+        layout,
+        crate::kernel::OperandLayout::Canonical {
+            major: crate::kernel::Major::K,
+            ..
+        }
+    ) {
+        return refuse("tcgen05.cp: only a K-major canonical source is interpreted");
+    }
+    Ok(words_per_lane)
 }
 
 /// The `.spcompress` of `values` (`f32` bit patterns): the kept values in column order and the packed 2-bit indices.
