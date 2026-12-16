@@ -1588,6 +1588,10 @@ fn contraction_from_axes(
     let mut k_frames = vec![k_fr];
     for x in &k_more {
         let (e, f) = role(*x)?;
+        // §6.6-0023a: a further K axis has extent `>= 1`; refuse it by name, before any layout test.
+        if e < 1 {
+            return Err(DeriveDecline::ContractionAxisInvalid);
+        }
         k_ext = k_ext.saturating_mul(e);
         k_frames.push(f);
     }
@@ -4663,6 +4667,11 @@ fn parse_reduce_field(field: &str, rank: u8) -> Result<AxisMask, TokenDecline> {
         "rlast" => Err(TokenDecline::BadReduceField),
         s => {
             let hex = s.strip_prefix('x').ok_or(TokenDecline::Unrecognized)?;
+            // §6.7-0005: `x` and exactly two lowercase hex digits. `from_str_radix` alone also takes
+            // a sign, one digit, extra leading zeros and capitals, each a second spelling of a set.
+            if hex.len() != 2 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                return Err(TokenDecline::Unrecognized);
+            }
             let mask = u8::from_str_radix(hex, 16).map_err(|_| TokenDecline::Unrecognized)?;
             // Does the mask name an axis this cell HAS? `x04` is axis 2, which
             // does not exist at rank 2 — and this codec used to **accept** it,
