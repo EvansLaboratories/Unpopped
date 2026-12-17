@@ -97,6 +97,25 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(sites)
     }
 
+    /// A pointer-to-struct local that moves is not lifted: one declared inside a loop body, or re-pointed after its declaration.
+    fn refuse_moving_pointer_local(&mut self, pd: Node<'_>, (name, sname): (&str, &str)) -> R<()> {
+        if in_loop_body(pd) {
+            return self.not_yet(
+                pd,
+                format!("the pointer `{name}` to `{sname}` declared inside a loop body"),
+            );
+        }
+        if self.assigned.contains(name) {
+            return self.not_yet(
+                pd,
+                format!(
+                    "the pointer `{name}` to `{sname}`, which is re-pointed after its declaration"
+                ),
+            );
+        }
+        Ok(())
+    }
+
     /// `S* p = param + k;`, `const S* row = x + r * n;`: a pointer local to the whole struct, fixed at its declaration, that starts at
     /// a pointer parameter whose layout the caller stated plus a count of whole elements (`k * size`, nothing else). It names the
     /// same byte buffer, so `p[i]`, `*p` and `p->f` go through the layout route exactly as the parameter's do and the write guard
@@ -125,20 +144,7 @@ impl<'s, 't> Walker<'s, 't> {
                 format!("the pointer `{name}` to `{sname}` declared without a value"),
             );
         };
-        if in_loop_body(pd) {
-            return self.not_yet(
-                pd,
-                format!("the pointer `{name}` to `{sname}` declared inside a loop body"),
-            );
-        }
-        if self.assigned.contains(&name) {
-            return self.not_yet(
-                pd,
-                format!(
-                    "the pointer `{name}` to `{sname}`, which is re-pointed after its declaration"
-                ),
-            );
-        }
+        self.refuse_moving_pointer_local(pd, (&name, sname))?;
         let Some(p) = self
             .ptr_expr(v)?
             .filter(|p| p.strukt.as_deref() == Some(sname))
