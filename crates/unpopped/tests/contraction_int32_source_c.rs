@@ -41,7 +41,7 @@ fn dot(m: usize, n: usize) -> i64 {
 }
 
 /// The source `C` buffer: the `[N]` row `c(0, n)`, or the `[M, N]` matrix.
-fn c_buffer(rank1: bool) -> TypedBuffer {
+fn c_buffer(rank1: bool, c: &dyn Fn(usize, usize) -> i32) -> TypedBuffer {
     if rank1 {
         TypedBuffer::new(
             E::I32,
@@ -87,6 +87,16 @@ fn cell_with(
     epilogue: unpopped::ir::Expr,
     rank1: bool,
 ) -> Result<Vec<i32>, PlanError> {
+    cell_over(accum, c_dtype, epilogue, (rank1, &c))
+}
+
+/// [`cell_with`] over the addend `c_at(m, n)` (`rank1` as there).
+fn cell_over(
+    accum: AccumSpec,
+    c_dtype: E,
+    epilogue: unpopped::ir::Expr,
+    (rank1, c_at): (bool, &dyn Fn(usize, usize) -> i32),
+) -> Result<Vec<i32>, PlanError> {
     let lhs = TypedBuffer::new(
         E::I8,
         vec![M as i64, K as i64],
@@ -99,7 +109,7 @@ fn cell_with(
         vec![N as i64, 1],
         (0..K * N).map(|i| b(i / N, i % N) as u8).collect(),
     );
-    let cb = c_buffer(rank1);
+    let cb = c_buffer(rank1, c_at);
     let ops = operands(c_dtype, rank1);
     let mut facts = CellFacts::new();
     facts.contraction_declared = true;
@@ -217,4 +227,75 @@ fn the_source_c_must_be_an_extra_input_added_to_the_reduction() {
             other => panic!("{what}: expected the epilogue decline, got {other:?}"),
         }
     }
+}
+
+/// An addend whose only edge cell is the positive one: `C[1, 1] = i32::MAX` beside a positive dot product (1335).
+fn c_high(m: usize, n: usize) -> i32 {
+    if (m, n) == (1, 1) {
+        i32::MAX
+    } else {
+        1000 + (m * N + n) as i32 * 37
+    }
+}
+
+#[test]
+fn a_sum_past_the_top_of_i32_clamps_for_the_saturating_policy_and_wraps_for_the_other() {
+    assert!(dot(1, 1) > 0, "the cell must overflow upward");
+    let sat = cell_over(
+        AccumSpec::Int32Sat { k_step: 2 },
+        E::I32,
+        reduced(0) + input(2),
+        (false, &c_high),
+    )
+    .expect("plans");
+    let clamp = |x: i64| x.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    assert_eq!(sat[N + 1], i32::MAX, "clamped at the top");
+    assert_eq!(
+        sat,
+        reference_with(|d, c, _| clamp(d + c))
+            .into_iter()
+            .enumerate()
+            .map(|(i, _)| {
+                let (m, n) = (i / N, i % N);
+                clamp(dot(m, n) + i64::from(c_high(m, n)))
+            })
+            .collect::<Vec<_>>()
+    );
+    let wrap = cell_over(
+        AccumSpec::Int32,
+        E::I32,
+        reduced(0) + input(2),
+        (false, &c_high),
+    )
+    .expect("plans");
+    assert_eq!(
+        wrap[N + 1],
+        i32::MAX.wrapping_add(dot(1, 1) as i32),
+        "wrapped past the top"
+    );
+    assert_ne!(wrap[N + 1], i32::MAX);
+}
+
+#[test]
+fn only_an_i32_source_c_is_taken_and_only_beside_reduced_zero() {
+    let declined = |r: Result<Vec<i32>, PlanError>, needle: &str, what: &str| match r {
+        Err(PlanError::UnservableContraction(ContractionDecline::IntegerPolicyMismatch {
+            detail,
+        })) => assert!(detail.contains(needle), "{what}: {detail}"),
+        other => panic!("{what}: expected a decline mentioning {needle:?}, got {other:?}"),
+    };
+    // every other width and signedness of an integer C is refused by name, not just a float
+    for dtype in [E::I8, E::U8, E::I16, E::U32, E::I64] {
+        declined(
+            cell(AccumSpec::Int32, dtype, reduced(0) + input(2)),
+            "source C must be I32",
+            &format!("{dtype:?}"),
+        );
+    }
+    // the sum is with the first reduction's value, not another
+    declined(
+        cell(AccumSpec::Int32, E::I32, reduced(1) + input(2)),
+        "Reduced(0) + Input(i)",
+        "Reduced(1)",
+    );
 }

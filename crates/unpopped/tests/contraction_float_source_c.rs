@@ -180,3 +180,21 @@ fn a_c_of_the_compute_dtype_lifts_to_the_kernel_it_always_did() {
             .is_err()
     );
 }
+
+/// How many conversions a lifted kernel holds: one more where a C of another dtype is widened to the compute dtype.
+fn casts(k: &unpopped::kernel::KernelFn) -> usize {
+    format!("{k:?}").matches("Cast(").count()
+}
+
+#[test]
+fn a_c_of_the_compute_dtype_is_not_converted_and_one_of_another_dtype_is_once() {
+    // `lift_contraction_opdef_with` calls the `_with_c` function with the compute dtype, so comparing the two kernels compares
+    // the function with itself: the conversion has to be counted
+    let (op, f32k) = (op(), ElementKind::F32);
+    let lift =
+        |c| lift_contraction_opdef_with_c(&op, f32k, ContractionExtra::FullC, c).expect("lifts");
+    let same = casts(&lift(f32k));
+    for other in [ElementKind::F16, ElementKind::Bf16, ElementKind::F64] {
+        assert_eq!(casts(&lift(other)), same + 1, "{other:?}");
+    }
+}
