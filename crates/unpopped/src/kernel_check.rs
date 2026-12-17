@@ -2449,6 +2449,9 @@ fn walk(k: &KernelFn, e: &ScalarExpr, sc: &Scope) -> Result<(), KernelError> {
     match e {
         ScalarExpr::Local(i) => return use_local(k, *i, sc),
         ScalarExpr::Exec(id) => return check_exec(k, *id),
+        ScalarExpr::Const(_) if types::int_range(k.compute).is_some() => {
+            return Err(KernelError::FloatConstInIntegerKernel);
+        }
         ScalarExpr::Input(_)
         | ScalarExpr::Param(_)
         | ScalarExpr::Reduced(_)

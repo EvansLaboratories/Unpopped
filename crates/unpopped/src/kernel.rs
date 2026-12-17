@@ -4498,6 +4498,10 @@ pub enum KernelError {
         /// The operation's name, e.g. `"Ldexp"`.
         op: &'static str,
     },
+    /// A bare float constant ([`ScalarExpr::Const`]) in a kernel whose compute type is an integer. A literal there is spelled
+    /// [`ScalarExpr::ConstInt`]; the oracle evaluates no float literal as an integer, so the checker names it instead of
+    /// admitting a kernel nothing can run (a float-compute kernel already refuses the same literal as a buffer coordinate).
+    FloatConstInIntegerKernel,
     /// A [`LocalGroup`] breaks a rule of `docs/options-u52-aggregate-locals.md` (the reason is named): a local in two groups, a
     /// shape the kind does not allow, or a name that is empty or repeated.
     LocalGroup {
