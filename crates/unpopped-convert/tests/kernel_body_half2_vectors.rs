@@ -159,3 +159,24 @@ fn a_fused_packed_operation_and_foreign_arguments_still_decline_by_name() {
     // the control with floats lifts
     assert!(lift("void k(float* o, float a) { __half2 v = __floats2half2_rn(a, a); o[0] = __low2float(v); }").is_ok());
 }
+
+#[test]
+fn a_lane_taken_straight_from_a_bfloat162_memory_element_reads_it_as_bfloat16() {
+    // 1.0 = 0x3F80, 2.0 = 0x4000, 0.5 = 0x3F00, -3.0 = 0xC040: read as half the same bits would be other numbers
+    let src = "void k(const __nv_bfloat162* x, float* o) { for (int i = 0; i < 2; ++i) { o[i] = __low2float(x[i]) + __high2float(x[i]); } }";
+    let mut args = [
+        buf(K::Bf16, 4, u16le(&[0x3F80, 0x4000, 0x3F00, 0xC040])),
+        buf(K::F32, 2, vec![0; 8]),
+    ];
+    run(src, &mut args);
+    assert_eq!(bytes_of(&args[1]), f32le(&[3.0, -2.5]));
+    // the half2 element still reads as half: 1.0 = 0x3C00, 2.0 = 0x4000
+    let src =
+        "void k(const __half2* x, float* o) { o[0] = __low2float(x[0]) + __high2float(x[0]); }";
+    let mut args = [
+        buf(K::F16, 2, u16le(&[0x3C00, 0x4000])),
+        buf(K::F32, 1, vec![0; 4]),
+    ];
+    run(src, &mut args);
+    assert_eq!(bytes_of(&args[1]), f32le(&[3.0]));
+}

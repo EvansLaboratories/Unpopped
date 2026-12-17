@@ -300,6 +300,9 @@ impl<'s, 't> Walker<'s, 't> {
                 _ => E::F16,
             };
         }
+        if n.kind() == "subscript_expression" {
+            return self.element_lane_type(n);
+        }
         let callee = n.child_by_field_name("function").map(|f| text(f, self.src));
         match callee {
             Some("__floats2bfloat162_rn" | "__halves2bfloat162") => E::Bf16,
@@ -307,6 +310,21 @@ impl<'s, 't> Walker<'s, 't> {
                 Some(a) => self.packed_elem(*a),
                 None => E::F16,
             },
+            _ => E::F16,
+        }
+    }
+
+    /// The lane type of `p[i]` where `p` points at 2-lane 2-byte floats: `Bf16` for a `__nv_bfloat162*`, else `F16`.
+    fn element_lane_type(&mut self, n: Node<'_>) -> E {
+        let Some(base) = n.child_by_field_name("argument") else {
+            return E::F16;
+        };
+        // only the type is wanted: what reading the pointer hoisted is dropped, the lane read makes it again
+        let hoisted = self.hoisted.len();
+        let ptr = self.ptr_expr(base);
+        self.hoisted.truncate(hoisted);
+        match ptr {
+            Ok(Some(p)) if p.pointee == E::Bf16 && p.lanes == 2 => E::Bf16,
             _ => E::F16,
         }
     }
