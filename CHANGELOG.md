@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.13` — test: conformance round 16 (mutation passes over the E4M3 byte widening, the bfloat162 element lane type and the int constant folder, #861, #863 and #866)
+
+Conformance round 16. The `__nv_cvt_fp8_to_halfraw` widening (#861) and the lane type of a `__nv_bfloat162` memory element (#863): 14 seeded mutants, 11 killed, 3 equivalent (the widening is exact, so its rounding mode and the float-or-half tag of its result carry no value; a one-lane `__nv_bfloat16` element declines the same way under either lane type). Four survivors of the existing tests are now killed: a signed byte accepted as the storage byte, a third argument ignored, the widening's half type (seen only without a `__half(..)` wrapper in between), and the pointer read for the lane type leaving its statements behind (an atomic in the base ran twice).
+
+The `int` constant folder of a template argument (#866) is checked against an independent evaluator over 160 generated expressions (precedence, left associativity, unary signs, truncating `/` and `%` of negative operands) plus the edges of `int`: 20 mutants, 19 killed, 1 equivalent (an unclosed parenthesis never reaches the folder, the parser refuses the template argument first). Two survived the first draft of the tests (negating INT_MIN, an operand that is not an `int` beside a result that is) and are now killed.
+
+---
+
 ## `0.145.12` — test: conformance round 14 (mutation passes over pointer comparison and tcgen05.fence, #818 and #810)
 
 Conformance round 14: pointer comparison (#818) is tested for what counts as one memory: two buffer parameters passed the same caller buffer compare equal, a pointer into another block's copy of an allocation is neither the allocation, nor another rank's copy, nor another allocation's copy, and pointers to 2-byte and 1-byte elements compare by element while a 4-bit pointee is refused by name. `tcgen05.fence` (#810) is tested in a branch only some threads take and in a loop with 2-byte stores, and the serial C refuses it by name on both sides. 21 seeded mutants: 20 killed, 1 unreachable (a silent drop of the serial C refusal fails to compile on the exhaustive match). The pointer comparison's memory key (aliased parameters, peer rank and allocation) had four survivors before these tests, all killed now.
