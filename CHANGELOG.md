@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.144.8` — test: the Baracuda write-slice and FFT scale kernels, instantiated over byte-width and complex structs, run through the pointer-to-struct path
+
+`write_slice_byte_kernel` over a 1, 2, 4 and 16-byte blob and `scale_inplace_c32` / `scale_inplace_c64` (single and double precision) lift with the caller's own struct layout and run in the oracle against hand-worked bytes. No lifter change.
+
+---
+
 ## `0.144.7` — CI
 
 The `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (cargo-deny 0.20.2, SHA-256 checked, no Docker Hub pull, which throttles) instead of the EmbarkStudios Docker image. The job name, the checks and `deny.toml` are unchanged.
