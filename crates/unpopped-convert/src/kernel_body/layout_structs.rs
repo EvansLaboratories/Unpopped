@@ -84,6 +84,58 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(sites)
     }
 
+    /// `S* p = param + k;`, `const S* row = x + r * n;`: a pointer local to the whole struct, fixed at its declaration, that starts at
+    /// a pointer parameter whose layout the caller stated plus a count of whole elements (`k * size`, nothing else). It names the
+    /// same byte buffer, so `p[i]`, `*p` and `p->f` go through the layout route exactly as the parameter's do and the write guard
+    /// counts their stores. A pointer that is re-pointed after its declaration, one with no value, one that starts anywhere else, and
+    /// a pointer to a pointer decline by name.
+    pub(super) fn struct_pointer_local(
+        &mut self,
+        sname: &str,
+        pd: Node<'_>,
+        value: Option<Node<'_>>,
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let Some(id) = pd
+            .child_by_field_name("declarator")
+            .filter(|i| i.kind() == "identifier")
+        else {
+            return self.not_yet(
+                pd,
+                format!("a pointer to a pointer to the struct `{sname}`"),
+            );
+        };
+        let name = text(id, self.src).to_string();
+        let Some(v) = value else {
+            return self.not_yet(
+                pd,
+                format!("the pointer `{name}` to `{sname}` declared without a value"),
+            );
+        };
+        if self.assigned.contains(&name) {
+            return self.not_yet(
+                pd,
+                format!(
+                    "the pointer `{name}` to `{sname}`, which is re-pointed after its declaration"
+                ),
+            );
+        }
+        let Some(p) = self
+            .ptr_expr(v)?
+            .filter(|p| p.strukt.as_deref() == Some(sname))
+        else {
+            return self.not_yet(
+                v,
+                format!(
+                    "a pointer to `{sname}` that is not a laid-out parameter plus an element offset"
+                ),
+            );
+        };
+        self.layout_buffer(v, &p)?;
+        self.bind_pointer_local(id, p, out);
+        Ok(())
+    }
+
     /// Count a store the layout route emits, so the write guard knows it from any other route into the same buffer.
     fn note_layout_store(&mut self, place: &Place) {
         if let Place::Raw { buffer, .. } = place {

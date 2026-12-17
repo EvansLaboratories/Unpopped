@@ -128,7 +128,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// Note the buffer `p` reads through a layout (it may then be written only by the layout's own stores); other bases decline.
-    fn layout_buffer(&mut self, n: Node<'_>, p: &PtrVal) -> R<()> {
+    pub(super) fn layout_buffer(&mut self, n: Node<'_>, p: &PtrVal) -> R<()> {
         match p.base {
             PBase::Buffer(buffer) => {
                 self.layout_read.insert(buffer);

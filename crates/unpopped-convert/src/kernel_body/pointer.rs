@@ -394,7 +394,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// Binds a pointer local: its offset pinned to a local the pointer can move (when it is assigned) or a fixed value.
-    fn bind_pointer_local(&mut self, id: Node<'_>, mut p: PtrVal, out: &mut Vec<Stmt>) {
+    pub(super) fn bind_pointer_local(&mut self, id: Node<'_>, mut p: PtrVal, out: &mut Vec<Stmt>) {
         self.flush(out);
         let name = text(id, self.src).to_string();
         p.off = if self.assigned.contains(&name) {

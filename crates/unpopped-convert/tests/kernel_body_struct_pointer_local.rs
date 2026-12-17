@@ -106,3 +106,73 @@ fn without_a_stated_layout_the_local_is_declined_and_the_control_lifts() {
     assert!(e.contains("stated no layout"), "{e}");
     assert!(run(&src, true, &mut args).is_ok(), "the control lifts");
 }
+
+fn declined(body: &str) -> String {
+    let src = format!("{C32}{body}");
+    let mut args = [
+        buf(&f32le(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0])),
+        buf(&[0; 24]),
+        KernelArg::Float(2.0),
+    ];
+    run(&src, true, &mut args).expect_err("declined")
+}
+
+#[test]
+fn a_re_pointed_local_a_valueless_local_and_other_starts_are_declined_by_name() {
+    let e =
+        declined("void k(C32* y, C32* o, float s) { C32* p = y; p += 1; C32 v = p[0]; o[0] = v; }");
+    assert!(e.contains("re-pointed after its declaration"), "{e}");
+    let e =
+        declined("void k(C32* y, C32* o, float s) { C32* p = y; p = o; C32 v = p[0]; o[1] = v; }");
+    assert!(e.contains("re-pointed after its declaration"), "{e}");
+    let e = declined("void k(C32* y, C32* o, float s) { C32* p; p = y; C32 v = p[0]; o[0] = v; }");
+    assert!(e.contains("declared without a value"), "{e}");
+    let e =
+        declined("void k(C32* y, C32* o, float s) { C32 a; C32* p = &a; C32 v = p[0]; o[0] = v; }");
+    assert!(e.contains("the address of something"), "{e}");
+    let e = declined("void k(C32** y, C32* o, float s) { C32* p = y[0]; o[0] = p[0]; }");
+    assert!(e.contains("struct") || e.contains("pointer"), "{e}");
+}
+
+#[test]
+fn a_pointer_local_passed_to_a_callee_is_declined() {
+    let e = declined(
+        "float first(C32* q) { return q[0].x; }\nvoid k(C32* y, C32* o, float s) { C32* p = y + 1; o[0].x = first(p); }",
+    );
+    assert!(e.contains("parameter of struct type is not lifted"), "{e}");
+}
+
+#[test]
+fn the_control_with_a_fixed_local_lifts() {
+    let src = format!(
+        "{C32}void k(C32* y, C32* o, float s) {{ C32* p = y + 1; C32 v = p[0]; o[0] = v; }}"
+    );
+    let mut args = [
+        buf(&f32le(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0])),
+        buf(&[0; 24]),
+        KernelArg::Float(2.0),
+    ];
+    run(&src, true, &mut args).expect("runs");
+    assert_eq!(out(&args, 1)[..8], f32le(&[3.0, 4.0])[..]);
+}
+
+#[test]
+fn a_store_through_a_local_over_a_const_parameter_is_refused() {
+    let src = format!(
+        "{C32}void k(const C32* y, float s) {{ C32* p = y + 1; C32 v = p[0]; v.x *= s; p[0] = v; }}"
+    );
+    let mut args = [buf(&f32le(&[1.0, 2.0, 3.0, 4.0])), KernelArg::Float(2.0)];
+    let e = run(&src, true, &mut args).expect_err("const");
+    assert!(e.contains("WriteToReadOnly"), "{e}");
+}
+
+#[test]
+fn another_route_into_a_buffer_read_through_a_local_is_refused_by_the_write_guard() {
+    // the local's reads and stores are layout stores; a store that does not go through the layout (a byte write) is not
+    let src = format!(
+        "{C32}void k(C32* y, float s) {{ C32* p = y + 1; C32 v = p[0]; p[0] = v; ((unsigned char*)y)[0] = 7; }}"
+    );
+    let mut args = [buf(&f32le(&[1.0, 2.0, 3.0, 4.0])), KernelArg::Float(2.0)];
+    let e = run(&src, true, &mut args).expect_err("guard");
+    assert!(e.contains("struct stores are not lifted"), "{e}");
+}
