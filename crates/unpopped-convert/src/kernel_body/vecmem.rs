@@ -248,6 +248,49 @@ impl<'s, 't> Walker<'s, 't> {
             .collect()
     }
 
+    /// `__floats2half2_rn(a, b)` and `__floats2bfloat162_rn(a, b)` (two floats rounded to the 2-byte lanes) and `__halves2half2(a, b)`
+    /// and `__halves2bfloat162(a, b)` (two 2-byte values packed as they are): the lanes of a two-lane packed value. The packed value is
+    /// two plain lanes; no packed instruction is implied.
+    pub(super) fn vector_pack(
+        &mut self,
+        n: Node<'_>,
+        (elem, lanes): (E, u8),
+    ) -> R<Option<Vec<ScalarExpr>>> {
+        if n.kind() != "call_expression" || lanes != 2 {
+            return Ok(None);
+        }
+        let callee = n.child_by_field_name("function").map(|f| text(f, self.src));
+        let from = match (callee, elem) {
+            (Some("__floats2half2_rn"), E::F16) | (Some("__floats2bfloat162_rn"), E::Bf16) => {
+                E::F32
+            }
+            (Some("__halves2half2"), E::F16) | (Some("__halves2bfloat162"), E::Bf16) => elem,
+            _ => return Ok(None),
+        };
+        let args = self.call_args(n);
+        let [a, b] = args.as_slice() else {
+            return self.not_yet(n, "a packing call with other than two arguments");
+        };
+        let mut out = Vec::new();
+        for x in [*a, *b] {
+            let (v, t) = self.expr(x)?;
+            if t != from {
+                return self.not_yet(
+                    x,
+                    format!("a {t:?} argument of a packing call (it takes {from:?})"),
+                );
+            }
+            out.push(v);
+        }
+        if from != elem {
+            out = out
+                .into_iter()
+                .map(|v| self.convert(v, from, elem, n))
+                .collect::<R<Vec<_>>>()?;
+        }
+        Ok(Some(out))
+    }
+
     /// `__half22float2(h)` and `__float22half2_rn(f)`: each lane converted, the vector shape kept.
     pub(super) fn vector_convert(
         &mut self,
@@ -261,6 +304,8 @@ impl<'s, 't> Walker<'s, 't> {
         let from = match (callee, elem) {
             (Some("__half22float2"), E::F32) => E::F16,
             (Some("__float22half2_rn"), E::F16) => E::F32,
+            (Some("__bfloat1622float2"), E::F32) => E::Bf16,
+            (Some("__float22bfloat162_rn"), E::Bf16) => E::F32,
             _ => return Ok(None),
         };
         let args = self.call_args(n);

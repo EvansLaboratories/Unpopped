@@ -3,7 +3,8 @@
 
 use super::*;
 
-/// The lane type and count of a CUDA vector type name (`float4`, `int2`, ...).
+/// The lane type and count of a CUDA vector type name (`float4`, `int2`, `half2`, `__half2`, `__nv_bfloat162`, ...). A `__half2` or
+/// `__nv_bfloat162` is two 2-byte lanes, held as two scalar lanes like any other vector.
 pub(crate) fn vector_type(t: &str) -> Option<(E, u8)> {
     let (base, n) = t.split_at(t.len().checked_sub(1)?);
     let lanes: u8 = n.parse().ok().filter(|k| matches!(k, 2 | 4))?;
@@ -12,7 +13,8 @@ pub(crate) fn vector_type(t: &str) -> Option<(E, u8)> {
         "double" => E::F64,
         "int" => E::I32,
         "uint" => E::U32,
-        "half" => E::F16,
+        "half" | "__half" => E::F16,
+        "__nv_bfloat16" => E::Bf16,
         _ => return None,
     };
     Some((elem, lanes))
