@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.7` — CI
+
+The `deny` job's cargo-deny action is repinned to the fix that restores the Docker action's `--all-features` default (coderipper 0.52.7); the job name, the checks and `deny.toml` are unchanged.
+
+---
+
 ## `0.145.6` — test: conformance round 12 (mutation pass over the half2 and bfloat162 lift, #858)
 
 Conformance round 12: `__half2` and `__nv_bfloat162` (#858) are tested at the rounding tie, the half subnormal, the overflow tie, a NaN and a signalling-NaN payload, through the vector conversions in both directions, the bfloat16 halves pack, and a lane extraction straight from a packing call; the three-lane 2-byte types and a four-lane vector from a two-lane pack decline by name. 23 seeded mutants of the lift, 23 killed. A lane extraction straight from a bfloat162 memory element (`__low2float(x[0])`) declines by name today and is pinned as that.
