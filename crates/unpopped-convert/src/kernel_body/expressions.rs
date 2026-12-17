@@ -225,6 +225,9 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = self.word_half_bit(l, op, r) {
             return r;
         }
+        if let Some(r) = self.struct_operator(n, (l, op, r)) {
+            return r;
+        }
         if let Some(r) = self.null_comparison(l, r, op) {
             return Ok(r);
         }

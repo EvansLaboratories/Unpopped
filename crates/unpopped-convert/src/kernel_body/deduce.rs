@@ -86,7 +86,7 @@ impl<'s, 't> Walker<'s, 't> {
                 return Ok(Deduced::default());
             }
             match self.deduce_one(call, name, &t.name, &formals, &args)? {
-                Some(s) => found.push((t.name.clone(), s.to_string())),
+                Some(s) => found.push((t.name.clone(), s)),
                 None => return Ok(Deduced::default()),
             }
         }
@@ -112,8 +112,8 @@ impl<'s, 't> Walker<'s, 't> {
         param: &str,
         formals: &[Node<'_>],
         args: &[Node<'_>],
-    ) -> R<Option<&'static str>> {
-        let mut spelled: Option<&'static str> = None;
+    ) -> R<Option<String>> {
+        let mut spelled: Option<String> = None;
         for (p, &a) in formals.iter().zip(args) {
             if p.child_by_field_name("type")
                 .is_none_or(|ty| text(ty, self.src) != param)
@@ -131,17 +131,21 @@ impl<'s, 't> Walker<'s, 't> {
                 let Some(s) = s else {
                     return Ok(None);
                 };
-                s
+                s.to_string()
             } else if is_value_param(*p)
                 && let Some(s) = self
                     .certain_spelling(a)
                     .or_else(|| self.element_spelling(a))
             {
+                s.to_string()
+            } else if is_value_param(*p)
+                && let Some(s) = self.struct_spelling(a)
+            {
                 s
             } else {
                 continue;
             };
-            if spelled.is_some_and(|was| was != s) {
+            if spelled.as_ref().is_some_and(|was| *was != s) {
                 return self.not_yet(call, format!("`{name}` with conflicting deductions"));
             }
             spelled = Some(s);

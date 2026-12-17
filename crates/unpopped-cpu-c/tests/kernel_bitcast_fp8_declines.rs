@@ -45,8 +45,8 @@ fn a_byte_to_e4m3_bitcast_is_declined_by_name() {
     )
     .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
     let why = lower_module(&Module::new(vec![k]), 0)
-        .err()
-        .expect("cpu_c has no 8-bit float")
+        .map(|_| ())
+        .expect_err("cpu_c has no 8-bit float")
         .to_string();
     assert!(
         why.contains("Bitcast"),

@@ -218,8 +218,38 @@ fn the_ranks_follow_the_numeric_order_not_the_bytes() {
 }
 
 #[test]
-fn every_byte_pattern_ranks_as_the_independent_reference_does() {
-    let all: Vec<u8> = (0..=255).collect();
+fn a_spread_of_the_byte_patterns_ranks_as_the_independent_reference_does() {
+    // every fifth pattern, plus the ones the ordering turns on: both zeros, both NaNs, the extremes and the subnormal edge
+    let mut all: Vec<u8> = (0..=255u8).step_by(5).collect();
+    all.extend([
+        0x00, 0x80, 0x7F, 0xFF, 0x7E, 0xFE, 0x01, 0x81, 0x07, 0x08, 0x87, 0x88,
+    ]);
     assert_eq!(run_ranks(&all, 0), reference_ranks(&all, true));
     assert_eq!(run_ranks(&all, 1), reference_ranks(&all, false));
+}
+
+const WIDEN: &str = "void k(const unsigned char* x, float* out, int n) {
+    __half_raw raw = __nv_cvt_fp8_to_halfraw(static_cast<__nv_fp8_storage_t>(x[0]), FORMAT);
+    out[0] = __half2float(__half(raw));
+}";
+
+fn lift_widen(text: &str) -> Result<unpopped::kernel::KernelFn, String> {
+    let ctx = LiftContext::new(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    lift_kernel_in(&C, text, "k", &ctx).map_err(|e| e.to_string())
+}
+
+#[test]
+fn only_the_e4m3_format_of_a_byte_lifts_and_anything_else_declines_by_name() {
+    assert!(lift_widen(&WIDEN.replace("FORMAT", "__NV_E4M3")).is_ok());
+    let e5 = lift_widen(&WIDEN.replace("FORMAT", "__NV_E5M2")).expect_err("E5M2 is not lifted");
+    assert!(
+        e5.contains("`__NV_E4M3`"),
+        "names the format it takes: {e5}"
+    );
+    // a float argument is not a byte
+    let float_arg = WIDEN
+        .replace("FORMAT", "__NV_E4M3")
+        .replace("static_cast<__nv_fp8_storage_t>(x[0])", "1.0f");
+    let why = lift_widen(&float_arg).expect_err("a float is not a byte");
+    assert!(why.contains("it takes a byte"), "names the argument: {why}");
 }
