@@ -92,6 +92,7 @@ mod half_atomic_cas;
 pub use context::{FieldLayout, LiftContext, StructLayout};
 mod calls;
 mod calls_half;
+mod fp8;
 mod calls_math;
 mod class_templates;
 mod complex;

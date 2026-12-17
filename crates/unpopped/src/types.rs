@@ -682,6 +682,14 @@ pub fn check_cast(from: ElementKind, spec: CastSpec) -> Result<(), TypeError> {
 ///
 /// [`TypeError::IllegalBitcast`] naming the reason.
 pub fn check_bitcast(from: ElementKind, to: ElementKind) -> Result<(), TypeError> {
+    // a byte and the OCP E4M3 float it holds: a plain reinterpretation of the eight bits, either way (`U8` or `I8`)
+    if matches!(
+        (from, to),
+        (ElementKind::U8 | ElementKind::I8, ElementKind::Fp8E4M3FN)
+            | (ElementKind::Fp8E4M3FN, ElementKind::U8 | ElementKind::I8)
+    ) {
+        return Ok(());
+    }
     match (typed_bits(from), typed_bits(to)) {
         (Some(a), Some(b)) if a == b => Ok(()),
         (Some(_), Some(_)) => Err(TypeError::IllegalBitcast {
