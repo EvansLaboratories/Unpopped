@@ -133,6 +133,7 @@ mod struct_params;
 mod structs;
 mod switch;
 mod template_alias;
+mod wmma;
 mod templates;
 mod tree;
 mod union_pun;
@@ -469,6 +470,8 @@ struct Walker<'s, 't> {
     groups: HashSet<String>,
     /// Warp tiles in scope (`cg::thread_block_tile<32> w = cg::tiled_partition<32>(block);`) with their width.
     tiles: HashMap<String, u32>,
+    /// Matrix fragments in scope (`wmma::fragment<...> a;`), by name (`wmma.rs`).
+    frags: HashMap<String, wmma::Frag>,
     /// The row-major extents of each multi-dimensional array allocation (`__shared__ T a[M][K]`), by allocation index; a one-
     /// dimensional array has no entry. The allocation itself is flat.
     alloc_dims: HashMap<u32, Vec<u32>>,
@@ -520,6 +523,7 @@ impl<'s, 't> Walker<'s, 't> {
             assigned: HashSet::new(),
             groups: HashSet::new(),
             tiles: HashMap::new(),
+            frags: HashMap::new(),
             alloc_dims: HashMap::new(),
             hoisted: Vec::new(),
             launch: None,
