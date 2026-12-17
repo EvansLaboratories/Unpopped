@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.15` — test: conformance round 18 (mutation pass over tcgen05.wait and the .pack/.unpack::16b half-words, #806)
+
+Conformance round 18: `tcgen05.wait::ld`, `wait::st` and `.pack::16b` / `.unpack::16b` (#806) get a mutation pass. 32 seeded mutants: 27 killed, 4 equivalent, 1 not killed. Eleven survived the existing tests, and the new `kernel_tcgen05_wait_and_pack_edges.rs` kills them: a completed load logged as a write at its wait (two warps loading the same cells are no race), the load count of a cell cleared by one thread's wait instead of one per load, a split shape's column offset doubled or dropped under `pack` (the existing split case had an offset of 0), a negative half leaking its sign into the high half of the cell, and every packed register-side type rule (the old refusal test used a kernel that was ill formed for another reason, so it passed whatever the rule said; the new one is well formed except for the rule and asserts the refusal by name).
+
+The four equivalent: the zeroing of bytes above the low half (a 16-bit target reads only its two bytes), the narrowing of a packed load (a `u32` stored into a 16-bit element truncates to the same half), and a wait that keeps its list of cells (the list is gone after any barrier and the oracle runs a thread's phase to the barrier before another's, so no second wait can reach a cell another thread loaded in between). The one not killed is `wait::st` logging its write to the race detector as a read: the same cell's write is also logged when the store issues, and a schedule that separates the two by a barrier while keeping the other warp's read unordered after the wait could not be built with the oracle's run order.
+
+---
+
 ## `0.145.14` — test: conformance round 17 (mutation passes over namespace aliases, using directives, template defaults and struct operators, #866 and #861)
 
 Conformance round 17. Namespace aliases and `using namespace` directives (#866) and a template default that names an earlier parameter: 14 seeded mutants, 13 killed, 1 equivalent (an alias definition always carries its `=`, so a check for it cannot fail). Two survived the existing tests: a path accepted when it only ends a declared namespace's path (`hmath` for `baracuda::hmath`) and one accepted when it only begins one (`baracuda::hm`). New tests accept the exact path with and without a leading `::` and refuse both near-misses, each refusal naming its statement kind.
