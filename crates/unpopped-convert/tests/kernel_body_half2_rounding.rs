@@ -179,14 +179,12 @@ fn a_packing_call_declines_by_name_for_an_argument_of_the_wrong_type_or_count() 
 }
 
 #[test]
-fn a_lane_extraction_straight_from_a_bfloat162_memory_element_declines_rather_than_misreads() {
-    // `x[0]` has no declared lane type at the call, so it is read as a half2 and the bfloat162 element is refused by name; the
-    // same element read into a local first lifts (the test above). A refusal, never a wrong value.
-    let e = lift("void k(const __nv_bfloat162* x, float* o) { o[0] = __low2float(x[0]); }")
-        .expect_err("memory element");
+fn a_lane_extraction_straight_from_a_bfloat162_memory_element_reads_it_as_bfloat16() {
+    // `x[0]` is typed by its buffer at the call: a bfloat162 element lifts as two bfloat16 lanes, the same as the element read
+    // into a local first (the values are pinned in `kernel_body_half2_vectors.rs`).
     assert!(
-        e.contains("a read of a 2-lane Bf16 vector as a 2-lane F16 vector"),
-        "{e}"
+        lift("void k(const __nv_bfloat162* x, float* o) { o[0] = __low2float(x[0]); o[1] = __high2float(x[0]); }")
+            .is_ok()
     );
     assert!(
         lift("void k(const __nv_bfloat162* x, float* o) { __nv_bfloat162 v = x[0]; o[0] = __low2float(v); }")
