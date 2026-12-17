@@ -228,9 +228,9 @@ impl<'s, 't> Walker<'s, 't> {
         }
         let lambda = func.kind() == "lambda_expression";
         let plist = callee_params(func);
-        let Some(body) = func.child_by_field_name("body") else {
+        if func.child_by_field_name("body").is_none() {
             return self.not_yet(call, format!("`{name}` without a parameter list or body"));
-        };
+        }
         // `[&] { ... }` has no parameter list; a function always does
         if plist.is_none() && !lambda {
             return self.not_yet(call, format!("`{name}` without a parameter list or body"));
@@ -244,7 +244,7 @@ impl<'s, 't> Walker<'s, 't> {
         let bindings = deduced.bindings;
         let saved_aliases = (!bindings.is_empty()).then(|| self.type_aliases.clone());
         self.type_aliases.extend(bindings);
-        let r = self.inline_body(call, func, body, name, this, out);
+        let r = self.inline_body(call, func, name, this, out);
         if let Some(saved) = saved_aliases {
             self.type_aliases = saved;
         }
@@ -256,25 +256,27 @@ impl<'s, 't> Walker<'s, 't> {
         &mut self,
         call: Node<'_>,
         func: Node<'t>,
-        body: Node<'t>,
         name: &str,
         this: Option<&Rc<StructInst>>,
         out: &mut Vec<Stmt>,
     ) -> R<Option<Returned>> {
         let ret_ty = self.return_type(func)?;
         let bound = self.bind_call_params(call, func, name, this, out)?;
-        self.inline_bound(call, (func, body), name, (ret_ty, bound), out)
+        self.inline_bound(call, func, name, (ret_ty, bound), out)
     }
 
     /// The body of `func` run with its parameters already `bound`.
     pub(super) fn inline_bound(
         &mut self,
         call: Node<'_>,
-        (func, body): (Node<'t>, Node<'t>),
+        func: Node<'t>,
         name: &str,
         (ret_ty, bound): (Option<RetTy>, HashMap<String, Sym>),
         out: &mut Vec<Stmt>,
     ) -> R<Option<Returned>> {
+        let Some(body) = func.child_by_field_name("body") else {
+            return self.not_yet(call, format!("`{name}` without a body"));
+        };
         let lambda = func.kind() == "lambda_expression";
         let exits = ret_ty.is_none() && self.inline_stack.is_empty() && is_kernel_tail_call(call);
         let mode = InlineMode {

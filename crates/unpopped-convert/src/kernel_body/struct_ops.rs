@@ -147,8 +147,7 @@ impl<'s, 't> Walker<'s, 't> {
         if self.inline_stack.len() >= MAX_DEPTH || self.inline_stack.contains(&name) {
             return self.not_yet(at, format!("a recursive call to `{name}`"));
         }
-        let (Some(body), Some(plist)) = (func.child_by_field_name("body"), callee_params(func))
-        else {
+        let Some(plist) = callee_params(func) else {
             return self.not_yet(at, format!("`{name}` without a parameter list or body"));
         };
         let Some(pname) = self.operator_parameter(plist) else {
@@ -165,7 +164,7 @@ impl<'s, 't> Walker<'s, 't> {
         bound.insert(pname, Sym::Struct(other.clone()));
         let mut body_out = Vec::new();
         let ret_ty = self.return_type(func)?;
-        let r = self.inline_bound(at, (func, body), &name, (ret_ty, bound), &mut body_out)?;
+        let r = self.inline_bound(at, func, &name, (ret_ty, bound), &mut body_out)?;
         self.hoisted.append(&mut body_out);
         let Some(super::returns::Returned::Scalar(v, t)) = r else {
             return self.not_yet(at, format!("`{name}`, which does not return a value"));
