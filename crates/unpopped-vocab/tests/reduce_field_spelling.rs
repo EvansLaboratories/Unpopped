@@ -28,9 +28,17 @@ fn only_the_two_lowercase_digit_spelling_of_a_set_is_accepted() {
             "{bad:?} is a second spelling, not the canonical one"
         );
     }
-    // a lowercase mask with letters in it still parses (control for the letters branch)
-    let a = token(4, "x0a");
-    assert_eq!(StructureKey::from_token(&a).expect("x0a").to_token(), a);
+    // the lowercase letters a to e are accepted digits (masks 10 to 14, every axis within rank 4)
+    for letter in ['a', 'b', 'c', 'd', 'e'] {
+        let t = token(4, &format!("x0{letter}"));
+        let parsed = StructureKey::parse_token(&t);
+        assert!(parsed.is_ok(), "{t}: {:?}", parsed.err());
+    }
+    // `f` is a digit too: x0f (all four axes) gets past the spelling and is declined as the other spelling of "all"
+    assert_eq!(
+        StructureKey::parse_token(&token(4, "x0f")).map(|_| ()),
+        Err(TokenDecline::NonCanonicalReduceField)
+    );
 }
 
 #[test]
@@ -59,4 +67,23 @@ fn a_further_k_axis_of_extent_zero_declines_by_name() {
         od(&[8, 8], &[8, 1]),
     ];
     assert!(derive_structure_key_token(&ok, &f, ArchSku::Sm89).is_ok());
+}
+
+/// A further K axis of extent 1 is a real axis (only extent 0 is refused): the cell with it derives, as it does at extent 4.
+#[test]
+fn a_further_k_axis_of_extent_one_derives() {
+    let od =
+        |shape: &[i64], st: &[i64]| OperandDesc::new(shape.len(), shape, st, ElementKind::F16, 256);
+    let ops = [
+        od(&[8, 16, 1], &[16, 1, 1]),
+        od(&[16, 1, 8], &[8, 8, 1]),
+        od(&[8, 8], &[8, 1]),
+    ];
+    let roles = ContractionRoles::new(AxisRef::new(0, 0), AxisRef::new(1, 2), AxisRef::new(0, 1))
+        .with_k_more_axes(&[AxisRef::new(0, 2)]);
+    let mut f = CellFacts::new();
+    f.contraction_declared = true;
+    f.weight_operand = Some(1);
+    f.contraction_roles = Some(roles);
+    assert!(derive_structure_key_token(&ops, &f, ArchSku::Sm89).is_ok());
 }
