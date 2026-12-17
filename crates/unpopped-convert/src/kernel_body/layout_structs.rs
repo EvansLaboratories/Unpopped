@@ -22,6 +22,19 @@ struct Site {
     places: Vec<(Place, E)>,
 }
 
+/// Whether `n` sits inside the body of a loop (`for`, `while`, `do`, range `for`) of its function.
+fn in_loop_body(n: Node<'_>) -> bool {
+    let mut up = n.parent();
+    while let Some(p) = up {
+        match p.kind() {
+            "for_statement" | "while_statement" | "do_statement" | "for_range_loop" => return true,
+            "function_definition" | "lambda_expression" => return false,
+            _ => up = p.parent(),
+        }
+    }
+    false
+}
+
 impl<'s, 't> Walker<'s, 't> {
     /// `y[i]` or `*y` where `y` points at a laid-out struct: the pointer and the element index, if any.
     fn layout_element<'n>(&mut self, n: Node<'n>) -> R<Option<(PtrVal, Option<Node<'n>>)>> {
@@ -82,6 +95,69 @@ impl<'s, 't> Walker<'s, 't> {
             });
         }
         Ok(sites)
+    }
+
+    /// A pointer-to-struct local that moves is not lifted: one declared inside a loop body, or re-pointed after its declaration.
+    fn refuse_moving_pointer_local(&mut self, pd: Node<'_>, (name, sname): (&str, &str)) -> R<()> {
+        if in_loop_body(pd) {
+            return self.not_yet(
+                pd,
+                format!("the pointer `{name}` to `{sname}` declared inside a loop body"),
+            );
+        }
+        if self.assigned.contains(name) {
+            return self.not_yet(
+                pd,
+                format!(
+                    "the pointer `{name}` to `{sname}`, which is re-pointed after its declaration"
+                ),
+            );
+        }
+        Ok(())
+    }
+
+    /// `S* p = param + k;`, `const S* row = x + r * n;`: a pointer local to the whole struct, fixed at its declaration, that starts at
+    /// a pointer parameter whose layout the caller stated plus a count of whole elements (`k * size`, nothing else). It names the
+    /// same byte buffer, so `p[i]`, `*p` and `p->f` go through the layout route exactly as the parameter's do and the write guard
+    /// counts their stores. A pointer that is re-pointed after its declaration, one with no value, one that starts anywhere else, and
+    /// a pointer to a pointer decline by name.
+    pub(super) fn struct_pointer_local(
+        &mut self,
+        sname: &str,
+        pd: Node<'_>,
+        value: Option<Node<'_>>,
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let Some(id) = pd
+            .child_by_field_name("declarator")
+            .filter(|i| i.kind() == "identifier")
+        else {
+            return self.not_yet(
+                pd,
+                format!("a pointer to a pointer to the struct `{sname}`"),
+            );
+        };
+        let name = text(id, self.src).to_string();
+        let Some(v) = value else {
+            return self.not_yet(
+                pd,
+                format!("the pointer `{name}` to `{sname}` declared without a value"),
+            );
+        };
+        self.refuse_moving_pointer_local(pd, (&name, sname))?;
+        let Some(p) = self
+            .ptr_expr(v)?
+            .filter(|p| p.strukt.as_deref() == Some(sname))
+        else {
+            return self.not_yet(
+                v,
+                format!(
+                    "a pointer to `{sname}` that is not a laid-out parameter plus an element offset"
+                ),
+            );
+        };
+        self.bind_pointer_local(id, p, out);
+        Ok(())
     }
 
     /// Count a store the layout route emits, so the write guard knows it from any other route into the same buffer.

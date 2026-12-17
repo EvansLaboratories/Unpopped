@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.1` — feat: a pointer-to-struct local, fixed at its declaration, from a caller-laid-out pointer parameter plus an element offset
+
+`const S* row = x + r * n;` and `S* p = y + 1;` now lift when the caller stated `S`'s layout (`LiftContext::with_struct_layout`) and `x`/`y` is a pointer-to-struct parameter. The local names the same byte buffer at `offset * size`, so `row[i]`, `*p` and `p->f` read and store through the layout route exactly as the parameter does, and the write guard counts those stores. Nothing is derived: a pointer re-pointed after its declaration (`p += 1`, `p = q`), one declared without a value, one that starts anywhere else, a pointer to a pointer, and a local passed to a callee decline by name. Additive; no existing lifted kernel changes.
+
+---
+
 ## `0.145.0` — **BREAKING**: the checker refuses a bare float constant in an integer-compute kernel by name (`KernelError::FloatConstInIntegerKernel`)
 
 Tests: a bare float constant used as a buffer coordinate or a stored value in a kernel whose compute type is an integer.
