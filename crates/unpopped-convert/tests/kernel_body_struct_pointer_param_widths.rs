@@ -152,7 +152,7 @@ fn a_struct_read_from_a_pointer_to_another_struct_declines_by_name() {
     assert!(why.contains("pointer to another struct"), "{why}");
 }
 
-// --- the write guard wherever the other write sits ---------------------------------------------------------------------------
+// --- the write guard wherever the other write sits, and whatever kind it is ---------------------------------------------------------------------------
 
 #[test]
 fn another_write_to_the_buffer_is_refused_inside_a_branch_an_else_and_a_loop() {
@@ -166,6 +166,8 @@ fn another_write_to_the_buffer_is_refused_inside_a_branch_an_else_and_a_loop() {
         "y[0].x = 1.0f; if (n > 0) { float* f = (float*)y; f[1] = 2.0f; }",
         "y[0].x = 1.0f; if (n > 0) { y[0].x = 3.0f; } else { float* f = (float*)y; f[1] = 2.0f; }",
         "y[0].x = 1.0f; for (int i = 0; i < n; ++i) { float* f = (float*)y; f[i] = 2.0f; }",
+        "y[0].x = 1.0f; atomicAdd((int*)y, 1);",
+        "y[0].x = 1.0f; atomicExch((unsigned int*)y, 5u);",
     ] {
         let src = format!("{m}void k(M* y, int n) {{ {body} }}");
         let why = lifts(&src, "M", l.clone()).expect_err(body);
