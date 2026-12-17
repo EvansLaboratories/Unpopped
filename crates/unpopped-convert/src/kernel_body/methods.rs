@@ -14,6 +14,9 @@ use unpopped::ir::ScalarExpr;
 use unpopped::kernel::Stmt;
 use unpopped_vocab::ElementKind as E;
 
+/// The name a method body finds its own instance under (`this`, a keyword, so no source name can collide).
+pub(super) const THIS: &str = "this";
+
 /// The key a struct's conversion operator is stored under.
 pub(super) const CONVERSION: &str = "operator";
 
@@ -104,6 +107,9 @@ impl<'s, 't> Walker<'s, 't> {
         if callee.kind() != "identifier" {
             return None;
         }
+        if let Some(r) = self.implicit_this_call(call, callee, out) {
+            return Some(r);
+        }
         let Some(Sym::Struct(inst)) = self.lookup(text(callee, self.src)) else {
             return None;
         };
@@ -113,6 +119,29 @@ impl<'s, 't> Walker<'s, 't> {
             .then(|| {
                 self.flush(out);
                 self.inline_method(call, &inst, "operator()", out)
+            })
+    }
+
+    /// `f(args)` inside a method of `S`, where `f` is another method of `S` (and no function of this source): `this.f(args)`.
+    fn implicit_this_call(
+        &mut self,
+        call: Node<'_>,
+        callee: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> Option<R<Option<(ScalarExpr, E)>>> {
+        let name = text(callee, self.src);
+        if self.functions.contains_key(name) {
+            return None;
+        }
+        let Some(Sym::Struct(this)) = self.lookup(THIS) else {
+            return None;
+        };
+        self.methods
+            .get(&this.sname)
+            .is_some_and(|m| m.contains_key(name))
+            .then(|| {
+                self.flush(out);
+                self.inline_method(call, &this, name, out)
             })
     }
 

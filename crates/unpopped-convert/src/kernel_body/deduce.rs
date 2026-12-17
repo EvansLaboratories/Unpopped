@@ -86,7 +86,7 @@ impl<'s, 't> Walker<'s, 't> {
                 return Ok(Deduced::default());
             }
             match self.deduce_one(call, name, &t.name, &formals, &args)? {
-                Some(s) => found.push((t.name.clone(), s.to_string())),
+                Some(s) => found.push((t.name.clone(), s)),
                 None => return Ok(Deduced::default()),
             }
         }
@@ -112,8 +112,8 @@ impl<'s, 't> Walker<'s, 't> {
         param: &str,
         formals: &[Node<'_>],
         args: &[Node<'_>],
-    ) -> R<Option<&'static str>> {
-        let mut spelled: Option<&'static str> = None;
+    ) -> R<Option<String>> {
+        let mut spelled: Option<String> = None;
         for (p, &a) in formals.iter().zip(args) {
             if p.child_by_field_name("type")
                 .is_none_or(|ty| text(ty, self.src) != param)
@@ -131,17 +131,21 @@ impl<'s, 't> Walker<'s, 't> {
                 let Some(s) = s else {
                     return Ok(None);
                 };
-                s
+                s.to_string()
             } else if is_value_param(*p)
                 && let Some(s) = self
                     .certain_spelling(a)
                     .or_else(|| self.element_spelling(a))
             {
+                s.to_string()
+            } else if is_value_param(*p)
+                && let Some(s) = self.struct_spelling(a)
+            {
                 s
             } else {
                 continue;
             };
-            if spelled.is_some_and(|was| was != s) {
+            if spelled.as_ref().is_some_and(|was| *was != s) {
                 return self.not_yet(call, format!("`{name}` with conflicting deductions"));
             }
             spelled = Some(s);
@@ -339,9 +343,22 @@ impl<'s, 't> Walker<'s, 't> {
     /// it cannot change anything (no assignment, update or call to a function of this source).
     fn exact_scalars(&mut self, args: &[Node<'_>], fits: Vec<Node<'t>>) -> R<Vec<Node<'t>>> {
         let mut types = Vec::new();
+        let mut structs = Vec::new();
         for &a in args {
             if self.has_effects(a) {
                 return Ok(fits);
+            }
+            // a struct value (a struct local or parameter, by name) is typed by its struct
+            let sname = (a.kind() == "identifier")
+                .then(|| match self.lookup(text(a, self.src)) {
+                    Some(Sym::Struct(inst)) => Some(inst.sname.clone()),
+                    _ => None,
+                })
+                .flatten();
+            structs.push(sname.clone());
+            if sname.is_some() {
+                types.push(None);
+                continue;
             }
             let (nl, nh) = (self.locals.len(), self.hoisted.len());
             let t = self.expr(a).map(|(_, t)| t);
@@ -354,36 +371,54 @@ impl<'s, 't> Walker<'s, 't> {
             .partition(|def| template_of(*def).is_some());
         let exact: Vec<_> = plain
             .into_iter()
-            .filter(|def| self.matches_exactly(*def, &types))
+            .filter(|def| self.matches_exactly(*def, (&types, &structs)))
             .collect();
         if !exact.is_empty() {
             return Ok(exact);
         }
         Ok(templates
             .into_iter()
-            .filter(|def| self.matches_exactly(*def, &types))
+            .filter(|def| self.matches_exactly(*def, (&types, &structs)))
             .collect())
     }
 
     /// Whether each scalar parameter of `def` takes its argument with no conversion: it has the argument's type, or it is a type
-    /// parameter of the template that every argument given to it agrees on.
-    fn matches_exactly(&mut self, def: Node<'_>, types: &[Option<E>]) -> bool {
+    /// parameter of the template that every argument given to it agrees on. A struct argument (`structs`) is taken by a parameter
+    /// written with the struct's name, or by a type parameter every struct argument given to it names alike.
+    fn matches_exactly(
+        &mut self,
+        def: Node<'_>,
+        (types, structs): (&[Option<E>], &[Option<String>]),
+    ) -> bool {
         let generic = template_of(def).map_or_else(Vec::new, |t| self.type_parameters(t));
         let mut deduced: HashMap<&str, E> = HashMap::new();
-        formals_of(def).iter().zip(types).all(|(p, at)| {
-            let d = p.child_by_field_name("declarator");
-            if d.is_some_and(|d| d.kind() == "pointer_declarator") {
-                return true;
-            }
-            let written = p.child_by_field_name("type");
-            if let Some(name) =
-                written.and_then(|t| generic.iter().find(|g| **g == text(t, self.src)))
-            {
-                return at.is_some_and(|at| *deduced.entry(name).or_insert(at) == at);
-            }
-            let ft = self.type_of(written, *p).ok();
-            ft.is_some() && ft == *at
-        })
+        let mut deduced_structs: HashMap<&str, &str> = HashMap::new();
+        formals_of(def)
+            .iter()
+            .zip(types)
+            .zip(structs)
+            .all(|((p, at), st)| {
+                let d = p.child_by_field_name("declarator");
+                if d.is_some_and(|d| d.kind() == "pointer_declarator") {
+                    return true;
+                }
+                let written = p.child_by_field_name("type");
+                if let Some(name) =
+                    written.and_then(|t| generic.iter().find(|g| **g == text(t, self.src)))
+                {
+                    if let Some(s) = st {
+                        return !deduced.contains_key(name)
+                            && *deduced_structs.entry(name).or_insert(s.as_str()) == s.as_str();
+                    }
+                    return !deduced_structs.contains_key(name)
+                        && at.is_some_and(|at| *deduced.entry(name).or_insert(at) == at);
+                }
+                if let Some(s) = st {
+                    return written.is_some_and(|t| text(t, self.src) == s.as_str());
+                }
+                let ft = self.type_of(written, *p).ok();
+                ft.is_some() && ft == *at
+            })
     }
 
     /// The type parameters (`typename T`, `class U`) of a template declaration.

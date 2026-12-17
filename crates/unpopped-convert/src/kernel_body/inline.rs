@@ -142,6 +142,11 @@ impl<'s, 't> Walker<'s, 't> {
             for (n, s) in &inst.fields {
                 bound.insert(n.clone(), s.clone());
             }
+            // a call of a sibling method (`as_float()`) names no object: it finds this instance here
+            bound.insert(
+                super::methods::THIS.to_string(),
+                Sym::Struct(Rc::clone(inst)),
+            );
         }
         for (p, a) in params.into_iter().zip(args) {
             // an unnamed parameter (`float /*p1*/`) is passed and never read: the argument is still evaluated, as C does
@@ -223,9 +228,9 @@ impl<'s, 't> Walker<'s, 't> {
         }
         let lambda = func.kind() == "lambda_expression";
         let plist = callee_params(func);
-        let Some(body) = func.child_by_field_name("body") else {
+        if func.child_by_field_name("body").is_none() {
             return self.not_yet(call, format!("`{name}` without a parameter list or body"));
-        };
+        }
         // `[&] { ... }` has no parameter list; a function always does
         if plist.is_none() && !lambda {
             return self.not_yet(call, format!("`{name}` without a parameter list or body"));
@@ -239,7 +244,7 @@ impl<'s, 't> Walker<'s, 't> {
         let bindings = deduced.bindings;
         let saved_aliases = (!bindings.is_empty()).then(|| self.type_aliases.clone());
         self.type_aliases.extend(bindings);
-        let r = self.inline_body(call, func, body, name, this, out);
+        let r = self.inline_body(call, func, name, this, out);
         if let Some(saved) = saved_aliases {
             self.type_aliases = saved;
         }
@@ -251,14 +256,28 @@ impl<'s, 't> Walker<'s, 't> {
         &mut self,
         call: Node<'_>,
         func: Node<'t>,
-        body: Node<'t>,
         name: &str,
         this: Option<&Rc<StructInst>>,
         out: &mut Vec<Stmt>,
     ) -> R<Option<Returned>> {
-        let lambda = func.kind() == "lambda_expression";
         let ret_ty = self.return_type(func)?;
         let bound = self.bind_call_params(call, func, name, this, out)?;
+        self.inline_bound(call, func, name, (ret_ty, bound), out)
+    }
+
+    /// The body of `func` run with its parameters already `bound`.
+    pub(super) fn inline_bound(
+        &mut self,
+        call: Node<'_>,
+        func: Node<'t>,
+        name: &str,
+        (ret_ty, bound): (Option<RetTy>, HashMap<String, Sym>),
+        out: &mut Vec<Stmt>,
+    ) -> R<Option<Returned>> {
+        let Some(body) = func.child_by_field_name("body") else {
+            return self.not_yet(call, format!("`{name}` without a body"));
+        };
+        let lambda = func.kind() == "lambda_expression";
         let exits = ret_ty.is_none() && self.inline_stack.is_empty() && is_kernel_tail_call(call);
         let mode = InlineMode {
             name,
@@ -294,12 +313,25 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// `void` is `None`; otherwise the element or vector type. A trailing `-> T` is the type; `-> T*` and `-> T&` decline.
-    fn return_type(&self, func: Node<'_>) -> R<Option<RetTy>> {
+    pub(super) fn return_type(&self, func: Node<'_>) -> R<Option<RetTy>> {
+        if let Some(sname) = self.returned_struct(func) {
+            return Ok(Some(RetTy::Struct(sname)));
+        }
         if let Some((elem, lanes)) = self.returned_vector(func) {
             return Ok(Some(RetTy::Vector(elem, lanes)));
         }
         let scalar = self.scalar_return_type(func)?;
         Ok(scalar.map(RetTy::Scalar))
+    }
+
+    /// The struct a function is declared to return (by value), through a type alias or a deduced template parameter.
+    fn returned_struct(&self, func: Node<'_>) -> Option<String> {
+        if func.kind() == "lambda_expression" {
+            return None;
+        }
+        let t = func.child_by_field_name("type")?;
+        let name = self.resolve_alias_text(text(t, self.src));
+        self.is_struct(&name).then_some(name)
     }
 
     fn scalar_return_type(&self, func: Node<'_>) -> R<Option<E>> {
@@ -690,7 +722,11 @@ impl<'s, 't> Walker<'s, 't> {
     /// The struct a parameter declaration is typed with, if it is one of this source's structs.
     fn struct_type_of(&self, p: Node<'_>) -> Option<String> {
         let t = p.child_by_field_name("type")?;
-        self.struct_named(t).map(str::to_string)
+        self.struct_named(t).map(str::to_string).or_else(|| {
+            // a template parameter bound to a struct for this call (`T v` with `T` deduced to `S`)
+            let resolved = self.resolve_alias_text(text(t, self.src));
+            self.is_struct(&resolved).then_some(resolved)
+        })
     }
 
     /// A struct parameter: `S& s` aliases the caller's instance, `const S& s` too (it is read-only), `S s` is a copy.
@@ -780,7 +816,7 @@ impl<'s, 't> Walker<'s, 't> {
 fn scalar_result(r: Option<Returned>) -> Option<(ScalarExpr, E)> {
     match r {
         Some(Returned::Scalar(v, t)) => Some((v, t)),
-        Some(Returned::Vector(_)) | None => None,
+        Some(Returned::Vector(_) | Returned::Struct(_)) | None => None,
     }
 }
 

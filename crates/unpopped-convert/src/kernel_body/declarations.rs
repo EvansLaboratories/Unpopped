@@ -48,10 +48,14 @@ impl<'s, 't> Walker<'s, 't> {
         if declares_pointer(n) && head.contains("__shared__") {
             return self.not_yet(n, "a `__shared__` pointer declaration");
         }
-        let struct_type = n
+        let struct_type = match n
             .child_by_field_name("type")
-            .and_then(|t| self.struct_named(t));
-        if let Some(sname) = struct_type {
+            .and_then(|t| self.struct_named(t))
+        {
+            Some(s) => Some(s.to_string()),
+            None => self.auto_struct_call(n)?,
+        };
+        if let Some(sname) = struct_type.as_deref() {
             // struct fields are scalarized into locals, which cannot model block-shared storage
             if is_shared(n, self.src) && !declares_pointer(n) {
                 return self.not_yet(n, "a `__shared__` struct");
@@ -303,6 +307,10 @@ impl<'s, 't> Walker<'s, 't> {
             if matches!(ty, E::I32 | E::I64 | E::U32 | E::U64) {
                 return Ok(ScalarExpr::ConstInt(0, ty));
             }
+            return self.convert(ScalarExpr::ConstInt(0, E::I32), E::I32, ty, at);
+        }
+        // a float zero in an integer-compute kernel is the integer zero converted (a bare float constant there is refused)
+        if int_range(self.compute).is_some() {
             return self.convert(ScalarExpr::ConstInt(0, E::I32), E::I32, ty, at);
         }
         self.convert(ScalarExpr::Const(0.0), self.compute, ty, at)

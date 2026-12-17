@@ -207,6 +207,9 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = self.half_conversion(n, name) {
             return Some(r);
         }
+        if let Some(r) = self.fp8_widening(n, name) {
+            return Some(r);
+        }
         if let Some(r) = self.half_intrinsic(n, name) {
             return Some(r);
         }

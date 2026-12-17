@@ -228,6 +228,9 @@ impl<'s, 't> Walker<'s, 't> {
         sname: &str,
         out: &mut Vec<Stmt>,
     ) -> R<Rc<StructInst>> {
+        if v.kind() == "call_expression" {
+            return self.struct_call_value(v, sname, out);
+        }
         if let Some(read) = self.layout_struct_read(v, sname, out)? {
             return Ok(read);
         }
