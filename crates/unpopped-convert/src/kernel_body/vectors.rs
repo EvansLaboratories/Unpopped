@@ -188,6 +188,9 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(v) = self.vector_convert(n, (elem, lanes))? {
             return Ok(v);
         }
+        if let Some(v) = self.vector_pack(n, (elem, lanes))? {
+            return Ok(v);
+        }
         if n.kind() == "identifier" {
             return self.vector_local(n, (elem, lanes));
         }

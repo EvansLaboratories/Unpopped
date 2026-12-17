@@ -1,0 +1,3 @@
+kind: feat: `__half2` and `__nv_bfloat162` lift as two-lane vectors of 2-byte values, with the packing calls and lane extractions
+---
+`__half2` and `__nv_bfloat162` are accepted as vector types (two 2-byte lanes held as two scalar lanes, in locals, parameters and memory). `__floats2half2_rn`, `__floats2bfloat162_rn`, `__halves2half2` and `__halves2bfloat162` pack two values; `__low2float`, `__high2float`, `__low2half`, `__high2half`, `__low2bfloat16` and `__high2bfloat16` take a lane; `__bfloat1622float2` and `__float22bfloat162_rn` convert lane-wise like their half counterparts. Packed arithmetic intrinsics (`__hadd2` and the like) still decline by name. Additive; no existing lifted kernel changes.
