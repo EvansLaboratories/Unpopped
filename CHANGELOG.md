@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.16` — test: conformance round 19 (mutation pass over what a counted for loop's bound may name, #828)
+
+Conformance round 19: the loop-bound invariance rule (#828) gets a mutation pass. 13 seeded mutants: 12 killed, and the 13th is one of a pair that cover each other (a bound member or alias assigned in the loop is found by the member-text check and by the symbol check, so removing either alone changes nothing; removing both is not a mutant the code can be shipped with). One survived the existing tests and is now killed: any `*_cast<` accepted as the conversion the rule looks through (`const_cast` of a name is a call, not a conversion). New tests cover `sizeof` of a memory read in a bound, every refused memory read or call (also inside a `static_cast`), and every assigned form (a name, a member, a member of a member written with or without a space, a reference to it) with the refusal asserted by name.
+
+Method: own sequential mutation script (not cargo-mutants), jobs=1, default per-worktree target dir.
+
+Conformance round 20: the I32 source C on an integer-policy contraction (#829) and the float source C of another dtype (#830). 24 seeded mutants: 23 killed, 1 equivalent (the `Int32` sum without its own wrap, since the i32 store wraps it the same). Four survived the existing tests and are killed by new ones: the saturating policy with no clamp at the top of `i32` (the existing data only overflowed downward; a cell with a positive dot product beside `C = i32::MAX` now overflows upward, and `Int32` wraps it), an `I16`, `U32`, `I64`, `I8` or `U8` source C accepted where only `I32` is (each refusal asserted by name), a sum with `Reduced(1)` accepted for `Reduced(0)`, and a float C of the compute dtype converted anyway. That last one had no test: the old assertion compared `lift_contraction_opdef_with_c(.., dtype)` with `lift_contraction_opdef_with`, which calls it with the same dtype, so it compared the function with itself; the new one counts the conversions (one more per C of another dtype, none for the same dtype).
+
+Method: own sequential mutation script (not cargo-mutants), jobs=1, default per-worktree target dir.
+
+---
+
 ## `0.145.15` — test: conformance round 18 (mutation pass over tcgen05.wait and the .pack/.unpack::16b half-words, #806)
 
 Conformance round 18: `tcgen05.wait::ld`, `wait::st` and `.pack::16b` / `.unpack::16b` (#806) get a mutation pass. 32 seeded mutants: 27 killed, 4 equivalent, 1 not killed. Eleven survived the existing tests, and the new `kernel_tcgen05_wait_and_pack_edges.rs` kills them: a completed load logged as a write at its wait (two warps loading the same cells are no race), the load count of a cell cleared by one thread's wait instead of one per load, a split shape's column offset doubled or dropped under `pack` (the existing split case had an offset of 0), a negative half leaking its sign into the high half of the cell, and every packed register-side type rule (the old refusal test used a kernel that was ill formed for another reason, so it passed whatever the rule said; the new one is well formed except for the rule and asserts the refusal by name).
