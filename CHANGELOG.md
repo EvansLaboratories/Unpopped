@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.6` — test: conformance round 12 (mutation pass over the half2 and bfloat162 lift, #858)
+
+Conformance round 12: `__half2` and `__nv_bfloat162` (#858) are tested at the rounding tie, the half subnormal, the overflow tie, a NaN and a signalling-NaN payload, through the vector conversions in both directions, the bfloat16 halves pack, and a lane extraction straight from a packing call; the three-lane 2-byte types and a four-lane vector from a two-lane pack decline by name. 23 seeded mutants of the lift, 23 killed. A lane extraction straight from a bfloat162 memory element (`__low2float(x[0])`) declines by name today and is pinned as that.
+
+---
+
 ## `0.145.5` — feat: `__hadd2`, `__hsub2` and `__hmul2` on `__half2` and `__nv_bfloat162` lift as two scalar operations
 
 Each lane is widened to f32, operated on, and narrowed back to the 2-byte type, which equals the 2-byte operation's own rounding for `+`, `-` and `*`. The result is two plain lanes; no packed instruction is implied. `__hfma2` and the packed comparisons still decline by name. Additive; no existing lifted kernel changes.
