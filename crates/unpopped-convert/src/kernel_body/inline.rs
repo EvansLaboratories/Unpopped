@@ -263,15 +263,14 @@ impl<'s, 't> Walker<'s, 't> {
     ) -> R<Option<Returned>> {
         let ret_ty = self.return_type(func)?;
         let bound = self.bind_call_params(call, func, name, this, out)?;
-        self.inline_bound(call, func, body, name, (ret_ty, bound), out)
+        self.inline_bound(call, (func, body), name, (ret_ty, bound), out)
     }
 
     /// The body of `func` run with its parameters already `bound`.
     pub(super) fn inline_bound(
         &mut self,
         call: Node<'_>,
-        func: Node<'t>,
-        body: Node<'t>,
+        (func, body): (Node<'t>, Node<'t>),
         name: &str,
         (ret_ty, bound): (Option<RetTy>, HashMap<String, Sym>),
         out: &mut Vec<Stmt>,

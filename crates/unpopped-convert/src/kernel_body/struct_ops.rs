@@ -165,7 +165,7 @@ impl<'s, 't> Walker<'s, 't> {
         bound.insert(pname, Sym::Struct(other.clone()));
         let mut body_out = Vec::new();
         let ret_ty = self.return_type(func)?;
-        let r = self.inline_bound(at, func, body, &name, (ret_ty, bound), &mut body_out)?;
+        let r = self.inline_bound(at, (func, body), &name, (ret_ty, bound), &mut body_out)?;
         self.hoisted.append(&mut body_out);
         let Some(super::returns::Returned::Scalar(v, t)) = r else {
             return self.not_yet(at, format!("`{name}`, which does not return a value"));
