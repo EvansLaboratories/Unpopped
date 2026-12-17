@@ -279,3 +279,70 @@ fn an_unreduced_load_stores_no_red_in_its_text() {
     let back: Stmt = serde_json::from_str(&text).unwrap();
     assert_eq!(serde_json::to_string(&back).unwrap(), text);
 }
+
+/// The refusal text of the kernel's check, or `None` when it checks.
+fn why(k: &KernelFn) -> Option<String> {
+    match check_kernel(k) {
+        Ok(()) => None,
+        Err(KernelError::Tcgen05Unsupported { what }) => Some(what.to_string()),
+        Err(other) => Some(format!("{other:?}")),
+    }
+}
+
+#[test]
+fn a_red_load_with_pack_is_refused_in_its_own_words() {
+    let mut k = kernel(
+        F32,
+        &[f(1.0), f(2.0)],
+        TmemShape::L32B32,
+        red(true, false, false),
+    );
+    assert_eq!(why(&k), None, "the control");
+    // a packed load reads into a 16-bit register side at least twice as long; the one thing wrong is the `.red`
+    k.allocs[2] = AllocDecl::new(
+        "dst",
+        MemorySpace::Private,
+        ElementKind::U16,
+        Extent::Static(4),
+    );
+    for st in &mut k.body.0 {
+        if let Stmt::Tcgen05Ld { pack, .. } = st {
+            *pack = true;
+        }
+    }
+    let why = why(&k).expect("refused");
+    assert!(why.contains("a .red load with .pack::16b"), "{why}");
+}
+
+#[test]
+fn a_red_over_a_two_byte_or_one_byte_element_is_refused_in_its_own_words() {
+    // `.red` takes 32-bit elements only: f32, i32 and u32. A tensor-memory element of another width is refused before the
+    // `.red` is looked at, in the rule for the tensor memory itself.
+    for elem in [
+        ElementKind::F16,
+        ElementKind::Bf16,
+        ElementKind::U16,
+        ElementKind::I16,
+        ElementKind::U8,
+        ElementKind::I8,
+    ] {
+        let k = kernel(elem, &[1, 2], TmemShape::L32B32, red(true, false, false));
+        let why = why(&k).unwrap_or_else(|| panic!("{elem:?} was admitted"));
+        assert!(why.contains("not 32 bits"), "{elem:?}: {why}");
+    }
+}
+
+#[test]
+fn a_red_result_allocation_of_no_elements_or_a_launch_time_size_is_refused() {
+    let mut k = kernel(
+        F32,
+        &[f(1.0), f(2.0)],
+        TmemShape::L32B32,
+        red(true, false, false),
+    );
+    // the generic allocation rule refuses a private allocation of no elements or of a launch-time size before the `.red` rule
+    for extent in [Extent::Static(0), Extent::Param(0)] {
+        k.allocs[3].extent = extent;
+        assert_eq!(check_kernel(&k), Err(KernelError::AllocExtent { alloc: 3 }));
+    }
+}

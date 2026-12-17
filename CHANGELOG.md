@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.12` — test: conformance round 14 (mutation passes over pointer comparison and tcgen05.fence, #818 and #810)
+
+Conformance round 14: pointer comparison (#818) is tested for what counts as one memory: two buffer parameters passed the same caller buffer compare equal, a pointer into another block's copy of an allocation is neither the allocation, nor another rank's copy, nor another allocation's copy, and pointers to 2-byte and 1-byte elements compare by element while a 4-bit pointee is refused by name. `tcgen05.fence` (#810) is tested in a branch only some threads take and in a loop with 2-byte stores, and the serial C refuses it by name on both sides. 21 seeded mutants: 20 killed, 1 unreachable (a silent drop of the serial C refusal fails to compile on the exhaustive match). The pointer comparison's memory key (aliased parameters, peer rank and allocation) had four survivors before these tests, all killed now.
+
+Conformance round 15: `tcgen05.ld.red` min/max (#808) is tested with `.pack::16b` refused in its own words, every 2-byte and 1-byte tensor element refused before the `.red` rule, and a result allocation of no elements or a launch-time size refused by the generic allocation rule that comes first. `wgmma` on one-bit operands (#808) is tested rule by rule: A in registers, a B type (including A's own), satfinite and either operand's layout in either major each refuse with the b1 rule's own words, where the old checks asserted only that something refused. 34 seeded mutants: 31 killed, 3 equivalent by reading (a zero-extent or launch-time `.red` result allocation is refused by the generic allocation rule first, and the b1 fragment length is read only on the register-A path that b1 refuses). The b1 rules had six survivors before these tests.
+
+---
+
 ## `0.145.11` — a block-local `namespace x = a::b;` of a namespace the source declares lifts
 
 A `namespace alias = path;` statement inside a kernel or helper body is accepted when `path` is a namespace the source declares; it names no new scope, so a call through the alias reaches the function by its short name, and a name declared in two namespaces still declines as it does for the full path. An alias of a namespace the source does not declare still declines by name (`namespace_alias_definition`). `tests/kernel_body_namespace_alias.rs`: an oracle run through the alias, the unknown-namespace refusal and the two-namespace refusal; one seeded mutation (accepting any alias) turns it red.
