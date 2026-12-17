@@ -291,10 +291,20 @@ fn why(k: &KernelFn) -> Option<String> {
 
 #[test]
 fn a_red_load_with_pack_is_refused_in_its_own_words() {
-    let mut k = kernel(F32, &[f(1.0), f(2.0)], TmemShape::L32B32, red(true, false, false));
+    let mut k = kernel(
+        F32,
+        &[f(1.0), f(2.0)],
+        TmemShape::L32B32,
+        red(true, false, false),
+    );
     assert_eq!(why(&k), None, "the control");
     // a packed load reads into a 16-bit register side at least twice as long; the one thing wrong is the `.red`
-    k.allocs[2] = AllocDecl::new("dst", MemorySpace::Private, ElementKind::U16, Extent::Static(4));
+    k.allocs[2] = AllocDecl::new(
+        "dst",
+        MemorySpace::Private,
+        ElementKind::U16,
+        Extent::Static(4),
+    );
     for st in &mut k.body.0 {
         if let Stmt::Tcgen05Ld { pack, .. } = st {
             *pack = true;
@@ -324,7 +334,12 @@ fn a_red_over_a_two_byte_or_one_byte_element_is_refused_in_its_own_words() {
 
 #[test]
 fn a_red_result_allocation_of_no_elements_or_a_launch_time_size_is_refused() {
-    let mut k = kernel(F32, &[f(1.0), f(2.0)], TmemShape::L32B32, red(true, false, false));
+    let mut k = kernel(
+        F32,
+        &[f(1.0), f(2.0)],
+        TmemShape::L32B32,
+        red(true, false, false),
+    );
     // the generic allocation rule refuses a private allocation of no elements or of a launch-time size before the `.red` rule
     for extent in [Extent::Static(0), Extent::Param(0)] {
         k.allocs[3].extent = extent;
