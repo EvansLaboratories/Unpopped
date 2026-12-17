@@ -18,8 +18,8 @@
 //! select), so this backend REUSES them verbatim — [`unpopped::cfamily::binary_f32`] /
 //! [`unpopped::cfamily::binary_f64`] / [`unpopped::cfamily::binary_int`] /
 //! [`unpopped::cfamily::select_f32`] / [`unpopped::cfamily::select_f64`], plus
-//! [`unpopped::backend::const_lit`] (`NAN`/`INFINITY`/decimal — already valid C, and
-//! `<math.h>` supplies the two macros). The ONLY CUDA-specific unary atom is
+//! [`unpopped::backend::const_lit`] (`INFINITY`/decimal — already valid C, and
+//! `<math.h>` supplies the macro; a NaN is spelled by bit pattern, see `nan`). The ONLY CUDA-specific unary atom is
 //! `rsqrt`; the CpuC unary twin (`unary_f32_cpu`/`unary_f64_cpu`) now delegates
 //! wholly to [`unpopped::cfamily::unary_f32`] / [`unpopped::cfamily::unary_f64`].
 //! It used to override `Rsqrt` because the shared default spelled the CUDA
@@ -44,7 +44,7 @@
 
 use unpopped::backend::{
     Backend, Decline, DeclinedOp, DtypeSupport, GeneratedKernel, LowerError, Lowering, Spelling,
-    const_lit, lower_dag, lower_dag_all,
+    lower_dag, lower_dag_all,
 };
 use unpopped::cfamily::{
     SpellError, assert_no_int_div_or_const, binary_f32, binary_f64, binary_int, complex_arith,
@@ -66,6 +66,7 @@ mod launch;
 mod matrix;
 mod mma;
 mod module;
+mod nan;
 mod narrow;
 mod packed;
 mod pointer;
@@ -258,7 +259,7 @@ fn emit_scalar_cpu(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKernel
         plan.key.to_token()
     ));
     // Portable C99: `<math.h>` supplies the transcendental atoms (expf/sqrtf/…),
-    // the `Cmp`/`Rem` helpers, and the `NAN`/`INFINITY` macros `const_lit` emits.
+    // the `Cmp`/`Rem` helpers, and the `INFINITY` macro `const_lit` emits.
     s.push_str("#include <math.h>\n\n");
     // Cast/Bitcast saturate through helpers that travel with the kernel. Emitted only
     // for a typed body, so every untyped kernel is byte-identical to before.
@@ -403,7 +404,7 @@ fn emit_scalar_cpu(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKernel
     let bc = |x: String, from, to| typed::cpu_bitcast(x, from, to);
     let tn = |t| typed::c_type(t).map(str::to_string);
     let ql = |op, operands, n| qualified::cpu_qualified(op, operands, n, plan.dtype);
-    let cst = |v| Ok(Spelling::Spelled(const_lit(v)));
+    let cst = |v| Ok(nan::spell(v, plan.dtype == ElementKind::F32));
     let ci = |v, t| typed::cpu_const_int(v, t);
     let io = |op, t, operands: Vec<String>| typed::cpu_int_op(op, t, &operands, plan.dtype);
     let lowering = Lowering::builder(&acc, &un, &bin)
