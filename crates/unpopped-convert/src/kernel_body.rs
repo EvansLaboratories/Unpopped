@@ -133,7 +133,6 @@ mod struct_params;
 mod structs;
 mod switch;
 mod template_alias;
-mod wmma;
 mod templates;
 mod tree;
 mod union_pun;
@@ -141,6 +140,7 @@ mod unrolled;
 mod vecmem;
 mod vector_values;
 mod vectors;
+mod wmma;
 mod word_address;
 use scalars::{
     Lit, c_type, collect_assigned, declares_array, declares_pointer, has_const, int_rank,

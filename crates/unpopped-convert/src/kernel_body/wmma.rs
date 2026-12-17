@@ -8,7 +8,7 @@
 //! one per half; they are never merged and neither reuses the other's operands. A load or store moves each register to or from
 //! the matrix element the atom's own lane map names, so the per-lane mapping is used here and never leaves the walker.
 
-use super::pointer::PBase;
+use super::pointer::{PBase, PtrVal};
 use super::scalars::plain_count;
 use super::structs::ArrSize;
 use super::{R, Walker, text};
@@ -87,6 +87,47 @@ fn col_of(id: u32) -> u32 {
     id / 16
 }
 
+/// The lane terms of a transfer: the lane's group and place in it, the leading dimension, and the memory layout.
+struct Lanes {
+    gid: ScalarExpr,
+    tig: ScalarExpr,
+    ld: ScalarExpr,
+    col_major: bool,
+}
+
+impl Lanes {
+    /// The element index in memory of the matrix element `(row, col)` the atom's map gives, `half` being the column half.
+    fn index(&self, (r, c): ((i64, i64, i64), (i64, i64, i64)), half: usize) -> ScalarExpr {
+        let term = |(b, dg, dt): (i64, i64, i64), shift: i64| {
+            add(
+                add(int(b + shift), mul(int(dg), self.gid.clone())),
+                mul(int(dt), self.tig.clone()),
+            )
+        };
+        let (row, col) = (term(r, 0), term(c, 8 * i64::try_from(half).unwrap_or(0)));
+        if self.col_major {
+            add(mul(col, self.ld.clone()), row)
+        } else {
+            add(mul(row, self.ld.clone()), col)
+        }
+    }
+}
+
+impl Role {
+    /// The atom operand this role holds: 0 = A, 1 = B, 2 = C and D.
+    fn which(self) -> usize {
+        match self {
+            Role::A => 0,
+            Role::B => 1,
+            Role::Acc => 2,
+        }
+    }
+
+    fn elem(self) -> E {
+        if self == Role::Acc { E::F32 } else { E::F16 }
+    }
+}
+
 impl Walker<'_, '_> {
     /// `wmma::fragment<...> name;` (one or more names), or `None` when the declared type is not a fragment.
     pub(super) fn wmma_declaration(&mut self, n: Node<'_>) -> Option<R<()>> {
@@ -100,15 +141,15 @@ impl Walker<'_, '_> {
         self.arr_count(&size, at)
     }
 
-    fn wmma_declare(&mut self, n: Node<'_>, args: &[String]) -> R<()> {
+    /// The use, and for an operand its memory layout, of a fragment type's arguments; every unsupported form declines.
+    fn wmma_type(&mut self, n: Node<'_>, args: &[String]) -> R<(Role, bool)> {
         let role = match unqualified(&args[0]) {
             "matrix_a" => Role::A,
             "matrix_b" => Role::B,
             "accumulator" => Role::Acc,
             other => return self.not_yet(n, format!("a fragment of use `{other}`")),
         };
-        let want = if role == Role::Acc { 5 } else { 6 };
-        if args.len() != want {
+        if args.len() != if role == Role::Acc { 5 } else { 6 } {
             return self.not_yet(n, "a fragment with these template arguments");
         }
         let mut shape = [0u32; 3];
@@ -130,16 +171,20 @@ impl Walker<'_, '_> {
                 ),
             );
         }
-        let col_major = match args.get(5).map(|a| unqualified(a)) {
-            None | Some("row_major") => false,
-            Some("col_major") => true,
-            Some(other) => return self.not_yet(n, format!("the fragment layout `{other}`")),
-        };
+        match args.get(5).map(|a| unqualified(a)) {
+            None | Some("row_major") => Ok((role, false)),
+            Some("col_major") => Ok((role, true)),
+            Some(other) => self.not_yet(n, format!("the fragment layout `{other}`")),
+        }
+    }
+
+    fn wmma_declare(&mut self, n: Node<'_>, args: &[String]) -> R<()> {
+        let (role, col_major) = self.wmma_type(n, args)?;
         let atom = MmaAtom::nvidia_m16n8k16_f16_f32();
-        let (stem, ty, which, count) = match role {
-            Role::A => ("wmma_a", E::F16, 0, 1),
-            Role::B => ("wmma_b", E::F16, 1, 2),
-            Role::Acc => ("wmma_c", E::F32, 2, 2),
+        let (stem, count) = match role {
+            Role::A => ("wmma_a", 1),
+            Role::B => ("wmma_b", 2),
+            Role::Acc => ("wmma_c", 2),
         };
         let mut c = n.walk();
         let names: Vec<Node<'_>> = n.children_by_field_name("declarator", &mut c).collect();
@@ -149,16 +194,14 @@ impl Walker<'_, '_> {
                 return self.not_yet(d, "a fragment declared with an initialiser or as an array");
             }
             let allocs = (0..count)
-                .map(|_| self.wmma_alloc(d, stem, ty, atom.values(which)))
+                .map(|_| self.wmma_alloc(d, stem, role.elem(), atom.values(role.which())))
                 .collect();
-            declared.push((
-                text(d, self.src).to_string(),
-                Frag {
-                    role,
-                    col_major,
-                    allocs,
-                },
-            ));
+            let frag = Frag {
+                role,
+                col_major,
+                allocs,
+            };
+            declared.push((text(d, self.src).to_string(), frag));
         }
         self.frags.extend(declared);
         Ok(())
@@ -197,10 +240,10 @@ impl Walker<'_, '_> {
             return None;
         }
         let args = self.call_args(call);
-        let names_one = args
+        if !args
             .iter()
-            .any(|a| self.frags.contains_key(text(*a, self.src)));
-        if !names_one {
+            .any(|a| self.frags.contains_key(text(*a, self.src)))
+        {
             return None;
         }
         Some(match (name, args.len()) {
@@ -214,18 +257,12 @@ impl Walker<'_, '_> {
 
     fn wmma_fill(&mut self, call: Node<'_>, args: &[Node<'_>], out: &mut Vec<Stmt>) -> R<()> {
         let f = self.frag_arg(args[0])?;
-        let ty = if f.role == Role::Acc { E::F32 } else { E::F16 };
         let (v, vt) = self.expr(args[1])?;
-        let v = self.convert(v, vt, ty, call)?;
+        let v = self.convert(v, vt, f.role.elem(), call)?;
         self.flush(out);
         let atom = MmaAtom::nvidia_m16n8k16_f16_f32();
-        let which = match f.role {
-            Role::A => 0,
-            Role::B => 1,
-            Role::Acc => 2,
-        };
         for &alloc in &f.allocs {
-            for i in 0..atom.values(which) {
+            for i in 0..atom.values(f.role.which()) {
                 out.push(Stmt::Store {
                     place: Place::Alloc {
                         alloc,
@@ -236,6 +273,82 @@ impl Walker<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// Whether the transfer reads memory column-major: an accumulator names its layout in the call, an operand in its type.
+    fn wmma_layout(&self, call: Node<'_>, args: &[Node<'_>], f: &Frag) -> R<bool> {
+        if f.role != Role::Acc {
+            return if args.len() == 3 {
+                Ok(f.col_major)
+            } else {
+                self.not_yet(call, "a layout argument on an operand fragment load")
+            };
+        }
+        match args.get(3).map(|a| unqualified(text(*a, self.src))) {
+            Some("mem_row_major") => Ok(false),
+            Some("mem_col_major") => Ok(true),
+            _ => self.not_yet(call, "an accumulator transfer without a stated layout"),
+        }
+    }
+
+    /// The memory place at byte offset `off` of the pointer `p`.
+    fn wmma_place(&self, at: Node<'_>, p: &PtrVal, off: ScalarExpr) -> R<Place> {
+        match p.base {
+            PBase::Buffer(buffer) => Ok(Place::Raw {
+                buffer,
+                byte_offset: off,
+                elem: p.pointee,
+            }),
+            PBase::Alloc(alloc) => Ok(Place::AllocRaw {
+                alloc,
+                byte_offset: off,
+                elem: p.pointee,
+            }),
+            PBase::Loaded(_) => self.not_yet(at, "a fragment transfer through a loaded pointer"),
+        }
+    }
+
+    /// `(gid, tig)`: the lane's group and its place in the group, each pinned in a local.
+    fn wmma_lane(&mut self, call: Node<'_>, out: &mut Vec<Stmt>) -> R<(ScalarExpr, ScalarExpr)> {
+        let lane = self.convert(ScalarExpr::Exec(ExecId::LaneId), E::U32, E::I64, call)?;
+        let gid = self.pin_offset(
+            ScalarExpr::Div(Box::new(lane.clone()), Box::new(int(4))),
+            out,
+        );
+        let rest = ScalarExpr::Sub(Box::new(lane), Box::new(mul(gid.clone(), int(4))));
+        Ok((gid.clone(), self.pin_offset(rest, out)))
+    }
+
+    /// The pointer a transfer goes through: of the fragment's element type, with nothing else in it.
+    fn wmma_pointer(&mut self, arg: Node<'_>, ty: E) -> R<PtrVal> {
+        match self.ptr_expr(arg)? {
+            Some(p) if p.pointee == ty && p.lanes == 1 && p.strukt.is_none() && !p.boolean => Ok(p),
+            _ => self.not_yet(
+                arg,
+                "a fragment transfer through something that is not a pointer to the fragment's element type",
+            ),
+        }
+    }
+
+    /// The lane terms and leading dimension (the call's argument `ld`) of a transfer.
+    fn wmma_lanes(
+        &mut self,
+        call: Node<'_>,
+        ld: Node<'_>,
+        col_major: bool,
+        out: &mut Vec<Stmt>,
+    ) -> R<Lanes> {
+        let (ld, lt) = self.expr(ld)?;
+        let ld = self.convert(ld, lt, E::I64, call)?;
+        self.flush(out);
+        let ld = self.pin_offset(ld, out);
+        let (gid, tig) = self.wmma_lane(call, out)?;
+        Ok(Lanes {
+            gid,
+            tig,
+            ld,
+            col_major,
+        })
     }
 
     /// `load_matrix_sync(frag, ptr, ld[, layout])` and `store_matrix_sync(ptr, frag, ld, layout)`.
@@ -251,107 +364,34 @@ impl Walker<'_, '_> {
         if store && f.role != Role::Acc {
             return self.not_yet(call, "a store of a fragment that is not an accumulator");
         }
-        // an accumulator names its memory layout in the call, an operand in its type
-        let col_major = if f.role == Role::Acc {
-            match args.get(3).map(|a| unqualified(text(*a, self.src))) {
-                Some("mem_row_major") => false,
-                Some("mem_col_major") => true,
-                _ => return self.not_yet(call, "an accumulator transfer without a stated layout"),
-            }
-        } else if args.len() == 3 {
-            f.col_major
-        } else {
-            return self.not_yet(call, "a layout argument on an operand fragment load");
-        };
-        let ty = if f.role == Role::Acc { E::F32 } else { E::F16 };
-        let Some(p) = self.ptr_expr(args[pi])? else {
-            return self.not_yet(
-                args[pi],
-                "a fragment transfer through something that is not a pointer",
-            );
-        };
-        if p.pointee != ty || p.lanes != 1 || p.strukt.is_some() || p.boolean {
-            return self.not_yet(
-                args[pi],
-                "a fragment transfer through a pointer of another element type",
-            );
-        }
-        let (ld, lt) = self.expr(args[2])?;
-        let ld = self.convert(ld, lt, E::I64, call)?;
-        self.flush(out);
-        let lane = self.convert(ScalarExpr::Exec(ExecId::LaneId), E::U32, E::I64, call)?;
-        let gid = self.pin_offset(
-            ScalarExpr::Div(Box::new(lane.clone()), Box::new(int(4))),
-            out,
-        );
-        let tig = self.pin_offset(
-            ScalarExpr::Sub(Box::new(lane), Box::new(mul(gid.clone(), int(4)))),
-            out,
-        );
-        let ld = self.pin_offset(ld, out);
-        let size = if ty == E::F32 { 4 } else { 2 };
+        let col_major = self.wmma_layout(call, args, &f)?;
+        let ty = f.role.elem();
+        let p = self.wmma_pointer(args[pi], ty)?;
+        let lanes = self.wmma_lanes(call, args[2], col_major, out)?;
         let atom = MmaAtom::nvidia_m16n8k16_f16_f32();
-        let which = match f.role {
-            Role::A => 0,
-            Role::B => 1,
-            Role::Acc => 2,
-        };
+        let size = if ty == E::F32 { 4 } else { 2 };
         for (half, &alloc) in f.allocs.iter().enumerate() {
-            for v in 0..atom.values(which) {
+            for v in 0..atom.values(f.role.which()) {
                 let (Some(r), Some(c)) = (
-                    affine(&atom, which, v, row_of),
-                    affine(&atom, which, v, col_of),
+                    affine(&atom, f.role.which(), v, row_of),
+                    affine(&atom, f.role.which(), v, col_of),
                 ) else {
                     return self.not_yet(call, "an atom lane map that is not affine in the lane");
                 };
-                let at = |(b, dg, dt): (i64, i64, i64), shift: i64| {
-                    add(
-                        add(int(b + shift), mul(int(dg), gid.clone())),
-                        mul(int(dt), tig.clone()),
-                    )
-                };
-                let row = at(r, 0);
-                let col = at(c, 8 * i64::try_from(half).unwrap_or(0));
-                let index = if col_major {
-                    add(mul(col, ld.clone()), row)
-                } else {
-                    add(mul(row, ld.clone()), col)
-                };
-                let off = add(p.off.clone(), mul(index, int(size)));
-                let place = match p.base {
-                    PBase::Buffer(buffer) => Place::Raw {
-                        buffer,
-                        byte_offset: off,
-                        elem: ty,
-                    },
-                    PBase::Alloc(a) => Place::AllocRaw {
-                        alloc: a,
-                        byte_offset: off,
-                        elem: ty,
-                    },
-                    PBase::Loaded(_) => {
-                        return self
-                            .not_yet(args[pi], "a fragment transfer through a loaded pointer");
-                    }
-                };
+                let index = lanes.index((r, c), half);
+                let place =
+                    self.wmma_place(args[pi], &p, add(p.off.clone(), mul(index, int(size))))?;
                 let slot = Place::Alloc {
                     alloc,
                     index: ScalarExpr::ConstInt(i128::from(v), E::U32),
                 };
+                let (from, to) = if store { (slot, place) } else { (place, slot) };
                 let local = self.new_local(ty);
-                if store {
-                    out.push(Stmt::Load { local, place: slot });
-                    out.push(Stmt::Store {
-                        place,
-                        value: ScalarExpr::Local(local),
-                    });
-                } else {
-                    out.push(Stmt::Load { local, place });
-                    out.push(Stmt::Store {
-                        place: slot,
-                        value: ScalarExpr::Local(local),
-                    });
-                }
+                out.push(Stmt::Load { local, place: from });
+                out.push(Stmt::Store {
+                    place: to,
+                    value: ScalarExpr::Local(local),
+                });
             }
         }
         Ok(())
