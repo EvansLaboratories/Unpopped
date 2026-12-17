@@ -73,9 +73,10 @@ fn a_bfloat162_packed_from_floats_rounds_to_even_in_the_high_half() {
     // 3.14159274 = 0x40490FDB -> high half 0x4049 (3.140625) since the dropped 0x0FDB is below half; -0.5 is exact (0xBF00);
     // 1.00390625 = 0x3F808000 is exactly halfway between 0x3F80 and 0x3F81: ties to even -> 0x3F80 = 1.0
     let src = "void k(float* o, float a, float b) { __nv_bfloat162 v = __floats2bfloat162_rn(a, b); o[0] = __low2float(v); o[1] = __high2float(v); }";
+    let f = f32::from_bits;
     for (a, b, want) in [
-        (3.141_592_7f32, -0.5f32, [3.140_625f32, -0.5]),
-        (1.003_906_25, 1.011_718_75, [1.0, 1.015_625]),
+        (f(0x4049_0FDB), -0.5f32, [3.140_625f32, -0.5]),
+        (f(0x3F80_8000), f(0x3F81_8000), [1.0, 1.015_625]),
     ] {
         let mut args = [
             buf(K::F32, 2, vec![0; 8]),
