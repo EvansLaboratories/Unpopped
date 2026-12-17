@@ -174,7 +174,9 @@ fn resolve(params: &[TParam], ctx: &LiftContext, kernel: &str) -> Res<Vec<(Strin
                 .find(|(n, _)| *n == p.name)
                 .map(|(_, v)| format!("({v})"))
         };
-        match given.or_else(|| p.default.clone()) {
+        // a default may name an earlier parameter (`template <int N, bool B = N>`): its value is substituted
+        let default = p.default.as_deref().map(|d| substitute(d, &out));
+        match given.or(default) {
             Some(v) => {
                 let v = p.value_text(v, &out);
                 out.push((p.name.clone(), v));

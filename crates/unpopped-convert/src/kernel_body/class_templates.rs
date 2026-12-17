@@ -291,8 +291,70 @@ fn value_of(x: &str) -> Option<i128> {
     match x.as_str() {
         "true" => Some(1),
         "false" => Some(0),
-        s => s.parse().ok(),
+        s => s.parse().ok().or_else(|| fold_int(s)),
     }
+}
+
+/// The value of an `int` constant expression of decimal literals, `+ - * / %`, unary signs and parentheses (`2 + 2`, `(8 / 2) - 1`),
+/// as C evaluates it: every operand and result must fit `int` and `/`, `%` by zero have no value, so anything else is `None` (the
+/// caller then leaves the use undecided, as for a name).
+fn fold_int(s: &str) -> Option<i128> {
+    fn expr(t: &[u8], i: &mut usize) -> Option<i128> {
+        let mut v = term(t, i)?;
+        while let Some(&op) = t.get(*i).filter(|c| matches!(c, b'+' | b'-')) {
+            *i += 1;
+            let r = term(t, i)?;
+            v = fit(if op == b'+' { v + r } else { v - r })?;
+        }
+        Some(v)
+    }
+    fn term(t: &[u8], i: &mut usize) -> Option<i128> {
+        let mut v = atom(t, i)?;
+        while let Some(&op) = t.get(*i).filter(|c| matches!(c, b'*' | b'/' | b'%')) {
+            *i += 1;
+            let r = atom(t, i)?;
+            v = fit(match op {
+                b'*' => v * r,
+                _ if r == 0 => return None,
+                b'/' => v / r,
+                _ => v % r,
+            })?;
+        }
+        Some(v)
+    }
+    fn atom(t: &[u8], i: &mut usize) -> Option<i128> {
+        match *t.get(*i)? {
+            b'(' => {
+                *i += 1;
+                let v = expr(t, i)?;
+                (*t.get(*i)? == b')').then(|| *i += 1)?;
+                Some(v)
+            }
+            b'-' => {
+                *i += 1;
+                fit(-atom(t, i)?)
+            }
+            b'+' => {
+                *i += 1;
+                atom(t, i)
+            }
+            b'0'..=b'9' => {
+                let start = *i;
+                while t.get(*i).is_some_and(u8::is_ascii_digit) {
+                    *i += 1;
+                }
+                fit(std::str::from_utf8(&t[start..*i]).ok()?.parse().ok()?)
+            }
+            _ => None,
+        }
+    }
+    fn fit(v: i128) -> Option<i128> {
+        i32::try_from(v).ok().map(i128::from)
+    }
+    let t = s.as_bytes();
+    let mut i = 0;
+    let v = expr(t, &mut i)?;
+    (i == t.len()).then_some(v)
 }
 
 /// A template argument as specialisations are matched: a literal by its value, an integer type by one of its spellings
@@ -431,7 +493,8 @@ pub(super) fn bind_explicit(params: &[TParam], given: &[String]) -> Option<Vec<(
         let v = match given.get(i) {
             Some(a) if p.is_type => a.clone(),
             Some(a) => format!("({})", bare(a)),
-            None => p.default.clone()?,
+            // a default may name an earlier parameter (`template <int N, bool B = N>`)
+            None => substitute(p.default.as_deref()?, &subs),
         };
         let v = p.value_text(v, &subs);
         subs.push((p.name.clone(), v));
