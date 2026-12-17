@@ -1,5 +1,0 @@
-kind: test: conformance round 22 (mutation pass over the weak compare-exchange, U7 and #804)
----
-Conformance round 22: the weak compare-exchange (`Stmt::AtomicCasWeak`, #804) in the oracle. 21 seeded mutants: 17 killed, 4 equivalent (a failed attempt that writes nothing publishes no release, so keeping or taking back its record is the same; two orders of undoing one publisher's single record). Four survived the existing tests and are killed by the new `kernel_atomic_cas_weak_edges.rs`: a mismatch counted as the spurious failure (the failure is the first try that would have stored, not the first try, so a mismatch beforehand must not use it up), the failed-release record not restored (a failed `Release` compare-exchange erased the thread's earlier release, so a reader that acquired it saw a race on data the earlier release did publish; a write after the earlier release stays unpublished), and the spurious-failure memory lost at a barrier.
-
-Method: own sequential mutation script (not cargo-mutants), jobs=1, default per-worktree target dir.
