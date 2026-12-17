@@ -315,3 +315,59 @@ fn the_checker_applies_the_b1_rules() {
         })
     ));
 }
+
+/// The refusal a `b1` product with `edit` applied draws, in its own words.
+fn refusal(edit: impl Fn(&mut Stmt)) -> String {
+    match check_kernel(&kernel(8, 1, edit)) {
+        Err(unpopped::kernel::KernelError::WgmmaUnsupported { what }) => what.to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+#[test]
+fn each_b1_only_rule_refuses_in_its_own_words() {
+    use unpopped::kernel::{Major, Swizzle};
+    let b1_words = "a b1 product with A in registers, another B type, satfinite or a layout";
+    let canonical = |major| OperandLayout::Canonical {
+        major,
+        swizzle: Swizzle::None,
+        lbo: Some(16),
+        sbo: 32,
+    };
+    // A in registers: the rule fires before any check of the register fragment
+    let a_regs = refusal(|s| {
+        if let Stmt::Wgmma { a_regs, .. } = s {
+            *a_regs = Some(3);
+        }
+    });
+    assert!(a_regs.contains(b1_words), "{a_regs}");
+    // another B type, including the type A itself has
+    let b_same = refusal(|s| {
+        if let Stmt::Wgmma { b_ty, .. } = s {
+            *b_ty = Some(B1);
+        }
+    });
+    assert!(b_same.contains(b1_words), "{b_same}");
+    // satfinite: the b1 rule comes before the floating-point rule that would also refuse it
+    let sat = refusal(|s| {
+        if let Stmt::Wgmma { satfinite, .. } = s {
+            *satfinite = true;
+        }
+    });
+    assert!(sat.contains(b1_words), "{sat}");
+    // a layout other than the row-major tiles, on either operand and in either major
+    for major in [Major::K, Major::MN] {
+        let a_lay = refusal(|s| {
+            if let Stmt::Wgmma { a_layout, .. } = s {
+                *a_layout = canonical(major);
+            }
+        });
+        assert!(a_lay.contains(b1_words), "{major:?} A: {a_lay}");
+        let b_lay = refusal(|s| {
+            if let Stmt::Wgmma { b_layout, .. } = s {
+                *b_layout = canonical(major);
+            }
+        });
+        assert!(b_lay.contains(b1_words), "{major:?} B: {b_lay}");
+    }
+}
