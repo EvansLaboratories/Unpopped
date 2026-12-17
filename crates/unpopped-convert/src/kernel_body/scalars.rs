@@ -96,7 +96,7 @@ pub(crate) fn c_type(t: &str) -> Result<E, String> {
         "short" | "signed short" | "int16_t" => E::I16,
         "unsigned short" | "uint16_t" => E::U16,
         "signed char" | "int8_t" => E::I8,
-        "unsigned char" | "uint8_t" => E::U8,
+        "unsigned char" | "uint8_t" | "__nv_fp8_storage_t" => E::U8,
         "long long" | "long long int" | "signed long long" | "signed long long int" | "int64_t" => {
             E::I64
         }
@@ -108,7 +108,7 @@ pub(crate) fn c_type(t: &str) -> Result<E, String> {
         | "std::uintptr_t" => E::U64,
         // a C `bool` is a byte holding 0 or 1 (an initialiser is normalised: any non-zero value is 1)
         "bool" => E::U8,
-        "half" | "__half" => E::F16,
+        "half" | "__half" | "__half_raw" => E::F16,
         "__nv_bfloat16" | "nv_bfloat16" => E::Bf16,
         "char" => return Err("`char` (its signedness is implementation-defined)".into()),
         "long" | "unsigned long" => {
