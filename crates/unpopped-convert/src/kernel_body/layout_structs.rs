@@ -131,7 +131,6 @@ impl<'s, 't> Walker<'s, 't> {
                 ),
             );
         };
-        self.layout_buffer(v, &p)?;
         self.bind_pointer_local(id, p, out);
         Ok(())
     }
