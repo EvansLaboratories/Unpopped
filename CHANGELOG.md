@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.3` — feat: `__half2` and `__nv_bfloat162` lift as two-lane vectors of 2-byte values, with the packing calls and lane extractions
+
+`__half2` and `__nv_bfloat162` are accepted as vector types (two 2-byte lanes held as two scalar lanes, in locals, parameters and memory). `__floats2half2_rn`, `__floats2bfloat162_rn`, `__halves2half2` and `__halves2bfloat162` pack two values; `__low2float`, `__high2float`, `__low2half`, `__high2half`, `__low2bfloat16` and `__high2bfloat16` take a lane; `__bfloat1622float2` and `__float22bfloat162_rn` convert lane-wise like their half counterparts. Packed arithmetic intrinsics (`__hadd2` and the like) still decline by name. Additive; no existing lifted kernel changes.
+
+---
+
 ## `0.145.2` — test: conformance round 10 (mutation passes over #819, #848, #849)
 
 Tests only; no source change. Mutation passes, each mutant applied alone with the named test files run: the tcgen05.ld spcompress form (#819: 25 run, 24 killed, 1 equivalent behind the generic zero-extent refusal), the token field 8 spelling and the zero-extent further K axis (#848: 11 of 11), and the pointer-to-struct parameter (#849: 31 run, 29 killed, 2 unreachable: a layout field of count 0 is refused when the layout is stated, and an address-of struct element reaches the walker only as invalid C). The gaps found are now pinned: a tie at the spcompress cut keeps the lower column; the lowercase hex digit f of field 8 and a further K axis of extent 1; array fields of 2-byte and 4-byte elements move at their own offsets and leave padding alone; a layout that names another count or element type than the member declines on the read and the store; a struct read from a pointer to another struct declines; a two-lane vector field declines; a half field alone makes the kernel float arithmetic; and any other write to a laid-out buffer (a branch, an else, a loop, an atomic) is refused.

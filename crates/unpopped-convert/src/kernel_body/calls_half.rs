@@ -297,6 +297,8 @@ impl<'s, 't> Walker<'s, 't> {
         let (lane, to) = match name {
             "__low2half" => (0, E::F16),
             "__high2half" => (1, E::F16),
+            "__low2bfloat16" => (0, E::Bf16),
+            "__high2bfloat16" => (1, E::Bf16),
             "__low2float" => (0, E::F32),
             "__high2float" => (1, E::F32),
             _ => return None,
@@ -306,10 +308,25 @@ impl<'s, 't> Walker<'s, 't> {
             return Some(self.not_yet(call, format!("`{name}` with {} argument(s)", args.len())));
         };
         Some((|| {
-            let mut lanes = self.vector_value(*x, (E::F16, 2))?;
+            // the 2-byte lane type is the argument's own when it is a bfloat162 local; a half2 otherwise
+            let from = match x.kind() == "identifier" {
+                true => match self.vector_named(text(*x, self.src)) {
+                    Some(Sym::Vector(_, E::Bf16, 2)) => E::Bf16,
+                    _ => E::F16,
+                },
+                false => match text(*x, self.src) {
+                    t if t.starts_with("__floats2bfloat162_rn")
+                        || t.starts_with("__halves2bfloat162") =>
+                    {
+                        E::Bf16
+                    }
+                    _ => E::F16,
+                },
+            };
+            let mut lanes = self.vector_value(*x, (from, 2))?;
             let v = lanes.swap_remove(lane);
-            if to == E::F16 {
-                return Ok((v, E::F16));
+            if to == from {
+                return Ok((v, from));
             }
             let spec = CastSpec {
                 to,
