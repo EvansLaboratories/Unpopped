@@ -1,3 +1,5 @@
 kind: test: conformance round 19 (mutation pass over what a counted for loop's bound may name, #828)
 ---
 Conformance round 19: the loop-bound invariance rule (#828) gets a mutation pass. 13 seeded mutants: 12 killed, and the 13th is one of a pair that cover each other (a bound member or alias assigned in the loop is found by the member-text check and by the symbol check, so removing either alone changes nothing; removing both is not a mutant the code can be shipped with). One survived the existing tests and is now killed: any `*_cast<` accepted as the conversion the rule looks through (`const_cast` of a name is a call, not a conversion). New tests cover `sizeof` of a memory read in a bound, every refused memory read or call (also inside a `static_cast`), and every assigned form (a name, a member, a member of a member written with or without a space, a reference to it) with the refusal asserted by name.
+
+Method: own sequential mutation script (not cargo-mutants), jobs=1, default per-worktree target dir.
