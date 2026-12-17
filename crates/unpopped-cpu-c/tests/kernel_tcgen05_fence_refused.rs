@@ -5,8 +5,8 @@
 
 use unpopped::backend::Backend;
 use unpopped::exec::LaunchShape;
-use unpopped::kernel::{Block, BufferRole, KernelFn, Param, Place, Stmt};
 use unpopped::ir::ScalarExpr;
+use unpopped::kernel::{Block, BufferRole, KernelFn, Param, Place, Stmt};
 use unpopped_cpu_c::CpuC;
 use unpopped_vocab::ElementKind;
 
@@ -38,7 +38,10 @@ fn store() -> Stmt {
 
 #[test]
 fn a_fence_either_side_of_a_store_is_refused_by_name_and_the_control_lowers() {
-    assert!(CpuC.lower_kernel(&kernel(vec![store()])).is_ok(), "the control lowers");
+    assert!(
+        CpuC.lower_kernel(&kernel(vec![store()])).is_ok(),
+        "the control lowers"
+    );
     for after in [false, true] {
         let k = kernel(vec![Stmt::Tcgen05Fence { after }, store()]);
         let err = CpuC.lower_kernel(&k).expect_err("a fence is refused");

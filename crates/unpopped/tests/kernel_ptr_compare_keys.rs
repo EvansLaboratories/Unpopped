@@ -110,11 +110,7 @@ fn a_pointer_into_a_peer_copy_is_not_the_allocation_itself_even_for_the_blocks_o
 #[test]
 fn peer_pointers_of_different_ranks_or_different_allocations_are_different_memories() {
     // the same allocation and offset in rank 0 and in rank 1
-    let ranks = eq_of(
-        vec![here(0, 0), there(2, 0, c(0)), there(3, 0, c(1))],
-        2,
-        3,
-    );
+    let ranks = eq_of(vec![here(0, 0), there(2, 0, c(0)), there(3, 0, c(1))], 2, 3);
     assert_eq!(ranks, vec![0; N]);
     // the same rank and offset in allocation 0 and in allocation 1
     let allocs = eq_of(
@@ -124,11 +120,7 @@ fn peer_pointers_of_different_ranks_or_different_allocations_are_different_memor
     );
     assert_eq!(allocs, vec![0; N]);
     // the control: rank 0 of allocation 0 twice is one memory at one offset
-    let same = eq_of(
-        vec![here(0, 0), there(2, 0, c(0)), there(3, 0, c(0))],
-        2,
-        3,
-    );
+    let same = eq_of(vec![here(0, 0), there(2, 0, c(0)), there(3, 0, c(0))], 2, 3);
     assert_eq!(same, vec![1; N]);
 }
 
@@ -245,7 +237,12 @@ fn offsets_over(t: ElementKind) -> Result<Vec<i32>, String> {
 #[test]
 fn pointers_to_two_byte_elements_compare_by_element_not_by_byte() {
     // 1 < 3 and not 3 < 1, 2 == 2, 1 != 2: the element offset, whatever the element's width
-    for t in [ElementKind::F16, ElementKind::Bf16, ElementKind::U16, ElementKind::I16] {
+    for t in [
+        ElementKind::F16,
+        ElementKind::Bf16,
+        ElementKind::U16,
+        ElementKind::I16,
+    ] {
         assert_eq!(offsets_over(t), Ok(vec![1, 0, 1, 0]), "{t:?}");
     }
 }
@@ -258,6 +255,9 @@ fn pointers_to_one_byte_elements_compare_by_element_and_four_bit_ones_are_refuse
     // a sub-byte element has no pointer to compare: the checker refuses it by name
     for t in [ElementKind::U4, ElementKind::I4] {
         let e = offsets_over(t).expect_err("a sub-byte pointee");
-        assert!(e.contains("a scalar of a whole number of bytes"), "{t:?}: {e}");
+        assert!(
+            e.contains("a scalar of a whole number of bytes"),
+            "{t:?}: {e}"
+        );
     }
 }
