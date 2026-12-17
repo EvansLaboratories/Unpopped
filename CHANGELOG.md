@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.17` — test: conformance round 21 (mutation pass over the bulk copies into another block or peer, U94)
+
+Conformance round 21: first, the checker and effects of `Stmt::CopyBulkReduce` and `Stmt::CopyBulkCluster` (U94, #707). 36 seeded mutants: all killed. Eight survived the existing tests and are killed by the new `kernel_bulk_peer_effects_and_edges.rs`: `AddFtz` accepted as a reduction in the global table, a reduction into a peer device's write-only buffer accepted, a cluster copy's source taken from any space but Global (a Private or Constant allocation), and five wrong `effects` for the two statements (a reducing copy's destination as a plain write, a plain cluster copy's destination as a read-modify-write, the completion barrier word as a plain write, the cluster copy's source unread, and its `ordering` flag dropped). The new tests assert the exact read, write and atomic sets.
+
+Method: own sequential mutation script (not cargo-mutants), jobs=1, default per-worktree target dir.
+
+Also in round 21: the checker of `Stmt::ExternCall` and its memory operands (U105, #715 #748). 33 seeded mutants: 30 killed, 3 equivalent (the `Raw`, `AllocRaw` and "no fixed space" arms of the space rule are unreachable: a byte-addressed, pointer or view place is refused as an operand by the place rule before its space is asked, which new tests pin). Five survived and are killed by `kernel_extern_mem_place_spaces.rs`: a `Peer` place taken as global and a `ClusterPeer` as its allocation's space (both untested as operands), a call with more arguments or more result locals than declared (only fewer was tested), and a tensor-memory cell read by a call.
+
+---
+
 ## `0.145.16` — test: conformance round 19 (mutation pass over what a counted for loop's bound may name, #828)
 
 Conformance round 19: the loop-bound invariance rule (#828) gets a mutation pass. 13 seeded mutants: 12 killed, and the 13th is one of a pair that cover each other (a bound member or alias assigned in the loop is found by the member-text check and by the symbol check, so removing either alone changes nothing; removing both is not a mutant the code can be shipped with). One survived the existing tests and is now killed: any `*_cast<` accepted as the conversion the rule looks through (`const_cast` of a name is a call, not a conversion). New tests cover `sizeof` of a memory read in a bound, every refused memory read or call (also inside a `static_cast`), and every assigned form (a name, a member, a member of a member written with or without a space, a reference to it) with the refusal asserted by name.
