@@ -58,14 +58,17 @@ fn an_f32_quiet_nan_carries_its_sign_and_payload() {
 
 #[test]
 fn an_f32_nan_with_payload_below_the_float_declines_by_name() {
-    let v = f64::from_bits(0x7ff8_0000_0000_0001);
-    let err = CpuC
-        .lower_kernel(&kernel(ElementKind::F32, v))
-        .expect_err("declines");
-    assert!(
-        format!("{err:?}").contains("payload bits below the float"),
-        "{err:?}"
-    );
+    // The lowest and the highest bit below the float's width.
+    for low in [0x1_u64, 0x1000_0000] {
+        let v = f64::from_bits(0x7ff8_0000_0000_0000 | low);
+        let err = CpuC
+            .lower_kernel(&kernel(ElementKind::F32, v))
+            .expect_err("declines");
+        assert!(
+            format!("{err:?}").contains("payload bits below the float"),
+            "{err:?}"
+        );
+    }
 }
 
 #[test]
