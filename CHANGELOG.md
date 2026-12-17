@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.2` — test: conformance round 10 (mutation passes over #819, #848, #849)
+
+Tests only; no source change. Mutation passes, each mutant applied alone with the named test files run: the tcgen05.ld spcompress form (#819: 25 run, 24 killed, 1 equivalent behind the generic zero-extent refusal), the token field 8 spelling and the zero-extent further K axis (#848: 11 of 11), and the pointer-to-struct parameter (#849: 31 run, 29 killed, 2 unreachable: a layout field of count 0 is refused when the layout is stated, and an address-of struct element reaches the walker only as invalid C). The gaps found are now pinned: a tie at the spcompress cut keeps the lower column; the lowercase hex digit f of field 8 and a further K axis of extent 1; array fields of 2-byte and 4-byte elements move at their own offsets and leave padding alone; a layout that names another count or element type than the member declines on the read and the store; a struct read from a pointer to another struct declines; a two-lane vector field declines; a half field alone makes the kernel float arithmetic; and any other write to a laid-out buffer (a branch, an else, a loop, an atomic) is refused.
+
+---
+
+## `0.145.1` — feat: a pointer-to-struct local, fixed at its declaration, from a caller-laid-out pointer parameter plus an element offset
+
+`const S* row = x + r * n;` and `S* p = y + 1;` now lift when the caller stated `S`'s layout (`LiftContext::with_struct_layout`) and `x`/`y` is a pointer-to-struct parameter. The local names the same byte buffer at `offset * size`, so `row[i]`, `*p` and `p->f` read and store through the layout route exactly as the parameter does, and the write guard counts those stores. Nothing is derived: a pointer re-pointed after its declaration (`p += 1`, `p = q`), one declared without a value, one that starts anywhere else, a pointer to a pointer, and a local passed to a callee decline by name. Additive; no existing lifted kernel changes.
+
+---
+
 ## `0.145.0` — **BREAKING**: the checker refuses a bare float constant in an integer-compute kernel by name (`KernelError::FloatConstInIntegerKernel`)
 
 Tests: a bare float constant used as a buffer coordinate or a stored value in a kernel whose compute type is an integer.

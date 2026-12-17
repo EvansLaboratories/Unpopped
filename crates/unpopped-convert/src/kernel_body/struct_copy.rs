@@ -195,6 +195,10 @@ impl<'s, 't> Walker<'s, 't> {
                 self.struct_array_declaration(sname, a, out)?;
                 continue;
             }
+            if let Some(pd) = id.filter(|i| i.kind() == "pointer_declarator") {
+                self.struct_pointer_local(sname, pd, value, out)?;
+                continue;
+            }
             let Some(id) = id.filter(|i| i.kind() == "identifier") else {
                 return self.not_yet(d, "a struct declarator that is not a plain name");
             };

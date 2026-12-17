@@ -248,6 +248,24 @@ fn sixteen_kept_values_fill_a_word_and_the_next_starts_the_second() {
     assert_eq!(o.words, [0x4444_4444, 0xe444_4444]);
 }
 
+/// Equal values keep the lower column first, so a tie at the cut keeps the earlier of the tied columns (max and min alike), and an
+/// all-equal group keeps its first two.
+#[test]
+fn a_tie_at_the_cut_keeps_the_lower_column() {
+    let o = compressed(&[5.0, 3.0, 3.0, 1.0], true, false);
+    assert_eq!(o.kept, [f(5.0), f(3.0)]);
+    assert_eq!(o.words, [word(&[0, 1])]);
+    let o = compressed(&[1.0, 3.0, 3.0, 5.0], false, false);
+    assert_eq!(o.kept, [f(1.0), f(3.0)]);
+    assert_eq!(o.words, [word(&[0, 1])]);
+    let o = compressed(&[2.0, 2.0, 2.0, 2.0], true, false);
+    assert_eq!(o.words, [word(&[0, 1])]);
+    // magnitudes tie too: -3 and 3 under .abs
+    let o = compressed(&[0.0, -3.0, 3.0, 1.0], true, true);
+    assert_eq!(o.kept, [f(-3.0), f(3.0)]);
+    assert_eq!(o.words, [word(&[1, 2])]);
+}
+
 #[test]
 fn a_nan_is_always_kept() {
     let n = f32::from_bits(NAN);
