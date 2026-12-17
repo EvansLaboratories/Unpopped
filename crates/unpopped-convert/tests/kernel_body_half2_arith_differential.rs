@@ -41,7 +41,7 @@ const BF16: Fmt = Fmt {
 };
 
 impl Fmt {
-    fn to_f64(self, bits: u16) -> f64 {
+    fn value(self, bits: u16) -> f64 {
         let (s, e, f) = (
             (bits >> 15) & 1,
             i32::from((bits >> self.fbits) & ((1 << self.ebits) - 1)),
@@ -57,7 +57,7 @@ impl Fmt {
     }
 
     /// `x` (finite) rounded to nearest even in this format, as bits; overflow gives infinity.
-    fn from_f64(self, x: f64) -> u16 {
+    fn round_f64(self, x: f64) -> u16 {
         let sign = if x.is_sign_negative() { 0x8000u16 } else { 0 };
         let a = x.abs();
         let inf = (((1u32 << self.ebits) - 1) << self.fbits) as u16;
@@ -143,7 +143,7 @@ fn differential(ty: &str, k: K, f: Fmt, op: &str, reference: fn(f64, f64) -> f64
     let got = run_op(ty, k, op, &x, &y);
     let bad: Vec<String> = (0..lanes)
         .filter_map(|i| {
-            let want = f.from_f64(reference(f.to_f64(x[i]), f.to_f64(y[i])));
+            let want = f.round_f64(reference(f.value(x[i]), f.value(y[i])));
             (got[i] != want).then(|| {
                 format!(
                     "{op}({:#06x}, {:#06x}) = {:#06x}, want {want:#06x}",
@@ -163,15 +163,15 @@ fn differential(ty: &str, k: K, f: Fmt, op: &str, reference: fn(f64, f64) -> f64
 #[test]
 fn the_reference_rounds_the_hand_worked_ties_as_the_2_byte_formats_do() {
     // 1 + 2^-11 ties between 0x3C00 and 0x3C01 -> even 0x3C00; 1 + 3 * 2^-11 -> 0x3C02; 65520 ties to infinity
-    assert_eq!(HALF.from_f64(1.0 + 2f64.powi(-11)), 0x3C00);
-    assert_eq!(HALF.from_f64(1.0 + 3.0 * 2f64.powi(-11)), 0x3C02);
-    assert_eq!(HALF.from_f64(65520.0), 0x7C00);
-    assert_eq!(HALF.from_f64(2f64.powi(-25)), 0x0000);
-    assert_eq!(HALF.from_f64(-2f64.powi(-24)), 0x8001);
+    assert_eq!(HALF.round_f64(1.0 + 2f64.powi(-11)), 0x3C00);
+    assert_eq!(HALF.round_f64(1.0 + 3.0 * 2f64.powi(-11)), 0x3C02);
+    assert_eq!(HALF.round_f64(65520.0), 0x7C00);
+    assert_eq!(HALF.round_f64(2f64.powi(-25)), 0x0000);
+    assert_eq!(HALF.round_f64(-2f64.powi(-24)), 0x8001);
     // bfloat16: 1 + 2^-8 ties between 0x3F80 and 0x3F81 -> even 0x3F80; 1 + 3 * 2^-8 -> 0x3F82
-    assert_eq!(BF16.from_f64(1.0 + 2f64.powi(-8)), 0x3F80);
-    assert_eq!(BF16.from_f64(1.0 + 3.0 * 2f64.powi(-8)), 0x3F82);
-    assert_eq!(BF16.from_f64(-3.0), 0xC040);
+    assert_eq!(BF16.round_f64(1.0 + 2f64.powi(-8)), 0x3F80);
+    assert_eq!(BF16.round_f64(1.0 + 3.0 * 2f64.powi(-8)), 0x3F82);
+    assert_eq!(BF16.round_f64(-3.0), 0xC040);
 }
 
 #[test]
