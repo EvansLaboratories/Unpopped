@@ -84,17 +84,28 @@ fn a_const_row_pointer_with_a_computed_offset_copies_a_row() {
 }
 
 #[test]
-fn a_local_pointer_declared_in_a_loop_walks_the_buffer() {
+fn a_local_pointer_declared_before_a_loop_is_used_in_it_and_one_declared_inside_is_declined() {
+    // declared once before the loop and not re-pointed: lifts
     let src = format!(
-        "{C32}void k(C32* y, long long n, float s) {{ for (long long i = 0; i < n; ++i) {{ C32* p = y + i; C32 v = *p; v.x *= s; *p = v; }} }}"
+        "{C32}void k(C32* y, long long n, float s) {{ C32* p = y + 1; for (long long i = 0; i < n; ++i) {{ C32 v = p[i]; v.x *= s; p[i] = v; }} }}"
     );
     let mut args = [
-        buf(&f32le(&[1.0, 2.0, 3.0, 4.0])),
+        buf(&f32le(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0])),
         KernelArg::Int(2),
         KernelArg::Float(2.0),
     ];
     run(&src, true, &mut args).expect("runs");
-    assert_eq!(out(&args, 0), f32le(&[2.0, 2.0, 6.0, 4.0]));
+    assert_eq!(out(&args, 0), f32le(&[1.0, 2.0, 6.0, 4.0, 10.0, 6.0]));
+    // declared inside the loop body (close to a re-pointed loop local, not read): declined by name, in each loop form
+    for body in [
+        "for (long long i = 0; i < n; ++i) { C32* p = y + i; C32 v = *p; v.x *= s; *p = v; }",
+        "long long i = 0; while (i < n) { C32* p = y + i; C32 v = *p; v.x *= s; *p = v; ++i; }",
+        "long long i = 0; do { C32* p = y + i; C32 v = *p; v.x *= s; *p = v; ++i; } while (i < n);",
+    ] {
+        let src = format!("{C32}void k(C32* y, long long n, float s) {{ {body} }}");
+        let e = run(&src, true, &mut args).expect_err("declined");
+        assert!(e.contains("declared inside a loop body"), "{body}: {e}");
+    }
 }
 
 #[test]

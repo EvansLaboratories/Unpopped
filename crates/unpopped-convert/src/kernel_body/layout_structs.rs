@@ -22,6 +22,19 @@ struct Site {
     places: Vec<(Place, E)>,
 }
 
+/// Whether `n` sits inside the body of a loop (`for`, `while`, `do`, range `for`) of its function.
+fn in_loop_body(n: Node<'_>) -> bool {
+    let mut up = n.parent();
+    while let Some(p) = up {
+        match p.kind() {
+            "for_statement" | "while_statement" | "do_statement" | "for_range_loop" => return true,
+            "function_definition" | "lambda_expression" => return false,
+            _ => up = p.parent(),
+        }
+    }
+    false
+}
+
 impl<'s, 't> Walker<'s, 't> {
     /// `y[i]` or `*y` where `y` points at a laid-out struct: the pointer and the element index, if any.
     fn layout_element<'n>(&mut self, n: Node<'n>) -> R<Option<(PtrVal, Option<Node<'n>>)>> {
@@ -112,6 +125,12 @@ impl<'s, 't> Walker<'s, 't> {
                 format!("the pointer `{name}` to `{sname}` declared without a value"),
             );
         };
+        if in_loop_body(pd) {
+            return self.not_yet(
+                pd,
+                format!("the pointer `{name}` to `{sname}` declared inside a loop body"),
+            );
+        }
         if self.assigned.contains(&name) {
             return self.not_yet(
                 pd,
