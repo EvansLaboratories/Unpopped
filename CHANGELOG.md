@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.14` — test: conformance round 17 (mutation passes over namespace aliases, using directives, template defaults and struct operators, #866 and #861)
+
+Conformance round 17. Namespace aliases and `using namespace` directives (#866) and a template default that names an earlier parameter: 14 seeded mutants, 13 killed, 1 equivalent (an alias definition always carries its `=`, so a check for it cannot fail). Two survived the existing tests: a path accepted when it only ends a declared namespace's path (`hmath` for `baracuda::hmath`) and one accepted when it only begins one (`baracuda::hm`). New tests accept the exact path with and without a leading `::` and refuse both near-misses, each refusal naming its statement kind.
+
+Struct comparison operators and struct values returned by a call (#861): 21 mutants, 17 killed, 4 equivalent (a type named by the declaration reaches the same code as `auto`, `auto x = 5` is declined before the call form is read, a recursive operator is stopped by the depth guard with the same message, and a non-identifier argument finds no symbol either way). Thirteen survived the existing tests, which only exercised `<` and `!=` through one sort: `>` and `==` dropped, a struct's own `operator!=` ignored in favour of `!(a == b)`, `<=` accepted, two different structs compared, member operands, a call that returns another struct, a second declarator, and an operator with a second parameter. New tests pin each with C++ values and refusals named.
+
+---
+
 ## `0.145.13` — test: conformance round 16 (mutation passes over the E4M3 byte widening, the bfloat162 element lane type and the int constant folder, #861, #863 and #866)
 
 Conformance round 16. The `__nv_cvt_fp8_to_halfraw` widening (#861) and the lane type of a `__nv_bfloat162` memory element (#863): 14 seeded mutants, 11 killed, 3 equivalent (the widening is exact, so its rounding mode and the float-or-half tag of its result carry no value; a one-lane `__nv_bfloat16` element declines the same way under either lane type). Four survivors of the existing tests are now killed: a signed byte accepted as the storage byte, a third argument ignored, the widening's half type (seen only without a `__half(..)` wrapper in between), and the pointer read for the lane type leaving its statements behind (an atomic in the base ran twice).
