@@ -291,6 +291,26 @@ impl<'s, 't> Walker<'s, 't> {
         })())
     }
 
+    /// The 2-byte lane type of a two-lane packed value: a bfloat162 local, a bfloat162 packing call, or an arithmetic call over one;
+    /// a half2 otherwise.
+    fn packed_elem(&mut self, n: Node<'_>) -> E {
+        if n.kind() == "identifier" {
+            return match self.vector_named(text(n, self.src)) {
+                Some(Sym::Vector(_, E::Bf16, 2)) => E::Bf16,
+                _ => E::F16,
+            };
+        }
+        let callee = n.child_by_field_name("function").map(|f| text(f, self.src));
+        match callee {
+            Some("__floats2bfloat162_rn" | "__halves2bfloat162") => E::Bf16,
+            Some("__hadd2" | "__hsub2" | "__hmul2") => match self.call_args(n).first() {
+                Some(a) => self.packed_elem(*a),
+                None => E::F16,
+            },
+            _ => E::F16,
+        }
+    }
+
     /// `__low2half(h)`, `__high2half(h)` (a lane of a `half2`, as `half`) and `__low2float(h)`, `__high2float(h)` (as `float`).
     /// `None` when `name` is not one.
     pub(super) fn half2_lane(&mut self, call: Node<'_>, name: &str) -> Option<R<(ScalarExpr, E)>> {
@@ -308,21 +328,8 @@ impl<'s, 't> Walker<'s, 't> {
             return Some(self.not_yet(call, format!("`{name}` with {} argument(s)", args.len())));
         };
         Some((|| {
-            // the 2-byte lane type is the argument's own when it is a bfloat162 local; a half2 otherwise
-            let from = match x.kind() == "identifier" {
-                true => match self.vector_named(text(*x, self.src)) {
-                    Some(Sym::Vector(_, E::Bf16, 2)) => E::Bf16,
-                    _ => E::F16,
-                },
-                false => match text(*x, self.src) {
-                    t if t.starts_with("__floats2bfloat162_rn")
-                        || t.starts_with("__halves2bfloat162") =>
-                    {
-                        E::Bf16
-                    }
-                    _ => E::F16,
-                },
-            };
+            // the 2-byte lane type is the argument's own
+            let from = self.packed_elem(*x);
             let mut lanes = self.vector_value(*x, (from, 2))?;
             let v = lanes.swap_remove(lane);
             if to == from {
