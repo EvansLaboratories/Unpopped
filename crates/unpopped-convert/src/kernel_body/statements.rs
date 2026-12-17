@@ -59,6 +59,7 @@ impl<'s, 't> Walker<'s, 't> {
             {
                 Ok(())
             }
+            "namespace_alias_definition" if self.is_declared_namespace_alias(n) => Ok(()),
             "expression_statement" => self.expression_statement(n, out),
             "if_statement" => self.if_statement(n, out),
             "while_statement" | "for_statement" | "do_statement" => {
@@ -103,7 +104,22 @@ impl<'s, 't> Walker<'s, 't> {
         let ["using", "namespace", path] = words.as_slice() else {
             return false;
         };
-        let path = path.trim_end_matches(';').trim_start_matches("::");
+        self.namespace_declared(path.trim_end_matches(';'))
+    }
+
+    /// `namespace hm = a::b;` where `a::b` is a namespace this source declares: the alias names no new scope here, for a call
+    /// through it reaches the function by its unique short name (a name declared in two namespaces declines, as for the full path).
+    fn is_declared_namespace_alias(&self, n: Node<'_>) -> bool {
+        let words: Vec<&str> = self.src[n.byte_range()].split_whitespace().collect();
+        let ["namespace", _, "=", path] = words.as_slice() else {
+            return false;
+        };
+        self.namespace_declared(path.trim_end_matches(';'))
+    }
+
+    /// Whether a `namespace` of this qualified name is defined in the source.
+    fn namespace_declared(&self, path: &str) -> bool {
+        let path = path.trim_start_matches("::");
         let mut stack: Vec<Node<'_>> = self.root.into_iter().collect();
         while let Some(d) = stack.pop() {
             if d.kind() == "namespace_definition"

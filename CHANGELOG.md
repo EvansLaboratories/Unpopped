@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.11` — a block-local `namespace x = a::b;` of a namespace the source declares lifts
+
+A `namespace alias = path;` statement inside a kernel or helper body is accepted when `path` is a namespace the source declares; it names no new scope, so a call through the alias reaches the function by its short name, and a name declared in two namespaces still declines as it does for the full path. An alias of a namespace the source does not declare still declines by name (`namespace_alias_definition`). `tests/kernel_body_namespace_alias.rs`: an oracle run through the alias, the unknown-namespace refusal and the two-namespace refusal; one seeded mutation (accepting any alias) turns it red.
+
+`template <int N, bool B = N>` (on a kernel and on a helper) takes `B` from `N`; before, the default's `N` was unresolved and the kernel declined. A decimal `int` constant expression as an explicit template argument (`g<2 + 2>`, `g<(8 / 2)>`) is read by its value when a specialisation could be the one called, so `g<2 + 2>` selects `g<4>`; operands and results must fit `int`, and a name, a hex literal or a comparison stays undecided and declines, as before. The old test that pinned `g<1 - 1>` as a decline now pins its value (`kernel_body_template_values.rs`); `kernel_body_template_forms.rs` runs all three forms on the oracle, and four seeded mutations (the folder, the default substitution on each of its two paths, the `int` fit) each turn it red. ROADMAP rows U9c, U9e, U19, U75, U77, E1 and E2 updated to the current state, in public wording.
+
+---
+
 ## `0.145.10` — `__low2float` and `__high2float` of a `__nv_bfloat162` memory element read it as bfloat16
 
 `__low2float(x[i])`, `__high2float(x[i])`, and the `half`/`bfloat16` lane extractions, taken straight from an element of a `__nv_bfloat162*` buffer now read that element as two bfloat16 lanes instead of declining with "a read of a 2-lane Bf16 vector as a 2-lane F16 vector" (an element bound to a local first already lifted). A `__half2*` element still reads as half. `tests/kernel_body_half2_vectors.rs` pins both; one seeded mutation (the buffer type test) turns it red.
