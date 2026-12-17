@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.4` — test: conformance round 11 (mutation pass over the pointer-to-struct local, #856)
+
+Conformance round 11: a pointer-to-struct local (#856) is tested with 2-byte and 1-byte members, a 6-byte element, a subtracted offset, a cast over another layout's bytes and a lambda inside a loop; 15 seeded mutants of the local's lift, 14 killed, 1 equivalent (a range-for loop is declined before the declaration is reached).
+
+---
+
 ## `0.145.3` — feat: `__half2` and `__nv_bfloat162` lift as two-lane vectors of 2-byte values, with the packing calls and lane extractions
 
 `__half2` and `__nv_bfloat162` are accepted as vector types (two 2-byte lanes held as two scalar lanes, in locals, parameters and memory). `__floats2half2_rn`, `__floats2bfloat162_rn`, `__halves2half2` and `__halves2bfloat162` pack two values; `__low2float`, `__high2float`, `__low2half`, `__high2half`, `__low2bfloat16` and `__high2bfloat16` take a lane; `__bfloat1622float2` and `__float22bfloat162_rn` convert lane-wise like their half counterparts. Packed arithmetic intrinsics (`__hadd2` and the like) still decline by name. Additive; no existing lifted kernel changes.
