@@ -1,3 +1,0 @@
-kind: **BREAKING**: the checker refuses a bare float constant in an integer-compute kernel by name (`KernelError::FloatConstInIntegerKernel`)
----
-`check_kernel` admitted `ScalarExpr::Const` (a float literal) in a kernel whose compute type is an integer, as a buffer coordinate or a stored value, and the oracle then declined it as an integer expression outside its subset. The checker now names it; the literal there is `ScalarExpr::ConstInt`. A float-compute kernel already refused the same literal as a coordinate. A kernel that carried such a literal and passed the checker is now refused at the checker; none of them could run.

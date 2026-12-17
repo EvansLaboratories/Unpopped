@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.0` — **BREAKING**: the checker refuses a bare float constant in an integer-compute kernel by name (`KernelError::FloatConstInIntegerKernel`)
+
+Tests: a bare float constant used as a buffer coordinate or a stored value in a kernel whose compute type is an integer.
+
+`check_kernel` admitted `ScalarExpr::Const` (a float literal) in a kernel whose compute type is an integer, as a buffer coordinate or a stored value, and the oracle then declined it as an integer expression outside its subset. The checker now names it; the literal there is `ScalarExpr::ConstInt`. A float-compute kernel already refused the same literal as a coordinate. A kernel that carried such a literal and passed the checker is now refused at the checker; none of them could run.
+
+---
+
 ## `0.144.8` — test: the Baracuda write-slice and FFT scale kernels, instantiated over byte-width and complex structs, run through the pointer-to-struct path
 
 `write_slice_byte_kernel` over a 1, 2, 4 and 16-byte blob and `scale_inplace_c32` / `scale_inplace_c64` (single and double precision) lift with the caller's own struct layout and run in the oracle against hand-worked bytes. No lifter change.
