@@ -1,3 +1,0 @@
-kind: a block-local `namespace x = a::b;` of a namespace the source declares lifts
----
-A `namespace alias = path;` statement inside a kernel or helper body is accepted when `path` is a namespace the source declares; it names no new scope, so a call through the alias reaches the function by its short name, and a name declared in two namespaces still declines as it does for the full path. An alias of a namespace the source does not declare still declines by name (`namespace_alias_definition`). `tests/kernel_body_namespace_alias.rs`: an oracle run through the alias, the unknown-namespace refusal and the two-namespace refusal; one seeded mutation (accepting any alias) turns it red.
