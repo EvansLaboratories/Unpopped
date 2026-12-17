@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.8` — test: conformance round 13 (mutation pass over __hadd2, __hsub2 and __hmul2, #860)
+
+Conformance round 13: `__hadd2`, `__hsub2` and `__hmul2` (#860) are checked against an independent reference that computes each lane exactly in f64 and rounds to nearest even with its own bit arithmetic: 4096 lanes per operation and per 2-byte type (half and bfloat16), with the subnormal, overflow and exponent edges over-represented, all bit-identical. That tests the lift's claim that working a lane at f32 and narrowing equals the 2-byte operation's own rounding. Also nested calls, a lane taken straight from an arithmetic call or from a pack call inside one, and the declines by name (wrong argument count, mixed lane types, a result into another lane count or type). 22 seeded mutants of the lift, 21 killed, 1 equivalent by reading (first versus last argument for the lane type: matching types agree and mixed types decline with the same message).
+
+---
+
 ## `0.145.7` — CI
 
 The `deny` job's cargo-deny action is repinned to the fix that restores the Docker action's `--all-features` default (coderipper 0.52.7); the job name, the checks and `deny.toml` are unchanged.
