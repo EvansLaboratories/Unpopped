@@ -1,0 +1,3 @@
+kind: test: conformance round 17 (mutation pass over namespace aliases, using directives and template defaults, #866)
+---
+Conformance round 17: namespace aliases and `using namespace` directives (#866) and a template default that names an earlier parameter. 14 seeded mutants: 13 killed, 1 equivalent (an alias definition always carries its `=`, so a check for it cannot fail). Two survived the existing tests: a path accepted when it only ends a declared namespace's path (`hmath` for `baracuda::hmath`) and one accepted when it only begins one (`baracuda::hm`). New tests accept the exact path with and without a leading `::` and refuse both near-misses, each refusal naming its statement kind.
