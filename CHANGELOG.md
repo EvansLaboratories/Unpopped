@@ -15,6 +15,26 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.144.8` — test: the Baracuda write-slice and FFT scale kernels, instantiated over byte-width and complex structs, run through the pointer-to-struct path
+
+`write_slice_byte_kernel` over a 1, 2, 4 and 16-byte blob and `scale_inplace_c32` / `scale_inplace_c64` (single and double precision) lift with the caller's own struct layout and run in the oracle against hand-worked bytes. No lifter change.
+
+---
+
+## `0.144.7` — CI
+
+The `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (cargo-deny 0.20.2, SHA-256 checked, no Docker Hub pull, which throttles) instead of the EmbarkStudios Docker image. The job name, the checks and `deny.toml` are unchanged.
+
+— lane: coderipper
+
+---
+
+## `0.144.6` — test: conformance round 8 (the last two open mutants of the tcgen05.cp unicast walk, #836)
+
+Tests only; no source change. The unicast tcgen05.cp walk now has 12 mutants run, 10 killed and 2 equivalent (the bound filter, whose out-of-bounds store traps one step later with the same error). The last two gaps are pinned: a tensor allocation of other than 32 columns moves each lane to its own columns (the lane stride is the allocation width), and a copy before the tensor allocation or after its release is a tensor-memory misuse and nothing else.
+
+---
+
 ## `0.144.5` — test: conformance round 7 (mutation passes over #845, #836, #822, #812, #823, #825)
 
 Tests only; no source change. Mutation passes over six merged forms, each mutant applied alone and the named test files run: the typed read through a byte pointer (#845: 14 run, 13 killed, 1 behind the checker), the tcgen05.cp unicast walk (#836: 12 run, 8 killed, 2 equivalent, 2 open on a destination of other than 32 columns and a non-Tensor destination), the weak compare-exchange failure order and the standalone mbarrier arrive-drop (#822 and #812: 16 of 16), the bulk-store read wait (#823: 11 of 11) and the 1-D bulk prefetch (#825: 7 of 7). The gaps found are now pinned: a byte read through a pointer to a wider pointee, through a shared allocation and through a cluster peer (refused by name), and each pointer rule refused in its own words; a spurious weak compare-exchange failure taking the failure order rather than the success order; a second read wait not ending an already released source again; a prefetch size counted in bytes for every element width; and a prefetch source naming no buffer or the wrong rank.
