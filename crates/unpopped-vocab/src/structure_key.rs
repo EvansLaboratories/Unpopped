@@ -2113,6 +2113,13 @@ pub enum DeriveDecline {
     /// both collapse to `[2,4]`, so the set is not recoverable from the operands
     /// and a key would be a guess.
     CollapsedReduction,
+    /// KISS-CLASSIFY §6.7-0009 (a key that cannot be derived): a descriptor-only
+    /// reduction whose input has an axis of extent `<= 1`. Input `[1,8]` to `[1,1]`
+    /// and input `[4,1]` to `[4,1]` leave the same operands whether that axis was
+    /// reduced or not, so the reduced set is not recoverable from the descriptor and
+    /// a key would be a guess. Declare the reduced axes instead. **Not in KISS's
+    /// decline vocabulary**: the wire name is this crate's.
+    AmbiguousReduction,
     /// KISS-CLASSIFY §6.6-0009: a reduced axis at or past the iteration rank
     /// names no axis.
     ReducedAxisOutOfRange {
@@ -2207,6 +2214,7 @@ impl DeriveDecline {
             Self::ReservedOperandDtype { .. } => "ReservedDtype",
             Self::ReservedDtypeAtOperand0 { .. } => "ReservedDtype",
             Self::CollapsedReduction => "CollapsedReduction",
+            Self::AmbiguousReduction => "AmbiguousReduction",
             Self::ReducedAxisOutOfRange { .. } => "ReducedAxisOutOfRange",
             Self::ContractionOutOfScope => "ContractionOutOfScope",
             Self::WeightRoleNotDeclared => "WeightRoleNotDeclared",
@@ -2243,6 +2251,12 @@ impl core::fmt::Display for DeriveDecline {
                 f,
                 "a reduced-axis set is declared but a written operand is not the \
                  iteration rank: keepdim form is required (KISS-CLASSIFY §6.6-0009)"
+            ),
+            Self::AmbiguousReduction => write!(
+                f,
+                "a descriptor-only reduction has an input axis of extent 1 or less, so the \
+                 reduced set cannot be recovered from the operands: declare the reduced \
+                 axes (KISS-CLASSIFY §6.7-0009)"
             ),
             Self::ReducedAxisOutOfRange { axis } => write!(
                 f,
@@ -2415,6 +2429,9 @@ pub fn derive_structure_key_token(
 /// `op == Reduction` cell whose output rank differs from its input's is a
 /// [`DeriveDecline::CollapsedReduction`]: it used to derive an empty reduced
 /// set and be keyed as a non-reduction, which §6.6-0009 forbids.
+/// An `op == Reduction` cell whose input has an axis of extent 1 or less is a
+/// [`DeriveDecline::AmbiguousReduction`]: the descriptor alone cannot say whether that
+/// axis was reduced.
 pub fn try_structure_key(
     op: OpCategory,
     operands: &[OperandDesc],
@@ -2427,6 +2444,13 @@ pub fn try_structure_key(
         // Operand 0's dtype declines outrank this one.
         check_declines(operands, &CellFacts::new())?;
         return Err(DeriveDecline::CollapsedReduction);
+    }
+    if op == OpCategory::Reduction
+        && operands.len() >= 2
+        && (0..operands[0].rank as usize).any(|d| operands[0].shape[d] <= 1)
+    {
+        check_declines(operands, &CellFacts::new())?;
+        return Err(DeriveDecline::AmbiguousReduction);
     }
     derive_structure_key(operands, &CellFacts::from_op(op, operands), target)
 }
