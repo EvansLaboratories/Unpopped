@@ -130,17 +130,26 @@ fn a_specialisation_is_picked_by_value() {
 }
 
 #[test]
-fn a_value_the_text_does_not_give_declines_beside_a_specialisation() {
+fn an_int_constant_expression_is_picked_by_its_value() {
+    // `1 - 1` is `0` as C++ reads it, so the specialisation for `0` is the one called (ROADMAP U77)
     let through_g = format!("{G} template <int N> float f() {{ return g<N - 1>(); }}");
+    check(&[
+        (&through_g, "f<1>()", 2.0),
+        (&through_g, "f<2>()", 1.0),
+        (G, "g<1 - 1>()", 2.0),
+        (G, "g<(2 * 3) - 6>()", 2.0),
+        (S, "S<1 - 1>::v()", 2.0),
+    ]);
+}
+
+#[test]
+fn a_value_the_text_does_not_give_declines_beside_a_specialisation() {
     let constant = format!("{G} constexpr int K = 0;");
     let class_constant = format!("{S} constexpr int K = 0;");
     for (head, value) in [
-        (through_g.as_str(), "f<1>()"),
         (constant.as_str(), "g<K>()"),
-        (G, "g<1 - 1>()"),
         (G, "g<0x0>()"),
         (B, "g<1 == 1>()"),
-        (S, "S<1 - 1>::v()"),
         (class_constant.as_str(), "S<K>::v()"),
     ] {
         let got = run(head, value);
