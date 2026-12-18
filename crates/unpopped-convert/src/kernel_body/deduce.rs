@@ -500,7 +500,11 @@ fn arithmetic_type(op: &str, l: &'static str, r: &'static str) -> Option<&'stati
     if !ok(l) || !ok(r) {
         return None;
     }
-    Some(if l == "double" || r == "double" { "double" } else { "float" })
+    Some(if l == "double" || r == "double" {
+        "double"
+    } else {
+        "float"
+    })
 }
 
 fn c_spelling(e: unpopped_vocab::ElementKind) -> Option<&'static str> {
