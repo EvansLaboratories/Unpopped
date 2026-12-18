@@ -64,19 +64,22 @@ fn mul(a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
 
 /// `r0 + dg * gid + dt * tig` as the atom's lane map gives row or column of fragment value `value`, checked on all 32 lanes;
 /// `None` when the map is not of that form.
-fn affine(
-    atom: &MmaAtom,
-    which: usize,
-    value: u32,
-    pick: fn(u32) -> u32,
-) -> Option<(i64, i64, i64)> {
+fn affine(atom: &MmaAtom, which: usize, value: u32, pick: fn(u32) -> u32) -> Option<Affine> {
     let at = |lane: u32| -> Option<i64> { Some(i64::from(pick(atom.id(which, lane, value)?))) };
     let base = at(0)?;
     let dg = at(4)? - base;
     let dt = at(1)? - base;
     (0..32u32)
         .all(|l| at(l) == Some(base + dg * i64::from(l / 4) + dt * i64::from(l % 4)))
-        .then_some((base, dg, dt))
+        .then_some(Affine { base, dg, dt })
+}
+
+/// `base + dg * gid + dt * tig`: a row or column of a fragment value as a function of the lane.
+#[derive(Clone, Copy)]
+struct Affine {
+    base: i64,
+    dg: i64,
+    dt: i64,
 }
 
 fn row_of(id: u32) -> u32 {
@@ -97,11 +100,12 @@ struct Lanes {
 
 impl Lanes {
     /// The element index in memory of the matrix element `(row, col)` the atom's map gives, `half` being the column half.
-    fn index(&self, (r, c): ((i64, i64, i64), (i64, i64, i64)), half: usize) -> ScalarExpr {
-        let term = |(b, dg, dt): (i64, i64, i64), shift: i64| {
+    fn index(&self, rc: (Affine, Affine), half: usize) -> ScalarExpr {
+        let (r, c) = rc;
+        let term = |a: Affine, shift: i64| {
             add(
-                add(int(b + shift), mul(int(dg), self.gid.clone())),
-                mul(int(dt), self.tig.clone()),
+                add(int(a.base + shift), mul(int(a.dg), self.gid.clone())),
+                mul(int(a.dt), self.tig.clone()),
             )
         };
         let (row, col) = (term(r, 0), term(c, 8 * i64::try_from(half).unwrap_or(0)));
