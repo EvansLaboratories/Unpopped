@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Texture reads (ROADMAP U21, slice 1): a `cudaTextureObject_t` parameter, `tex1Dfetch<float>`, `tex1D<float>` and
+//! `tex2D<float>`.
+//!
+//! A texture parameter is a read-only `F32` buffer parameter of the rank the caller states. The source does not carry the
+//! dimension, the filter or the address mode (the host sets them when it builds the object), so the caller gives all three
+//! through `LiftContext::with_texture`, once per texture; a texture it does not describe declines by name. `tex1Dfetch` is an
+//! ordinary indexed load; `tex1D` and `tex2D` are `Stmt::Sample` over the buffer, in the texel-unit coordinates that statement
+//! documents (`tex2D(t, x, y)` is `[y, x]` of a row-major buffer: `x` is the last dimension). Only the clamp address mode lifts. Every other form declines by name, and nothing here spells a texture API.
+
+use super::context::TextureSpec;
+use super::{PShape, R, Sym, Walker, text};
+use tree_sitter::Node;
+use unpopped::ir::ScalarExpr;
+use unpopped::kernel::{Place, SampleAddress, Stmt};
+use unpopped::types::int_range;
+use unpopped_vocab::ElementKind as E;
+
+/// Texture forms that decline by name.
+const OTHER_FORMS: &[&str] = &[
+    "tex3D",
+    "tex1DLayered",
+    "tex2DLayered",
+    "texCubemap",
+    "texCubemapLayered",
+    "tex1DLod",
+    "tex2DLod",
+    "tex3DLod",
+    "tex1DGrad",
+    "tex2DGrad",
+    "tex3DGrad",
+    "tex1DLayeredLod",
+    "tex2DLayeredLod",
+    "tex1DLayeredGrad",
+    "tex2DLayeredGrad",
+    "texCubemapLod",
+    "texCubemapGrad",
+    "tex2Dgather",
+];
+
+impl Walker<'_, '_> {
+    /// The parameter `p` when it is a texture object (`cudaTextureObject_t t`), or `None` when it is not one.
+    pub(super) fn texture_parameter(&self, p: Node<'_>) -> Option<R<(String, PShape)>> {
+        let ty = text(p.child_by_field_name("type")?, self.src).trim();
+        if ty.strip_prefix("const ").map_or(ty, str::trim) != "cudaTextureObject_t" {
+            return None;
+        }
+        let d = p.child_by_field_name("declarator")?;
+        if d.kind() != "identifier" {
+            return Some(self.not_yet(d, "a texture object parameter that is not a plain name"));
+        }
+        let name = text(d, self.src).to_string();
+        Some(
+            self.texture_spec(d, &name)
+                .map(|spec| (name, PShape::Texture(spec))),
+        )
+    }
+
+    /// What the caller states about texture `name`, when the lift can take it.
+    fn texture_spec(&self, at: Node<'_>, name: &str) -> R<TextureSpec> {
+        let Some(spec) = self.textures.get(name).copied() else {
+            return self.not_yet(
+                at,
+                format!(
+                    "the dimension, filter and address mode of texture `{name}` are not stated"
+                ),
+            );
+        };
+        if !matches!(spec.rank, 1 | 2) {
+            return self.not_yet(
+                at,
+                format!(
+                    "texture `{name}` of {} dimensions (one or two only)",
+                    spec.rank
+                ),
+            );
+        }
+        if spec.address != SampleAddress::Clamp {
+            return self.not_yet(
+                at,
+                format!("texture `{name}` with an address mode other than clamp"),
+            );
+        }
+        Ok(spec)
+    }
+
+    /// `tex1Dfetch<float>(t, i)`, `tex1D<float>(t, x)` or `tex2D<float>(t, x, y)`; `None` when `name` is none of the forms
+    /// lifted or declined here.
+    pub(super) fn texture_call(&mut self, n: Node<'_>, name: &str) -> Option<R<(ScalarExpr, E)>> {
+        let (form, rest) = name.split_once('<')?;
+        let form = form.trim();
+        if OTHER_FORMS.contains(&form) {
+            return Some(self.not_yet(
+                n,
+                format!("`{form}`, a texture form other than `tex1Dfetch`, `tex1D` and `tex2D`"),
+            ));
+        }
+        let dims = match form {
+            "tex1Dfetch" | "tex1D" => 1,
+            "tex2D" => 2,
+            _ => return None,
+        };
+        let elem = rest.strip_suffix('>')?.trim();
+        Some(self.texture_read(n, (form, elem), dims))
+    }
+
+    fn texture_read(
+        &mut self,
+        n: Node<'_>,
+        (form, elem): (&str, &str),
+        dims: usize,
+    ) -> R<(ScalarExpr, E)> {
+        if elem != "float" {
+            return self.not_yet(
+                n,
+                format!("`{form}<{elem}>`, a texture read of other than `float`"),
+            );
+        }
+        let args = self.call_args(n);
+        if args.len() != dims + 1 {
+            return self.not_yet(n, format!("`{form}` with {} argument(s)", args.len()));
+        }
+        let (buffer, spec) = self.texture_named(args[0])?;
+        if usize::from(spec.rank) != dims {
+            return self.not_yet(
+                n,
+                format!("`{form}` on a texture of {} dimension(s)", spec.rank),
+            );
+        }
+        let local = self.new_local(E::F32);
+        let stmt = if form == "tex1Dfetch" {
+            let (index, it) = self.expr(args[1])?;
+            if int_range(it).is_none() {
+                return self.not_yet(args[1], "a floating-point `tex1Dfetch` index");
+            }
+            let place = Place::Logical {
+                buffer,
+                coords: vec![index],
+            };
+            Stmt::Load { local, place }
+        } else {
+            let mut coords = Vec::with_capacity(dims);
+            for &a in &args[1..] {
+                let (v, t) = self.expr(a)?;
+                coords.push(self.convert_c(v, (t, E::F32), false, a)?);
+            }
+            // `tex2D(t, x, y)` names the column first; a row-major buffer takes its coordinates row first
+            coords.reverse();
+            Stmt::Sample {
+                local,
+                buffer,
+                coords,
+                filter: spec.filter,
+                address: spec.address,
+            }
+        };
+        self.hoisted.push(stmt);
+        Ok((ScalarExpr::Local(local), E::F32))
+    }
+
+    /// The buffer and the stated spec of the texture parameter that `arg` names.
+    fn texture_named(&self, arg: Node<'_>) -> R<(u32, TextureSpec)> {
+        let found = (arg.kind() == "identifier")
+            .then(|| self.lookup(text(arg, self.src)))
+            .flatten();
+        if let Some(Sym::Buffer(buffer, _)) = found
+            && let Some(spec) = self.texture_buffers.get(&buffer)
+        {
+            return Ok((buffer, *spec));
+        }
+        self.not_yet(arg, "a texture read of something other than a texture parameter")
+    }
+}

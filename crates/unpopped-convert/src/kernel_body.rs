@@ -90,7 +90,7 @@ mod context;
 mod decltype;
 mod half_atomic;
 mod half_atomic_cas;
-pub use context::{FieldLayout, LiftContext, StructLayout};
+pub use context::{FieldLayout, LiftContext, StructLayout, TextureSpec};
 mod auto_return;
 mod calls;
 mod calls_half;
@@ -136,6 +136,7 @@ mod structs;
 mod switch;
 mod template_alias;
 mod templates;
+mod texture;
 mod tree;
 mod union_pun;
 mod unrolled;
@@ -346,6 +347,7 @@ fn lift_preprocessed(
     w.struct_layouts = ctx.struct_layouts.iter().cloned().collect();
     w.null_buffers = ctx.null_buffers.iter().cloned().collect();
     w.buffer_alignments = ctx.buffer_alignments.iter().cloned().collect();
+    w.textures = ctx.textures.iter().cloned().collect();
     w.consts = collect_consts(root, src);
     w.type_aliases = aliases::collect_aliases(root, src);
     w.seed_complex_aliases();
@@ -458,6 +460,10 @@ struct Walker<'s, 't> {
     null_buffers: HashSet<String>,
     /// The alignment in bytes the caller states for a buffer parameter (ROADMAP U115).
     buffer_alignments: HashMap<String, u32>,
+    /// What the caller states about each texture object parameter, by name (ROADMAP U21).
+    textures: HashMap<String, TextureSpec>,
+    /// The texture parameters bound so far, by buffer index.
+    texture_buffers: HashMap<u32, TextureSpec>,
     /// Macros the preprocessor could not expand, with why: a use declines naming the macro (`Walker::unexpanded_or`).
     unexpanded: context::Unexpanded,
     /// Object-like integer macros with one value (`#define QR4_0 2`), read where a name is used in code.
@@ -533,6 +539,8 @@ impl<'s, 't> Walker<'s, 't> {
             source_constants_only: false,
             null_buffers: HashSet::new(),
             buffer_alignments: HashMap::new(),
+            textures: HashMap::new(),
+            texture_buffers: HashMap::new(),
             unexpanded: Vec::new(),
             macros: HashMap::new(),
             struct_layouts: HashMap::new(),
@@ -628,4 +636,6 @@ enum PShape {
     /// A pointer to a struct the caller gave a layout (type name, `const`): a byte buffer read and written through the layout.
     /// Its first float field type, if any, which counts toward the kernel's compute type as a float parameter does.
     Laid(String, bool, Option<E>),
+    /// A `cudaTextureObject_t` the caller described: a read-only `F32` buffer of the stated rank.
+    Texture(TextureSpec),
 }
