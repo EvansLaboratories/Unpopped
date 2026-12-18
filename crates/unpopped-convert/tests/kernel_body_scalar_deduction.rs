@@ -71,10 +71,44 @@ fn a_type_is_deduced_from_a_name_or_a_literal() {
 }
 
 #[test]
-fn a_type_that_is_not_certain_declines() {
+fn a_bool_is_deduced_from_a_literal_or_a_bool_name() {
+    check(&[
+        ("out[0] = size_of(true) * 10 + size_of(1);", 14),
+        ("bool b = true; out[0] = inc(b);", 1),
+        ("bool b = false; out[0] = inc(b);", 1),
+        ("auto b = in[0] > 0.25f; out[0] = size_of(b);", 1),
+    ]);
+}
+
+#[test]
+fn a_computed_argument_of_certain_type_is_deduced() {
+    check(&[
+        ("int y = 2; out[0] = inc(y + 1);", 4),
+        ("int y = 2; out[0] = inc((y * 3) - 1);", 6),
+        (
+            "float f = 1.5f; out[0] = size_of(f + 1) * 10 + size_of(f * 2.0f);",
+            44,
+        ),
+        ("int y = 7; out[0] = inc(y % 4);", 4),
+        ("int y = 2; out[0] = add(y + 1, 3);", 6),
+        (
+            "float f = 1.5f; double d = f; out[0] = size_of(d + 1) * 10 + size_of(f + d);",
+            88,
+        ),
+        ("float f = 1.5f; double d = f; out[0] = size_of(f * d);", 8),
+    ]);
+}
+
+#[test]
+fn a_computed_argument_of_uncertain_type_declines() {
     declines(&[
-        "bool b = true; out[0] = inc(b);",
-        "int y = 2; out[0] = inc(y + 1);",
+        "short s = 1; out[0] = inc(s + s);",
+        "bool b = true; out[0] = inc(b + b);",
+        "int y = 1; unsigned u = 2u; out[0] = inc(y + u);",
+        "float f = 1.5f; out[0] = inc(f % 2);",
+        "float f = 1.5f; float g = 2.0f; out[0] = inc(f % g);",
+        "bool b = true; float f = 1.5f; out[0] = inc(b + f);",
+        "int y = 1; out[0] = inc(y < 2);",
     ]);
 }
 
