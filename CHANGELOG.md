@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.0` — **BREAKING**: `ContractionExtra::PerRow`, a per-row bias on a lifted contraction
+
+A contraction bias that varies along `M` and is constant along `N` is now a form of its own. The oracle already read it (a full `[M,N]` C with column stride 0, which it reads through physical strides); the lifted kernel did not, because it read a `[N]` bias or a dense row-major `[M,N]` C. `ContractionExtra` gains `PerRow`, a rank-1 `[M]` buffer read at the output row, and `lift_contraction_opdef_with` lifts it. `ContractionExtra` is an exhaustive enum, so a `match` over it needs the new arm. `tests/contraction_per_row_bias.rs` checks the stride-0 C against a reference written without the oracle, the lifted kernel against the oracle bytes, and that the per-column bias of the same values is a different answer.
+
+---
+
 ## `0.145.25` — decltype of a scalar local and decltype(auto) lift in a declaration
 
 A declaration `decltype(x) y = e;` of a scalar local `x` now declares `y` with the type `x` has (not `bool`), and `decltype(auto) y = e;` deduces like `auto`. `decltype((x))`, `decltype(auto)` of a parenthesised expression (both reference types), a `decltype` of a `bool` local, and any other `decltype` expression still decline by name. `tests/kernel_body_decltype.rs` runs the forms through the launch oracle and pins the declines.
