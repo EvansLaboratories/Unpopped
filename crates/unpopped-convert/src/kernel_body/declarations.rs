@@ -85,6 +85,13 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = self.reference_declaration(n, out) {
             return r;
         }
+        if let Some(r) = tname
+            .as_deref()
+            .filter(|t| t.starts_with("decltype(") && !declares_pointer(n) && !declares_array(n))
+            .and_then(|t| self.decltype_declaration(n, t, out))
+        {
+            return r;
+        }
         // `auto x = e;`: the type of `e` (a scalar; a pointer, array or aggregate initialiser still declines)
         if tname.as_deref() == Some("auto") && !declares_pointer(n) && !declares_array(n) {
             if is_shared(n, self.src) {
@@ -153,7 +160,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// [`Walker::scalar_declaration`] where `declared` of `None` is `auto`: each declarator takes the type of its initialiser.
-    fn scalar_declaration_in(
+    pub(super) fn scalar_declaration_in(
         &mut self,
         n: Node<'_>,
         declared: Option<E>,

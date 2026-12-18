@@ -87,6 +87,7 @@ mod asm;
 mod asm_mma;
 mod bools;
 mod context;
+mod decltype;
 mod half_atomic;
 mod half_atomic_cas;
 pub use context::{FieldLayout, LiftContext, StructLayout};
