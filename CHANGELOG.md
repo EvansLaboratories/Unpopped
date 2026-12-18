@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.2` — texture reads in the converter: `cudaTextureObject_t`, `tex1Dfetch<float>`, `tex1D<float>`, `tex2D<float>` (U21)
+
+A `cudaTextureObject_t` kernel parameter lifts to a read-only `F32` buffer parameter of the rank the caller states with `LiftContext::with_texture(name, rank, filter, address)`. `tex1Dfetch<float>` is an indexed load; `tex1D<float>` and `tex2D<float>` are `Stmt::Sample` over that buffer (`tex2D(t, x, y)` reads `[y, x]` of a row-major buffer). Only the clamp address mode lifts. A texture the caller does not describe, another element type, another form, another argument count or dimension, and a floating-point fetch index each decline by name. `LiftContext` gains a field and `TextureSpec` is new; both are additive (`LiftContext` is `non_exhaustive`). Checked against a reference written without the oracle, with seeded mutations on the coordinate order, the filter, the address guard and the rank.
+
+---
+
 ## `0.146.1` — ROADMAP states the epilogue design limits and the built part of the texture-read row
 
 The U46 row records the limits that apply to its epilogue forms (a bias stays a stated op input, no planner pass merges one, no staging by reuse, no multiplier folded into a weight operand, no single instruction replacing a separate matmul and normalisation, the scale stays on the accumulator, a TopK or conv epilogue needs its own review). The U21 row now says `Stmt::Sample` is built and what is not: the converter lift and the image query.
