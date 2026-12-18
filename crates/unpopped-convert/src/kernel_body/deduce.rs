@@ -44,7 +44,7 @@ fn is_value_param(p: Node<'_>) -> bool {
 }
 
 /// The type of a decimal literal: `3`, `3u`, `3.0f`, `3.0`. Other forms (hex, long suffixes, exponents) are not read.
-fn literal_spelling(t: &str) -> Option<&'static str> {
+pub(super) fn literal_spelling(t: &str) -> Option<&'static str> {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let point = |s: &str| {
         s.split_once('.')
@@ -484,7 +484,7 @@ fn has_one_spelling(spelling: &str) -> bool {
 /// The type of `l op r` for `+ - * /` (and `%` on integers) when both operands have the same type, or one is `float` or
 /// `double` and the other is `int`, `float` or `double`: C++'s usual arithmetic conversions. `None` for every other pair
 /// (a `bool`, a type narrower than `int`, mixed integer widths or signedness), where the type is not certain here.
-fn arithmetic_type(op: &str, l: &'static str, r: &'static str) -> Option<&'static str> {
+pub(super) fn arithmetic_type(op: &str, l: &'static str, r: &'static str) -> Option<&'static str> {
     const WIDE: [&str; 4] = ["int", "unsigned int", "long long", "unsigned long long"];
     let float = |t: &str| t == "float" || t == "double";
     if !matches!(op, "+" | "-" | "*" | "/" | "%") {
@@ -507,7 +507,7 @@ fn arithmetic_type(op: &str, l: &'static str, r: &'static str) -> Option<&'stati
     })
 }
 
-fn c_spelling(e: unpopped_vocab::ElementKind) -> Option<&'static str> {
+pub(super) fn c_spelling(e: unpopped_vocab::ElementKind) -> Option<&'static str> {
     use unpopped_vocab::ElementKind as E;
     Some(match e {
         E::F32 => "float",

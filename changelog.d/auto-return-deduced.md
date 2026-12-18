@@ -1,0 +1,3 @@
+kind: a function declared auto is lifted when its returns have a certain type
+---
+A function declared `auto` (no trailing return type) now lifts when every `return` carries a value whose type is certain from the parameters' declared types: a literal, a parameter, a parenthesised expression, or `+ - * /` over those, all of the same type, which must be `int`, `unsigned`, `long long`, `float` or `double`. A return of another type, differing return types, a comparison, a local or a call, and a `return;` with no value decline by name. The deduced type decides the arithmetic (`7 / 2` is `3` as `int`, `3.5` as `float`). `tests/kernel_body_auto_return.rs` runs the forms through the launch oracle, a template `auto` included.
