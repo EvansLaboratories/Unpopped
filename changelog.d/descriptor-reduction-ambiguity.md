@@ -1,3 +1,0 @@
-kind: a descriptor-only reduction with a unit input axis declines by name
----
-`try_structure_key` and `try_structure_key_token` return `DeriveDecline::AmbiguousReduction` (wire name `AmbiguousReduction`) for an `OpCategory::Reduction` cell whose input has an axis of extent 1 or less and whose reduced axes are not declared: input `[1,8]` to `[1,1]` and `[4,1]` to `[4,1]` have the same operands whether that axis was reduced or not, so the reduced set cannot be recovered from them. Declaring the reduced axes keys as before, and `structure_key` is unchanged. `tests/descriptor_reduction_ambiguity.rs` pins the declines, the descriptors that still key, and the non-reduction control.
