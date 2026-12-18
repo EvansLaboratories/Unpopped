@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.23` — template arguments are deduced from a bool and from arithmetic of certain types
+
+A function template called without `<...>` now deduces its type parameter from a `true`/`false` literal, a `bool` local, a parenthesised expression, and `+ - * /` (`%` on integers) over operands of certain types: two of the same `int`/`unsigned`/`long long`/`float`/`double` type, or a `float`/`double` with an `int`. Narrower types, mixed integer widths and signedness, a `bool` operand and comparisons still decline by name, as does a floating `%`. `tests/kernel_body_scalar_deduction.rs` covers the deduced forms through the launch oracle and the declines; four seeded mutations turn it red.
+
+---
+
 ## `0.145.22` — a descriptor-only reduction with a unit input axis declines by name
 
 `try_structure_key` and `try_structure_key_token` return `DeriveDecline::AmbiguousReduction` (wire name `AmbiguousReduction`) for an `OpCategory::Reduction` cell whose input has an axis of extent 1 or less and whose reduced axes are not declared: input `[1,8]` to `[1,1]` and `[4,1]` to `[4,1]` have the same operands whether that axis was reduced or not, so the reduced set cannot be recovered from them. Declaring the reduced axes keys as before, and `structure_key` is unchanged. `tests/descriptor_reduction_ambiguity.rs` pins the declines, the descriptors that still key, and the non-reduction control.

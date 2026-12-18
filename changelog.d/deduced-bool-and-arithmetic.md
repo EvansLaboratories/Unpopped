@@ -1,3 +1,0 @@
-kind: template arguments are deduced from a bool and from arithmetic of certain types
----
-A function template called without `<...>` now deduces its type parameter from a `true`/`false` literal, a `bool` local, a parenthesised expression, and `+ - * /` (`%` on integers) over operands of certain types: two of the same `int`/`unsigned`/`long long`/`float`/`double` type, or a `float`/`double` with an `int`. Narrower types, mixed integer widths and signedness, a `bool` operand and comparisons still decline by name, as does a floating `%`. `tests/kernel_body_scalar_deduction.rs` covers the deduced forms through the launch oracle and the declines; four seeded mutations turn it red.
