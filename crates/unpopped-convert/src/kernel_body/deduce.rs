@@ -121,17 +121,14 @@ impl<'s, 't> Walker<'s, 't> {
                 continue;
             }
             let s = if is_pointer_param(*p) {
-                // reading the pointer only to learn its type: what it hoisted is dropped, the binding reads it again
-                let hoisted = self.hoisted.len();
-                let ptr = self.ptr_expr(a)?;
-                self.hoisted.truncate(hoisted);
-                let s = ptr
-                    .filter(|p| p.lanes == 1 && p.strukt.is_none())
-                    .and_then(|p| c_spelling(p.pointee));
-                let Some(s) = s else {
+                let Some(s) = self.pointee_spelling(a)? else {
                     return Ok(None);
                 };
                 s.to_string()
+            } else if is_value_param(*p)
+                && let Some(s) = self.vector_spelling(a)
+            {
+                s
             } else if is_value_param(*p)
                 && let Some(s) = self
                     .certain_spelling(a)
@@ -151,6 +148,17 @@ impl<'s, 't> Walker<'s, 't> {
             spelled = Some(s);
         }
         Ok(spelled)
+    }
+
+    /// The C++ type of what the pointer argument `a` points at, when it is a plain scalar pointer.
+    fn pointee_spelling(&mut self, a: Node<'_>) -> R<Option<&'static str>> {
+        // reading the pointer only to learn its type: what it hoisted is dropped, the binding reads it again
+        let hoisted = self.hoisted.len();
+        let ptr = self.ptr_expr(a)?;
+        self.hoisted.truncate(hoisted);
+        Ok(ptr
+            .filter(|p| p.lanes == 1 && p.strukt.is_none())
+            .and_then(|p| c_spelling(p.pointee)))
     }
 
     /// The C++ type of an argument that reads one element (`x[i]`): exactly the element's type. `None` when reading it could

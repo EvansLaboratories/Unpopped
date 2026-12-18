@@ -121,14 +121,18 @@ impl<'s, 't> Walker<'s, 't> {
         name: &str,
         shape: (E, u8),
     ) -> R<Option<Vec<ScalarExpr>>> {
-        if self.returned_vector(func) != Some(shape) {
+        // a function template returns `T`, which is the vector only once the call deduces it: the inlined body says
+        let template = func
+            .parent()
+            .is_some_and(|p| p.kind() == "template_declaration");
+        if !template && self.returned_vector(func) != Some(shape) {
             return Ok(None);
         }
         let mut body = Vec::new();
         let r = self.inline_function(call, func, name, None, &mut body)?;
         self.hoisted.append(&mut body);
         Ok(match r {
-            Some(Returned::Vector(lanes)) => Some(lanes),
+            Some(Returned::Vector(lanes)) if lanes.len() == usize::from(shape.1) => Some(lanes),
             _ => None,
         })
     }

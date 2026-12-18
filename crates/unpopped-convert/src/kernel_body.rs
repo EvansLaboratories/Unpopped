@@ -100,6 +100,7 @@ mod complex;
 mod cpasync;
 mod declarations;
 mod deduce;
+mod deduce_vector;
 mod effects;
 mod entry;
 mod expressions;
