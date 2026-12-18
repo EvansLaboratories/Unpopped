@@ -88,6 +88,8 @@ fn a_computed_argument_of_certain_type_is_deduced() {
         ("float f = 1.5f; out[0] = size_of(f + 1) * 10 + size_of(f * 2.0f);", 44),
         ("int y = 7; out[0] = inc(y % 4);", 4),
         ("int y = 2; out[0] = add(y + 1, 3);", 6),
+        ("float f = 1.5f; double d = f; out[0] = size_of(d + 1) * 10 + size_of(f + d);", 88),
+        ("float f = 1.5f; double d = f; out[0] = size_of(f * d);", 8),
     ]);
 }
 
@@ -98,6 +100,8 @@ fn a_computed_argument_of_uncertain_type_declines() {
         "bool b = true; out[0] = inc(b + b);",
         "int y = 1; unsigned u = 2u; out[0] = inc(y + u);",
         "float f = 1.5f; out[0] = inc(f % 2);",
+        "float f = 1.5f; float g = 2.0f; out[0] = inc(f % g);",
+        "bool b = true; float f = 1.5f; out[0] = inc(b + f);",
         "int y = 1; out[0] = inc(y < 2);",
     ]);
 }
