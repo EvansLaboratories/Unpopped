@@ -42,6 +42,9 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = self.tile_declaration(n) {
             return r;
         }
+        if let Some(r) = self.wmma_declaration(n) {
+            return r;
+        }
         // a pointer local is per-thread here, so a declaration that marks one `__shared__` is refused (the initialised after-`*`
         // form, which `nvcc` ignores, is blanked before parsing)
         let head = text(n, self.src).split('=').next().unwrap_or_default();

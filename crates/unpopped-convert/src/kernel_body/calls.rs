@@ -41,6 +41,9 @@ impl<'s, 't> Walker<'s, 't> {
         let nargs = e
             .child_by_field_name("arguments")
             .map_or(0, |a| a.named_child_count());
+        if let Some(r) = callee.and_then(|c| self.wmma_statement(e, c, out)) {
+            return r;
+        }
         match (callee, nargs) {
             (Some("__syncthreads"), 0) if self.launch.is_some() => push(
                 out,

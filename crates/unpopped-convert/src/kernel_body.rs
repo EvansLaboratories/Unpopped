@@ -140,6 +140,7 @@ mod unrolled;
 mod vecmem;
 mod vector_values;
 mod vectors;
+mod wmma;
 mod word_address;
 use scalars::{
     Lit, c_type, collect_assigned, declares_array, declares_pointer, has_const, int_rank,
@@ -469,6 +470,8 @@ struct Walker<'s, 't> {
     groups: HashSet<String>,
     /// Warp tiles in scope (`cg::thread_block_tile<32> w = cg::tiled_partition<32>(block);`) with their width.
     tiles: HashMap<String, u32>,
+    /// Matrix fragments in scope (`wmma::fragment<...> a;`), by name (`wmma.rs`).
+    frags: HashMap<String, wmma::Frag>,
     /// The row-major extents of each multi-dimensional array allocation (`__shared__ T a[M][K]`), by allocation index; a one-
     /// dimensional array has no entry. The allocation itself is flat.
     alloc_dims: HashMap<u32, Vec<u32>>,
@@ -520,6 +523,7 @@ impl<'s, 't> Walker<'s, 't> {
             assigned: HashSet::new(),
             groups: HashSet::new(),
             tiles: HashMap::new(),
+            frags: HashMap::new(),
             alloc_dims: HashMap::new(),
             hoisted: Vec::new(),
             launch: None,
