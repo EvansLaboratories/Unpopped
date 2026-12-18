@@ -168,6 +168,9 @@ impl Walker<'_, '_> {
         {
             return Ok((buffer, *spec));
         }
-        self.not_yet(arg, "a texture read of something other than a texture parameter")
+        self.not_yet(
+            arg,
+            "a texture read of something other than a texture parameter",
+        )
     }
 }
