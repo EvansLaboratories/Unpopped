@@ -1227,6 +1227,9 @@ pub enum ContractionExtra {
     /// A dense row-major `[M,N]` C read at the output element `[m,n]`, plain matmul only
     /// (ROADMAP U7 S1a-2; an Unpopped extension, KISS pins no C operand).
     FullC,
+    /// A dense `[M]` per-row bias read at the output row, plain matmul only: the form a column of the `[M,N]` C read with a
+    /// zero column stride has, as a rank-1 buffer.
+    PerRow,
 }
 
 /// [`lift_contraction_opdef`] with the form of the extra inputs named. See [`ContractionExtra`].
@@ -1272,7 +1275,7 @@ pub fn lift_contraction_opdef_with_c(
         dtype,
         batched,
         op.n_inputs.saturating_sub(2),
-        extra == ContractionExtra::FullC,
+        extra,
         c_dtype,
     );
     let k_loop = sh.k_loop();
@@ -1380,8 +1383,8 @@ struct ContractionShape {
     red: u32,
     /// Fused bias inputs: bias `j` is buffer `3 + j` and, with an epilogue, local `red + 1 + j`.
     biases: u32,
-    /// The extra inputs are full `[M,N]` C buffers rather than `[N]` biases.
-    full_c: bool,
+    /// What the extra inputs are: `[N]` biases, full `[M,N]` C buffers or `[M]` per-row biases.
+    extra: ContractionExtra,
     /// The dtype the extra inputs are stored in (the compute dtype unless a source C says otherwise).
     c_dtype: ElementKind,
 }
@@ -1392,7 +1395,7 @@ impl ContractionShape {
         dtype: ElementKind,
         batched: bool,
         biases: u8,
-        full_c: bool,
+        extra: ContractionExtra,
         c_dtype: ElementKind,
     ) -> Self {
         let axes = if batched { 4 } else { 3 };
@@ -1410,7 +1413,7 @@ impl ContractionShape {
             acc: 2 * axes + 2,
             red: 2 * axes + 3,
             biases: u32::from(biases),
-            full_c,
+            extra,
             c_dtype,
         }
     }
@@ -1479,10 +1482,10 @@ impl ContractionShape {
 
     /// Where a fused extra input is read: the output column, or the output element for a full C.
     fn extra_coords(&self) -> Vec<ScalarExpr> {
-        if self.full_c {
-            self.out_coords()
-        } else {
-            vec![self.counter(self.n)]
+        match self.extra {
+            ContractionExtra::FullC => self.out_coords(),
+            ContractionExtra::Bias => vec![self.counter(self.n)],
+            ContractionExtra::PerRow => vec![self.counter(self.m)],
         }
     }
 
@@ -1555,7 +1558,11 @@ impl ContractionShape {
                 format!("bias{j}"),
                 self.c_dtype,
                 BufferRole::Read,
-                Some(if self.full_c { 2 } else { 1 }),
+                Some(if self.extra == ContractionExtra::FullC {
+                    2
+                } else {
+                    1
+                }),
             )
         }));
         let names = if self.batched {
