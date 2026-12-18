@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.21` — cpu-c spells a NaN constant by its bit pattern
+
+An `f64` NaN and an `f32` quiet NaN constant now keep their sign and payload in the generated C: they are spelled as a C99 union compound literal over the integer bits instead of the `NAN` macro, whose sign and payload the C implementation chooses. Finite values, infinities and signed zero are unchanged. An `f32` NaN whose payload does not fit the `float` declines by name. `tests/nan_constant_bits.rs` covers each form; a seeded mutation of the payload shift and of the sign bit turns it red.
+
+---
+
 ## `0.145.20` — test: conformance round 23 (mutation pass over the lane shuffles behind the AMD cross-lane permutes, U112)
 
 Conformance round 23: the oracle's lane sources for `Shuffle` and `Broadcast` (the statements the U112 permutes are written with). 12 seeded mutants: all killed. One survived the existing tests and is killed by the new `kernel_collective_broadcast_wrap.rs`: a `Broadcast` lane operand reduced by a truncating remainder and an absolute value instead of a Euclidean remainder, which reads another lane for a negative operand (lane `-3` of 32 is lane 29).
