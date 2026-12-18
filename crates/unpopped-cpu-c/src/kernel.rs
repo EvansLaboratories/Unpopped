@@ -29,7 +29,7 @@
 use std::fmt::Write as _;
 
 use unpopped::backend::{Decline, DeclinedOp, GeneratedKernel, LowerError};
-use unpopped::backend::{Lowering, Spelling, const_lit, lower_expr};
+use unpopped::backend::{Lowering, Spelling, lower_expr};
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{Block, CallArg, KernelFn, ParamKind, Place, Stmt, check_kernel};
 use unpopped::types::Ty;
@@ -889,10 +889,12 @@ fn no_input_leaf(i: u8) -> Result<Spelling, LowerError> {
 /// A literal, cast to the compute type: a bare C literal is a `double`, and a `float` expression
 /// containing one would be evaluated in double and rounded once at the end.
 fn literal(dtype: ElementKind, v: f64) -> Result<Spelling, LowerError> {
-    Ok(Spelling::Spelled(match dtype {
-        ElementKind::F32 => format!("((float){})", const_lit(v)),
-        _ => const_lit(v),
-    }))
+    Ok(match crate::nan::spell(v, dtype == ElementKind::F32) {
+        Spelling::Spelled(s) if dtype == ElementKind::F32 => {
+            Spelling::Spelled(format!("((float){s})"))
+        }
+        other => other,
+    })
 }
 
 /// Infix arithmetic: a plain C operator on a float compute dtype, a wrapping integer form on an
