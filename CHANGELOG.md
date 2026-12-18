@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.25` — decltype of a scalar local and decltype(auto) lift in a declaration
+
+A declaration `decltype(x) y = e;` of a scalar local `x` now declares `y` with the type `x` has (not `bool`), and `decltype(auto) y = e;` deduces like `auto`. `decltype((x))`, `decltype(auto)` of a parenthesised expression (both reference types), a `decltype` of a `bool` local, and any other `decltype` expression still decline by name. `tests/kernel_body_decltype.rs` runs the forms through the launch oracle and pins the declines.
+
+---
+
 ## `0.145.24` — a function declared auto is lifted when its returns have a certain type
 
 A function declared `auto` (no trailing return type) now lifts when every `return` carries a value whose type is certain from the parameters' declared types: a literal, a parameter, a parenthesised expression, or `+ - * /` over those, all of the same type, which must be `int`, `unsigned`, `long long`, `float` or `double`. A return of another type, differing return types, a comparison, a local or a call, and a `return;` with no value decline by name. The deduced type decides the arithmetic (`7 / 2` is `3` as `int`, `3.5` as `float`). `tests/kernel_body_auto_return.rs` runs the forms through the launch oracle, a template `auto` included.
