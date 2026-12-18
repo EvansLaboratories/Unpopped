@@ -109,6 +109,10 @@ fn a_template_helper_deduces_a_vector_from_its_arguments() {
             ("out[0] = F(in[0], in[1]);", [4.0, 6.0]),
             ("out[0] = F(a, make_float2(10.0f, 20.0f));", [11.0, 22.0]),
             ("out[0] = F(a, in[1]);", [4.0, 6.0]),
+            (
+                "out[0] = F(make_float2(1.0f, 2.0f), make_float2(10.0f, 20.0f));",
+                [11.0, 22.0],
+            ),
         ] {
             assert_eq!(two(helper, call).expect("lifts"), want, "{call}");
         }
@@ -133,6 +137,16 @@ fn a_scalar_template_still_deduces_a_scalar() {
     )
     .expect("lifts");
     assert_eq!(&run(&k, 8)[..2], &[2.0, 8.0]);
+}
+
+#[test]
+fn a_scalar_element_of_a_pointer_local_deduces_a_scalar() {
+    let k = lift(
+        "template <typename T> __device__ T twice(T a) { return a + a; }\n\
+         void k(float* out, const float* in) { const float* p = in + 1; out[0] = twice(p[0]); out[1] = twice(p[2]); }",
+    )
+    .expect("lifts");
+    assert_eq!(&run(&k, 8)[..2], &[4.0, 8.0]);
 }
 
 #[test]
