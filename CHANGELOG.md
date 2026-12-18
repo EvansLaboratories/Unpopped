@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.1` — ROADMAP states the epilogue design limits and the built part of the texture-read row
+
+The U46 row records the limits that apply to its epilogue forms (a bias stays a stated op input, no planner pass merges one, no staging by reuse, no multiplier folded into a weight operand, no single instruction replacing a separate matmul and normalisation, the scale stays on the accumulator, a TopK or conv epilogue needs its own review). The U21 row now says `Stmt::Sample` is built and what is not: the converter lift and the image query.
+
+---
+
 ## `0.146.0` — **BREAKING**: `ContractionExtra::PerRow`, a per-row bias on a lifted contraction
 
 A contraction bias that varies along `M` and is constant along `N` is now a form of its own. The oracle already read it (a full `[M,N]` C with column stride 0, which it reads through physical strides); the lifted kernel did not, because it read a `[N]` bias or a dense row-major `[M,N]` C. `ContractionExtra` gains `PerRow`, a rank-1 `[M]` buffer read at the output row, and `lift_contraction_opdef_with` lifts it. `ContractionExtra` is an exhaustive enum, so a `match` over it needs the new arm. `tests/contraction_per_row_bias.rs` checks the stride-0 C against a reference written without the oracle, the lifted kernel against the oracle bytes, and that the per-column bias of the same values is a different answer.
