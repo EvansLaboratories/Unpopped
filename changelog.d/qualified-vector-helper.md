@@ -1,0 +1,3 @@
+kind: a namespace-qualified call of a helper that returns a vector (U19)
+---
+A call such as `hm::hadd2(x[0], x[1])` or `baracuda::hmath::hmul2(a, b)` of a function this source defines that returns a vector (`float2`, `__half2`, `cuFloatComplex`) is the function by its short name, as it already was for a helper that returns a scalar. The vector path did not drop the namespace, so the census kernel `packed` in `tests/helper_instantiation/hmath.cu` declined at its first call. `__hadd2` and `__hmul2` through the qualified helpers run on the oracle (1,2 and 3,4 give 4,6 and 3,8); `__hfma2` is not supported and declines by name. One seeded mutation (the short name dropped) turns both new tests red (`cargo test`, jobs=1).
