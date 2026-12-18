@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.18` — test: conformance round 22 (mutation pass over the weak compare-exchange, U7 and #804)
+
+Conformance round 22: the weak compare-exchange (`Stmt::AtomicCasWeak`, #804) in the oracle. 21 seeded mutants: 17 killed, 4 equivalent (a failed attempt that writes nothing publishes no release, so keeping or taking back its record is the same; two orders of undoing one publisher's single record). Four survived the existing tests and are killed by the new `kernel_atomic_cas_weak_edges.rs`: a mismatch counted as the spurious failure (the failure is the first try that would have stored, not the first try, so a mismatch beforehand must not use it up), the failed-release record not restored (a failed `Release` compare-exchange erased the thread's earlier release, so a reader that acquired it saw a race on data the earlier release did publish; a write after the earlier release stays unpublished), and the spurious-failure memory lost at a barrier.
+
+Method: own sequential mutation script (not cargo-mutants), jobs=1, default per-worktree target dir.
+
+---
+
 ## `0.145.17` — test: conformance round 21 (mutation pass over the bulk copies into another block or peer, U94)
 
 Conformance round 21: first, the checker and effects of `Stmt::CopyBulkReduce` and `Stmt::CopyBulkCluster` (U94, #707). 36 seeded mutants: all killed. Eight survived the existing tests and are killed by the new `kernel_bulk_peer_effects_and_edges.rs`: `AddFtz` accepted as a reduction in the global table, a reduction into a peer device's write-only buffer accepted, a cluster copy's source taken from any space but Global (a Private or Constant allocation), and five wrong `effects` for the two statements (a reducing copy's destination as a plain write, a plain cluster copy's destination as a read-modify-write, the completion barrier word as a plain write, the cluster copy's source unread, and its `ordering` flag dropped). The new tests assert the exact read, write and atomic sets.
