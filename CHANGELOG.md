@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.19` — the warp matrix fragment API lifts for one tile, 16x16x16 of half inputs with a float accumulator
+
+`fragment` declarations, `fill_fragment`, `load_matrix_sync`, `store_matrix_sync` and `mma_sync` over a 16x16x16 tile of `half` operands and a `float` accumulator lift onto the existing dense `m16n8k16` f16-in, f32-accumulate atom: `A` is one fragment, `B`, `C` and `D` are two each (the low and high eight columns), and `mma_sync` is two separate `Stmt::Mma`, one per half, so the emitters that already lower that statement lower this too. Loads and stores take a leading dimension and an offset pointer, row- or column-major for the operands and `mem_row_major`/`mem_col_major` for the accumulator, and each lane moves the elements the atom's own map names (the map stays inside the walker). Every other shape, element type, layout argument or use declines by name. `tests/kernel_body_wmma_fragment.rs`: oracle runs against the CPU product in row-major, column-major and mixed layouts with a padded leading dimension and a border that must survive, and the decline cases; six seeded mutations (half offset, row map, layout, a dropped half, the lane stride, the element size) each turn it red.
+
+---
+
 ## `0.145.18` — test: conformance round 22 (mutation pass over the weak compare-exchange, U7 and #804)
 
 Conformance round 22: the weak compare-exchange (`Stmt::AtomicCasWeak`, #804) in the oracle. 21 seeded mutants: 17 killed, 4 equivalent (a failed attempt that writes nothing publishes no release, so keeping or taking back its record is the same; two orders of undoing one publisher's single record). Four survived the existing tests and are killed by the new `kernel_atomic_cas_weak_edges.rs`: a mismatch counted as the spurious failure (the failure is the first try that would have stored, not the first try, so a mismatch beforehand must not use it up), the failed-release record not restored (a failed `Release` compare-exchange erased the thread's earlier release, so a reader that acquired it saw a race on data the earlier release did publish; a write after the earlier release stays unpublished), and the spurious-failure memory lost at a barrier.
