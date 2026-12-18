@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.3` — a function template whose `T` is a vector type is deduced from its arguments (U19)
+
+A call to a function template (`template <typename T> T add(T a, T b)`) with no `<...>` now deduces `T` as a vector type (`float2`, `float4`, `double2`, `int2`, `uint4`, `half2`, `__nv_bfloat162`) when an argument is a vector local, an element of a vector pointer, or a `make_<type>(...)` call; the helper may return `T`, declare a `T` local and assign its members. Two different deductions (a vector and a scalar for the same `T`) decline. A helper returning a vector, a vector-typed local from a helper, and the batched ormqr block reduction over `cuFloatComplex` (a shared buffer viewed as complex) are pinned against the launch oracle. Seeded mutations on the deduction arm, the pointer lane guard, the type name, the template guard and the `make_` arm are red (`cargo test`, jobs=1).
+
+---
+
 ## `0.146.2` — texture reads in the converter: `cudaTextureObject_t`, `tex1Dfetch<float>`, `tex1D<float>`, `tex2D<float>` (U21)
 
 A `cudaTextureObject_t` kernel parameter lifts to a read-only `F32` buffer parameter of the rank the caller states with `LiftContext::with_texture(name, rank, filter, address)`. `tex1Dfetch<float>` is an indexed load; `tex1D<float>` and `tex2D<float>` are `Stmt::Sample` over that buffer (`tex2D(t, x, y)` reads `[y, x]` of a row-major buffer). Only the clamp address mode lifts. A texture the caller does not describe, another element type, another form, another argument count or dimension, and a floating-point fetch index each decline by name. `LiftContext` gains a field and `TextureSpec` is new; both are additive (`LiftContext` is `non_exhaustive`). Checked against a reference written without the oracle, with seeded mutations on the coordinate order, the filter, the address guard and the rank.
