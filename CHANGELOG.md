@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.22` — a descriptor-only reduction with a unit input axis declines by name
+
+`try_structure_key` and `try_structure_key_token` return `DeriveDecline::AmbiguousReduction` (wire name `AmbiguousReduction`) for an `OpCategory::Reduction` cell whose input has an axis of extent 1 or less and whose reduced axes are not declared: input `[1,8]` to `[1,1]` and `[4,1]` to `[4,1]` have the same operands whether that axis was reduced or not, so the reduced set cannot be recovered from them. Declaring the reduced axes keys as before, and `structure_key` is unchanged. `tests/descriptor_reduction_ambiguity.rs` pins the declines, the descriptors that still key, and the non-reduction control.
+
+---
+
 ## `0.145.21` — cpu-c spells a NaN constant by its bit pattern
 
 An `f64` NaN and an `f32` quiet NaN constant now keep their sign and payload in the generated C: they are spelled as a C99 union compound literal over the integer bits instead of the `NAN` macro, whose sign and payload the C implementation chooses. Finite values, infinities and signed zero are unchanged. An `f32` NaN whose payload does not fit the `float` declines by name. `tests/nan_constant_bits.rs` covers each form; a seeded mutation of the payload shift and of the sign bit turns it red.
