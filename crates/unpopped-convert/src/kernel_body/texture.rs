@@ -139,23 +139,28 @@ impl Walker<'_, '_> {
             };
             Stmt::Load { local, place }
         } else {
-            let mut coords = Vec::with_capacity(dims);
-            for &a in &args[1..] {
-                let (v, t) = self.expr(a)?;
-                coords.push(self.convert_c(v, (t, E::F32), false, a)?);
-            }
-            // `tex2D(t, x, y)` names the column first; a row-major buffer takes its coordinates row first
-            coords.reverse();
             Stmt::Sample {
                 local,
                 buffer,
-                coords,
+                coords: self.sample_coords(&args[1..])?,
                 filter: spec.filter,
                 address: spec.address,
             }
         };
         self.hoisted.push(stmt);
         Ok((ScalarExpr::Local(local), E::F32))
+    }
+
+    /// The `F32` coordinates `args` name, in the order of a row-major buffer: `tex2D(t, x, y)` names the column first, and the
+    /// buffer takes its coordinates row first.
+    fn sample_coords(&mut self, args: &[Node<'_>]) -> R<Vec<ScalarExpr>> {
+        let mut coords = Vec::with_capacity(args.len());
+        for &a in args {
+            let (v, t) = self.expr(a)?;
+            coords.push(self.convert_c(v, (t, E::F32), false, a)?);
+        }
+        coords.reverse();
+        Ok(coords)
     }
 
     /// The buffer and the stated spec of the texture parameter that `arg` names.
