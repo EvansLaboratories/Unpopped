@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.145.24` — a function declared auto is lifted when its returns have a certain type
+
+A function declared `auto` (no trailing return type) now lifts when every `return` carries a value whose type is certain from the parameters' declared types: a literal, a parameter, a parenthesised expression, or `+ - * /` over those, all of the same type, which must be `int`, `unsigned`, `long long`, `float` or `double`. A return of another type, differing return types, a comparison, a local or a call, and a `return;` with no value decline by name. The deduced type decides the arithmetic (`7 / 2` is `3` as `int`, `3.5` as `float`). `tests/kernel_body_auto_return.rs` runs the forms through the launch oracle, a template `auto` included.
+
+---
+
 ## `0.145.23` — template arguments are deduced from a bool and from arithmetic of certain types
 
 A function template called without `<...>` now deduces its type parameter from a `true`/`false` literal, a `bool` local, a parenthesised expression, and `+ - * /` (`%` on integers) over operands of certain types: two of the same `int`/`unsigned`/`long long`/`float`/`double` type, or a `float`/`double` with an `int`. Narrower types, mixed integer widths and signedness, a `bool` operand and comparisons still decline by name, as does a floating `%`. `tests/kernel_body_scalar_deduction.rs` covers the deduced forms through the launch oracle and the declines; four seeded mutations turn it red.
