@@ -359,6 +359,9 @@ impl<'s, 't> Walker<'s, 't> {
         if ty.is_some_and(|t| text(t, self.src) == "void") {
             return Ok(None);
         }
+        if ty.is_some_and(|t| text(t, self.src) == "auto") {
+            return self.auto_return(func).map(Some);
+        }
         self.type_of(ty, func).map(Some)
     }
 

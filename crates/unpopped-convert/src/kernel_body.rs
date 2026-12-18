@@ -90,6 +90,7 @@ mod context;
 mod half_atomic;
 mod half_atomic_cas;
 pub use context::{FieldLayout, LiftContext, StructLayout};
+mod auto_return;
 mod calls;
 mod calls_half;
 mod calls_math;
