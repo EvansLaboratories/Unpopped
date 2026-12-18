@@ -102,6 +102,9 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = self.struct_parameter(p) {
             return r;
         }
+        if let Some(r) = self.texture_parameter(p) {
+            return r;
+        }
         let (is_void, vector, ty) = self.parameter_element(p)?;
         let mut d = p.child_by_field_name("declarator");
         let mut ptr = false;
@@ -199,6 +202,17 @@ impl<'s, 't> Walker<'s, 't> {
                 }
                 self.params.push(Param::scalar(name.clone(), ty, local));
                 Sym::Scalar(local, ty, Fixed::Param)
+            }
+            PShape::Texture(spec) => {
+                let buffer = u32::try_from(index).unwrap_or(u32::MAX);
+                self.params.push(Param::buffer(
+                    name.clone(),
+                    E::F32,
+                    BufferRole::Read,
+                    Some(spec.rank),
+                ));
+                self.texture_buffers.insert(buffer, spec);
+                Sym::Buffer(buffer, E::F32)
             }
             PShape::Struct(sname) => self.bind_struct_param(&name, &sname, at)?,
             PShape::Laid(sname, is_const, _) => self.bind_laid_param(index, &name, sname, is_const),

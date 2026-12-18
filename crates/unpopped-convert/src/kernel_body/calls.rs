@@ -245,6 +245,9 @@ impl<'s, 't> Walker<'s, 't> {
                 None => self.not_yet(n, "an atomic without a result"),
             };
         }
+        if let Some(r) = self.texture_call(n, name) {
+            return r;
+        }
         let args = self.call_args(n);
         // a C++ functional cast `uint64_t(x)` or `static_cast<uint64_t>(x)`: the same conversion as `(uint64_t)x`
         let cast_to = name

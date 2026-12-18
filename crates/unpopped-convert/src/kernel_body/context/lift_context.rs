@@ -3,6 +3,7 @@
 
 use super::StructLayout;
 use unpopped::exec::LaunchShape;
+use unpopped::kernel::{SampleAddress, SampleFilter};
 
 /// The launch shape, dynamic shared-memory size and macro definitions a lift assumes.
 #[derive(Clone, Debug)]
@@ -29,6 +30,20 @@ pub struct LiftContext {
     /// Memory layouts of C structs the CALLER states (`sizeof` and `offsetof` from its own compiler), by struct name. The walker
     /// never derives a layout: a struct read through a pointer into a byte buffer lifts only with one of these (ROADMAP U38d).
     pub struct_layouts: Vec<(String, StructLayout)>,
+    /// Texture objects (`cudaTextureObject_t` parameters) the CALLER describes, by parameter name: the host sets the dimension, the
+    /// filter and the address mode when it builds the object, so the source does not carry them.
+    pub textures: Vec<(String, TextureSpec)>,
+}
+
+/// What the host states about one texture object: its dimension, how texels combine and what an index outside the buffer names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextureSpec {
+    /// One or two.
+    pub rank: u8,
+    /// Nearest or linear.
+    pub filter: SampleFilter,
+    /// What an index outside the buffer names.
+    pub address: SampleAddress,
 }
 
 impl LiftContext {
@@ -45,6 +60,7 @@ impl LiftContext {
             const_args: Vec::new(),
             includes: Vec::new(),
             struct_layouts: Vec::new(),
+            textures: Vec::new(),
         }
     }
 
@@ -60,7 +76,28 @@ impl LiftContext {
             const_args: Vec::new(),
             includes: Vec::new(),
             struct_layouts: Vec::new(),
+            textures: Vec::new(),
         }
+    }
+
+    /// With the texture object parameter `name` of `rank` dimensions (one or two) read with `filter` and `address`.
+    #[must_use]
+    pub fn with_texture(
+        mut self,
+        name: impl Into<String>,
+        rank: u8,
+        filter: SampleFilter,
+        address: SampleAddress,
+    ) -> Self {
+        self.textures.push((
+            name.into(),
+            TextureSpec {
+                rank,
+                filter,
+                address,
+            },
+        ));
+        self
     }
 
     /// With `bytes` of dynamic shared memory.
