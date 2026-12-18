@@ -170,13 +170,22 @@ impl<'s, 't> Walker<'s, 't> {
         read.ok().filter(|_| !boolean).and_then(c_spelling)
     }
 
-    /// The C++ type of an argument that is a scalar name or a literal, where the walker's type is exactly it: `None` for
-    /// anything computed, a `bool`, or a type with no C spelling here.
+    /// The C++ type of an argument that is a scalar name, a literal, a `bool` or a parenthesised or arithmetic combination of
+    /// those, where the walker's type is exactly it: `None` for anything else, or a type with no C spelling here.
     fn certain_spelling(&self, a: Node<'_>) -> Option<&'static str> {
         match a.kind() {
             "number_literal" => literal_spelling(text(a, self.src)),
+            "true" | "false" => Some("bool"),
+            "parenthesized_expression" => self.certain_spelling(a.named_child(0)?),
+            "binary_expression" => {
+                let op = text(a.child_by_field_name("operator")?, self.src);
+                let l = self.certain_spelling(a.child_by_field_name("left")?)?;
+                let r = self.certain_spelling(a.child_by_field_name("right")?)?;
+                arithmetic_type(op, l, r)
+            }
             "identifier" => match self.lookup(text(a, self.src))? {
-                Sym::Scalar(local, e, _) if !self.bools.locals.contains(&local) => c_spelling(e),
+                Sym::Scalar(local, _, _) if self.bools.locals.contains(&local) => Some("bool"),
+                Sym::Scalar(_, e, _) => c_spelling(e),
                 Sym::VecAlloc(alloc, e, 1) if !self.bools.allocs.contains(&alloc) => c_spelling(e),
                 Sym::Element(place, e) if !self.is_bool_place(&place) => c_spelling(e),
                 _ => None,
@@ -472,6 +481,28 @@ fn has_one_spelling(spelling: &str) -> bool {
 }
 
 /// The C spelling of an element type a pointer can have, for the types where it is unambiguous.
+/// The type of `l op r` for `+ - * /` (and `%` on integers) when both operands have the same type, or one is `float` or
+/// `double` and the other is `int`, `float` or `double`: C++'s usual arithmetic conversions. `None` for every other pair
+/// (a `bool`, a type narrower than `int`, mixed integer widths or signedness), where the type is not certain here.
+fn arithmetic_type(op: &str, l: &'static str, r: &'static str) -> Option<&'static str> {
+    const WIDE: [&str; 4] = ["int", "unsigned int", "long long", "unsigned long long"];
+    let float = |t: &str| t == "float" || t == "double";
+    if !matches!(op, "+" | "-" | "*" | "/" | "%") {
+        return None;
+    }
+    if l == r && (WIDE.contains(&l) || (float(l) && op != "%")) {
+        return Some(l);
+    }
+    if op == "%" || !(float(l) || float(r)) {
+        return None;
+    }
+    let ok = |t: &str| float(t) || t == "int";
+    if !ok(l) || !ok(r) {
+        return None;
+    }
+    Some(if l == "double" || r == "double" { "double" } else { "float" })
+}
+
 fn c_spelling(e: unpopped_vocab::ElementKind) -> Option<&'static str> {
     use unpopped_vocab::ElementKind as E;
     Some(match e {
