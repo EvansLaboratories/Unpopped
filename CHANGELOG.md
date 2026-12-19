@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.11` — oracle runs pin the deduced and computed template forms (deduced auto return, computed and bool arguments); decltype declines by name (U77)
+
+A deduced `auto` return, `f<2 + 1>`, `f<true>` and a deduced `bool` parameter already lifted; they now have oracle runs against C, and the U77 row says so. No walker change.
+
+---
+
 ## `0.146.10` — ROADMAP text brought to current state: U9c, the U19 open items each with a blocker, the pointer-to-struct local decline (docs only)
 
 U9c is rewritten as built, with what is declined by name; the U19 row lists its open items with their blockers and records which earlier open items are built since. No code change.
