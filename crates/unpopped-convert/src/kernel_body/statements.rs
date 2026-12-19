@@ -269,6 +269,7 @@ impl<'s, 't> Walker<'s, 't> {
                 self.assign_element(lhs, &op, rhs, out)
             }
             "field_expression" => self.assign_member(lhs, &op, rhs, out),
+            "call_expression" => self.assign_through_call(lhs, (&op, rhs), out),
             other => self.not_yet(lhs, format!("an assignment to a `{other}`")),
         }
     }
@@ -384,7 +385,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// [`Self::assign_place`] with the right side already evaluated.
-    fn store_value(
+    pub(super) fn store_value(
         &mut self,
         target: Slot,
         lhs: Node<'_>,

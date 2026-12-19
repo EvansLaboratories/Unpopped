@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.6` — the C-family walker lifts a padded shared-memory tile and its helpers: a `__shared__` struct of arrays, assignment through an `operator()` that returns a reference, explicit leading template arguments with the rest deduced, `std::is_same`, and `const S&` views (U19)
+
+A `__shared__` struct whose fields are all arrays becomes one shared allocation per field; a scalar, nested-struct or pointer field declines by name. `tile(r, c) = x` (and compound assignment) stores through an `operator()` or helper whose body is one `return <element>;`. A helper called with its leading template arguments (`load<256>(tile, src, stride)`) binds them and deduces the rest; a non-type argument is a constant of the body, and a parameter bound to a struct reaches that struct's static members. `std::is_same<A, B>::value` and `std::is_same_v` are constants over the aliases and member types in scope. `const S& view = t;` is a second name for the instance. Checked on the oracle (`tests/kernel_body_shared_tile.rs`) and on the five instantiations of Baracuda's `tile_io`.
+
+---
+
 ## `0.146.5` — the U19 census rerun at 0.146.3 with a same-corpus control
 
 Adds a dated section to `docs/census-cuda-walls-2026-12-16.md`: the walker at 0.143.2 and at 0.146.3 run with one tool, one corpus (Baracuda `f3e28d6a`) and the same flags: real instantiations lifted 2041 of 2156 then 2097 of 2156, kernels whose every instantiation lifts 399 then 420. Names the tool deviation and the shas. Docs only.

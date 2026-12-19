@@ -72,6 +72,12 @@ pub(super) fn static_members<'t>(
 
 fn method_key(f: Node<'_>, src: &str) -> Option<String> {
     let d = f.child_by_field_name("declarator")?;
+    // `T& operator()(...)`: the reference wraps the function declarator
+    let d = if d.kind() == "reference_declarator" {
+        d.named_child(0)?
+    } else {
+        d
+    };
     match d.kind() {
         "operator_cast" => Some(CONVERSION.to_string()),
         "function_declarator" => d

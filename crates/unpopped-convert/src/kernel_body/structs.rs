@@ -276,6 +276,17 @@ impl<'s, 't> Walker<'s, 't> {
         self.is_struct(name).then_some(name)
     }
 
+    /// The struct a type alias in scope names (`using Tile = ns::SmemTile2D<float, 16, 16, 1>;` is the instance `SmemTile2D__t0`),
+    /// resolved by its last segment like [`Self::struct_named`].
+    pub(super) fn struct_through_alias(&self, t: Node<'_>) -> Option<String> {
+        if !matches!(t.kind(), "type_identifier" | "qualified_identifier") {
+            return None;
+        }
+        let resolved = self.resolve_alias_text(text(t, self.src));
+        let last = resolved.rsplit("::").next()?.trim();
+        self.is_struct(last).then(|| last.to_string())
+    }
+
     /// A fresh instance of `sname`: every field zero, every array a private allocation; its statements go to `out`.
     pub(super) fn new_struct(
         &mut self,

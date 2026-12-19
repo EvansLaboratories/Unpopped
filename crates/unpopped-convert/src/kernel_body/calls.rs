@@ -52,7 +52,7 @@ impl<'s, 't> Walker<'s, 't> {
                     kind: BarrierKind::Full,
                 },
             ),
-            (Some(f), _) if self.defines(f) => {
+            (Some(f), _) if self.defines(f) || self.names_explicit_template(f) => {
                 self.flush(out);
                 self.inline_call(e, f, out)?;
                 Ok(())
@@ -230,7 +230,7 @@ impl<'s, 't> Walker<'s, 't> {
 
     /// A call by name: a function defined in the source (inlined), an atomic, a cast, `min`/`max`, `__ldg` or a math function.
     fn named_call(&mut self, n: Node<'_>, name: &str) -> R<(ScalarExpr, E)> {
-        if self.defines(name) {
+        if self.defines(name) || self.names_explicit_template(name) {
             let mut body = Vec::new();
             let r = self.inline_call(n, name, &mut body)?;
             self.hoisted.append(&mut body);

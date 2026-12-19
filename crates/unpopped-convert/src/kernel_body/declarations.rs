@@ -51,17 +51,19 @@ impl<'s, 't> Walker<'s, 't> {
         if declares_pointer(n) && head.contains("__shared__") {
             return self.not_yet(n, "a `__shared__` pointer declaration");
         }
-        let struct_type = match n
-            .child_by_field_name("type")
-            .and_then(|t| self.struct_named(t))
-        {
-            Some(s) => Some(s.to_string()),
+        let struct_type = match n.child_by_field_name("type").and_then(|t| {
+            self.struct_named(t)
+                .map(str::to_string)
+                .or_else(|| self.struct_through_alias(t))
+        }) {
+            Some(s) => Some(s),
             None => self.auto_struct_call(n)?,
         };
         if let Some(sname) = struct_type.as_deref() {
-            // struct fields are scalarized into locals, which cannot model block-shared storage
+            // a struct's scalar fields are scalarized into per-thread locals, which cannot model block-shared storage; its array
+            // fields can (`shared_structs.rs`)
             if is_shared(n, self.src) && !declares_pointer(n) {
-                return self.not_yet(n, "a `__shared__` struct");
+                return self.shared_struct_declaration(n, sname);
             }
             return self.struct_declaration(n, sname, out);
         }

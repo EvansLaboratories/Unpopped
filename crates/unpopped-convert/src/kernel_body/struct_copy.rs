@@ -175,6 +175,31 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// `S name;`, `S name = other;`, `S a, b;`: instances, copied from another struct value when initialised.
+    /// `const S& view = t;` / `S& view = t;`: another name for the instance `t` (the struct's fields are locals and allocations,
+    /// so the name shares them). Only a name or a member that is itself an instance; anything else declines.
+    fn struct_reference(&mut self, r: Node<'_>, value: Option<Node<'_>>) -> R<()> {
+        let id = r.named_child(0).filter(|i| i.kind() == "identifier");
+        let (Some(id), Some(v)) = (id, value) else {
+            return self.not_yet(r, "a struct reference without a name or an initialiser");
+        };
+        let target = match v.kind() {
+            "identifier" => self.lookup(text(v, self.src)),
+            "field_expression" => self.resolve_member(v)?,
+            _ => None,
+        };
+        let Some(Sym::Struct(inst)) = target else {
+            return self.not_yet(
+                v,
+                "a struct reference to something that is not a struct instance in scope",
+            );
+        };
+        self.scopes
+            .last_mut()
+            .expect("a scope is open")
+            .insert(text(id, self.src).to_string(), Sym::Struct(inst));
+        Ok(())
+    }
+
     pub(super) fn struct_declaration(
         &mut self,
         n: Node<'_>,
@@ -197,6 +222,13 @@ impl<'s, 't> Walker<'s, 't> {
             }
             if let Some(pd) = id.filter(|i| i.kind() == "pointer_declarator") {
                 self.struct_pointer_local(sname, pd, value, out)?;
+                continue;
+            }
+            if let Some(r) = id
+                .filter(|i| i.kind() == "reference_declarator")
+                .map(|r| self.struct_reference(r, value))
+            {
+                r?;
                 continue;
             }
             let Some(id) = id.filter(|i| i.kind() == "identifier") else {

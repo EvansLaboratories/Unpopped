@@ -11,6 +11,12 @@ use tree_sitter::Node;
 use unpopped::kernel::Stmt;
 use unpopped_vocab::ElementKind as E;
 
+/// What one written template argument binds its parameter to.
+enum Explicit {
+    Type(String),
+    Value(i64, E),
+}
+
 /// What a call without `<...>` deduced.
 #[derive(Default)]
 pub(super) struct Deduced<'t> {
@@ -18,6 +24,8 @@ pub(super) struct Deduced<'t> {
     pub(super) bindings: Vec<(String, String)>,
     /// The explicit specialisation to inline instead of the template.
     pub(super) specialisation: Option<Node<'t>>,
+    /// The non-type parameters the call wrote explicitly (`f<256>(..)`), each with the value it is bound to.
+    pub(super) constants: Vec<(String, i64, E)>,
 }
 
 /// The parameters of a function definition, comments left out (none when it has no parameter list).
@@ -76,12 +84,28 @@ impl<'s, 't> Walker<'s, 't> {
         func: Node<'t>,
         name: &str,
     ) -> R<Deduced<'t>> {
+        // the leading `<...>` the call wrote (`f<256>(tile, src)`): those parameters are bound, the rest deduced
+        let explicit = std::mem::take(&mut self.explicit_args);
         let Ok(Some((_, params))) = super::templates::params_of(func, self.src) else {
             return Ok(Deduced::default());
         };
         let (formals, args) = (formals_of(func), self.call_args(call));
         let mut found = Vec::new();
-        for t in &params {
+        let mut constants = Vec::new();
+        if explicit.len() > params.len() {
+            return self.not_yet(
+                call,
+                format!("`{name}` with more template arguments than parameters"),
+            );
+        }
+        for (i, t) in params.iter().enumerate() {
+            if let Some(written) = explicit.get(i) {
+                match self.explicit_argument(call, name, (t, written))? {
+                    Explicit::Type(ty) => found.push((t.name.clone(), ty)),
+                    Explicit::Value(v, ty) => constants.push((t.name.clone(), v, ty)),
+                }
+                continue;
+            }
             if !t.is_type {
                 return Ok(Deduced::default());
             }
@@ -90,17 +114,72 @@ impl<'s, 't> Walker<'s, 't> {
                 None => return Ok(Deduced::default()),
             }
         }
-        match self.deduction_choice(func, name, &found) {
+        let base = name.split('<').next().unwrap_or(name).trim();
+        // written arguments name only some parameters: a specialisation of the name could be the one C++ calls, and its
+        // arguments cannot be matched against the deduced types alone
+        if !explicit.is_empty() && self.has_specialisation(base) {
+            return self.not_yet(
+                call,
+                format!("`{name}` with an explicit specialisation the deduced types could pick"),
+            );
+        }
+        match self.deduction_choice(func, base, &found) {
             Err(why) => self.not_yet(call, format!("`{name}` deduced, with {why}")),
             Ok(Some(spec)) => Ok(Deduced {
                 bindings: Vec::new(),
                 specialisation: Some(spec),
+                constants,
             }),
             Ok(None) => Ok(Deduced {
                 bindings: found,
                 specialisation: None,
+                constants,
             }),
         }
+    }
+
+    /// Whether the source has an explicit specialisation (`template <> ... f<..>(..)`) of the function template `base`.
+    fn has_specialisation(&self, base: &str) -> bool {
+        let short = base.rsplit("::").next().unwrap_or(base).trim();
+        let mut stack: Vec<Node<'t>> = self.root.into_iter().collect();
+        while let Some(n) = stack.pop() {
+            let mut c = n.walk();
+            stack.extend(n.children(&mut c));
+            if n.kind() != "function_definition" {
+                continue;
+            }
+            let id = n
+                .child_by_field_name("declarator")
+                .and_then(|d| d.child_by_field_name("declarator"));
+            if let Some(id) = id
+                && id.kind() == "template_function"
+                && id
+                    .child_by_field_name("name")
+                    .is_some_and(|i| text(i, self.src) == short)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// What one written template argument binds its parameter to: a type read through the aliases, or an integer literal.
+    fn explicit_argument(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+        (param, written): (&super::templates::TParam, &str),
+    ) -> R<Explicit> {
+        if param.is_type {
+            return Ok(Explicit::Type(self.resolve_alias_text(written)));
+        }
+        let Ok(v) = written.trim().parse::<i64>() else {
+            return self.not_yet(
+                call,
+                format!("`{name}` with the template argument `{written}`, which is not a literal integer"),
+            );
+        };
+        Ok(Explicit::Value(v, self.ctype(&param.ty).unwrap_or(E::I32)))
     }
 
     /// The type one `typename` parameter is deduced to: the pointee of the argument for each `T*` parameter that names it
@@ -279,6 +358,7 @@ impl<'s, 't> Walker<'s, 't> {
             if n.kind() == "template_argument_list"
                 && !n.parent().is_some_and(|p| self.is_keyword_cast(p))
                 && !self.is_union_temporary_type(n)
+                && !self.is_defined_template_call(n)
                 && found
                     .iter()
                     .any(|(t, _)| words(text(n, self.src)).any(|w| w == t))
@@ -289,6 +369,28 @@ impl<'s, 't> Walker<'s, 't> {
             stack.extend(n.children(&mut c));
         }
         false
+    }
+
+    /// Whether the template argument list `n` is the explicit arguments of a call to a function template this source defines
+    /// (`tile_can_vec4<Tile, SrcT>()`): the walker binds those through the aliases and picks any specialisation itself
+    /// (`explicit_call.rs`), so it does not need this guard.
+    fn is_defined_template_call(&self, n: Node<'_>) -> bool {
+        let named = |kind: &str| {
+            n.parent()
+                .filter(|p| p.kind() == kind)
+                .and_then(|p| p.child_by_field_name("name"))
+                .map(|i| {
+                    text(i, self.src)
+                        .rsplit("::")
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                })
+        };
+        // `std::is_same<T, U>` is read through the aliases (`type_traits.rs`)
+        named("template_function").is_some_and(|f| self.defines(f))
+            || named("template_type").is_some_and(|t| t == "is_same")
+            || named("template_function").is_some_and(|t| t == "is_same_v")
     }
 
     /// Whether `n` is the `static_cast<..>` of a call (or the `reinterpret_cast` or `const_cast` one).

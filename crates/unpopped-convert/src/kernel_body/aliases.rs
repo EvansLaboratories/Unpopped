@@ -327,6 +327,22 @@ impl<'s, 't> Walker<'s, 't> {
         super::c_type(&t)
     }
 
+    /// The type text `t` followed through the type aliases and the member types of the structs in scope (`typename Tile::value_type`
+    /// of an instance whose `using value_type = float;` is `float`), whitespace normalised.
+    pub(super) fn resolve_type_text(&self, t: &str) -> String {
+        let mut t = t.to_string();
+        for _ in 0..MAX_ALIAS_DEPTH {
+            match self.type_aliases.get(&t) {
+                Some(next) => t = next.clone(),
+                None => match self.trait_member(&t) {
+                    Some(next) => t = next,
+                    None => break,
+                },
+            }
+        }
+        t.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
     /// The type text `t` followed through the type aliases in scope (`dfloat2` is `float2`).
     pub(super) fn resolve_alias_text(&self, t: &str) -> String {
         let mut t = t.to_string();
@@ -413,6 +429,9 @@ impl<'s, 't> Walker<'s, 't> {
     /// `Trait<Args>::member` as a value: the trait's `static constexpr` integer member.
     pub(super) fn qualified_value(&self, n: Node<'_>) -> R<(ScalarExpr, E)> {
         let t = text(n, self.src).to_string();
+        if let Some(r) = self.is_same_value(n, &t) {
+            return r;
+        }
         let found = t
             .rsplit_once("::")
             .and_then(|(head, member)| self.trait_entry(head, &format!("#{}", member.trim())));
