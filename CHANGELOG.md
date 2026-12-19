@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.14` — added
+
+`tile_program`: `Trans` transposes a rank-2 tile (U65 slice 2): one `Shared` array written in element order, a barrier, a read at the swapped index, a barrier. A tile now has a shape, and tiles of different shapes in one operation are refused by name.
+
+---
+
 ## `0.146.13` — a block-level program may use a rank-2 tile with row and column indices and a reduction along one axis (U65 slice 1)
 
 `TileProgram::with_cols`, `TileExpr::Row`/`Col` and `RowReduce`/`ColReduce` (sum, max, min, product): each row is folded left to right, each column top to bottom, through a `Shared` copy and one ordinary barrier. The lowered kernel equals the array interpreter bit for bit (`tests/tile_program_axis.rs`).

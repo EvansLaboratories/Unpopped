@@ -228,17 +228,16 @@ fn a_sum_follows_the_stated_tree_order_and_equals_the_interpreter() {
 }
 
 #[test]
-fn dot_and_trans_decline_by_name_and_a_malformed_program_is_refused_by_rule() {
+fn dot_declines_by_name_and_a_malformed_program_is_refused_by_rule() {
     let mut p = axpb(4, 4);
     p.body
         .push(TileStmt::Let(9, X::Dot(b(X::Var(2)), b(X::Var(2)))));
     assert!(matches!(check_tile_program(&p), Err(TileError::Declined(m)) if m.starts_with("dot")));
     assert!(matches!(lower_block_spmd(&p, 1), Err(TileError::Declined(m)) if m.starts_with("dot")));
+    // `trans` is lowered since slice 2; see `tile_program_trans.rs`
     let mut p = axpb(4, 4);
     p.body.push(TileStmt::Let(9, X::Trans(b(X::Var(2)))));
-    assert!(
-        matches!(check_tile_program(&p), Err(TileError::Declined(m)) if m.starts_with("trans"))
-    );
+    assert_eq!(check_tile_program(&p), Ok(()));
 
     // accepted control for each refusal below: the unmodified program checks
     assert_eq!(check_tile_program(&axpb(4, 4)), Ok(()));

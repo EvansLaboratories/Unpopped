@@ -2,8 +2,8 @@
 //! The lowering of a [`TileProgram`](super::TileProgram) to a thread-layer kernel.
 
 use super::{
-    F32, TileError, TileExpr, TileParam, TileProgram, TileReduce, TileStmt, U32,
-    check_tile_program, declined,
+    F32, FLAT, Kinds, Shape, TileError, TileExpr, TileKind, TileParam, TileProgram, TileReduce,
+    TileStmt, U32, check_tile_program, declined, kind_of, resolve, shape_of, var_slot,
 };
 use crate::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ScalarExpr};
@@ -18,6 +18,9 @@ struct Lower<'p> {
     out: Vec<Stmt>,
     /// Per tile variable, its per-slot scalar expressions.
     vars: Vec<Option<Vec<ScalarExpr>>>,
+    /// Per tile variable, its kind and shape.
+    kinds: Kinds,
+    shapes: Vec<Shape>,
     /// The local each scalar parameter is bound to.
     scalar_local: Vec<Option<u32>>,
 }
@@ -110,13 +113,82 @@ impl Lower<'_> {
                 let x = self.slots_of(a)?;
                 self.reduce(e.whole_reduction().unwrap_or(TileReduce::Sum), &x)
             }
-            X::Row | X::Col => self.row_or_col(matches!(e, X::Row)),
+            X::Row | X::Col => self.row_or_col(matches!(e, X::Row), self.p.cols),
             X::RowReduce(op, a) | X::ColReduce(op, a) => {
-                let x = self.slots_of(a)?;
-                self.axis_reduce(*op, matches!(e, X::RowReduce(..)), &x)
+                self.axis_of(*op, matches!(e, X::RowReduce(..)), a)?
             }
-            X::Dot(..) | X::Trans(_) => return Err(declined(e)),
+            X::Trans(a) => self.trans_of(a)?,
+            X::Dot(..) => return Err(declined(e)),
         })
+    }
+
+    /// An axis reduction of `a`.
+    fn axis_of(
+        &mut self,
+        op: TileReduce,
+        rows_axis: bool,
+        a: &TileExpr,
+    ) -> Result<Vec<ScalarExpr>, TileError> {
+        let x = self.slots_of(a)?;
+        let cols = self.cols_of(a)?;
+        Ok(self.axis_reduce(op, rows_axis, &x, cols))
+    }
+
+    /// A transpose of `a`.
+    fn trans_of(&mut self, a: &TileExpr) -> Result<Vec<ScalarExpr>, TileError> {
+        let x = self.slots_of(a)?;
+        let cols = self.cols_of(a)?;
+        let elem = match kind_of(self.p, &self.kinds, a)? {
+            TileKind::U32 => U32,
+            _ => F32,
+        };
+        Ok(self.transpose(&x, cols, elem))
+    }
+
+    /// The columns of `e`'s tile.
+    fn cols_of(&self, e: &TileExpr) -> Result<u32, TileError> {
+        Ok(resolve(self.p, shape_of(self.p, &self.shapes, e)?))
+    }
+
+    /// A transpose: one `Shared` array holds the operand in element order (one write phase), a `Barrier`, then each element of
+    /// the result reads the operand's element at the swapped index (one read phase), then a `Barrier` so the array is free again.
+    /// The result has `rows` columns where the operand has `cols`.
+    fn transpose(&mut self, x: &[ScalarExpr], cols: u32, elem: ElementKind) -> Vec<ScalarExpr> {
+        let alloc = u32::try_from(self.allocs.len()).unwrap_or(u32::MAX);
+        self.allocs.push(AllocDecl::new(
+            format!("tile_trans_{alloc}"),
+            MemorySpace::Shared,
+            elem,
+            Extent::Static(self.p.tile),
+        ));
+        for (e, v) in self.arange().into_iter().zip(x) {
+            self.out.push(Stmt::Store {
+                place: Place::Alloc { alloc, index: e },
+                value: v.clone(),
+            });
+        }
+        self.barrier();
+        let rows = ScalarExpr::ConstInt(i128::from(self.p.tile / cols), U32);
+        let width = ScalarExpr::ConstInt(i128::from(cols), U32);
+        let mut result = Vec::new();
+        for d in self.arange() {
+            // result row `d / rows`, column `d - (d / rows) * rows`; the operand's element is at (column, row)
+            let row = ScalarExpr::Div(Box::new(d.clone()), Box::new(rows.clone()));
+            let back = ScalarExpr::Mul(Box::new(row.clone()), Box::new(rows.clone()));
+            let col = ScalarExpr::Sub(Box::new(d), Box::new(back));
+            let index = ScalarExpr::Add(
+                Box::new(ScalarExpr::Mul(Box::new(col), Box::new(width.clone()))),
+                Box::new(row),
+            );
+            let got = self.local(elem);
+            self.out.push(Stmt::Load {
+                local: got,
+                place: Place::Alloc { alloc, index },
+            });
+            result.push(ScalarExpr::Local(got));
+        }
+        self.barrier();
+        result
     }
 
     /// Element `e` of the tile lives in slot `e / block` of thread `e % block`: slot `j` of thread `t` is element `t + j * block`.
@@ -190,8 +262,8 @@ impl Lower<'_> {
     }
 
     /// The row (`e / cols`) or column (`e - row * cols`) of each slot's element.
-    fn row_or_col(&self, row: bool) -> Vec<ScalarExpr> {
-        let cols = ScalarExpr::ConstInt(i128::from(self.p.cols), U32);
+    fn row_or_col(&self, row: bool, cols: u32) -> Vec<ScalarExpr> {
+        let cols = ScalarExpr::ConstInt(i128::from(cols), U32);
         self.arange()
             .into_iter()
             .map(|e| {
@@ -214,6 +286,7 @@ impl Lower<'_> {
         op: TileReduce,
         rows_axis: bool,
         x: &[ScalarExpr],
+        cols: u32,
     ) -> Vec<ScalarExpr> {
         let alloc = u32::try_from(self.allocs.len()).unwrap_or(u32::MAX);
         self.allocs.push(AllocDecl::new(
@@ -230,8 +303,8 @@ impl Lower<'_> {
             });
         }
         self.barrier();
-        let (rows, cols) = (self.p.tile / self.p.cols, self.p.cols);
-        let (row, col) = (self.row_or_col(true), self.row_or_col(false));
+        let rows = self.p.tile / cols;
+        let (row, col) = (self.row_or_col(true, cols), self.row_or_col(false, cols));
         let n = if rows_axis { cols } else { rows };
         let mut result = Vec::new();
         for j in 0..self.slots as usize {
@@ -362,6 +435,13 @@ impl Lower<'_> {
         match s {
             TileStmt::Let(v, e) => {
                 let exprs = self.slots_of(e)?;
+                let kind = kind_of(self.p, &self.kinds, e)?;
+                let shape = shape_of(self.p, &self.shapes, e)?;
+                *var_slot(&mut self.kinds, *v) = Some(kind);
+                if self.shapes.len() <= *v as usize {
+                    self.shapes.resize(*v as usize + 1, FLAT);
+                }
+                self.shapes[*v as usize] = shape;
                 if self.vars.len() <= *v as usize {
                     self.vars.resize(*v as usize + 1, None);
                 }
@@ -395,7 +475,7 @@ impl Lower<'_> {
 /// that every emitter lowers as it lowers any kernel.
 ///
 /// # Errors
-/// [`TileError::Malformed`] for an ill-formed program, [`TileError::Declined`] for `dot` or `trans`.
+/// [`TileError::Malformed`] for an ill-formed program, [`TileError::Declined`] for `dot`.
 pub fn lower_block_spmd(p: &TileProgram, grid: u32) -> Result<KernelFn, TileError> {
     check_tile_program(p)?;
     let mut l = Lower {
@@ -405,6 +485,8 @@ pub fn lower_block_spmd(p: &TileProgram, grid: u32) -> Result<KernelFn, TileErro
         allocs: Vec::new(),
         out: Vec::new(),
         vars: Vec::new(),
+        kinds: Vec::new(),
+        shapes: Vec::new(),
         scalar_local: vec![None; p.params.len()],
     };
     let mut params = Vec::new();

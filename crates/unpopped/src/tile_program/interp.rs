@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The reference interpreter of a [`TileProgram`](super::TileProgram): the program run directly on arrays.
 
-use super::{TileError, TileExpr, TileProgram, TileReduce, TileStmt, check_tile_program, declined};
+use super::{
+    FLAT, Shape, TileError, TileExpr, TileProgram, TileReduce, TileStmt, check_tile_program,
+    declined, resolve, shape_of,
+};
 
 /// An argument of [`interpret`].
 #[derive(Clone, Debug, PartialEq)]
@@ -27,11 +30,17 @@ fn out_of_range() -> TileError {
 struct Cx<'a> {
     p: &'a TileProgram,
     vars: &'a [Option<Tile>],
+    shapes: &'a [Shape],
     args: &'a [TileArg],
     pid: u32,
 }
 
 impl Cx<'_> {
+    /// The columns of `e`'s tile.
+    fn cols_of(&self, e: &TileExpr) -> Result<usize, TileError> {
+        Ok(resolve(self.p, shape_of(self.p, self.shapes, e)?) as usize)
+    }
+
     fn n(&self) -> usize {
         self.p.tile as usize
     }
@@ -77,7 +86,7 @@ impl Cx<'_> {
                     *op,
                     matches!(e, X::RowReduce(..)),
                     &x,
-                    self.p.cols as usize,
+                    self.cols_of(a)?,
                 )),
                 _ => {
                     return Err(TileError::Malformed(
@@ -100,7 +109,17 @@ impl Cx<'_> {
                     ));
                 }
             },
-            X::Dot(..) | X::Trans(_) => return Err(declined(e)),
+            X::Trans(a) => {
+                let cols = self.cols_of(a)?;
+                match self.eval(a)? {
+                    Tile::F(x) => Tile::F(transpose(&x, cols)),
+                    Tile::U(x) => Tile::U(transpose(&x, cols)),
+                    Tile::B(_) => {
+                        return Err(TileError::Malformed("a transpose of a predicate tile"));
+                    }
+                }
+            }
+            X::Dot(..) => return Err(declined(e)),
         })
     }
 
@@ -168,6 +187,15 @@ impl Cx<'_> {
             },
         }
     }
+}
+
+/// The transpose of a row-major tile of `cols` columns: element `d` of the result (of `rows` columns) is the operand's element
+/// at row `d % rows`, column `d / rows`.
+fn transpose<T: Copy>(x: &[T], cols: usize) -> Vec<T> {
+    let rows = x.len() / cols;
+    (0..x.len())
+        .map(|d| x[(d % rows) * cols + d / rows])
+        .collect()
 }
 
 /// `c ? x : y` per element.
@@ -292,23 +320,33 @@ pub fn interpret(p: &TileProgram, grid: u32, args: &mut [TileArg]) -> Result<(),
     Ok(())
 }
 
+/// Bind tile variable `v` to a tile and its shape.
+fn bind(vars: &mut Vec<Option<Tile>>, shapes: &mut Vec<Shape>, v: u32, (t, shape): (Tile, Shape)) {
+    if vars.len() <= v as usize {
+        vars.resize(v as usize + 1, None);
+        shapes.resize(v as usize + 1, FLAT);
+    }
+    vars[v as usize] = Some(t);
+    shapes[v as usize] = shape;
+}
+
 /// One block's statements, in order.
 fn run_block(p: &TileProgram, pid: u32, args: &mut [TileArg]) -> Result<(), TileError> {
     let mut vars: Vec<Option<Tile>> = Vec::new();
+    let mut shapes: Vec<Shape> = Vec::new();
     for s in &p.body {
         match s {
             TileStmt::Let(v, e) => {
                 let t = Cx {
                     p,
                     vars: &vars,
+                    shapes: &shapes,
                     args,
                     pid,
                 }
                 .eval(e)?;
-                if vars.len() <= *v as usize {
-                    vars.resize(*v as usize + 1, None);
-                }
-                vars[*v as usize] = Some(t);
+                let shape = shape_of(p, &shapes, e)?;
+                bind(&mut vars, &mut shapes, *v, (t, shape));
             }
             TileStmt::Store {
                 buffer,
@@ -319,6 +357,7 @@ fn run_block(p: &TileProgram, pid: u32, args: &mut [TileArg]) -> Result<(), Tile
                 let cx = Cx {
                     p,
                     vars: &vars,
+                    shapes: &shapes,
                     args,
                     pid,
                 };
