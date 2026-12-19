@@ -2,7 +2,8 @@
 //! The lowering of a [`TileProgram`](super::TileProgram) to a thread-layer kernel.
 
 use super::{
-    F32, TileError, TileExpr, TileParam, TileProgram, TileStmt, U32, check_tile_program, declined,
+    F32, TileError, TileExpr, TileParam, TileProgram, TileReduce, TileStmt, U32,
+    check_tile_program, declined,
 };
 use crate::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ScalarExpr};
@@ -34,13 +35,26 @@ fn zip_slots(
 }
 
 /// One step of a whole-tile reduction, `a` the operand earlier in the tree.
-fn combine(op: &TileExpr, a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
+fn combine(op: TileReduce, a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
     match op {
-        TileExpr::Max(_) => bin(BinaryOp::Max, a, b),
-        TileExpr::Min(_) => bin(BinaryOp::Min, a, b),
-        TileExpr::Prod(_) => ScalarExpr::Mul(Box::new(a), Box::new(b)),
-        _ => ScalarExpr::Add(Box::new(a), Box::new(b)),
+        TileReduce::Max => bin(BinaryOp::Max, a, b),
+        TileReduce::Min => bin(BinaryOp::Min, a, b),
+        TileReduce::Prod => ScalarExpr::Mul(Box::new(a), Box::new(b)),
+        TileReduce::Sum => ScalarExpr::Add(Box::new(a), Box::new(b)),
     }
+}
+
+/// Where one element's row or column lies in the `Shared` copy of an axis reduction.
+struct Line {
+    alloc: u32,
+    /// Positions along the axis.
+    n: u32,
+    /// Columns of the tile.
+    cols: u32,
+    rows_axis: bool,
+    /// The element's row and column.
+    row: ScalarExpr,
+    col: ScalarExpr,
 }
 
 fn bin(op: BinaryOp, a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
@@ -94,7 +108,12 @@ impl Lower<'_> {
             } => self.load(*buffer, offsets, mask.as_deref(), *other)?,
             X::Sum(a) | X::Max(a) | X::Min(a) | X::Prod(a) => {
                 let x = self.slots_of(a)?;
-                self.reduce(e, &x)
+                self.reduce(e.whole_reduction().unwrap_or(TileReduce::Sum), &x)
+            }
+            X::Row | X::Col => self.row_or_col(matches!(e, X::Row)),
+            X::RowReduce(op, a) | X::ColReduce(op, a) => {
+                let x = self.slots_of(a)?;
+                self.axis_reduce(*op, matches!(e, X::RowReduce(..)), &x)
             }
             X::Dot(..) | X::Trans(_) => return Err(declined(e)),
         })
@@ -170,8 +189,105 @@ impl Lower<'_> {
         }
     }
 
+    /// The row (`e / cols`) or column (`e - row * cols`) of each slot's element.
+    fn row_or_col(&self, row: bool) -> Vec<ScalarExpr> {
+        let cols = ScalarExpr::ConstInt(i128::from(self.p.cols), U32);
+        self.arange()
+            .into_iter()
+            .map(|e| {
+                let r = ScalarExpr::Div(Box::new(e.clone()), Box::new(cols.clone()));
+                if row {
+                    r
+                } else {
+                    let back = ScalarExpr::Mul(Box::new(r), Box::new(cols.clone()));
+                    ScalarExpr::Sub(Box::new(e), Box::new(back))
+                }
+            })
+            .collect()
+    }
+
+    /// An axis reduction: every slot is written to a `Shared` copy of the tile, a `Barrier` follows, and each element then folds
+    /// its row (left to right) or column (top to bottom) from the copy, each step its own statement so each is rounded where it
+    /// is written. An ordinary barrier, no barrier-carried reduction.
+    fn axis_reduce(
+        &mut self,
+        op: TileReduce,
+        rows_axis: bool,
+        x: &[ScalarExpr],
+    ) -> Vec<ScalarExpr> {
+        let alloc = u32::try_from(self.allocs.len()).unwrap_or(u32::MAX);
+        self.allocs.push(AllocDecl::new(
+            format!("tile_axis_{alloc}"),
+            MemorySpace::Shared,
+            F32,
+            Extent::Static(self.p.tile),
+        ));
+        let at = |i: ScalarExpr| Place::Alloc { alloc, index: i };
+        for (e, v) in self.arange().into_iter().zip(x) {
+            self.out.push(Stmt::Store {
+                place: at(e),
+                value: v.clone(),
+            });
+        }
+        self.barrier();
+        let (rows, cols) = (self.p.tile / self.p.cols, self.p.cols);
+        let (row, col) = (self.row_or_col(true), self.row_or_col(false));
+        let n = if rows_axis { cols } else { rows };
+        let mut result = Vec::new();
+        for j in 0..self.slots as usize {
+            let line = Line {
+                alloc,
+                n,
+                cols,
+                rows_axis,
+                row: row[j].clone(),
+                col: col[j].clone(),
+            };
+            result.push(self.fold_line(op, &line));
+        }
+        result
+    }
+
+    /// One element's fold over its line of the `Shared` copy: a load per position, then each step its own statement.
+    fn fold_line(&mut self, op: TileReduce, line: &Line) -> ScalarExpr {
+        let width = ScalarExpr::ConstInt(i128::from(line.cols), U32);
+        let mut acc: Option<ScalarExpr> = None;
+        for k in 0..line.n {
+            let k = ScalarExpr::ConstInt(i128::from(k), U32);
+            let index = if line.rows_axis {
+                // row * cols + k
+                let base = ScalarExpr::Mul(Box::new(line.row.clone()), Box::new(width.clone()));
+                ScalarExpr::Add(Box::new(base), Box::new(k))
+            } else {
+                // k * cols + col
+                let base = ScalarExpr::Mul(Box::new(k), Box::new(width.clone()));
+                ScalarExpr::Add(Box::new(base), Box::new(line.col.clone()))
+            };
+            let got = self.local(F32);
+            self.out.push(Stmt::Load {
+                local: got,
+                place: Place::Alloc {
+                    alloc: line.alloc,
+                    index,
+                },
+            });
+            acc = Some(match acc {
+                None => ScalarExpr::Local(got),
+                Some(a) => {
+                    let step = self.local(F32);
+                    self.out.push(Stmt::Let {
+                        local: step,
+                        init: combine(op, a, ScalarExpr::Local(got)),
+                    });
+                    ScalarExpr::Local(step)
+                }
+            });
+        }
+        acc.unwrap_or(ScalarExpr::Const(0.0))
+    }
+
     /// The `Shared` tree of a whole-tile reduction `op`, in the order the module documents.
-    fn reduce(&mut self, op: &TileExpr, x: &[ScalarExpr]) -> Vec<ScalarExpr> {
+    fn reduce(&mut self, op: TileReduce, x: &[ScalarExpr]) -> Vec<ScalarExpr> {
         let alloc = u32::try_from(self.allocs.len()).unwrap_or(u32::MAX);
         self.allocs.push(AllocDecl::new(
             format!("tile_sum_{alloc}"),
@@ -205,7 +321,7 @@ impl Lower<'_> {
     }
 
     /// `sh[t] += sh[t + s]` for `t < s`, for `s = block / 2, ..., 1`, a barrier after each.
-    fn halving(&mut self, op: &TileExpr, alloc: u32) {
+    fn halving(&mut self, op: TileReduce, alloc: u32) {
         let at = |i: ScalarExpr| Place::Alloc { alloc, index: i };
         let (a, b) = (self.local(F32), self.local(F32));
         let mut s = self.p.block / 2;

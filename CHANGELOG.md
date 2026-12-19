@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.13` — a block-level program may use a rank-2 tile with row and column indices and a reduction along one axis (U65 slice 1)
+
+`TileProgram::with_cols`, `TileExpr::Row`/`Col` and `RowReduce`/`ColReduce` (sum, max, min, product): each row is folded left to right, each column top to bottom, through a `Shared` copy and one ordinary barrier. The lowered kernel equals the array interpreter bit for bit (`tests/tile_program_axis.rs`).
+
+---
+
 ## `0.146.12` — a block-level program may reduce a whole tile by max, min or product as well as sum (U65 slice 0)
 
 `TileExpr::Max`, `Min` and `Prod` fold a tile through the same stated-order `Shared` tree as `Sum`. `Max` and `Min` follow the IR rule (a NaN wins, the earlier operand is kept on a tie). The lowered kernel equals the array interpreter bit for bit (`tests/tile_program.rs`).
