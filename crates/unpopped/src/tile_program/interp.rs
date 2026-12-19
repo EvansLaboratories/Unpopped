@@ -70,9 +70,13 @@ impl Cx<'_> {
                 mask,
                 other,
             } => self.load(*buffer, offsets, mask.as_deref(), *other)?,
-            X::Sum(a) => match self.eval(a)? {
-                Tile::F(x) => Tile::F(vec![tree_sum(&x, self.p.block as usize); n]),
-                _ => return Err(TileError::Malformed("a `sum` of a tile that is not `f32`")),
+            X::Sum(a) | X::Max(a) | X::Min(a) | X::Prod(a) => match self.eval(a)? {
+                Tile::F(x) => Tile::F(vec![tree_fold(e, &x, self.p.block as usize); n]),
+                _ => {
+                    return Err(TileError::Malformed(
+                        "a whole-tile reduction of a tile that is not `f32`",
+                    ));
+                }
             },
             X::Dot(..) | X::Trans(_) => return Err(declined(e)),
         })
@@ -173,13 +177,45 @@ fn arith_u(e: &TileExpr, a: u32, b: u32) -> u32 {
 
 /// The stated tree order of a whole-tile sum over `block` threads: each thread adds its own slots in order (element `t`, then
 /// `t + block`, ...), then the threads add pairwise by halving; the result is thread 0's.
-fn tree_sum(x: &[f32], block: usize) -> f32 {
+/// One step of a whole-tile reduction, `a` the operand earlier in the tree. `Max`/`Min` follow the IR rule: a NaN wins (the first
+/// one), and on a tie, `-0.0` against `+0.0` included, `a` is kept.
+fn fold(op: &TileExpr, a: f32, b: f32) -> f32 {
+    let keep_a = |better: bool| {
+        if a.is_nan() || b.is_nan() {
+            a.is_nan()
+        } else {
+            better
+        }
+    };
+    match op {
+        TileExpr::Max(_) => {
+            if keep_a(a >= b) {
+                a
+            } else {
+                b
+            }
+        }
+        TileExpr::Min(_) => {
+            if keep_a(a <= b) {
+                a
+            } else {
+                b
+            }
+        }
+        TileExpr::Prod(_) => a * b,
+        _ => a + b,
+    }
+}
+
+/// The whole-tile reduction `op` in the stated order: a thread folds its own slots in order, then the threads fold pairwise by
+/// halving.
+fn tree_fold(op: &TileExpr, x: &[f32], block: usize) -> f32 {
     let mut sh: Vec<f32> = (0..block)
         .map(|t| {
             let mut acc = x[t];
             let mut j = t + block;
             while j < x.len() {
-                acc += x[j];
+                acc = fold(op, acc, x[j]);
                 j += block;
             }
             acc
@@ -188,7 +224,7 @@ fn tree_sum(x: &[f32], block: usize) -> f32 {
     let mut s = block / 2;
     while s >= 1 {
         for t in 0..s {
-            sh[t] += sh[t + s];
+            sh[t] = fold(op, sh[t], sh[t + s]);
         }
         s /= 2;
     }

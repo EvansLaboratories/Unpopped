@@ -160,6 +160,11 @@ fn element_wise_where_and_a_masked_load_store_equal_the_interpreter() {
 
 /// `out[pid] = sum(x[pid*T + arange])` broadcast back and stored by element 0 only (a mask on `arange < 1`).
 fn block_sum(block: u32, tile: u32) -> TileProgram {
+    block_reduce(block, tile, X::Sum)
+}
+
+/// As `block_sum`, with the whole-tile reduction `red` (`X::Sum`, `X::Max`, `X::Min`, `X::Prod`).
+fn block_reduce(block: u32, tile: u32, red: fn(Box<X>) -> X) -> TileProgram {
     let mut p = TileProgram::new(
         "bsum",
         vec![buf("x", BufferRole::Read), buf("out", BufferRole::Write)],
@@ -177,7 +182,7 @@ fn block_sum(block: u32, tile: u32) -> TileProgram {
                 other: 0.0,
             },
         ),
-        TileStmt::Let(1, X::Sum(b(X::Var(0)))),
+        TileStmt::Let(1, red(b(X::Var(0)))),
         TileStmt::Store {
             buffer: 1,
             offsets: X::ProgramId,
@@ -389,5 +394,126 @@ fn an_unsigned_subtraction_in_the_offsets_reverses_the_tile() {
         let (t, k) = both(&p, 1, &[Some(x), Some(vec![0.0; tile as usize])], &[]);
         assert_eq!(t[1], want, "interpreter {block}x{tile}");
         assert_eq!(bits(&t), bits(&k), "{block}x{tile}");
+    }
+}
+
+/// The reduction's result per block, from the interpreter and from the lowered kernel (which must agree bit for bit).
+fn reduced(red: fn(Box<X>) -> X, block: u32, tile: u32, x: &[f32]) -> Vec<u32> {
+    let p = block_reduce(block, tile, red);
+    assert_eq!(check_tile_program(&p), Ok(()), "{block}x{tile}");
+    let grid = (x.len() / tile as usize) as u32;
+    let (t, k) = both(
+        &p,
+        grid,
+        &[Some(x.to_vec()), Some(vec![0.0; grid as usize])],
+        &[],
+    );
+    assert_eq!(
+        bits(&t),
+        bits(&k),
+        "{block}x{tile}: lowered kernel vs interpreter"
+    );
+    t[1].iter().map(|v| v.to_bits()).collect()
+}
+
+#[test]
+fn max_and_min_pick_the_extreme_wherever_it_sits_and_equal_the_interpreter() {
+    for (block, tile) in [(2u32, 2u32), (4, 4), (4, 16), (8, 24), (16, 16), (1, 7)] {
+        let n = tile as usize;
+        // the maximum and the minimum placed at every position in turn: a fold that skips a slot or a lane is caught
+        for at in 0..n {
+            let mut x: Vec<f32> = (0..n).map(|i| (i as f32) * 0.5 - 3.0).collect();
+            x[at] = 100.0;
+            x[(at + 1) % n] = -100.0;
+            assert_eq!(
+                f32::from_bits(reduced(X::Max, block, tile, &x)[0]),
+                100.0,
+                "{block}x{tile} at {at}"
+            );
+            assert_eq!(
+                f32::from_bits(reduced(X::Min, block, tile, &x)[0]),
+                -100.0,
+                "{block}x{tile} at {at}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_nan_wins_and_a_tie_between_signed_zeros_is_decided_by_the_stated_order() {
+    let (block, tile) = (4u32, 8u32);
+    let mut x = vec![1.0f32; 8];
+    x[5] = f32::NAN;
+    assert!(
+        f32::from_bits(reduced(X::Max, block, tile, &x)[0]).is_nan(),
+        "max: NaN wins"
+    );
+    assert!(
+        f32::from_bits(reduced(X::Min, block, tile, &x)[0]).is_nan(),
+        "min: NaN wins"
+    );
+    // two NaNs with different payloads: the first in tree order is the result (thread 1 holds slots 1 and 5)
+    let mut x = vec![0.0f32; 8];
+    x[5] = f32::from_bits(0x7fc0_0001);
+    x[2] = f32::from_bits(0x7fc0_0002);
+    let (t, _) = (reduced(X::Max, block, tile, &x)[0], ());
+    assert_eq!(
+        t, 0x7fc0_0002,
+        "the NaN of the earlier thread in the halving order wins"
+    );
+    // -0.0 and +0.0 tie: the operand earlier in the tree is kept, so moving the +0.0 changes the sign of the result
+    let mut a = vec![-0.0f32; 8];
+    a[0] = 0.0;
+    let mut c = vec![-0.0f32; 8];
+    c[7] = 0.0;
+    let (ra, rc) = (
+        reduced(X::Max, block, tile, &a)[0],
+        reduced(X::Max, block, tile, &c)[0],
+    );
+    assert_eq!(ra, 0.0f32.to_bits(), "+0.0 first in the tree is kept");
+    assert_eq!(
+        rc,
+        (-0.0f32).to_bits(),
+        "-0.0 earlier in the tree is kept over a later +0.0"
+    );
+    let (ma, mc) = (
+        reduced(X::Min, block, tile, &a)[0],
+        reduced(X::Min, block, tile, &c)[0],
+    );
+    assert_eq!(
+        (ma, mc),
+        (ra, rc),
+        "min keeps the earlier operand on a tie, as max does"
+    );
+}
+
+#[test]
+fn prod_follows_the_stated_tree_order_and_equals_the_interpreter() {
+    let mut saw_order_matters = false;
+    for (block, tile) in [(2u32, 2u32), (4, 4), (4, 16), (8, 24), (16, 16), (1, 7)] {
+        let x: Vec<f32> = (0..tile as usize)
+            .map(|i| [1.1f32, 0.9, 1.0000001, 3.3, 0.3, 1.7, 0.61][i % 7])
+            .collect();
+        let got = f32::from_bits(reduced(X::Prod, block, tile, &x)[0]);
+        let naive = x.iter().fold(1.0f32, |a, v| a * v);
+        saw_order_matters |= naive.to_bits() != got.to_bits();
+    }
+    assert!(
+        saw_order_matters,
+        "control: the data must make the stated order differ from a left-to-right product"
+    );
+}
+
+#[test]
+fn a_reduction_of_a_tile_that_is_not_f32_is_refused_with_an_accepted_control() {
+    let ok = block_reduce(4, 4, X::Max);
+    assert_eq!(check_tile_program(&ok), Ok(()));
+    for red in [X::Sum as fn(Box<X>) -> X, X::Max, X::Min, X::Prod] {
+        let mut p = block_reduce(4, 4, red);
+        p.body[1] = TileStmt::Let(1, red(b(X::Arange)));
+        assert!(
+            matches!(check_tile_program(&p), Err(TileError::Malformed(m)) if m.contains("not `f32`")),
+            "a `u32` tile"
+        );
     }
 }
