@@ -44,6 +44,19 @@ fn combine(op: TileReduce, a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
     }
 }
 
+/// Where one element's row or column lies in the `Shared` copy of an axis reduction.
+struct Line {
+    alloc: u32,
+    /// Positions along the axis.
+    n: u32,
+    /// Columns of the tile.
+    cols: u32,
+    rows_axis: bool,
+    /// The element's row and column.
+    row: ScalarExpr,
+    col: ScalarExpr,
+}
+
 fn bin(op: BinaryOp, a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
     ScalarExpr::Binary(op, Box::new(a), Box::new(b))
 }
@@ -219,47 +232,58 @@ impl Lower<'_> {
         self.barrier();
         let (rows, cols) = (self.p.tile / self.p.cols, self.p.cols);
         let (row, col) = (self.row_or_col(true), self.row_or_col(false));
+        let n = if rows_axis { cols } else { rows };
         let mut result = Vec::new();
         for j in 0..self.slots as usize {
-            let n = if rows_axis { cols } else { rows };
-            let mut acc: Option<ScalarExpr> = None;
-            for k in 0..n {
-                let k = ScalarExpr::ConstInt(i128::from(k), U32);
-                let index = if rows_axis {
-                    // row * cols + k
-                    let base = ScalarExpr::Mul(
-                        Box::new(row[j].clone()),
-                        Box::new(ScalarExpr::ConstInt(i128::from(cols), U32)),
-                    );
-                    ScalarExpr::Add(Box::new(base), Box::new(k))
-                } else {
-                    // k * cols + col
-                    let base = ScalarExpr::Mul(
-                        Box::new(k),
-                        Box::new(ScalarExpr::ConstInt(i128::from(cols), U32)),
-                    );
-                    ScalarExpr::Add(Box::new(base), Box::new(col[j].clone()))
-                };
-                let got = self.local(F32);
-                self.out.push(Stmt::Load {
-                    local: got,
-                    place: at(index),
-                });
-                acc = Some(match acc {
-                    None => ScalarExpr::Local(got),
-                    Some(a) => {
-                        let step = self.local(F32);
-                        self.out.push(Stmt::Let {
-                            local: step,
-                            init: combine(op, a, ScalarExpr::Local(got)),
-                        });
-                        ScalarExpr::Local(step)
-                    }
-                });
-            }
-            result.push(acc.unwrap_or(ScalarExpr::Const(0.0)));
+            let line = Line {
+                alloc,
+                n,
+                cols,
+                rows_axis,
+                row: row[j].clone(),
+                col: col[j].clone(),
+            };
+            result.push(self.fold_line(op, &line));
         }
         result
+    }
+
+    /// One element's fold over its line of the `Shared` copy: a load per position, then each step its own statement.
+    fn fold_line(&mut self, op: TileReduce, line: &Line) -> ScalarExpr {
+        let width = ScalarExpr::ConstInt(i128::from(line.cols), U32);
+        let mut acc: Option<ScalarExpr> = None;
+        for k in 0..line.n {
+            let k = ScalarExpr::ConstInt(i128::from(k), U32);
+            let index = if line.rows_axis {
+                // row * cols + k
+                let base = ScalarExpr::Mul(Box::new(line.row.clone()), Box::new(width.clone()));
+                ScalarExpr::Add(Box::new(base), Box::new(k))
+            } else {
+                // k * cols + col
+                let base = ScalarExpr::Mul(Box::new(k), Box::new(width.clone()));
+                ScalarExpr::Add(Box::new(base), Box::new(line.col.clone()))
+            };
+            let got = self.local(F32);
+            self.out.push(Stmt::Load {
+                local: got,
+                place: Place::Alloc {
+                    alloc: line.alloc,
+                    index,
+                },
+            });
+            acc = Some(match acc {
+                None => ScalarExpr::Local(got),
+                Some(a) => {
+                    let step = self.local(F32);
+                    self.out.push(Stmt::Let {
+                        local: step,
+                        init: combine(op, a, ScalarExpr::Local(got)),
+                    });
+                    ScalarExpr::Local(step)
+                }
+            });
+        }
+        acc.unwrap_or(ScalarExpr::Const(0.0))
     }
 
     /// The `Shared` tree of a whole-tile reduction `op`, in the order the module documents.
