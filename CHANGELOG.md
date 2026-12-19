@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.4` — a namespace-qualified call of a helper that returns a vector (U19)
+
+A call such as `hm::hadd2(x[0], x[1])` or `baracuda::hmath::hmul2(a, b)` of a function this source defines that returns a vector (`float2`, `__half2`, `cuFloatComplex`) is the function by its short name, as it already was for a helper that returns a scalar. The vector path did not drop the namespace, so the census kernel `packed` in `tests/helper_instantiation/hmath.cu` declined at its first call. `__hadd2` and `__hmul2` through the qualified helpers run on the oracle (1,2 and 3,4 give 4,6 and 3,8); `__hfma2` is not supported and declines by name. One seeded mutation (the short name dropped) turns both new tests red (`cargo test`, jobs=1).
+
+---
+
 ## `0.146.3` — a function template whose `T` is a vector type is deduced from its arguments (U19)
 
 A call to a function template (`template <typename T> T add(T a, T b)`) with no `<...>` now deduces `T` as a vector type (`float2`, `float4`, `double2`, `int2`, `uint4`, `half2`, `__nv_bfloat162`) when an argument is a vector local, an element of a vector pointer, or a `make_<type>(...)` call; the helper may return `T`, declare a `T` local and assign its members. Two different deductions (a vector and a scalar for the same `T`) decline. A helper returning a vector, a vector-typed local from a helper, and the batched ormqr block reduction over `cuFloatComplex` (a shared buffer viewed as complex) are pinned against the launch oracle. Seeded mutations on the deduction arm, the pointer lane guard, the type name, the template guard and the `make_` arm are red (`cargo test`, jobs=1).
