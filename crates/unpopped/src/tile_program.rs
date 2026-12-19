@@ -7,7 +7,7 @@
 //!
 //! **The first slice is deliberately small.** One rank-1 tile shape per program, one blocked layout (element `e` of a tile lives in
 //! slot `e / block` of thread `e % block`, so neighbouring elements sit in neighbouring threads), element-wise operations and
-//! `where`, a masked load and store, and a whole-tile `sum` as a `Shared` tree with a `Barrier`. **The order of that tree is part of
+//! `where`, a masked load and store, and a whole-tile `sum`, `max`, `min` or `prod` as a `Shared` tree with a `Barrier`. **The order of that tree is part of
 //! the answer and is stated:** a thread first adds its own slots in order (slot 0, then 1, ...), then the threads add pairwise by
 //! halving (`sh[t] += sh[t + s]` for `s = block / 2, block / 4, ..., 1`), and the result is `sh[0]`, read by every thread.
 //! **A tile is a value**, not a view of a tensor: there is no operator that decomposes a tensor into tiles, and no layout is
@@ -90,6 +90,14 @@ pub enum TileExpr {
     },
     /// The sum of every element of an `f32` tile, in the stated tree order, on every element of the result.
     Sum(Box<TileExpr>),
+    /// The largest element of an `f32` tile, on every element of the result, folded in the same stated tree order as [`Self::Sum`].
+    /// **A NaN wins** (the first one in tree order); between two equal values, including `-0.0` and `+0.0`, the operand earlier in
+    /// the tree is kept: the IR's `Max` rule.
+    Max(Box<TileExpr>),
+    /// The smallest element of an `f32` tile, as [`Self::Max`] (the IR's `Min` rule).
+    Min(Box<TileExpr>),
+    /// The product of every element of an `f32` tile, in the stated tree order of [`Self::Sum`].
+    Prod(Box<TileExpr>),
     /// A matrix product of two tiles. **Declined by name** in this slice.
     Dot(Box<TileExpr>, Box<TileExpr>),
     /// A transpose. **Declined by name** in this slice (it needs a layout conversion).
@@ -201,9 +209,11 @@ fn kind_of(p: &TileProgram, vars: &Kinds, e: &TileExpr) -> Result<TileKind, Tile
             offsets_ok(p, vars, offsets, mask.as_deref())?;
             Ok(TileKind::F32)
         }
-        X::Sum(a) => match kind_of(p, vars, a)? {
+        X::Sum(a) | X::Max(a) | X::Min(a) | X::Prod(a) => match kind_of(p, vars, a)? {
             TileKind::F32 => Ok(TileKind::F32),
-            _ => Err(TileError::Malformed("a `sum` of a tile that is not `f32`")),
+            _ => Err(TileError::Malformed(
+                "a whole-tile reduction of a tile that is not `f32`",
+            )),
         },
         X::Dot(..) | X::Trans(_) => Err(declined(e)),
     }

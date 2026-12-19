@@ -33,6 +33,16 @@ fn zip_slots(
     x.into_iter().zip(y).map(|(a, b)| f(a, b)).collect()
 }
 
+/// One step of a whole-tile reduction, `a` the operand earlier in the tree.
+fn combine(op: &TileExpr, a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
+    match op {
+        TileExpr::Max(_) => bin(BinaryOp::Max, a, b),
+        TileExpr::Min(_) => bin(BinaryOp::Min, a, b),
+        TileExpr::Prod(_) => ScalarExpr::Mul(Box::new(a), Box::new(b)),
+        _ => ScalarExpr::Add(Box::new(a), Box::new(b)),
+    }
+}
+
 fn bin(op: BinaryOp, a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {
     ScalarExpr::Binary(op, Box::new(a), Box::new(b))
 }
@@ -82,9 +92,9 @@ impl Lower<'_> {
                 mask,
                 other,
             } => self.load(*buffer, offsets, mask.as_deref(), *other)?,
-            X::Sum(a) => {
+            X::Sum(a) | X::Max(a) | X::Min(a) | X::Prod(a) => {
                 let x = self.slots_of(a)?;
-                self.sum(&x)
+                self.reduce(e, &x)
             }
             X::Dot(..) | X::Trans(_) => return Err(declined(e)),
         })
@@ -160,8 +170,8 @@ impl Lower<'_> {
         }
     }
 
-    /// The `Shared` tree of a whole-tile sum, in the order the module documents.
-    fn sum(&mut self, x: &[ScalarExpr]) -> Vec<ScalarExpr> {
+    /// The `Shared` tree of a whole-tile reduction `op`, in the order the module documents.
+    fn reduce(&mut self, op: &TileExpr, x: &[ScalarExpr]) -> Vec<ScalarExpr> {
         let alloc = u32::try_from(self.allocs.len()).unwrap_or(u32::MAX);
         self.allocs.push(AllocDecl::new(
             format!("tile_sum_{alloc}"),
@@ -176,7 +186,7 @@ impl Lower<'_> {
             let step = self.local(F32);
             self.out.push(Stmt::Let {
                 local: step,
-                init: ScalarExpr::Add(Box::new(partial), Box::new(s.clone())),
+                init: combine(op, partial, s.clone()),
             });
             partial = ScalarExpr::Local(step);
         }
@@ -185,7 +195,7 @@ impl Lower<'_> {
             value: partial,
         });
         self.barrier();
-        self.halving(alloc);
+        self.halving(op, alloc);
         let r = self.local(F32);
         self.out.push(Stmt::Load {
             local: r,
@@ -195,7 +205,7 @@ impl Lower<'_> {
     }
 
     /// `sh[t] += sh[t + s]` for `t < s`, for `s = block / 2, ..., 1`, a barrier after each.
-    fn halving(&mut self, alloc: u32) {
+    fn halving(&mut self, op: &TileExpr, alloc: u32) {
         let at = |i: ScalarExpr| Place::Alloc { alloc, index: i };
         let (a, b) = (self.local(F32), self.local(F32));
         let mut s = self.p.block / 2;
@@ -212,10 +222,7 @@ impl Lower<'_> {
                 },
                 Stmt::Store {
                     place: at(tid()),
-                    value: ScalarExpr::Add(
-                        Box::new(ScalarExpr::Local(a)),
-                        Box::new(ScalarExpr::Local(b)),
-                    ),
+                    value: combine(op, ScalarExpr::Local(a), ScalarExpr::Local(b)),
                 },
             ];
             self.out.push(Stmt::If {
