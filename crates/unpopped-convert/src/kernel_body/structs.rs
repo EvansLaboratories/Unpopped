@@ -24,6 +24,8 @@ pub(super) enum ArrSize {
     Lit(u32),
     /// `T name[VEC_SIZE]`: a file-scope `constexpr`.
     Named(String),
+    /// `T name[(ROWS) + 1]`: integer arithmetic over literals and file-scope `constexpr` names.
+    Expr(String),
 }
 
 /// One field of a struct definition, as written.
@@ -121,7 +123,15 @@ pub(super) fn array_extent(s: Node<'_>, src: &str) -> Option<ArrSize> {
         _ => super::context::literal_expression(text(s, src))
             .and_then(|v| u32::try_from(v).ok())
             .filter(|v| *v > 0)
-            .map(ArrSize::Lit),
+            .map(ArrSize::Lit)
+            .or_else(|| {
+                let t = text(s, src).trim();
+                let arithmetic = t
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " _()+-*/%".contains(c));
+                (arithmetic && t.chars().any(|c| c.is_ascii_alphabetic() || c == '_'))
+                    .then(|| ArrSize::Expr(t.to_string()))
+            }),
     }
 }
 
@@ -401,6 +411,7 @@ impl<'s, 't> Walker<'s, 't> {
     pub(super) fn arr_count(&mut self, sz: &ArrSize, at: Node<'_>) -> R<u32> {
         match sz {
             ArrSize::Lit(n) => Ok(*n),
+            ArrSize::Expr(written) => self.arr_expression(written, at),
             ArrSize::Named(name) => {
                 let Some((e, _)) = self.global_const(name, at)? else {
                     return self.not_yet(
@@ -421,6 +432,47 @@ impl<'s, 't> Walker<'s, 't> {
                     ),
                 }
             }
+        }
+    }
+
+    /// An array extent that is arithmetic over literals and file-scope constants: each name read as its constant value, then the
+    /// whole as a literal expression.
+    fn arr_expression(&mut self, written: &str, at: Node<'_>) -> R<u32> {
+        let mut folded = String::new();
+        let mut word = String::new();
+        for c in written.chars().chain(std::iter::once(' ')) {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                word.push(c);
+                continue;
+            }
+            if !word.is_empty() {
+                if word.starts_with(|d: char| d.is_ascii_digit()) {
+                    folded.push_str(&word);
+                } else {
+                    let value = self
+                        .global_const(&word, at)?
+                        .and_then(|(e, _)| super::globals::fold(&e));
+                    let Some(v) = value else {
+                        return self.not_yet(
+                            at,
+                            format!("the array size `{written}`: `{word}` is not a file-scope integer constant"),
+                        );
+                    };
+                    folded.push_str(&format!("({v})"));
+                }
+                word.clear();
+            }
+            folded.push(c);
+        }
+        match super::context::literal_expression(&folded)
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|v| *v > 0)
+        {
+            Some(n) => Ok(n),
+            None => self.not_yet(
+                at,
+                format!("the array size `{written}`, which is not a positive integer constant"),
+            ),
         }
     }
 
