@@ -476,6 +476,15 @@ fn a_nan_wins_and_a_tie_between_signed_zeros_is_decided_by_the_stated_order() {
         (-0.0f32).to_bits(),
         "-0.0 earlier in the tree is kept over a later +0.0"
     );
+    let (ma, mc) = (
+        reduced(X::Min, block, tile, &a)[0],
+        reduced(X::Min, block, tile, &c)[0],
+    );
+    assert_eq!(
+        (ma, mc),
+        (ra, rc),
+        "min keeps the earlier operand on a tie, as max does"
+    );
 }
 
 #[test]
