@@ -103,6 +103,7 @@ mod deduce;
 mod deduce_vector;
 mod effects;
 mod entry;
+mod explicit_call;
 mod expressions;
 mod fp8;
 mod global_arrays;
@@ -124,10 +125,12 @@ mod places;
 mod pointer;
 mod pointer_ops;
 mod pointer_values;
+mod ref_call;
 mod references;
 mod returns;
 mod roles;
 mod scalars;
+mod shared_structs;
 mod statements;
 mod struct_arrays;
 mod struct_copy;
@@ -139,6 +142,7 @@ mod template_alias;
 mod templates;
 mod texture;
 mod tree;
+mod type_traits;
 mod union_pun;
 mod unrolled;
 mod vecmem;
@@ -457,6 +461,10 @@ struct Walker<'s, 't> {
     dyn_shared: u32,
     /// The context supplies no template argument, macro or struct layout, so every constant comes from the source.
     source_constants_only: bool,
+    /// The `<...>` a call just wrote, for the template it names to bind (`explicit_call.rs`).
+    explicit_args: Vec<String>,
+    /// Non-type template parameters of the call being inlined, bound as constants of its body.
+    pending_consts: Vec<(String, i64, E)>,
     /// Buffer parameters the caller declared null.
     null_buffers: HashSet<String>,
     /// The alignment in bytes the caller states for a buffer parameter (ROADMAP U115).
@@ -538,6 +546,8 @@ impl<'s, 't> Walker<'s, 't> {
             launch: None,
             dyn_shared: 0,
             source_constants_only: false,
+            explicit_args: Vec::new(),
+            pending_consts: Vec::new(),
             null_buffers: HashSet::new(),
             buffer_alignments: HashMap::new(),
             textures: HashMap::new(),

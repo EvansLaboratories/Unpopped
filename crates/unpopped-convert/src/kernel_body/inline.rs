@@ -68,11 +68,17 @@ impl<'s, 't> Walker<'s, 't> {
         name: &str,
         out: &mut Vec<Stmt>,
     ) -> R<Option<(ScalarExpr, E)>> {
-        let Some(&func) = self.functions.get(name) else {
-            return self.not_yet(
-                call,
-                self.unexpanded_or(name, format!("a call to `{name}`")),
-            );
+        let func = match self.functions.get(name) {
+            Some(&func) => func,
+            None => match self.explicit_template_target(call, name) {
+                Some(func) => func,
+                None => {
+                    return self.not_yet(
+                        call,
+                        self.unexpanded_or(name, format!("a call to `{name}`")),
+                    );
+                }
+            },
         };
         let func = self.pick_overload(call, name, func)?;
         self.inline_function(call, func, name, None, out)
@@ -137,6 +143,16 @@ impl<'s, 't> Walker<'s, 't> {
             );
         }
         let mut bound = HashMap::new();
+        // a non-type template parameter the call wrote (`f<256>(..)`) is a constant of the body
+        for (cname, v, ty) in std::mem::take(&mut self.pending_consts) {
+            let local = self.new_local(ty);
+            out.push(Stmt::Let {
+                local,
+                init: ScalarExpr::ConstInt(i128::from(v), ty),
+            });
+            self.known.insert(local, i128::from(v));
+            bound.insert(cname, Sym::Scalar(local, ty, Fixed::No));
+        }
         if let Some(inst) = this {
             // inside a method the instance's own fields are in scope by name
             for (n, s) in &inst.fields {
@@ -242,9 +258,15 @@ impl<'s, 't> Walker<'s, 't> {
             return self.not_yet(call, VOLATILE.to_string());
         }
         let bindings = deduced.bindings;
+        self.pending_consts = deduced.constants;
         let saved_aliases = (!bindings.is_empty()).then(|| self.type_aliases.clone());
-        self.type_aliases.extend(bindings);
+        self.type_aliases.extend(bindings.iter().cloned());
+        // a parameter bound to a struct is also a way to call its static members (`TileT::rows()`)
+        let saved_functions = self.bind_struct_members(&bindings);
         let r = self.inline_body(call, func, name, this, out);
+        if let Some(saved) = saved_functions {
+            self.functions = saved;
+        }
         if let Some(saved) = saved_aliases {
             self.type_aliases = saved;
         }
@@ -826,10 +848,11 @@ fn scalar_result(r: Option<Returned>) -> Option<(ScalarExpr, E)> {
 /// The parameter list of a function or method (a conversion operator keeps it one level down).
 pub(super) fn callee_params(func: Node<'_>) -> Option<Node<'_>> {
     let d = func.child_by_field_name("declarator")?;
-    let d = if d.kind() == "operator_cast" {
-        d.child_by_field_name("declarator")?
-    } else {
-        d
+    let d = match d.kind() {
+        "operator_cast" => d.child_by_field_name("declarator")?,
+        // `T& f(...)`: the reference wraps the function declarator
+        "reference_declarator" => d.named_child(0)?,
+        _ => d,
     };
     d.child_by_field_name("parameters")
 }
