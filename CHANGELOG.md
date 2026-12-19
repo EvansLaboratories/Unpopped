@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.9` — a template argument written as a file-scope constant or arithmetic over one binds in a call whose other parameters are deduced (U19)
+
+`put<SCALE * 2>(y, x)` and `tile_load_row_major<THREADS>(tile, src, stride)` (a named `constexpr` as the written argument) now bind the argument as a constant of the body; before, only a literal integer was read. A name that is no integer constant declines by name. Checked on the oracle (`tests/kernel_body_explicit_named_arg.rs`).
+
+---
+
 ## `0.146.8` — a struct array field sized by arithmetic over file-scope constants lifts (`float data[ROWS][COLS + 1];`) (U19)
 
 The extent of a struct array field may be integer arithmetic over literals and file-scope `constexpr` names, as a class template with named-constant arguments produces. A name that is not a constant integer declines by name. Checked on the oracle (`tests/kernel_body_array_extent_expr.rs`).
