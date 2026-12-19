@@ -173,10 +173,10 @@ impl<'s, 't> Walker<'s, 't> {
         if param.is_type {
             return Ok(Explicit::Type(self.resolve_alias_text(written)));
         }
-        let Ok(v) = written.trim().parse::<i64>() else {
+        let Some(v) = self.constant_text(written, call)? else {
             return self.not_yet(
                 call,
-                format!("`{name}` with the template argument `{written}`, which is not a literal integer"),
+                format!("`{name}` with the template argument `{written}`, which is not an integer constant"),
             );
         };
         Ok(Explicit::Value(v, self.ctype(&param.ty).unwrap_or(E::I32)))
