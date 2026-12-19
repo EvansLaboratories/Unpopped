@@ -171,3 +171,61 @@ template <typename T, typename A>\n__global__ void k(T* out, const T* in) {\n\
     // four complex values (1+2i) ... (7+8i) sum to 16 + 20i, in thread 0
     assert_eq!(&run(&k, 2)[..2], &[16.0, 20.0]);
 }
+
+#[test]
+fn a_qualified_call_of_a_helper_returning_a_vector() {
+    let helpers = "namespace ns { namespace inner {\n\
+__device__ float2 add2(float2 a, float2 b) { return make_float2(a.x + b.x, a.y + b.y); }\n\
+} }\n";
+    for call in [
+        "ns::inner::add2(in[0], in[1])",
+        "inner::add2(in[0], in[1])",
+        "::ns::inner::add2(in[0], in[1])",
+    ] {
+        let k = lift(&format!(
+            "{helpers}void k(float2* out, const float2* in) {{ out[0] = {call}; }}"
+        ))
+        .expect("lifts");
+        assert_eq!(&run(&k, 8)[..2], &[4.0, 6.0], "{call}");
+    }
+}
+
+/// Two `__half2` values, 1 and 2 in the first, 3 and 4 in the second, as half-precision bits.
+fn halves() -> Vec<KernelArg> {
+    let bits = [0x3C00u16, 0x4000, 0x4200, 0x4400];
+    vec![
+        KernelArg::Buffer(TypedBuffer::from_f16_bits(&[4], &[0; 4])),
+        KernelArg::Buffer(TypedBuffer::from_f16_bits(&[4], &bits)),
+    ]
+}
+
+#[test]
+fn qualified_packed_half_helpers_lift_and_a_fused_one_declines() {
+    let helpers = "namespace baracuda { namespace hmath {\n\
+__device__ __half2 hadd2(__half2 a, __half2 b) { return __hadd2(a, b); }\n\
+__device__ __half2 hmul2(__half2 a, __half2 b) { return __hmul2(a, b); }\n\
+__device__ __half2 hfma2(__half2 a, __half2 b, __half2 c) { return __hfma2(a, b, c); }\n\
+} }\n";
+    let src = |body: &str| {
+        format!(
+            "{helpers}void k(__half2* y, const __half2* x) {{ namespace hm = baracuda::hmath; {body} }}"
+        )
+    };
+    let k = lift(&src(
+        "y[0] = hm::hadd2(x[0], x[1]); y[1] = baracuda::hmath::hmul2(x[0], x[1]);",
+    ))
+    .expect("lifts");
+    let mut args = halves();
+    run_launch(&k, &mut args).expect("runs");
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    // (1, 2) + (3, 4) and (1, 2) * (3, 4)
+    assert_eq!(o.to_f64_vec(), vec![4.0, 6.0, 3.0, 8.0]);
+    // a fused multiply-add rounds once: it is not two roundings in single precision, so it is not lifted
+    let fused = lift(&src("y[0] = hm::hfma2(x[0], x[1], x[0]);"));
+    assert!(
+        matches!(fused, Err(KernelLiftError::NotYetLifted { .. })),
+        "{fused:?}"
+    );
+}
