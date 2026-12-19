@@ -11,7 +11,7 @@
 //! the answer and is stated:** a thread first adds its own slots in order (slot 0, then 1, ...), then the threads add pairwise by
 //! halving (`sh[t] += sh[t + s]` for `s = block / 2, block / 4, ..., 1`), and the result is `sh[0]`, read by every thread.
 //! **A tile is a value**, not a view of a tensor: there is no operator that decomposes a tensor into tiles, and no layout is
-//! assigned, converted or propagated. `dot` and `trans` exist so a front end can say them, and are declined by name.
+//! assigned, converted or propagated. `dot` exists so a front end can say it, and is declined by name; `trans` (slice 2) is the one conversion, through `Shared`.
 //!
 //! **Why every add of the sum is its own statement.** The launch oracle evaluates an expression at `f64` and rounds once per
 //! statement (`kernel_eval`'s `settle`), as serial C does for a `float` variable. A nested `(a + b) + c` is therefore not the same
@@ -107,9 +107,10 @@ pub enum TileExpr {
     RowReduce(TileReduce, Box<TileExpr>),
     /// Each element becomes the reduction of its **column**, folded top to bottom from row 0, on every element of that column.
     ColReduce(TileReduce, Box<TileExpr>),
-    /// A matrix product of two tiles. **Declined by name** in this slice.
+    /// A matrix product of two tiles. **Declined by name.**
     Dot(Box<TileExpr>, Box<TileExpr>),
-    /// A transpose. **Declined by name** in this slice (it needs a layout conversion).
+    /// A transpose: a tile of `rows x cols` becomes one of `cols x rows` (`f32` or `u32`). The lowering is one `Shared` array
+    /// written in element order, a `Barrier`, read at the swapped index, then a `Barrier`; there is no choice of layout.
     Trans(Box<TileExpr>),
 }
 
@@ -206,9 +207,9 @@ impl TileProgram {
     }
 }
 
-type Kinds = Vec<Option<TileKind>>;
+pub(super) type Kinds = Vec<Option<TileKind>>;
 
-fn var_slot(vars: &mut Kinds, v: u32) -> &mut Option<TileKind> {
+pub(super) fn var_slot(vars: &mut Kinds, v: u32) -> &mut Option<TileKind> {
     let i = v as usize;
     if vars.len() <= i {
         vars.resize(i + 1, None);
@@ -217,7 +218,7 @@ fn var_slot(vars: &mut Kinds, v: u32) -> &mut Option<TileKind> {
 }
 
 /// The kind of `e`, or why it is refused.
-fn kind_of(p: &TileProgram, vars: &Kinds, e: &TileExpr) -> Result<TileKind, TileError> {
+pub(super) fn kind_of(p: &TileProgram, vars: &Kinds, e: &TileExpr) -> Result<TileKind, TileError> {
     use TileExpr as X;
     let same = |a: &X, b: &X, why: &'static str| same_kind(p, vars, a, b, why);
     match e {
@@ -268,8 +269,65 @@ fn kind_of(p: &TileProgram, vars: &Kinds, e: &TileExpr) -> Result<TileKind, Tile
                 "an axis reduction of a tile that is not `f32`",
             )),
         },
-        X::Dot(..) | X::Trans(_) => Err(declined(e)),
+        X::Trans(a) => match kind_of(p, vars, a)? {
+            TileKind::Bool => Err(TileError::Malformed(
+                "a transpose of a predicate tile (turn it into a value with `where` first)",
+            )),
+            k => Ok(k),
+        },
+        X::Dot(..) => Err(declined(e)),
     }
+}
+
+/// The shape of a tile, as its column count; [`FLAT`] for a tile with no shape of its own (an index, a constant, a scalar), which
+/// takes the shape of whatever it meets.
+pub(super) type Shape = u32;
+
+/// The shape of a tile with none of its own.
+pub(super) const FLAT: Shape = 0;
+
+/// `s`, or the program's own shape when `s` is [`FLAT`].
+pub(super) fn resolve(p: &TileProgram, s: Shape) -> Shape {
+    if s == FLAT { p.cols } else { s }
+}
+
+fn meet(a: Shape, b: Shape) -> Result<Shape, TileError> {
+    match (a, b) {
+        (FLAT, s) | (s, FLAT) => Ok(s),
+        (x, y) if x == y => Ok(x),
+        _ => Err(TileError::Malformed(
+            "tiles of different shapes meet in one operation (transpose one of them back)",
+        )),
+    }
+}
+
+/// The shape of `e`, or why two shapes cannot meet. `shapes` holds the shape of each bound tile variable.
+pub(super) fn shape_of(
+    p: &TileProgram,
+    shapes: &[Shape],
+    e: &TileExpr,
+) -> Result<Shape, TileError> {
+    use TileExpr as X;
+    let sh = |a: &X| shape_of(p, shapes, a);
+    Ok(match e {
+        X::Var(v) => shapes.get(*v as usize).copied().unwrap_or(FLAT),
+        X::Arange | X::ProgramId | X::Scalar(_) | X::ConstF(_) | X::ConstU(_) => FLAT,
+        X::Row | X::Col => p.cols,
+        X::Add(a, b) | X::Sub(a, b) | X::Mul(a, b) | X::Lt(a, b) => meet(sh(a)?, sh(b)?)?,
+        X::Where(c, a, b) => meet(meet(sh(c)?, sh(a)?)?, sh(b)?)?,
+        X::Load { offsets, mask, .. } => {
+            let m = mask.as_deref().map_or(Ok(FLAT), sh)?;
+            // data loaded through shapeless offsets is a tile of the program's own shape
+            resolve(p, meet(sh(offsets)?, m)?)
+        }
+        X::Sum(a) | X::Max(a) | X::Min(a) | X::Prod(a) => {
+            sh(a)?;
+            FLAT
+        }
+        X::RowReduce(_, a) | X::ColReduce(_, a) => resolve(p, sh(a)?),
+        X::Trans(a) => p.tile / resolve(p, sh(a)?),
+        X::Dot(a, b) => meet(sh(a)?, sh(b)?)?,
+    })
 }
 
 /// A `where` over a predicate and two tiles of one kind.
@@ -301,12 +359,9 @@ fn same_kind(
     }
 }
 
-/// The named decline of `dot` and of `trans`.
-pub(super) fn declined(e: &TileExpr) -> TileError {
-    TileError::Declined(match e {
-        TileExpr::Dot(..) => "dot: a matrix product of tiles is not lowered in this slice",
-        _ => "trans: a transpose needs a layout conversion, which this slice does not do",
-    })
+/// The named decline of `dot`.
+pub(super) fn declined(_: &TileExpr) -> TileError {
+    TileError::Declined("dot: a matrix product of tiles is not lowered in this slice")
 }
 
 fn buffer_param(p: &TileProgram, i: u32, store: bool) -> Result<(), TileError> {
@@ -366,10 +421,16 @@ pub fn check_tile_program(p: &TileProgram) -> Result<(), TileError> {
         ));
     }
     let mut vars: Kinds = Vec::new();
+    let mut shapes: Vec<Shape> = Vec::new();
     for s in &p.body {
         match s {
             TileStmt::Let(v, e) => {
                 let kind = kind_of(p, &vars, e)?;
+                let shape = shape_of(p, &shapes, e)?;
+                if shapes.len() <= *v as usize {
+                    shapes.resize(*v as usize + 1, FLAT);
+                }
+                shapes[*v as usize] = shape;
                 *var_slot(&mut vars, *v) = Some(kind);
             }
             TileStmt::Store {
@@ -383,6 +444,13 @@ pub fn check_tile_program(p: &TileProgram) -> Result<(), TileError> {
                 if kind_of(p, &vars, value)? != TileKind::F32 {
                     return Err(TileError::Malformed("a stored value that is not `f32`"));
                 }
+                let m = mask
+                    .as_ref()
+                    .map_or(Ok(FLAT), |m| shape_of(p, &shapes, m))?;
+                meet(
+                    meet(shape_of(p, &shapes, offsets)?, shape_of(p, &shapes, value)?)?,
+                    m,
+                )?;
             }
         }
     }
