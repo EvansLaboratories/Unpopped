@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.10` — ROADMAP text brought to current state: U9c, the U19 open items each with a blocker, the pointer-to-struct local decline (docs only)
+
+U9c is rewritten as built, with what is declined by name; the U19 row lists its open items with their blockers and records which earlier open items are built since. No code change.
+
+---
+
 ## `0.146.9` — a template argument written as a file-scope constant or arithmetic over one binds in a call whose other parameters are deduced (U19)
 
 `put<SCALE * 2>(y, x)` and `tile_load_row_major<THREADS>(tile, src, stride)` (a named `constexpr` as the written argument) now bind the argument as a constant of the body; before, only a literal integer was read. A name that is no integer constant declines by name. Checked on the oracle (`tests/kernel_body_explicit_named_arg.rs`).
