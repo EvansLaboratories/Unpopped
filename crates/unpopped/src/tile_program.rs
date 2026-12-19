@@ -230,12 +230,7 @@ pub(super) fn kind_of(p: &TileProgram, vars: &Kinds, e: &TileExpr) -> Result<Til
                 "a tile variable used before it is bound",
             )),
         X::Arange | X::ProgramId | X::ConstU(_) => Ok(TileKind::U32),
-        X::Scalar(i) => match p.params.get(*i as usize) {
-            Some(TileParam::Scalar { .. }) => Ok(TileKind::U32),
-            _ => Err(TileError::Malformed(
-                "a scalar read of a parameter that is not a scalar",
-            )),
-        },
+        X::Scalar(i) => scalar_kind(p, *i),
         X::ConstF(_) => Ok(TileKind::F32),
         X::Add(a, b) | X::Sub(a, b) | X::Mul(a, b) => same(
             a,
@@ -251,24 +246,17 @@ pub(super) fn kind_of(p: &TileProgram, vars: &Kinds, e: &TileExpr) -> Result<Til
             offsets,
             mask,
             ..
-        } => {
-            buffer_param(p, *buffer, false)?;
-            offsets_ok(p, vars, offsets, mask.as_deref())?;
-            Ok(TileKind::F32)
-        }
-        X::Sum(a) | X::Max(a) | X::Min(a) | X::Prod(a) => match kind_of(p, vars, a)? {
-            TileKind::F32 => Ok(TileKind::F32),
-            _ => Err(TileError::Malformed(
-                "a whole-tile reduction of a tile that is not `f32`",
-            )),
-        },
+        } => load_kind(p, vars, *buffer, offsets, mask.as_deref()),
+        X::Sum(a) | X::Max(a) | X::Min(a) | X::Prod(a) => f32_only(
+            p,
+            vars,
+            a,
+            "a whole-tile reduction of a tile that is not `f32`",
+        ),
         X::Row | X::Col => Ok(TileKind::U32),
-        X::RowReduce(_, a) | X::ColReduce(_, a) => match kind_of(p, vars, a)? {
-            TileKind::F32 => Ok(TileKind::F32),
-            _ => Err(TileError::Malformed(
-                "an axis reduction of a tile that is not `f32`",
-            )),
-        },
+        X::RowReduce(_, a) | X::ColReduce(_, a) => {
+            f32_only(p, vars, a, "an axis reduction of a tile that is not `f32`")
+        }
         X::Trans(a) => match kind_of(p, vars, a)? {
             TileKind::Bool => Err(TileError::Malformed(
                 "a transpose of a predicate tile (turn it into a value with `where` first)",
@@ -276,6 +264,40 @@ pub(super) fn kind_of(p: &TileProgram, vars: &Kinds, e: &TileExpr) -> Result<Til
             k => Ok(k),
         },
         X::Dot(..) => Err(declined(e)),
+    }
+}
+
+fn load_kind(
+    p: &TileProgram,
+    vars: &Kinds,
+    buffer: u32,
+    offsets: &TileExpr,
+    mask: Option<&TileExpr>,
+) -> Result<TileKind, TileError> {
+    buffer_param(p, buffer, false)?;
+    offsets_ok(p, vars, offsets, mask)?;
+    Ok(TileKind::F32)
+}
+
+fn scalar_kind(p: &TileProgram, i: u32) -> Result<TileKind, TileError> {
+    match p.params.get(i as usize) {
+        Some(TileParam::Scalar { .. }) => Ok(TileKind::U32),
+        _ => Err(TileError::Malformed(
+            "a scalar read of a parameter that is not a scalar",
+        )),
+    }
+}
+
+/// `f32` when `a` is an `f32` tile, else `why`.
+fn f32_only(
+    p: &TileProgram,
+    vars: &Kinds,
+    a: &TileExpr,
+    why: &'static str,
+) -> Result<TileKind, TileError> {
+    match kind_of(p, vars, a)? {
+        TileKind::F32 => Ok(TileKind::F32),
+        _ => Err(TileError::Malformed(why)),
     }
 }
 

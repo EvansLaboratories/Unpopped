@@ -115,21 +115,34 @@ impl Lower<'_> {
             }
             X::Row | X::Col => self.row_or_col(matches!(e, X::Row), self.p.cols),
             X::RowReduce(op, a) | X::ColReduce(op, a) => {
-                let x = self.slots_of(a)?;
-                let cols = self.cols_of(a)?;
-                self.axis_reduce(*op, matches!(e, X::RowReduce(..)), &x, cols)
+                self.axis_of(*op, matches!(e, X::RowReduce(..)), a)?
             }
-            X::Trans(a) => {
-                let x = self.slots_of(a)?;
-                let cols = self.cols_of(a)?;
-                let elem = match kind_of(self.p, &self.kinds, a)? {
-                    TileKind::U32 => U32,
-                    _ => F32,
-                };
-                self.transpose(&x, cols, elem)
-            }
+            X::Trans(a) => self.trans_of(a)?,
             X::Dot(..) => return Err(declined(e)),
         })
+    }
+
+    /// An axis reduction of `a`.
+    fn axis_of(
+        &mut self,
+        op: TileReduce,
+        rows_axis: bool,
+        a: &TileExpr,
+    ) -> Result<Vec<ScalarExpr>, TileError> {
+        let x = self.slots_of(a)?;
+        let cols = self.cols_of(a)?;
+        Ok(self.axis_reduce(op, rows_axis, &x, cols))
+    }
+
+    /// A transpose of `a`.
+    fn trans_of(&mut self, a: &TileExpr) -> Result<Vec<ScalarExpr>, TileError> {
+        let x = self.slots_of(a)?;
+        let cols = self.cols_of(a)?;
+        let elem = match kind_of(self.p, &self.kinds, a)? {
+            TileKind::U32 => U32,
+            _ => F32,
+        };
+        Ok(self.transpose(&x, cols, elem))
     }
 
     /// The columns of `e`'s tile.

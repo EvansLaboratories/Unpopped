@@ -320,6 +320,16 @@ pub fn interpret(p: &TileProgram, grid: u32, args: &mut [TileArg]) -> Result<(),
     Ok(())
 }
 
+/// Bind tile variable `v` to a tile and its shape.
+fn bind(vars: &mut Vec<Option<Tile>>, shapes: &mut Vec<Shape>, v: u32, (t, shape): (Tile, Shape)) {
+    if vars.len() <= v as usize {
+        vars.resize(v as usize + 1, None);
+        shapes.resize(v as usize + 1, FLAT);
+    }
+    vars[v as usize] = Some(t);
+    shapes[v as usize] = shape;
+}
+
 /// One block's statements, in order.
 fn run_block(p: &TileProgram, pid: u32, args: &mut [TileArg]) -> Result<(), TileError> {
     let mut vars: Vec<Option<Tile>> = Vec::new();
@@ -335,12 +345,8 @@ fn run_block(p: &TileProgram, pid: u32, args: &mut [TileArg]) -> Result<(), Tile
                     pid,
                 }
                 .eval(e)?;
-                if vars.len() <= *v as usize {
-                    vars.resize(*v as usize + 1, None);
-                    shapes.resize(*v as usize + 1, FLAT);
-                }
-                shapes[*v as usize] = shape_of(p, &shapes, e)?;
-                vars[*v as usize] = Some(t);
+                let shape = shape_of(p, &shapes, e)?;
+                bind(&mut vars, &mut shapes, *v, (t, shape));
             }
             TileStmt::Store {
                 buffer,
