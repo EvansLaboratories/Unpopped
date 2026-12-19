@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.5` — the U19 census rerun at 0.146.3 with a same-corpus control
+
+Adds a dated section to `docs/census-cuda-walls-2026-12-16.md`: the walker at 0.143.2 and at 0.146.3 run with one tool, one corpus (Baracuda `f3e28d6a`) and the same flags: real instantiations lifted 2041 of 2156 then 2097 of 2156, kernels whose every instantiation lifts 399 then 420. Names the tool deviation and the shas. Docs only.
+
+---
+
 ## `0.146.4` — a namespace-qualified call of a helper that returns a vector (U19)
 
 A call such as `hm::hadd2(x[0], x[1])` or `baracuda::hmath::hmul2(a, b)` of a function this source defines that returns a vector (`float2`, `__half2`, `cuFloatComplex`) is the function by its short name, as it already was for a helper that returns a scalar. The vector path did not drop the namespace, so the census kernel `packed` in `tests/helper_instantiation/hmath.cu` declined at its first call. `__hadd2` and `__hmul2` through the qualified helpers run on the oracle (1,2 and 3,4 give 4,6 and 3,8); `__hfma2` is not supported and declines by name. One seeded mutation (the short name dropped) turns both new tests red (`cargo test`, jobs=1).
