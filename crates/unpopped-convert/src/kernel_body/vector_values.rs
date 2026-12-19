@@ -82,9 +82,10 @@ impl<'s, 't> Walker<'s, 't> {
     /// A call to a function of this source that returns this vector type. When its body is one `return`, the arguments are
     /// bound to the parameters and the returned expression is the value; any other body is inlined as a statement list.
     fn vector_helper_call(&mut self, call: Node<'_>, shape: (E, u8)) -> R<Option<Vec<ScalarExpr>>> {
+        // a qualified call (`hm::hadd2(a, b)`) is the function by its short name, as the walker is namespace-blind
         let Some(name) = call
             .child_by_field_name("function")
-            .map(|f| text(f, self.src))
+            .map(|f| self.short_callee(text(f, self.src)))
             .filter(|n| self.defines(n))
         else {
             return Ok(None);
