@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The reference interpreter of a [`TileProgram`](super::TileProgram): the program run directly on arrays.
 
-use super::{TileError, TileExpr, TileProgram, TileStmt, check_tile_program, declined};
+use super::{TileError, TileExpr, TileProgram, TileReduce, TileStmt, check_tile_program, declined};
 
 /// An argument of [`interpret`].
 #[derive(Clone, Debug, PartialEq)]
@@ -70,8 +70,30 @@ impl Cx<'_> {
                 mask,
                 other,
             } => self.load(*buffer, offsets, mask.as_deref(), *other)?,
+            X::Row => Tile::U((0..self.p.tile).map(|i| i / self.p.cols).collect()),
+            X::Col => Tile::U((0..self.p.tile).map(|i| i % self.p.cols).collect()),
+            X::RowReduce(op, a) | X::ColReduce(op, a) => match self.eval(a)? {
+                Tile::F(x) => Tile::F(axis_fold(
+                    *op,
+                    matches!(e, X::RowReduce(..)),
+                    &x,
+                    self.p.cols as usize,
+                )),
+                _ => {
+                    return Err(TileError::Malformed(
+                        "an axis reduction of a tile that is not `f32`",
+                    ));
+                }
+            },
             X::Sum(a) | X::Max(a) | X::Min(a) | X::Prod(a) => match self.eval(a)? {
-                Tile::F(x) => Tile::F(vec![tree_fold(e, &x, self.p.block as usize); n]),
+                Tile::F(x) => Tile::F(vec![
+                    tree_fold(
+                        e.whole_reduction().unwrap_or(TileReduce::Sum),
+                        &x,
+                        self.p.block as usize
+                    );
+                    n
+                ]),
                 _ => {
                     return Err(TileError::Malformed(
                         "a whole-tile reduction of a tile that is not `f32`",
@@ -179,7 +201,7 @@ fn arith_u(e: &TileExpr, a: u32, b: u32) -> u32 {
 /// `t + block`, ...), then the threads add pairwise by halving; the result is thread 0's.
 /// One step of a whole-tile reduction, `a` the operand earlier in the tree. `Max`/`Min` follow the IR rule: a NaN wins (the first
 /// one), and on a tie, `-0.0` against `+0.0` included, `a` is kept.
-fn fold(op: &TileExpr, a: f32, b: f32) -> f32 {
+fn fold(op: TileReduce, a: f32, b: f32) -> f32 {
     let keep_a = |better: bool| {
         if a.is_nan() || b.is_nan() {
             a.is_nan()
@@ -188,28 +210,50 @@ fn fold(op: &TileExpr, a: f32, b: f32) -> f32 {
         }
     };
     match op {
-        TileExpr::Max(_) => {
+        TileReduce::Max => {
             if keep_a(a >= b) {
                 a
             } else {
                 b
             }
         }
-        TileExpr::Min(_) => {
+        TileReduce::Min => {
             if keep_a(a <= b) {
                 a
             } else {
                 b
             }
         }
-        TileExpr::Prod(_) => a * b,
-        _ => a + b,
+        TileReduce::Prod => a * b,
+        TileReduce::Sum => a + b,
     }
+}
+
+/// An axis reduction of a row-major tile of `cols` columns, in the stated sequential order (left to right along a row, top to
+/// bottom down a column), the result on every element of the row or column.
+fn axis_fold(op: TileReduce, rows_axis: bool, x: &[f32], cols: usize) -> Vec<f32> {
+    let rows = x.len() / cols;
+    let mut out = vec![0.0; x.len()];
+    if rows_axis {
+        for r in 0..rows {
+            let line = &x[r * cols..(r + 1) * cols];
+            let acc = line[1..].iter().fold(line[0], |a, v| fold(op, a, *v));
+            out[r * cols..(r + 1) * cols].fill(acc);
+        }
+    } else {
+        for c in 0..cols {
+            let acc = (1..rows).fold(x[c], |a, r| fold(op, a, x[r * cols + c]));
+            for r in 0..rows {
+                out[r * cols + c] = acc;
+            }
+        }
+    }
+    out
 }
 
 /// The whole-tile reduction `op` in the stated order: a thread folds its own slots in order, then the threads fold pairwise by
 /// halving.
-fn tree_fold(op: &TileExpr, x: &[f32], block: usize) -> f32 {
+fn tree_fold(op: TileReduce, x: &[f32], block: usize) -> f32 {
     let mut sh: Vec<f32> = (0..block)
         .map(|t| {
             let mut acc = x[t];

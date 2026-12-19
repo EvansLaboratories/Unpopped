@@ -98,10 +98,45 @@ pub enum TileExpr {
     Min(Box<TileExpr>),
     /// The product of every element of an `f32` tile, in the stated tree order of [`Self::Sum`].
     Prod(Box<TileExpr>),
+    /// The row of each element (`u32`): element `e` of a tile of `cols` columns is in row `e / cols`.
+    Row,
+    /// The column of each element (`u32`): `e % cols`.
+    Col,
+    /// Each element becomes the reduction of its **row**, folded left to right from column 0 (a stated sequential order, not a
+    /// tree), on every element of that row. The result has the shape of the operand (an `f32` tile).
+    RowReduce(TileReduce, Box<TileExpr>),
+    /// Each element becomes the reduction of its **column**, folded top to bottom from row 0, on every element of that column.
+    ColReduce(TileReduce, Box<TileExpr>),
     /// A matrix product of two tiles. **Declined by name** in this slice.
     Dot(Box<TileExpr>, Box<TileExpr>),
     /// A transpose. **Declined by name** in this slice (it needs a layout conversion).
     Trans(Box<TileExpr>),
+}
+
+/// How a reduction combines two elements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileReduce {
+    /// Sum.
+    Sum,
+    /// Largest: a NaN wins (the first), and a tie keeps the earlier operand (the IR's `Max`).
+    Max,
+    /// Smallest, as `Max` (the IR's `Min`).
+    Min,
+    /// Product.
+    Prod,
+}
+
+impl TileExpr {
+    /// The reduction a whole-tile `Sum`, `Max`, `Min` or `Prod` stands for.
+    pub(crate) fn whole_reduction(&self) -> Option<TileReduce> {
+        match self {
+            Self::Sum(_) => Some(TileReduce::Sum),
+            Self::Max(_) => Some(TileReduce::Max),
+            Self::Min(_) => Some(TileReduce::Min),
+            Self::Prod(_) => Some(TileReduce::Prod),
+            _ => None,
+        }
+    }
 }
 
 /// A statement of a [`TileProgram`].
@@ -133,6 +168,9 @@ pub struct TileProgram {
     pub block: u32,
     /// Elements per tile: a positive multiple of `block`.
     pub tile: u32,
+    /// Columns of the tile, which is `tile / cols` rows of `cols` elements in row-major order (element `e` is row `e / cols`,
+    /// column `e % cols`). A positive divisor of `tile`; [`TileProgram::new`] sets it to `tile` (one row).
+    pub cols: u32,
     /// The statements.
     pub body: Vec<TileStmt>,
 }
@@ -155,8 +193,16 @@ impl TileProgram {
             params,
             block,
             tile,
+            cols: tile,
             body: Vec::new(),
         }
+    }
+
+    /// The same program with a tile of `cols` columns.
+    #[must_use]
+    pub fn with_cols(mut self, cols: u32) -> Self {
+        self.cols = cols;
+        self
     }
 }
 
@@ -213,6 +259,13 @@ fn kind_of(p: &TileProgram, vars: &Kinds, e: &TileExpr) -> Result<TileKind, Tile
             TileKind::F32 => Ok(TileKind::F32),
             _ => Err(TileError::Malformed(
                 "a whole-tile reduction of a tile that is not `f32`",
+            )),
+        },
+        X::Row | X::Col => Ok(TileKind::U32),
+        X::RowReduce(_, a) | X::ColReduce(_, a) => match kind_of(p, vars, a)? {
+            TileKind::F32 => Ok(TileKind::F32),
+            _ => Err(TileError::Malformed(
+                "an axis reduction of a tile that is not `f32`",
             )),
         },
         X::Dot(..) | X::Trans(_) => Err(declined(e)),
@@ -305,6 +358,11 @@ pub fn check_tile_program(p: &TileProgram) -> Result<(), TileError> {
     if p.tile == 0 || p.tile % p.block != 0 {
         return Err(TileError::Malformed(
             "the tile length is not a positive multiple of the block size",
+        ));
+    }
+    if p.cols == 0 || p.tile % p.cols != 0 {
+        return Err(TileError::Malformed(
+            "the tile length is not a multiple of the column count",
         ));
     }
     let mut vars: Kinds = Vec::new();
