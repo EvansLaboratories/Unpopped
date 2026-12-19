@@ -88,7 +88,6 @@ fn run_both(p: &TileProgram, grid: u32, x: &[f32]) -> Vec<f32> {
     kernel
 }
 
-
 /// Block size, rows, columns: square, wide, tall, one row, one column, and more than one slot per thread.
 const SHAPES: [(u32, u32, u32); 8] = [
     (4, 4, 4),
@@ -138,7 +137,11 @@ fn transposing_twice_is_the_identity() {
     for (block, rows, cols) in SHAPES {
         let x = data((rows * cols) as usize);
         let p = map_program(block, rows, cols, |v| X::Trans(b(X::Trans(b(v)))));
-        assert_eq!(bits(&run_both(&p, 1, &x)), bits(&x), "{block} {rows}x{cols}");
+        assert_eq!(
+            bits(&run_both(&p, 1, &x)),
+            bits(&x),
+            "{block} {rows}x{cols}"
+        );
     }
 }
 
@@ -237,14 +240,15 @@ fn a_u32_tile_transposes_as_an_f32_tile_does() {
     ];
     let x = data(tile as usize);
     let got = run_both(&p, 1, &x);
-    assert_eq!(bits(&got), bits(&expect_trans(&x, rows as usize, cols as usize)));
+    assert_eq!(
+        bits(&got),
+        bits(&expect_trans(&x, rows as usize, cols as usize))
+    );
 }
 
 #[test]
 fn refusals_have_an_accepted_control_beside_each() {
-    let ok = |f: &dyn Fn(X) -> X, rows, cols| {
-        check_tile_program(&map_program(4, rows, cols, |v| f(v)))
-    };
+    let ok = |f: &dyn Fn(X) -> X, rows, cols| check_tile_program(&map_program(4, rows, cols, f));
     // dot is still declined by name
     assert!(matches!(
         ok(&|v| X::Dot(b(v.clone()), b(v)), 2, 4),
@@ -283,5 +287,8 @@ fn the_lowered_transpose_is_one_array_and_two_barriers() {
         .iter()
         .filter(|s| matches!(s, Stmt::Barrier { .. }))
         .count();
-    assert_eq!(barriers, 2, "a barrier after the write phase and one after the read phase");
+    assert_eq!(
+        barriers, 2,
+        "a barrier after the write phase and one after the read phase"
+    );
 }
