@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.8` — a struct array field sized by arithmetic over file-scope constants lifts (`float data[ROWS][COLS + 1];`) (U19)
+
+The extent of a struct array field may be integer arithmetic over literals and file-scope `constexpr` names, as a class template with named-constant arguments produces. A name that is not a constant integer declines by name. Checked on the oracle (`tests/kernel_body_array_extent_expr.rs`).
+
+---
+
 ## `0.146.7` — a pointer stored in an array whose base has another element type (a byte buffer viewed as `T`) declines by name instead of lifting an invalid pointer (U19)
 
 A pointer into a byte buffer or allocation, viewed as `float*` at a known whole-element offset and stored in an array of pointers, lifted to a pointer the checker rejected as `Invalid`. It now declines by name: an IR pointer is typed by its base. A wrapping integer conversion of an offset also keeps its alignment divisor.
