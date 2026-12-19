@@ -115,6 +115,14 @@ impl<'s, 't> Walker<'s, 't> {
             }
         }
         let base = name.split('<').next().unwrap_or(name).trim();
+        // written arguments name only some parameters: a specialisation of the name could be the one C++ calls, and its
+        // arguments cannot be matched against the deduced types alone
+        if !explicit.is_empty() && self.has_specialisation(base) {
+            return self.not_yet(
+                call,
+                format!("`{name}` with an explicit specialisation the deduced types could pick"),
+            );
+        }
         match self.deduction_choice(func, base, &found) {
             Err(why) => self.not_yet(call, format!("`{name}` deduced, with {why}")),
             Ok(Some(spec)) => Ok(Deduced {
@@ -128,6 +136,31 @@ impl<'s, 't> Walker<'s, 't> {
                 constants,
             }),
         }
+    }
+
+    /// Whether the source has an explicit specialisation (`template <> ... f<..>(..)`) of the function template `base`.
+    fn has_specialisation(&self, base: &str) -> bool {
+        let short = base.rsplit("::").next().unwrap_or(base).trim();
+        let mut stack: Vec<Node<'t>> = self.root.into_iter().collect();
+        while let Some(n) = stack.pop() {
+            let mut c = n.walk();
+            stack.extend(n.children(&mut c));
+            if n.kind() != "function_definition" {
+                continue;
+            }
+            let id = n
+                .child_by_field_name("declarator")
+                .and_then(|d| d.child_by_field_name("declarator"));
+            if let Some(id) = id
+                && id.kind() == "template_function"
+                && id
+                    .child_by_field_name("name")
+                    .is_some_and(|i| text(i, self.src) == short)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// What one written template argument binds its parameter to: a type read through the aliases, or an integer literal.
