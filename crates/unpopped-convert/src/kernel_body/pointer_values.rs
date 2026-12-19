@@ -23,6 +23,12 @@ impl<'s, 't> Walker<'s, 't> {
             ScalarExpr::Mul(a, b) => (self.divisor(a) * self.divisor(b)).min(MAX_ALIGN),
             ScalarExpr::Add(a, b) | ScalarExpr::Sub(a, b) => self.divisor(a).min(self.divisor(b)),
             ScalarExpr::Local(l) => self.aligned.get(l).copied().unwrap_or(1),
+            // a wrapping integer conversion keeps the low bits, which are all a divisor up to `MAX_ALIGN` reads
+            ScalarExpr::Cast(inner, spec)
+                if spec.sat == unpopped::ir::Saturation::Wrap && int_range(spec.to).is_some() =>
+            {
+                self.divisor(inner)
+            }
             _ => 1,
         }
     }
@@ -348,6 +354,19 @@ impl<'s, 't> Walker<'s, 't> {
                 "a pointer stored in an array whose offset is not known to be whole elements",
             );
         };
+        // an IR pointer is typed by its base: a pointer into an allocation or buffer of another element type (a byte region
+        // viewed as `T`) has no form in a pointer array
+        let base_elem = match p.base {
+            PBase::Buffer(b) => self.buffer_element_type(b, at).ok(),
+            PBase::Alloc(a) => self.allocs.get(a as usize).map(|d| d.elem),
+            PBase::Loaded(_) => None,
+        };
+        if base_elem.is_some_and(|e| e != p.pointee) {
+            return self.not_yet(
+                at,
+                "a pointer stored in an array whose base has another element type (a byte region viewed as `T`)",
+            );
+        }
         let value = match p.base {
             PBase::Buffer(b) => Some(PtrExpr::Base {
                 base: PtrBase::Buffer(b),
