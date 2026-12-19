@@ -438,6 +438,22 @@ impl<'s, 't> Walker<'s, 't> {
     /// An array extent that is arithmetic over literals and file-scope constants: each name read as its constant value, then the
     /// whole as a literal expression.
     fn arr_expression(&mut self, written: &str, at: Node<'_>) -> R<u32> {
+        match self
+            .constant_text(written, at)?
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|v| *v > 0)
+        {
+            Some(n) => Ok(n),
+            None => self.not_yet(
+                at,
+                format!("the array size `{written}`, which is not a positive integer constant"),
+            ),
+        }
+    }
+
+    /// The value of integer arithmetic over literals and file-scope constants written as `written`; `None` when it is not
+    /// such an expression (an unbalanced parenthesis, a float), a decline when a name is no file-scope integer constant.
+    pub(super) fn constant_text(&mut self, written: &str, at: Node<'_>) -> R<Option<i64>> {
         let mut folded = String::new();
         let mut word = String::new();
         for c in written.chars().chain(std::iter::once(' ')) {
@@ -464,16 +480,7 @@ impl<'s, 't> Walker<'s, 't> {
             }
             folded.push(c);
         }
-        match super::context::literal_expression(&folded)
-            .and_then(|v| u32::try_from(v).ok())
-            .filter(|v| *v > 0)
-        {
-            Some(n) => Ok(n),
-            None => self.not_yet(
-                at,
-                format!("the array size `{written}`, which is not a positive integer constant"),
-            ),
-        }
+        Ok(super::context::literal_expression(&folded))
     }
 
     /// A loop storing zero into every element of a private array (the oracle traps a read of an unwritten one; C leaves it
