@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.146.7` — a pointer stored in an array whose base has another element type (a byte buffer viewed as `T`) declines by name instead of lifting an invalid pointer (U19)
+
+A pointer into a byte buffer or allocation, viewed as `float*` at a known whole-element offset and stored in an array of pointers, lifted to a pointer the checker rejected as `Invalid`. It now declines by name: an IR pointer is typed by its base. A wrapping integer conversion of an offset also keeps its alignment divisor.
+
+---
+
 ## `0.146.6` — the C-family walker lifts a padded shared-memory tile and its helpers: a `__shared__` struct of arrays, assignment through an `operator()` that returns a reference, explicit leading template arguments with the rest deduced, `std::is_same`, and `const S&` views (U19)
 
 A `__shared__` struct whose fields are all arrays becomes one shared allocation per field; a scalar, nested-struct or pointer field declines by name. `tile(r, c) = x` (and compound assignment) stores through an `operator()` or helper whose body is one `return <element>;`. A helper called with its leading template arguments (`load<256>(tile, src, stride)`) binds them and deduces the rest; a non-type argument is a constant of the body, and a parameter bound to a struct reaches that struct's static members. `std::is_same<A, B>::value` and `std::is_same_v` are constants over the aliases and member types in scope. `const S& view = t;` is a second name for the instance. Checked on the oracle (`tests/kernel_body_shared_tile.rs`) and on the five instantiations of Baracuda's `tile_io`.
