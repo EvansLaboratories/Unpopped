@@ -236,7 +236,7 @@ fn value_storage(
         PtrBase::Alloc(a) | PtrBase::Peer { alloc: a, .. } => Storage::Alloc(a),
     };
     match value {
-        PtrExpr::Base { base, .. } => vec![storage(*base)],
+        PtrExpr::Base { base, .. } | PtrExpr::ByteView { base, .. } => vec![storage(*base)],
         PtrExpr::FromArray { array, .. } => crate::kernel_check::pointer::array_targets(k, *array)
             .into_iter()
             .filter(|b| matches!(b, PtrBase::Buffer(_)))

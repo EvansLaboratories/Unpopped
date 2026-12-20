@@ -277,7 +277,10 @@ impl Walk<'_> {
     fn ptr_expr(&self, value: &PtrExpr, lane: bool) -> bool {
         let at = |e: &ScalarExpr| self.expr_at(e, lane);
         match value {
-            PtrExpr::Base { index, .. }
+            PtrExpr::ByteView {
+                byte_offset: index, ..
+            }
+            | PtrExpr::Base { index, .. }
             | PtrExpr::FromArray { index, .. }
             | PtrExpr::FromInt { value: index } => at(index),
             PtrExpr::Offset { from, by } => self.local_at(*from, lane) || at(by),
