@@ -47,7 +47,11 @@ fn layer(l: i128) -> Option<ScalarExpr> {
 /// Sample a buffer of shape `shape` whose texel is `100 * layer + 10 * row + column`.
 fn sample(shape: &[i64], l: i128, coords: &[f64], f: SampleFilter) -> f32 {
     let (rank, mut data) = (shape.len(), Vec::new());
-    let (rows, cols) = if rank == 3 { (shape[1], shape[2]) } else { (1, shape[1]) };
+    let (rows, cols) = if rank == 3 {
+        (shape[1], shape[2])
+    } else {
+        (1, shape[1])
+    };
     for a in 0..shape[0] {
         for r in 0..rows {
             for c in 0..cols {
@@ -66,7 +70,9 @@ fn sample(shape: &[i64], l: i128, coords: &[f64], f: SampleFilter) -> f32 {
     ];
     let _ = strides;
     run_module(&module, 0, &mut args).expect("runs");
-    let KernelArg::Buffer(out) = &args[1] else { unreachable!("a buffer") };
+    let KernelArg::Buffer(out) = &args[1] else {
+        unreachable!("a buffer")
+    };
     f32::from_le_bytes(out.bytes[..4].try_into().unwrap())
 }
 
