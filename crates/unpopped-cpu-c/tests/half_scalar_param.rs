@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A runtime scalar param on an `F16` or `Bf16` plan (ROADMAP D3): the param is declared `float` and the caller passes a float
-//! value; the plan computes in `float` and encodes once at the store (the U26 contract). Declared as the 16-bit carrier it was read
-//! as a number made of the pattern's bits, so every output was wrong. Checked through a real C compiler against the oracle, over
-//! every 16-bit input pattern.
+//! A runtime scalar param on an `F16` or `Bf16` plan (ROADMAP D3) is declared `float` and the caller passes a float value; the plan
+//! computes in `float` and encodes once at the store (the U26 contract). Every 16-bit input pattern is checked against the oracle
+//! through a real C compiler.
 
 use std::path::PathBuf;
 
