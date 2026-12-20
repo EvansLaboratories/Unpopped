@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Tile values as views: slice, `local_tile` and exact-fit partitions (CuTe 17, 22 to 25, 31; ThunderKittens 1, 3, 6, 39; Mojo 38, 39; Triton 2)
 
-Status: **built** as described under "What changed" (pm-kernels chose this design, 2026-12-13). Views are the sub-tile mechanism. The tile value of board 500 Q1 A ("a tile or tensor value in the IR") is a separate piece, built per `docs/design-tile-and-schedule-plan.md` (`TileTy` and `TileDecl` first, then the tile-value statements). CuTe 17, Mojo 38 and ThunderKittens 1 and 3 ask for the value, which a view does not provide.
+Status: **built** as described under "What changed" (pm-kernels chose this design, 2026-12-13). Views are the sub-tile mechanism. The tile value ("a tile or tensor value in the IR") is a separate piece, built per `docs/design-tile-and-schedule-plan.md` (`TileTy` and `TileDecl` first, then the tile-value statements). CuTe 17, Mojo 38 and ThunderKittens 1 and 3 ask for the value, which a view does not provide.
 
 ## What is already there
 
