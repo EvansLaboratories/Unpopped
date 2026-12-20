@@ -51,8 +51,8 @@ pub fn try_build_plan<'a>(
 
 /// [`try_build_plan`] for a caller that has checked its backend indexes K as a role set: a contraction may carry further
 /// `ContractedK` axes (the same count on both operands; the oracle sums over their product, K ascending, the first axis slowest).
-/// [`try_build_plan`] itself still refuses two `ContractedK` axes by name, because an emitter that indexes K as one axis would
-/// otherwise miscompile one silently; a backend calls this entry only after it lowers or declines the extra axes itself.
+/// [`try_build_plan`] itself still refuses two `ContractedK` axes by name; a backend that indexes K as one axis calls this entry
+/// only after it lowers or declines the extra axes.
 ///
 /// # Errors
 /// As [`try_build_plan`], except that further `ContractedK` axes are not an error.
