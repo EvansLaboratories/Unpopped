@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use unpopped::backend::GeneratedKernel;
 use unpopped::ir::{OpDef, input, param};
 use unpopped::oracle::{TypedBuffer, evaluate};
 use unpopped::{build_plan, generate};
@@ -21,14 +22,52 @@ fn half_buffer(dt: ElementKind, bits: &[u16]) -> TypedBuffer {
     TypedBuffer::from_packed_bytes(dt, &[bits.len() as i64], &bytes)
 }
 
+/// The C program: every 16-bit pattern in, the kernel called with `scale` as its param, every output printed.
+fn program(kernel: &GeneratedKernel, n: i64, scale: f64) -> String {
+    format!(
+        "{}\n#include <stdio.h>\nstatic unsigned short in0[{n}], out[{n}];\nint main(void) {{\n    long long i;\n    for (i = 0; i < {n}; ++i) {{ in0[i] = (unsigned short)i; out[i] = 0xAAAAu; }}\n    {}(in0, out, {n}, {scale:?}f);\n    for (i = 0; i < {n}; ++i) printf(\"%u\\n\", (unsigned)out[i]);\n    return 0;\n}}\n",
+        kernel.source, kernel.name
+    )
+}
+
+/// Compile and run `program`, returning the printed 16-bit outputs.
+fn run_c(cc: &cc::CCompiler, tag: &str, src: &str) -> Vec<u16> {
+    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let c_file = dir.join(format!("half_param_{tag}.c"));
+    let exe = dir.join(format!("half_param_{tag}.exe"));
+    std::fs::write(&c_file, src).expect("write");
+    cc.compile(&c_file, &exe, false)
+        .unwrap_or_else(|e| panic!("{tag}: compile: {e}"));
+    let out = std::process::Command::new(&exe).output().expect("run");
+    assert!(out.status.success(), "{tag}: exited {:?}", out.status);
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.trim().parse().expect("integer"))
+        .collect()
+}
+
+/// Indices where the kernel's output differs from the oracle's, as `(input, got)`.
+fn disagreements(have: &[f64], want: &[f64], a: &[u16], got: &[u16]) -> Vec<(u16, u16)> {
+    (0..got.len())
+        .filter(|&i| {
+            if want[i].is_nan() {
+                !have[i].is_nan()
+            } else {
+                have[i].to_bits() != want[i].to_bits()
+            }
+        })
+        .map(|i| (a[i], got[i]))
+        .collect()
+}
+
 #[test]
 fn a_half_plan_param_is_a_float_the_caller_passes() {
     let Some(cc) = find_compiler() else {
         eprintln!("SKIP a_half_plan_param_is_a_float_the_caller_passes: no host C compiler.");
         return;
     };
-    let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
-    std::fs::create_dir_all(&dir).expect("scratch dir");
     // 1.5 and 0.1 (not exact in either half: the product needs one rounding at the store)
     for (tag, dt, scale) in [
         ("f16", ElementKind::F16, 1.5f64),
@@ -36,8 +75,7 @@ fn a_half_plan_param_is_a_float_the_caller_passes() {
     ] {
         let op = OpDef::elementwise("scaleh", 1, &[dt], input(0) * param(0));
         let n = 65536i64;
-        let d = OperandDesc::new(1, &[n], &[1], dt, 2);
-        let operands = vec![d; 2];
+        let operands = vec![OperandDesc::new(1, &[n], &[1], dt, 2); 2];
         let key = structure_key(OpCategory::UnaryElementwise, &operands, ArchSku::Sm89);
         let kernel = generate(&op, &key, &CpuC);
         assert!(
@@ -45,22 +83,7 @@ fn a_half_plan_param_is_a_float_the_caller_passes() {
             "{tag}: the param must be a float:\n{}",
             kernel.source
         );
-        let src = format!(
-            "{}\n#include <stdio.h>\nstatic unsigned short in0[{n}], out[{n}];\nint main(void) {{\n    long long i;\n    for (i = 0; i < {n}; ++i) {{ in0[i] = (unsigned short)i; out[i] = 0xAAAAu; }}\n    {}(in0, out, {n}, {scale:?}f);\n    for (i = 0; i < {n}; ++i) printf(\"%u\\n\", (unsigned)out[i]);\n    return 0;\n}}\n",
-            kernel.source, kernel.name
-        );
-        let c_file = dir.join(format!("half_param_{tag}.c"));
-        let exe = dir.join(format!("half_param_{tag}.exe"));
-        std::fs::write(&c_file, &src).expect("write");
-        cc.compile(&c_file, &exe, false)
-            .unwrap_or_else(|e| panic!("{tag}: compile: {e}"));
-        let out = std::process::Command::new(&exe).output().expect("run");
-        assert!(out.status.success(), "{tag}: exited {:?}", out.status);
-        let got: Vec<u16> = String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| l.trim().parse().expect("integer"))
-            .collect();
+        let got = run_c(&cc, tag, &program(&kernel, n, scale));
         assert_eq!(got.len(), n as usize);
         let a: Vec<u16> = (0..n).map(|i| i as u16).collect();
         let plan = build_plan(&op, &key);
@@ -70,16 +93,7 @@ fn a_half_plan_param_is_a_float_the_caller_passes() {
             .unwrap()
             .to_f64_vec();
         let have = half_buffer(dt, &got).to_f64_vec();
-        let bad: Vec<_> = (0..got.len())
-            .filter(|&i| {
-                if want[i].is_nan() {
-                    !have[i].is_nan()
-                } else {
-                    have[i].to_bits() != want[i].to_bits()
-                }
-            })
-            .map(|i| (a[i], got[i]))
-            .collect();
+        let bad = disagreements(&have, &want, &a, &got);
         assert!(
             bad.is_empty(),
             "{tag}: {} of {n} outputs disagree with the oracle; first (in, got): {:04X?}",
@@ -87,11 +101,9 @@ fn a_half_plan_param_is_a_float_the_caller_passes() {
             &bad[..bad.len().min(6)]
         );
         // control: the param changed the answer (a product with 1.0 would match even if the param were ignored)
-        let unscaled = half_buffer(dt, &a).to_f64_vec();
-        assert!(
-            (0..a.len())
-                .any(|i| unscaled[i].is_finite() && unscaled[i] != 0.0 && unscaled[i] != have[i]),
-            "{tag}: the param had no effect"
-        );
+        let same = half_buffer(dt, &a).to_f64_vec();
+        let moved =
+            (0..a.len()).any(|i| same[i].is_finite() && same[i] != 0.0 && same[i] != have[i]);
+        assert!(moved, "{tag}: the param had no effect");
     }
 }
