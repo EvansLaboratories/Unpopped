@@ -6,7 +6,7 @@
 
 use super::*;
 use unpopped::ir::ReduceOp;
-use unpopped::kernel::{CollectiveKind, ShuffleMode};
+use unpopped::kernel::{CollectiveKind, ShuffleMode, VoteKind};
 
 /// The spelling of the block type, with or without its namespace alias.
 fn is_block_type(t: &str) -> bool {
@@ -337,6 +337,36 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let args = self.call_args(call);
         Some(self.shuffle_value(call, name, mode, &args))
+    }
+
+    /// `__ballot_sync(mask, p)`, `__any_sync(mask, p)`, `__all_sync(mask, p)`: a vote over the subgroup, as the IR's subgroup
+    /// `Collective::Vote`. The mask must be all ones and the launch's subgroup, when it names one, exactly 32. `None` when `name`
+    /// is not one.
+    pub(super) fn sync_vote(&mut self, call: Node<'_>, name: &str) -> Option<R<(ScalarExpr, E)>> {
+        let vote = match name {
+            "__ballot_sync" => VoteKind::Ballot,
+            "__any_sync" => VoteKind::Any,
+            "__all_sync" => VoteKind::All,
+            _ => return None,
+        };
+        let args = self.call_args(call);
+        Some((|| {
+            let [mask, p] = args.as_slice() else {
+                return self.not_yet(call, format!("`{name}` with {} argument(s)", args.len()));
+            };
+            self.check_full_shuffle(call, name, *mask, None)?;
+            let (value, vt) = self.expr(*p)?;
+            let wt = collective_type(vt);
+            let value = self.convert(value, vt, wt, *p)?;
+            let result = self.new_local(E::U32);
+            self.hoisted.push(Stmt::Collective {
+                kind: CollectiveKind::Vote(vote),
+                value,
+                result,
+                scope: Scope::Subgroup,
+            });
+            Ok((ScalarExpr::Local(result), E::U32))
+        })())
     }
 
     /// `cg::reduce(tile, v, cg::plus<T>())` (also `cg::greater`, `cg::less`): every lane receives the fold over the tile. `None`
