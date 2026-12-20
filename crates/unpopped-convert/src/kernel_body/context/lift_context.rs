@@ -5,6 +5,15 @@ use super::StructLayout;
 use unpopped::exec::LaunchShape;
 use unpopped::kernel::{SampleAddress, SampleFilter};
 
+/// A value the caller binds to a kernel scalar parameter ([`LiftContext::with_param_value`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ParamValue {
+    /// For an integer or `bool` parameter.
+    Int(i64),
+    /// For a `float` or `double` parameter.
+    Float(f64),
+}
+
 /// The launch shape, dynamic shared-memory size and macro definitions a lift assumes.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -25,6 +34,8 @@ pub struct LiftContext {
     pub type_args: Vec<(String, String)>,
     /// Template **non-type** arguments of the kernel (`N` is `128`, `kCausal` is `1`), by parameter name.
     pub const_args: Vec<(String, i64)>,
+    /// Values the caller binds to the kernel's own scalar PARAMETERS, by name (`with_param_value`).
+    pub param_values: Vec<(String, ParamValue)>,
     /// Include files the caller supplies, by the exact name the source writes (`#include "baracuda_loss.cuh"` is `baracuda_loss.cuh`).
     pub includes: Vec<(String, String)>,
     /// Memory layouts of C structs the CALLER states (`sizeof` and `offsetof` from its own compiler), by struct name. The walker
@@ -58,6 +69,7 @@ impl LiftContext {
             buffer_alignments: Vec::new(),
             type_args: Vec::new(),
             const_args: Vec::new(),
+            param_values: Vec::new(),
             includes: Vec::new(),
             struct_layouts: Vec::new(),
             textures: Vec::new(),
@@ -74,6 +86,7 @@ impl LiftContext {
             buffer_alignments: Vec::new(),
             type_args: Vec::new(),
             const_args: Vec::new(),
+            param_values: Vec::new(),
             includes: Vec::new(),
             struct_layouts: Vec::new(),
             textures: Vec::new(),
@@ -135,6 +148,15 @@ impl LiftContext {
     #[must_use]
     pub fn with_const(mut self, name: impl Into<String>, value: i64) -> Self {
         self.const_args.push((name.into(), value));
+        self
+    }
+
+    /// With the kernel's scalar parameter `name` bound to `value` for this lift: the body reads the constant, not the argument
+    /// (the parameter stays in the signature, so every other parameter keeps its position). An integer value binds an integer
+    /// parameter, a float value a float parameter; any other pairing, or a name that is no scalar parameter, declines by name.
+    #[must_use]
+    pub fn with_param_value(mut self, name: impl Into<String>, value: ParamValue) -> Self {
+        self.param_values.push((name.into(), value));
         self
     }
 

@@ -1,0 +1,3 @@
+kind: `LiftContext::with_param_value`, a lift binds a scalar kernel parameter to a constant
+---
+A caller can bind a scalar kernel parameter to an integer or float value for one lift (`LiftContext::with_param_value(name, ParamValue::Int(..) | Float(..))`). The lifted body reads the constant; the parameter stays in the signature, so every other parameter keeps its position. A value that does not fit the parameter exactly, or a name that is no scalar parameter of the kernel, declines by name. `ParamValue` is a new public type; no IR item and no KISS byte changes. `tests/kernel_body_param_value.rs` runs each of integer, float, double and byte parameters bound and unbound with the argument passed in both.

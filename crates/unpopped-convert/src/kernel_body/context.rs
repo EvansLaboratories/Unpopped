@@ -20,7 +20,7 @@ mod expr;
 mod lift_context;
 mod macros;
 mod struct_layout;
-pub use lift_context::{LiftContext, TextureSpec};
+pub use lift_context::{LiftContext, ParamValue, TextureSpec};
 pub(super) use macros::{blank_pointer_shared, literal_expression};
 pub use struct_layout::{FieldLayout, StructLayout};
 

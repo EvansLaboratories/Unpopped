@@ -61,7 +61,7 @@ pub use entry_model::{
     EntryModel, EntryModelError, EntryModelFn, Resource, ResourceKind, Semantic,
 };
 pub use kernel_body::{
-    FieldLayout, KernelLiftError, LiftContext, StructLayout, TextureSpec, lift_kernel,
+    FieldLayout, KernelLiftError, LiftContext, ParamValue, StructLayout, TextureSpec, lift_kernel,
     lift_kernel_in, lift_kernel_launched,
 };
 use reduce_store::{find_accumulation, lift_reduce_store};
