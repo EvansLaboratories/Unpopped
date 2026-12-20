@@ -3,7 +3,7 @@
 
 use super::{
     F32, FLAT, Kinds, Shape, TileError, TileExpr, TileKind, TileParam, TileProgram, TileReduce,
-    TileStmt, U32, check_tile_program, declined, kind_of, resolve, shape_of, var_slot,
+    TileStmt, U32, check_tile_program, kind_of, resolve, shape_of, var_slot,
 };
 use crate::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ScalarExpr};
@@ -118,7 +118,7 @@ impl Lower<'_> {
                 self.axis_of(*op, matches!(e, X::RowReduce(..)), a)?
             }
             X::Trans(a) => self.trans_of(a)?,
-            X::Dot(..) => return Err(declined(e)),
+            X::Dot(a, b) => self.dot_of(e, a, b)?,
         })
     }
 
@@ -143,6 +143,90 @@ impl Lower<'_> {
             _ => F32,
         };
         Ok(self.transpose(&x, cols, elem))
+    }
+
+    /// A product of two square tiles: each operand is written to its own `Shared` array in element order, a `Barrier`, then each
+    /// result element folds its row of `a` against its column of `b` from `k = 0`. The arrays are this product's own, so no closing
+    /// `Barrier` is needed (a mutant that dropped one survived, which showed it guarded nothing).
+    fn dot_of(
+        &mut self,
+        e: &TileExpr,
+        a: &TileExpr,
+        b: &TileExpr,
+    ) -> Result<Vec<ScalarExpr>, TileError> {
+        let n = self.cols_of(e)?;
+        let (x, y) = (self.slots_of(a)?, self.slots_of(b)?);
+        let (aa, ab) = (self.shared_f32("a"), self.shared_f32("b"));
+        for (alloc, vals) in [(aa, &x), (ab, &y)] {
+            for (index, value) in self.arange().into_iter().zip(vals.iter()) {
+                let place = Place::Alloc { alloc, index };
+                self.out.push(Stmt::Store {
+                    place,
+                    value: value.clone(),
+                });
+            }
+        }
+        self.barrier();
+        let width = ScalarExpr::ConstInt(i128::from(n), U32);
+        let mut result = Vec::new();
+        for d in self.arange() {
+            let row = ScalarExpr::Div(Box::new(d.clone()), Box::new(width.clone()));
+            let base = ScalarExpr::Mul(Box::new(row), Box::new(width.clone()));
+            let col = ScalarExpr::Sub(Box::new(d), Box::new(base.clone()));
+            let mut acc: Option<ScalarExpr> = None;
+            for k in 0..n {
+                let k = ScalarExpr::ConstInt(i128::from(k), U32);
+                let at_a = ScalarExpr::Add(Box::new(base.clone()), Box::new(k.clone()));
+                let down = ScalarExpr::Mul(Box::new(k), Box::new(width.clone()));
+                let at_b = ScalarExpr::Add(Box::new(down), Box::new(col.clone()));
+                acc = Some(self.dot_step(acc, [(aa, at_a), (ab, at_b)]));
+            }
+            result.push(acc.unwrap_or(ScalarExpr::Const(0.0)));
+        }
+        Ok(result)
+    }
+
+    /// One `k` of a product: load both operands' elements, round their product into its own local, then the running sum with it
+    /// (the first product starts the sum, unseeded).
+    fn dot_step(&mut self, acc: Option<ScalarExpr>, at: [(u32, ScalarExpr); 2]) -> ScalarExpr {
+        let [(aa, at_a), (ab, at_b)] = at;
+        let (ga, gb) = (self.local(F32), self.local(F32));
+        let place = Place::Alloc {
+            alloc: aa,
+            index: at_a,
+        };
+        self.out.push(Stmt::Load { local: ga, place });
+        let place = Place::Alloc {
+            alloc: ab,
+            index: at_b,
+        };
+        self.out.push(Stmt::Load { local: gb, place });
+        let init = combine(
+            TileReduce::Prod,
+            ScalarExpr::Local(ga),
+            ScalarExpr::Local(gb),
+        );
+        let prod = self.local(F32);
+        self.out.push(Stmt::Let { local: prod, init });
+        let Some(sum) = acc else {
+            return ScalarExpr::Local(prod);
+        };
+        let init = combine(TileReduce::Sum, sum, ScalarExpr::Local(prod));
+        let step = self.local(F32);
+        self.out.push(Stmt::Let { local: step, init });
+        ScalarExpr::Local(step)
+    }
+
+    /// A new `Shared` array of one tile of `f32`.
+    fn shared_f32(&mut self, tag: &str) -> u32 {
+        let alloc = u32::try_from(self.allocs.len()).unwrap_or(u32::MAX);
+        self.allocs.push(AllocDecl::new(
+            format!("tile_dot_{tag}_{alloc}"),
+            MemorySpace::Shared,
+            F32,
+            Extent::Static(self.p.tile),
+        ));
+        alloc
     }
 
     /// The columns of `e`'s tile.

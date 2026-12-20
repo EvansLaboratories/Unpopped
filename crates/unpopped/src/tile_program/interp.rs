@@ -3,7 +3,7 @@
 
 use super::{
     FLAT, Shape, TileError, TileExpr, TileProgram, TileReduce, TileStmt, check_tile_program,
-    declined, resolve, shape_of,
+    resolve, shape_of,
 };
 
 /// An argument of [`interpret`].
@@ -119,7 +119,14 @@ impl Cx<'_> {
                     }
                 }
             }
-            X::Dot(..) => return Err(declined(e)),
+            X::Dot(a, b) => match (self.eval(a)?, self.eval(b)?) {
+                (Tile::F(x), Tile::F(y)) => Tile::F(dot(&x, &y, self.cols_of(e)?)),
+                _ => {
+                    return Err(TileError::Malformed(
+                        "a tile product of tiles that are not `f32`",
+                    ));
+                }
+            },
         })
     }
 
@@ -195,6 +202,17 @@ fn transpose<T: Copy>(x: &[T], cols: usize) -> Vec<T> {
     let rows = x.len() / cols;
     (0..x.len())
         .map(|d| x[(d % rows) * cols + d / rows])
+        .collect()
+}
+
+/// The product of two row-major `n x n` tiles: element `[i, j]` folds `x[i, k] * y[k, j]` over `k` from 0, left to right, each
+/// product rounded before the add, the first product taken as it is.
+fn dot(x: &[f32], y: &[f32], n: usize) -> Vec<f32> {
+    (0..n * n)
+        .map(|d| {
+            let (i, j) = (d / n, d % n);
+            (1..n).fold(x[i * n] * y[j], |acc, k| acc + x[i * n + k] * y[k * n + j])
+        })
         .collect()
 }
 
