@@ -305,24 +305,22 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(Place::Ptr { local, offset })
     }
 
-    /// A pointer into a byte allocation or buffer viewed as `T`, stored in an array of `T*`: `PtrExpr::ByteView` at the byte offset as
-    /// written. Nothing is rounded or masked here: an offset that is not a whole number of `T` traps when the view is set.
-    fn store_byte_view(
+    /// Set a fresh pointer local of `elem` to `value` and store it at `index` of the pointer array `array`.
+    fn set_and_store(
         &mut self,
-        (base, off): (PtrBase, &ScalarExpr),
-        (array, elem, index): (u32, E, ScalarExpr),
+        elem: E,
+        value: PtrExpr,
+        slot: (u32, ScalarExpr),
         out: &mut Vec<Stmt>,
     ) {
         let from = self.new_pointer_local(elem);
         self.flush(out);
-        out.push(Stmt::SetPtr {
-            local: from,
-            value: PtrExpr::ByteView {
-                base,
-                byte_offset: off.clone(),
-            },
+        out.push(Stmt::SetPtr { local: from, value });
+        out.push(Stmt::StorePtr {
+            array: slot.0,
+            index: slot.1,
+            from,
         });
-        out.push(Stmt::StorePtr { array, index, from });
     }
 
     fn stored_pointer(&mut self, v: Node<'_>) -> R<PtrVal> {
@@ -385,7 +383,13 @@ impl<'s, 't> Walker<'s, 't> {
                     );
                 }
             };
-            self.store_byte_view((base, &p.off), (array, elem, index), out);
+            // the byte offset is passed as written: nothing here rounds or masks it, and one that is not a whole `T` traps
+            // when the view is set
+            let value = PtrExpr::ByteView {
+                base,
+                byte_offset: p.off.clone(),
+            };
+            self.set_and_store(elem, value, (array, index), out);
             return Ok(());
         }
         let Some(by) = self.elements(&p.off, size) else {
