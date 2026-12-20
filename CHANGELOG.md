@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.154.2` — docs: the sixth union measurement
+
+The sixth IR-union measurement at `origin/main` `96216be1`: 400 of 477 applicable rows Done, coverage index 91.2% (fifth: 84.3%). Docs only; limits are in `docs/ir-union-rescore.md`.
+
+---
+
 ## `0.154.1` — the kernel-body frontend lifts `__ballot_sync`, `__any_sync` and `__all_sync`
 
 A full-mask (`0xffffffff`) vote in a 32-lane subgroup lifts to the IR's subgroup `Collective::Vote` (`Ballot`, `Any`, `All`), returning a `U32`. A partial member mask, a wrong argument count and a launch whose subgroup is not 32 decline by name. Covered by `tests/kernel_body_sync_votes.rs`.
