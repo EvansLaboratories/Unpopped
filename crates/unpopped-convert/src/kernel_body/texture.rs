@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Texture reads (ROADMAP U21, slice 1): a `cudaTextureObject_t` parameter, `tex1Dfetch<float>`, `tex1D<float>` and
-//! `tex2D<float>`.
+//! Texture reads (ROADMAP U21, slice 1): a `cudaTextureObject_t` parameter, `tex1Dfetch<float>`, `tex1D<float>`,
+//! `tex2D<float>`, `tex1DLayered<float>` and `tex2DLayered<float>` (the layer is the last argument and the buffer's first dimension).
 //!
 //! A texture parameter is a read-only `F32` buffer parameter of the rank the caller states. The source does not carry the
 //! dimension, the filter or the address mode (the host sets them when it builds the object), so the caller gives all three
@@ -19,8 +19,6 @@ use unpopped_vocab::ElementKind as E;
 /// Texture forms that decline by name.
 const OTHER_FORMS: &[&str] = &[
     "tex3D",
-    "tex1DLayered",
-    "tex2DLayered",
     "texCubemap",
     "texCubemapLayered",
     "tex1DLod",
@@ -96,8 +94,8 @@ impl Walker<'_, '_> {
             ));
         }
         let dims = match form {
-            "tex1Dfetch" | "tex1D" => 1,
-            "tex2D" => 2,
+            "tex1Dfetch" | "tex1D" | "tex1DLayered" => 1,
+            "tex2D" | "tex2DLayered" => 2,
             _ => return None,
         };
         let elem = rest.strip_suffix('>')?.trim();
@@ -117,14 +115,19 @@ impl Walker<'_, '_> {
             );
         }
         let args = self.call_args(n);
-        if args.len() != dims + 1 {
+        let layered = form.ends_with("Layered");
+        if args.len() != dims + 1 + usize::from(layered) {
             return self.not_yet(n, format!("`{form}` with {} argument(s)", args.len()));
         }
         let (buffer, spec) = self.texture_named(args[0])?;
-        if usize::from(spec.rank) != dims {
+        if usize::from(spec.rank) != dims || spec.layered != layered {
             return self.not_yet(
                 n,
-                format!("`{form}` on a texture of {} dimension(s)", spec.rank),
+                format!(
+                    "`{form}` on a {}texture of {} dimension(s)",
+                    if spec.layered { "layered " } else { "" },
+                    spec.rank
+                ),
             );
         }
         let local = self.new_local(E::F32);
@@ -139,13 +142,22 @@ impl Walker<'_, '_> {
             };
             Stmt::Load { local, place }
         } else {
+            let (coords, layer) = if layered {
+                let (index, it) = self.expr(args[dims + 1])?;
+                if int_range(it).is_none() {
+                    return self.not_yet(args[dims + 1], "a floating-point texture layer");
+                }
+                (self.sample_coords(&args[1..=dims])?, Some(index))
+            } else {
+                (self.sample_coords(&args[1..])?, None)
+            };
             Stmt::Sample {
                 local,
                 buffer,
-                coords: self.sample_coords(&args[1..])?,
+                coords,
                 filter: spec.filter,
                 address: spec.address,
-                layer: None,
+                layer,
             }
         };
         self.hoisted.push(stmt);
