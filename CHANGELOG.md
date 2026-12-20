@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.150.0` — **BREAKING**: `TextureSpec` gains a public `layered` field; the converter lifts layered texture reads
+
+`unpopped-convert` lifts `tex1DLayered<float>(t, x, layer)` and `tex2DLayered<float>(t, x, y, layer)` onto `Stmt::Sample` with `layer`, for a texture the caller states through the new `LiftContext::with_layered_texture` (the buffer's first dimension is the layer; the layer is clamped and never filtered). A layered form on a texture not stated layered, and a plain form on one that is, decline by name. Verified by `tests/kernel_body_texture_layered.rs` against a reference written without the oracle. `TextureSpec` gains a public `layered` field, so a struct-literal caller of it must state the field.
+
+---
+
 ## `0.149.1` — a `T*` view of a byte region stored in a pointer array lifts as `PtrExpr::ByteView`
 
 The C-family lifter turns `T* s[2]; s[0] = (T*)sp;` over a `U8` or `I8` allocation or buffer into `PtrExpr::ByteView` at the byte offset as written, where it declined by name before. Nothing rounds or masks the offset: one that is not a whole `T` traps when the view is set. A base of another element type still declines by name. `tests/kernel_body_pointer_carve.rs` runs the carve-up on the oracle, with a misaligned step and a base that is not bytes beside it.
