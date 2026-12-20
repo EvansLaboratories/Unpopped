@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.149.1` — a `T*` view of a byte region stored in a pointer array lifts as `PtrExpr::ByteView`
+
+The C-family lifter turns `T* s[2]; s[0] = (T*)sp;` over a `U8` or `I8` allocation or buffer into `PtrExpr::ByteView` at the byte offset as written, where it declined by name before. Nothing rounds or masks the offset: one that is not a whole `T` traps when the view is set. A base of another element type still declines by name. `tests/kernel_body_pointer_carve.rs` runs the carve-up on the oracle, with a misaligned step and a base that is not bytes beside it.
+
+---
+
 ## `0.149.0` — **BREAKING**: `Stmt::Sample` gains `layer`, a layered texture read
 
 `Stmt::Sample` has a new field `layer: Option<ScalarExpr>`. With a layer, the buffer has one more dimension than `coords`, the layer is its first dimension, an integer that is never filtered and is clamped to the buffer, and the coordinates filter the rest (the layered 1D and 2D reads of CUDA). `check_kernel` requires an integer layer and at least one coordinate. The interpreter reads the clamped layer and filters inside it. A constructor of `Stmt::Sample` names `layer: None` for the unlayered read it had. `tests/kernel_sample_layered.rs` covers the 1D and 2D reads, the clamp, and each refusal beside an accepted control.
