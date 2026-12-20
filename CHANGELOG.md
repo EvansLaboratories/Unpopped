@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.147.0` — **BREAKING**: `check_kernel`: a CopyAsync or CopyBulk into a sub-byte Shared array must start on a byte (U9e)
+
+A `CopyAsync` or `CopyBulk` whose destination is a `Shared` allocation of a sub-byte element (`I2`, `U2`, `I4`, `U4`, `F4E2M1`, `B1`) is now refused unless its first destination index is, by its form, a multiple of the elements in a byte: a constant, a product with such a multiple, or a sum of two. Both statements move whole bytes, so a copy that starts mid-byte could share a byte with another copy; the sub-byte `Store` refusal (U9b) already covers the element-wise write. A kernel the checker accepted before (a mid-byte start) is now refused, which is why this is Breaking. An element of 8 bits or more is unchanged. `tests/kernel_subbyte_shared_copy.rs` pairs each refusal with an accepted control.
+
+---
+
 ## `0.146.15` — `tile_program`: Dot, a product of two square f32 tiles through Shared (U65 slice 3)
 
 `TileExpr::Dot` now lowers for two `f32` tiles of `n x n` (the tile length is `n * n`; one tile length for every tile means a product fits only where rows, columns and K are one square). Element `[i, j]` is the sum over `k` of `a[i, k] * b[k, j]`, folded left to right from `k = 0`, each product and each running sum rounded on its own (no fused multiply-add), the first product taken as it is. The lowering is two `Shared` arrays written in element order, a `Barrier`, a read loop per result element; no new statement and no emitter change. A tile that is not square is still declined by name (`dot: ...`); a product of a predicate or an index tile is `Malformed`. The array interpreter is the reference and does not model `Shared`; `tests/tile_program_dot.rs` checks the lowered kernel against it bit for bit and against a hand-computed fold, with a control that the data tells the fold order apart from the reverse.
