@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.154.5` — `TileTy` and `TileDecl`, a tile value's type
+
+`KernelFn::tiles` declares tile values: `TileDecl { name, ty: TileTy { elem, space, layout } }`. `check_kernel` refuses an empty or repeated name, a layout that reaches past an `I32` offset, and a space other than `Global`, `Shared`, `Private` or `Constant` (`KernelError::TileDecl`). Declarations only: no statement reads or writes a tile yet, and a kernel without tiles keeps its text and revision hash. Covered by `tests/kernel_tile_ty.rs`.
+
+---
+
 ## `0.154.4` — docs: tile value status
 
 `docs/design-tile-values-views.md` and ROADMAP U6 state that views are the sub-tile mechanism and the tile value is built separately, `TileTy` and `TileDecl` first. Docs only.

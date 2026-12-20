@@ -3881,6 +3881,11 @@ pub struct KernelFn {
     /// that has none; an empty list is not serialized.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub views: Vec<crate::kernel_view::ViewDecl>,
+    /// Tile values: a tile's element type, memory space and layout ([`crate::kernel_tile`], the tile value plan). Declarations only:
+    /// no statement reads or writes a tile yet, so the oracle and every emitter pass them by. Empty for every kernel that has
+    /// none; an empty list is not serialized, so a kernel keeps its text and its revision hash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tiles: Vec<crate::kernel_tile::TileDecl>,
     /// The pointer arrays (locals declared with [`LocalDecl::pointer_array`]) that live in `Shared` memory, one per block, instead of
     /// one per thread: every thread of the block reads and writes the same elements, and an unordered pair of accesses (a write and
     /// another access) is a data race, as for any other `Shared` element (ROADMAP U19, `docs/design-pointer-group.md` piece 4a).
@@ -4152,6 +4157,7 @@ impl KernelFn {
             no_inline: false,
             groups: Vec::new(),
             views: Vec::new(),
+            tiles: Vec::new(),
             shared_pointer_arrays: Vec::new(),
             max_depth: None,
             program_model: ProgramModel::ThreadSpmd,
@@ -4566,6 +4572,8 @@ pub enum KernelError {
     },
     /// The kernel's [`KernelFn::schedule`] is not well formed (ROADMAP S2): the first violation `check_schedule` found.
     Schedule(ScheduleError),
+    /// A tile declaration in [`KernelFn::tiles`] is not well formed: the first violation `check_tiles` found.
+    TileDecl(crate::kernel_tile::TileError),
     /// A specialization constant that names no scalar parameter, names one twice, or whose default is not of the parameter's
     /// kind (an integer default for a floating parameter, a float for an integer, or an integer outside the type's range).
     BadSpecConst {

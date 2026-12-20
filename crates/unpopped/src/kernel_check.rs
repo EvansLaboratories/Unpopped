@@ -133,6 +133,7 @@ pub(crate) fn check_kernel_with(
         }
     }
     check_allocs(k)?;
+    crate::kernel_tile::check_tiles(k).map_err(KernelError::TileDecl)?;
     check_spec_consts(k)?;
     check_restrict(k)?;
     check_groups(k)?;

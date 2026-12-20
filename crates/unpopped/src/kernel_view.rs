@@ -230,15 +230,15 @@ mod elem_text {
 }
 
 /// The canonical text of a [`Layout`] in a document.
-mod layout_text {
+pub(crate) mod layout_text {
     use serde::{Deserialize, Deserializer, Serializer};
     use unpopped_vocab::layout_algebra::Layout;
 
-    pub(super) fn serialize<S: Serializer>(v: &Layout, s: S) -> Result<S::Ok, S::Error> {
+    pub(crate) fn serialize<S: Serializer>(v: &Layout, s: S) -> Result<S::Ok, S::Error> {
         s.collect_str(v)
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Layout, D::Error> {
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Layout, D::Error> {
         String::deserialize(d)?
             .parse()
             .map_err(|e| serde::de::Error::custom(format!("a view layout: {e:?}")))
