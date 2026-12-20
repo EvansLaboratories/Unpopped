@@ -24,13 +24,16 @@ pub(super) fn check_sample(
     let bad = |what| Err(KernelError::TypeMismatch { what });
     let f32_ty = Ty::Scalar(ElementKind::F32);
     let Some(ParamKind::Buffer {
-        elem: ElementKind::F32,
+        elem,
         role: BufferRole::Read,
-        rank: Some(rank @ (1 | 2)),
+        rank: Some(rank @ 1..=3),
     }) = k.params.get(*buffer as usize).map(|p| &p.kind)
     else {
-        return bad("a Sample of other than a Read F32 buffer parameter of rank 1 or 2");
+        return bad("a Sample of other than a Read buffer parameter of rank 1 to 3");
     };
+    if !widens_exactly(*elem) {
+        return bad("a Sample of an element other than F32, F16, Bf16, I8, U8, I16 or U16");
+    }
     if coords.len() != usize::from(*rank) {
         return bad("a Sample with a coordinate count other than the buffer's rank");
     }
@@ -40,4 +43,18 @@ pub(super) fn check_sample(
         }
     }
     declare(k, *local, f32_ty, sc, declared_here)
+}
+
+/// The elements a texel may be: each widens to `F32` with no rounding, so the filter's weights act on the texel's own value.
+fn widens_exactly(elem: ElementKind) -> bool {
+    matches!(
+        elem,
+        ElementKind::F32
+            | ElementKind::F16
+            | ElementKind::Bf16
+            | ElementKind::I8
+            | ElementKind::U8
+            | ElementKind::I16
+            | ElementKind::U16
+    )
 }
