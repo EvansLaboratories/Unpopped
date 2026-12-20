@@ -43,18 +43,22 @@ pub(super) fn eval_contraction(
     let n_in = plan.n_inputs as usize;
     let lhs = &operands[0];
     let rhs = &operands[1];
-    // a Batch role ⇒ batched `[B,M,K]·[B,K,N]`; none ⇒ plain (bdim = 1).
-    let batched = axes.lhs.contains(&AxisRole::Batch);
     // each operand's axes are found by their roles, so `[K,M]` is a column-major `[M,K]`
     let extent = |operand: &OperandDesc, roles: &[AxisRole], role| {
         let axis = roles.iter().position(|&r| r == role);
         operand.shape[axis.expect("the plan gate checks the roles")]
     };
-    let bdim = if batched {
-        extent(lhs, &axes.lhs, AxisRole::Batch)
-    } else {
-        1
-    };
+    // Batch is a role set too: the `i`-th `Batch` of the lhs pairs with the `i`-th of the rhs and of the output, and the batch runs over
+    // the product of their extents, first axis slowest
+    let batch_ext: Vec<i64> = axes
+        .lhs
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| **r == AxisRole::Batch)
+        .map(|(i, _)| lhs.shape[i])
+        .collect();
+    let nb = batch_ext.len();
+    let bdim: i64 = batch_ext.iter().product();
     let m = extent(lhs, &axes.lhs, AxisRole::FreeM);
     // K is a role set: the `i`-th `ContractedK` of the lhs pairs with the `i`-th of the rhs, and the K-sum runs over the product of
     // their extents in row-major order (the first K axis slowest), K ascending
@@ -78,7 +82,14 @@ pub(super) fn eval_contraction(
     let mut out = alloc_output(plan, operands, n_in, 0);
     let out_dt = plan.out_dtype_of(0);
 
-    for bi in 0..bdim {
+    for bl in 0..bdim {
+        let mut bidx = vec![0_i64; nb];
+        let mut rest = bl;
+        for (slot, e) in bidx.iter_mut().zip(&batch_ext).rev() {
+            *slot = rest % e;
+            rest /= e;
+        }
+        let batch_off: i64 = bidx.iter().zip(&out.strides).map(|(i, s)| i * s).sum();
         for mi in 0..m {
             for ni in 0..n {
                 // K-sum, `kk` ascending — the emitter's inner loop order.
@@ -92,10 +103,14 @@ pub(super) fn eval_contraction(
                     }
                     let at = |roles: &[AxisRole]| -> Vec<i64> {
                         let mut next_k = 0;
+                        let mut next_b = 0;
                         roles
                             .iter()
                             .map(|role| match role {
-                                AxisRole::Batch => bi,
+                                AxisRole::Batch => {
+                                    next_b += 1;
+                                    bidx[next_b - 1]
+                                }
                                 AxisRole::FreeM => mi,
                                 AxisRole::FreeN => ni,
                                 AxisRole::ContractedK => {
@@ -141,11 +156,7 @@ pub(super) fn eval_contraction(
                         }
                         _ => v,
                     };
-                    let off = if batched {
-                        bi * out.strides[0] + mi * out.strides[1] + ni * out.strides[2]
-                    } else {
-                        mi * out.strides[0] + ni * out.strides[1]
-                    };
+                    let off = batch_off + mi * out.strides[nb] + ni * out.strides[nb + 1];
                     store_val(Val::Int(v), out_dt, &mut out.bytes, off as usize);
                     continue;
                 }
@@ -199,11 +210,7 @@ pub(super) fn eval_contraction(
                     coord: &panic_coord,
                 };
                 let posted = eval(epilogue, &ev);
-                let off = if batched {
-                    bi * out.strides[0] + mi * out.strides[1] + ni * out.strides[2]
-                } else {
-                    mi * out.strides[0] + ni * out.strides[1]
-                };
+                let off = batch_off + mi * out.strides[nb] + ni * out.strides[nb + 1];
                 store_val(posted, out_dt, &mut out.bytes, off as usize);
             }
         }
