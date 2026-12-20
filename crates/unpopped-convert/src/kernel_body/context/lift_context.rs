@@ -97,7 +97,7 @@ impl LiftContext {
         }
     }
 
-    /// With the texture object parameter `name` of `rank` dimensions (one or two) read with `filter` and `address`.
+    /// With the texture object parameter `name` of `rank` dimensions (one to three) read with `filter` and `address`.
     #[must_use]
     pub fn with_texture(
         mut self,
@@ -119,7 +119,7 @@ impl LiftContext {
         self
     }
 
-    /// With the **layered** texture object parameter `name`: `rank` dimensions (one or two) per layer, and a buffer whose first
+    /// With the **layered** texture object parameter `name`: `rank` dimensions (one to three) per layer, and a buffer whose first
     /// dimension is the layer. The layer is never filtered; `filter` and `address` apply to the coordinates.
     #[must_use]
     pub fn with_layered_texture(

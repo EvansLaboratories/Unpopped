@@ -216,7 +216,7 @@ fn every_other_form_declines_by_name() {
     let two = textured(2, SampleFilter::Linear, SampleAddress::Clamp);
     // no stated mode
     declines("out[0] = tex1D<float>(t, 1.0f);", &launch());
-    // an address mode other than clamp, and a dimension other than one or two
+    // an address mode other than clamp, and a dimension other than one to three (a rank-3 texture read by `tex1D`)
     declines(
         "out[0] = tex1D<float>(t, 1.0f);",
         &textured(1, SampleFilter::Linear, SampleAddress::Wrap),

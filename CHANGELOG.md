@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.152.1` — converter lifts three-dimensional texture reads
+
+`unpopped-convert` lifts `tex3D<float>(t, x, y, z)` for a texture the caller states with three dimensions (`LiftContext::with_texture`, rank 3): `Stmt::Sample` over a rank-3 buffer, `x` the last dimension, nearest or linear, clamp only. A layered three-dimensional texture declines by name. Verified by `tests/kernel_body_texture_3d.rs` (reads of a volume whose texel values name their positions).
+
+---
+
 ## `0.152.0` — **BREAKING**: `TextureSpec` gains a public `texel` field; the converter reads narrow-float texels
 
 `unpopped-convert` lifts `tex1Dfetch<float>`, `tex1D<float>` and `tex2D<float>` (and the layered forms) over a texture whose texels are `F16`, `Bf16`, `Fp8E4M3FN` or `Fp8E5M2`, stated through the new `LiftContext::with_texture_texels`: each texel widens to `float` exactly. An integer texel type declines by name. `TextureSpec` gains a public `texel` field, so a struct-literal caller of it must state the field. Verified by `tests/kernel_body_texture_texels.rs` (hand-encoded texel bytes against the oracle).

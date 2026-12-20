@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Texture reads (ROADMAP U21, slice 1): a `cudaTextureObject_t` parameter, `tex1Dfetch<float>`, `tex1D<float>`,
-//! `tex2D<float>`, `tex1DLayered<float>` and `tex2DLayered<float>` (the layer is the last argument and the buffer's first dimension).
+//! `tex2D<float>`, `tex3D<float>`, `tex1DLayered<float>` and `tex2DLayered<float>` (the layer is the last argument and the buffer's first dimension).
 //!
 //! A texture parameter is a read-only buffer parameter (`F32` unless the caller states `F16`, `Bf16` or an 8-bit float texel type) of the rank the caller states. The source does not carry the
 //! dimension, the filter or the address mode (the host sets them when it builds the object), so the caller gives all three
@@ -18,7 +18,6 @@ use unpopped_vocab::ElementKind as E;
 
 /// Texture forms that decline by name.
 const OTHER_FORMS: &[&str] = &[
-    "tex3D",
     "texCubemap",
     "texCubemapLayered",
     "tex1DLod",
@@ -64,11 +63,17 @@ impl Walker<'_, '_> {
                 ),
             );
         };
-        if !matches!(spec.rank, 1 | 2) {
+        if spec.layered && spec.rank == 3 {
+            return self.not_yet(
+                at,
+                format!("texture `{name}` that is layered and three-dimensional"),
+            );
+        }
+        if !matches!(spec.rank, 1..=3) {
             return self.not_yet(
                 at,
                 format!(
-                    "texture `{name}` of {} dimensions (one or two only)",
+                    "texture `{name}` of {} dimensions (one to three only)",
                     spec.rank
                 ),
             );
@@ -102,12 +107,15 @@ impl Walker<'_, '_> {
         if OTHER_FORMS.contains(&form) {
             return Some(self.not_yet(
                 n,
-                format!("`{form}`, a texture form other than `tex1Dfetch`, `tex1D` and `tex2D`"),
+                format!(
+                    "`{form}`, a texture form other than `tex1Dfetch`, `tex1D`, `tex2D` and `tex3D`"
+                ),
             ));
         }
         let dims = match form {
             "tex1Dfetch" | "tex1D" | "tex1DLayered" => 1,
             "tex2D" | "tex2DLayered" => 2,
+            "tex3D" => 3,
             _ => return None,
         };
         let elem = rest.strip_suffix('>')?.trim();
