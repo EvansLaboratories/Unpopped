@@ -56,7 +56,9 @@ use multi::{U8_SPELLINGS, compute_spellings, multi_stores, predicate_of, strip_s
 mod reduce_store;
 mod scan_store;
 mod walk;
-use bindings::{find_out_store, first_input_index, local_bindings, subscript_index};
+use bindings::{
+    check_index_binding, find_out_store, first_input_index, local_bindings, subscript_index,
+};
 pub use entry_model::{
     EntryModel, EntryModelError, EntryModelFn, Resource, ResourceKind, Semantic,
 };
@@ -281,12 +283,14 @@ pub fn lift_elementwise_multi(
     let names = Names::resolve(fe, None)?;
     let stores = multi_stores(&tree, src, fe.out_name, out_dtypes.len())?;
     let idx_var = stores[0].0.clone();
+    let locals = local_bindings(tree.root_node(), src);
+    check_index_binding(&locals, &idx_var, src)?;
     let mut w = Walk {
         src,
         idx_var,
         names: &names,
         max_input: None,
-        locals: local_bindings(tree.root_node(), src),
+        locals,
         resolving: Vec::new(),
         identity_casts: compute_spellings(dtypes),
     };
@@ -464,12 +468,14 @@ fn lift_store(
     let out_name = names.out;
     let (idx_var, rhs) =
         find_out_store(tree.root_node(), src, out_name).ok_or(LiftError::NotElementwise)?;
+    let locals = local_bindings(tree.root_node(), src);
+    check_index_binding(&locals, &idx_var, src)?;
     let mut w = Walk {
         src,
         idx_var,
         names,
         max_input: None,
-        locals: local_bindings(tree.root_node(), src),
+        locals,
         resolving: Vec::new(),
         identity_casts: &[],
     };

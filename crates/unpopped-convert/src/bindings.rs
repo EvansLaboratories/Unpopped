@@ -53,6 +53,63 @@ pub(crate) fn find_out_store<'t>(
     None
 }
 
+/// Spellings of an id that is local to a work-group or thread block: an index bound only from one of these names a position
+/// inside the group, not the work-item's position in the whole dispatch.
+const LOCAL_ID_SPELLINGS: &[&str] = &[
+    "get_local_id",
+    "get_local_linear_id",
+    "local_id",
+    "local_invocation_id",
+    "LocalInvocationId",
+    "SV_GroupThreadID",
+    "SV_GroupIndex",
+    "GroupThreadID",
+    "groupThreadID",
+    "threadIdx",
+];
+
+/// Spellings that name the group or the whole dispatch: an initializer that also names one of these combines a local id with
+/// its group, which is the work-item's global position.
+const GROUP_OR_GLOBAL_SPELLINGS: &[&str] = &[
+    "get_global_id",
+    "get_global_linear_id",
+    "global_id",
+    "get_group_id",
+    "group_id",
+    "blockIdx",
+    "SV_DispatchThreadID",
+    "DispatchThreadID",
+    "dispatchThreadID",
+    "gl_GlobalInvocationID",
+    "gl_WorkGroupID",
+    "workgroup_id",
+];
+
+/// Decline an elementwise index (`idx_var`, the text of the subscript) that is bound, in one declaration, only from a local id.
+///
+/// Each identifier of the index is looked up in `locals` (names bound once). An initializer that spells a local id and spells no
+/// group or global id names a position inside the work-group, so a lift that reads it as the global position would be wrong.
+pub(crate) fn check_index_binding(
+    locals: &[(String, Node<'_>)],
+    idx_var: &str,
+    src: &str,
+) -> Result<(), LiftError> {
+    for name in idx_var.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+        let Some((_, init)) = locals.iter().find(|(n, _)| n == name) else {
+            continue;
+        };
+        let text = init.utf8_text(src.as_bytes()).unwrap_or("");
+        let local = LOCAL_ID_SPELLINGS.iter().any(|s| text.contains(s));
+        let global = GROUP_OR_GLOBAL_SPELLINGS.iter().any(|s| text.contains(s));
+        if local && !global {
+            return Err(LiftError::Unrecognized(format!(
+                "index '{name}' bound from a work-group-local id (an elementwise index is the global id)"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The single index identifier inside a `subscript_expression`'s `indices`, or
 /// `None` if it isn't a lone identifier.
 pub(crate) fn subscript_index(sub: Node, src: &str) -> Option<String> {
