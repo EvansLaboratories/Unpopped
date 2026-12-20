@@ -146,7 +146,8 @@ impl Lower<'_> {
     }
 
     /// A product of two square tiles: each operand is written to its own `Shared` array in element order, a `Barrier`, then each
-    /// result element folds its row of `a` against its column of `b` from `k = 0`, then a `Barrier` frees both arrays.
+    /// result element folds its row of `a` against its column of `b` from `k = 0`. The arrays are this product's own, so no closing
+    /// `Barrier` is needed (a mutant that dropped one survived, which showed it guarded nothing).
     fn dot_of(
         &mut self,
         e: &TileExpr,
@@ -210,7 +211,6 @@ impl Lower<'_> {
             }
             result.push(acc.unwrap_or(ScalarExpr::Const(0.0)));
         }
-        self.barrier();
         Ok(result)
     }
 

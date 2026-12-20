@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! A product of two square `f32` tiles (ROADMAP U65 option B, slice 3, the `Shared`-loop form): two `Shared` arrays, a `Barrier`, a
-//! left-to-right fold over `k`, a `Barrier`. The lowered kernel on the launch oracle must equal the array interpreter bit for bit, and
+//! left-to-right fold over `k`. The lowered kernel on the launch oracle must equal the array interpreter bit for bit, and
 //! both must equal a value computed here from the stated order; each refusal has an accepted control beside it.
 
 use unpopped::kernel::BufferRole;
@@ -190,19 +190,19 @@ fn refusals_have_an_accepted_control_beside_each() {
 }
 
 #[test]
-fn the_lowered_product_is_two_arrays_and_two_barriers() {
+fn the_lowered_product_is_two_arrays_and_one_barrier() {
     use unpopped::kernel::Stmt;
-    let p = map_program(4, 4, 4, gram);
+    let p = map_program(4, 4, 4, |v| X::Dot(b(v.clone()), b(v)));
     let k = lower_block_spmd(&p, 1).unwrap();
-    assert!(k.allocs.len() >= 2, "an array for each operand");
+    assert_eq!(k.allocs.len(), 2, "an array for each operand");
     let barriers = k
         .body
         .0
         .iter()
         .filter(|s| matches!(s, Stmt::Barrier { .. }))
         .count();
-    assert!(
-        barriers >= 2,
-        "a barrier after the write phase and one after the read phase"
+    assert_eq!(
+        barriers, 1,
+        "one barrier, between the write phase and the read phase"
     );
 }

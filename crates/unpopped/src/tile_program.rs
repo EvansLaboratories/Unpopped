@@ -110,7 +110,7 @@ pub enum TileExpr {
     /// A matrix product of two square `f32` tiles of `n x n` (the tile length is `n * n`): element `[i, j]` is the sum over `k` of
     /// `a[i, k] * b[k, j]`, folded **left to right from `k = 0`**, each product rounded before it is added (no fused multiply-add),
     /// the first product taken as it is (no zero seed). Any other shape is **declined by name**. The lowering is two `Shared`
-    /// arrays, a `Barrier`, a read loop and a closing `Barrier`.
+    /// arrays, a `Barrier` and a read loop.
     Dot(Box<TileExpr>, Box<TileExpr>),
     /// A transpose: a tile of `rows x cols` becomes one of `cols x rows` (`f32` or `u32`). The lowering is one `Shared` array
     /// written in element order, a `Barrier`, read at the swapped index, then a `Barrier`; there is no choice of layout.
