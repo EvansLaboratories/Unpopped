@@ -36,7 +36,7 @@ Row numbers are those of the per-survey evidence files.
 - The fifth measurement recorded counts per survey but no per-row list, so the set of rows not Done was rebuilt from the 2026-12-07 evidence, the 2026-12-13 and 2026-12-15 addenda, ROADMAP and code symbols at the commit above. A row that could not be shown open was counted Done; about 12 CUDA rows are in that position.
 - Evidence is code symbols and test names read at the commit above; a test being present is not a passing run. Rows already Yes were not re-checked for downward moves.
 - About 60 rows moved from not Done to Done since the fifth measurement, counted as the difference between the two Yes totals. Which of them were already Done at the fifth measurement could not be checked row by row, so the size of the move is approximate.
-- Some calls are judgement: ThunderKittens 6, 8 and 44, CuTe 46 and 53, Triton 8, CUTLASS 12 and CUDA 56 and 61 were counted Done on a reading of the symbols; counting them not Done lowers the index by about one point.
+- Some calls are judgement: ThunderKittens 6, 8 and 44, CuTe 46 and 53, Triton 8, CUTLASS 12 and CUDA 56 and 61 were counted Done from the symbol names; counting them not Done lowers the index by about one point.
 
 ## Fifth measurement (2026-12-12, `origin/main` `28b1292d`)
 
