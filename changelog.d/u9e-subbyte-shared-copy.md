@@ -1,0 +1,3 @@
+kind: `check_kernel`: a CopyAsync or CopyBulk into a sub-byte Shared array must start on a byte (U9e)
+---
+A `CopyAsync` or `CopyBulk` whose destination is a `Shared` allocation of a sub-byte element (`I2`, `U2`, `I4`, `U4`, `F4E2M1`, `B1`) is now refused unless its first destination index is, by its form, a multiple of the elements in a byte: a constant, a product with such a multiple, or a sum of two. Both statements move whole bytes, so a copy that starts mid-byte could share a byte with another copy; the sub-byte `Store` refusal (U9b) already covers the element-wise write. An element of 8 bits or more is unchanged. `tests/kernel_subbyte_shared_copy.rs` pairs each refusal with an accepted control.
