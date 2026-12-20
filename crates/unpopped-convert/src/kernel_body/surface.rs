@@ -128,7 +128,16 @@ impl Walker<'_, '_> {
         }
         let (v, vt) = self.expr(args[0])?;
         let value = self.convert_c(v, (vt, spec.texel), false, args[0])?;
-        let place = if dims == 1 {
+        let place = self.surface_place(&args, buffer, spec)?;
+        self.flush(out);
+        out.push(Stmt::Store { place, value });
+        Ok(())
+    }
+
+    /// The place a write to surface `buffer` with the call arguments `args` stores to.
+    fn surface_place(&mut self, args: &[Node<'_>], buffer: u32, spec: SurfaceSpec) -> R<Place> {
+        let dims = usize::from(spec.rank);
+        Ok(if dims == 1 {
             let (x, xt) = self.expr(args[2])?;
             if int_range(xt).is_none() {
                 return self.not_yet(args[2], "a floating-point surface byte offset");
@@ -149,16 +158,13 @@ impl Walker<'_, '_> {
             let (x, xt) = self.expr(index)?;
             let (y, yt) = self.expr(args[3])?;
             if int_range(xt).is_none() || int_range(yt).is_none() {
-                return self.not_yet(e, "a floating-point surface coordinate");
+                return self.not_yet(args[3], "a floating-point surface coordinate");
             }
             Place::Logical {
                 buffer,
                 coords: vec![y, x],
             }
-        };
-        self.flush(out);
-        out.push(Stmt::Store { place, value });
-        Ok(())
+        })
     }
 
     /// `i` of `i * size` (either order, `size` as `sizeof(T)` or a literal, parentheses allowed); `None` for any other shape.
