@@ -43,8 +43,8 @@ pub(super) fn eval_contraction(
     let n_in = plan.n_inputs as usize;
     let lhs = &operands[0];
     let rhs = &operands[1];
-    // rank-3 lhs ⇒ batched `[B,M,K]·[B,K,N]`; rank-2 ⇒ plain (bdim = 1).
-    let batched = lhs.rank == 3;
+    // a Batch role ⇒ batched `[B,M,K]·[B,K,N]`; none ⇒ plain (bdim = 1).
+    let batched = axes.lhs.contains(&AxisRole::Batch);
     // each operand's axes are found by their roles, so `[K,M]` is a column-major `[M,K]`
     let extent = |operand: &OperandDesc, roles: &[AxisRole], role| {
         let axis = roles.iter().position(|&r| r == role);
@@ -56,12 +56,23 @@ pub(super) fn eval_contraction(
         1
     };
     let m = extent(lhs, &axes.lhs, AxisRole::FreeM);
-    let k = extent(lhs, &axes.lhs, AxisRole::ContractedK);
+    // K is a role set: the `i`-th `ContractedK` of the lhs pairs with the `i`-th of the rhs, and the K-sum runs over the product of
+    // their extents in row-major order (the first K axis slowest), K ascending
+    let k_extents = |operand: &OperandDesc, roles: &[AxisRole]| -> Vec<i64> {
+        roles
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| **r == AxisRole::ContractedK)
+            .map(|(i, _)| operand.shape[i])
+            .collect()
+    };
+    let lhs_ks = k_extents(lhs, &axes.lhs);
+    let rhs_ks = k_extents(rhs, &axes.rhs);
+    let k: i64 = lhs_ks.iter().product();
     let n = extent(rhs, &axes.rhs, AxisRole::FreeN);
-    let rhs_k = extent(rhs, &axes.rhs, AxisRole::ContractedK);
     assert_eq!(
-        rhs_k, k,
-        "oracle: contraction K mismatch (lhs K {k} vs rhs K {rhs_k})"
+        rhs_ks, lhs_ks,
+        "oracle: contraction K mismatch (lhs K axes {lhs_ks:?} vs rhs K axes {rhs_ks:?})"
     );
 
     let mut out = alloc_output(plan, operands, n_in, 0);
@@ -72,14 +83,27 @@ pub(super) fn eval_contraction(
             for ni in 0..n {
                 // K-sum, `kk` ascending — the emitter's inner loop order.
                 let pair = |kk: i64| {
+                    // the K coordinates of `kk`, first axis slowest
+                    let mut ks = vec![0_i64; lhs_ks.len()];
+                    let mut rest = kk;
+                    for (slot, extent) in ks.iter_mut().zip(&lhs_ks).rev() {
+                        *slot = rest % extent;
+                        rest /= extent;
+                    }
                     let at = |roles: &[AxisRole]| -> Vec<i64> {
-                        let index = |role: &AxisRole| match role {
-                            AxisRole::Batch => bi,
-                            AxisRole::FreeM => mi,
-                            AxisRole::FreeN => ni,
-                            AxisRole::ContractedK => kk,
-                        };
-                        roles.iter().map(index).collect()
+                        let mut next_k = 0;
+                        roles
+                            .iter()
+                            .map(|role| match role {
+                                AxisRole::Batch => bi,
+                                AxisRole::FreeM => mi,
+                                AxisRole::FreeN => ni,
+                                AxisRole::ContractedK => {
+                                    next_k += 1;
+                                    ks[next_k - 1]
+                                }
+                            })
+                            .collect()
                     };
                     let (lc, rc) = (at(&axes.lhs), at(&axes.rhs));
                     let a = read_strided(inputs, operands, 0, &lc, ViewRead::Direct).f64();
