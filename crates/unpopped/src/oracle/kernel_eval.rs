@@ -858,8 +858,9 @@ impl<'a> Machine<'a> {
                 coords,
                 filter,
                 address,
+                layer,
             } => {
-                let v = self.sample(*buffer, coords, *filter, *address)?;
+                let v = self.sample(*buffer, layer.as_ref(), coords, (*filter, *address))?;
                 self.locals[*local as usize] = Some(Val::Float(f64::from(v)));
             }
             Stmt::LaneShuffle {

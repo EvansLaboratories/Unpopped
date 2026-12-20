@@ -28,6 +28,7 @@ fn kernel(coords: &[f64], role: BufferRole, how: (SampleFilter, SampleAddress)) 
             coords: coords.iter().map(|&c| ScalarExpr::Const(c)).collect(),
             filter: how.0,
             address: how.1,
+            layer: None,
         },
         Stmt::Store {
             place: Place::Logical {

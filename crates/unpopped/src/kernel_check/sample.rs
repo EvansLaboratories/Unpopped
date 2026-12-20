@@ -3,7 +3,7 @@
 
 use super::{Scope, check_expr, declare};
 use crate::kernel::{BufferRole, KernelError, KernelFn, ParamKind, Stmt};
-use crate::types::Ty;
+use crate::types::{Ty, int_range};
 use unpopped_vocab::ElementKind;
 
 pub(super) fn check_sample(
@@ -16,6 +16,7 @@ pub(super) fn check_sample(
         local,
         buffer,
         coords,
+        layer,
         ..
     } = st
     else {
@@ -34,8 +35,18 @@ pub(super) fn check_sample(
     if !widens_exactly(*elem) {
         return bad("a Sample of an element other than F32, F16, Bf16, FP8, I8, U8, I16 or U16");
     }
-    if coords.len() != usize::from(*rank) {
+    let layers = usize::from(layer.is_some());
+    if layer.is_some() && coords.is_empty() {
+        return bad("a layered Sample with no coordinate to filter");
+    }
+    if coords.len() + layers != usize::from(*rank) {
         return bad("a Sample with a coordinate count other than the buffer's rank");
+    }
+    if let Some(l) = layer {
+        match check_expr(k, l, sc)? {
+            Ty::Scalar(t) if int_range(t).is_some() => {}
+            _ => return bad("a Sample layer that is not an integer"),
+        }
     }
     for c in coords {
         if check_expr(k, c, sc)? != f32_ty {

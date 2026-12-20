@@ -29,9 +29,9 @@ impl Machine<'_> {
     pub(super) fn sample(
         &mut self,
         buffer: u32,
+        layer: Option<&ScalarExpr>,
         coords: &[ScalarExpr],
-        filter: SampleFilter,
-        address: SampleAddress,
+        (filter, address): (SampleFilter, SampleAddress),
     ) -> Result<f32, KernelTrap> {
         let KernelArg::Buffer(tb) = self
             .args
@@ -40,7 +40,18 @@ impl Machine<'_> {
         else {
             return Err(KernelTrap::ArgMismatch("a Sample of a non-buffer argument"));
         };
-        let shape = tb.shape.clone();
+        let mut shape = tb.shape.clone();
+        let mut at = Vec::new();
+        if let Some(layer) = layer {
+            // the layer is the first dimension, never filtered, and clamped whatever the address mode says
+            let extent = shape.remove(0);
+            if extent < 1 {
+                return Err(KernelTrap::OutOfBounds { buffer });
+            }
+            let l = self.eval_expr(layer)?.f64();
+            let l = (l as i128).clamp(0, i128::from(extent) - 1);
+            at.push(ScalarExpr::ConstInt(l, ElementKind::I64));
+        }
         let mut axes = Vec::with_capacity(coords.len());
         for (c, &extent) in coords.iter().zip(&shape) {
             let c = self.eval_expr(c)?.f64() as f32;
@@ -54,17 +65,19 @@ impl Machine<'_> {
             }
             axes.push(taps(c, extent, filter, address));
         }
-        self.filtered(buffer, &axes, &mut Vec::new())
+        let skip = at.len();
+        self.filtered(buffer, &axes, &mut at, skip)
     }
 
-    /// Interpolate over `axes`, the last dimension first. `at` holds the indices of the outer dimensions.
+    /// Interpolate over `axes`, the last dimension first. `at` holds the indices of the outer dimensions, the first `skip` of them a layer that no axis filters.
     fn filtered(
         &mut self,
         buffer: u32,
         axes: &[Vec<(i128, f32)>],
         at: &mut Vec<ScalarExpr>,
+        skip: usize,
     ) -> Result<f32, KernelTrap> {
-        let Some(taps) = axes.get(at.len()) else {
+        let Some(taps) = axes.get(at.len() - skip) else {
             let place = Place::Logical {
                 buffer,
                 coords: at.clone(),
@@ -74,7 +87,7 @@ impl Machine<'_> {
         let mut sum = None;
         for &(i, weight) in taps {
             at.push(ScalarExpr::ConstInt(i, ElementKind::I64));
-            let texel = self.filtered(buffer, axes, at);
+            let texel = self.filtered(buffer, axes, at, skip);
             at.pop();
             let term = texel? * weight;
             sum = Some(sum.map_or(term, |s: f32| s + term));

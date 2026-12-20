@@ -769,6 +769,7 @@ fn sample() -> KernelFn {
             coords: vec![ScalarExpr::Const(0.5)],
             filter: SampleFilter::Nearest,
             address: SampleAddress::Clamp,
+            layer: None,
         }],
     )
     .with_launch(block32())

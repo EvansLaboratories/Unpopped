@@ -788,11 +788,13 @@ impl Walk<'_> {
                 local,
                 buffer,
                 coords,
+                layer,
                 ..
             } => {
                 let written = !self.read_only(*buffer);
-                let block = written || coords.iter().any(|c| self.expr(c));
-                let lane = written || coords.iter().any(|c| self.expr_lane(c));
+                let all = || layer.iter().chain(coords);
+                let block = written || all().any(|c| self.expr(c));
+                let lane = written || all().any(|c| self.expr_lane(c));
                 self.mark_by(*local, block, lane);
             }
             Stmt::Assign { local, value } => {

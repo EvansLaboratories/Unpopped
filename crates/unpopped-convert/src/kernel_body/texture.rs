@@ -145,6 +145,7 @@ impl Walker<'_, '_> {
                 coords: self.sample_coords(&args[1..])?,
                 filter: spec.filter,
                 address: spec.address,
+                layer: None,
             }
         };
         self.hoisted.push(stmt);

@@ -24,6 +24,7 @@ fn kernel(elem: ElementKind, c: f64, filter: SampleFilter) -> KernelFn {
             coords: vec![ScalarExpr::Const(c)],
             filter,
             address: SampleAddress::Clamp,
+            layer: None,
         },
         Stmt::Store {
             place: Place::Logical {
