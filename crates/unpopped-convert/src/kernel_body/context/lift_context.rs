@@ -55,6 +55,8 @@ pub struct TextureSpec {
     pub filter: SampleFilter,
     /// What an index outside the buffer names.
     pub address: SampleAddress,
+    /// A layered texture: the buffer has one more dimension than `rank`, the first, naming the layer.
+    pub layered: bool,
 }
 
 impl LiftContext {
@@ -108,6 +110,29 @@ impl LiftContext {
                 rank,
                 filter,
                 address,
+                layered: false,
+            },
+        ));
+        self
+    }
+
+    /// With the **layered** texture object parameter `name`: `rank` dimensions (one or two) per layer, and a buffer whose first
+    /// dimension is the layer. The layer is never filtered; `filter` and `address` apply to the coordinates.
+    #[must_use]
+    pub fn with_layered_texture(
+        mut self,
+        name: impl Into<String>,
+        rank: u8,
+        filter: SampleFilter,
+        address: SampleAddress,
+    ) -> Self {
+        self.textures.push((
+            name.into(),
+            TextureSpec {
+                rank,
+                filter,
+                address,
+                layered: true,
             },
         ));
         self

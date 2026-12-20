@@ -219,7 +219,7 @@ impl<'s, 't> Walker<'s, 't> {
                     name.clone(),
                     E::F32,
                     BufferRole::Read,
-                    Some(spec.rank),
+                    Some(spec.rank + u8::from(spec.layered)),
                 ));
                 self.texture_buffers.insert(buffer, spec);
                 Sym::Buffer(buffer, E::F32)
