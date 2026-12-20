@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.147.4` — `LiftContext::with_param_value`, a lift binds a scalar kernel parameter to a constant
+
+A caller can bind a scalar kernel parameter to an integer or float value for one lift (`LiftContext::with_param_value(name, ParamValue::Int(..) | Float(..))`). The lifted body reads the constant; the parameter stays in the signature, so every other parameter keeps its position. A value that does not fit the parameter exactly, or a name that is no scalar parameter of the kernel, declines by name. `ParamValue` is a new public type; no IR item and no KISS byte changes. `tests/kernel_body_param_value.rs` runs each of integer, float, double and byte parameters bound and unbound with the argument passed in both.
+
+---
+
+## `0.147.3` — `Stmt::Sample` reads FP8 texels
+
+`check_kernel` accepts `Fp8E4M3FN` and `Fp8E5M2` texel buffers for `Stmt::Sample` (each widens to `F32` exactly, so the filter weights act on the texel's own value); the oracle reads them with its ordinary load. `tests/kernel_sample_fp8.rs` checks nearest and linear reads of both formats, and that `I32` texels stay refused.
+
+---
+
 ## `0.147.2` — `Stmt::Sample` reads a rank-3 buffer and exactly-widening element types (U21)
 
 `check_kernel` now accepts a `Stmt::Sample` of a `Read` buffer parameter of rank 1 to 3 (it was 1 or 2) whose element is `F32`, `F16`, `Bf16`, `I8`, `U8`, `I16` or `U16` (it was `F32`): each widens to `F32` without rounding, so the filter acts on the texel's own value. A rank-3 linear read weighs eight texels, last dimension first. The oracle already interpolated over any rank and read any element; other emitters keep declining `Sample` by name. `tests/kernel_sample_rank3.rs` checks trilinear and nearest reads against hand-computed values, the integer and half texels, and the refusals (rank 4, `I32`) each beside an accepted control.
