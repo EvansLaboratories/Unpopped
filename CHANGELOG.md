@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.154.6` — `try_build_plan_multi_k`, a plan entry for a contraction with several K axes
+
+`plan::try_build_plan_multi_k` plans a contraction whose contracted extent is declared as several `ContractedK` axes (the same count on both operands, at most one `Batch` axis). The oracle sums over the product of the K extents in ascending order, first axis slowest. `try_build_plan` is unchanged: it still refuses a second `ContractedK` by name, so a backend that indexes K as one axis never sees one. A backend calls the new entry only after it lowers or declines the extra K axes itself.
+
+---
+
 ## `0.154.5` — `TileTy` and `TileDecl`, a tile value's type
 
 `KernelFn::tiles` declares tile values: `TileDecl { name, ty: TileTy { elem, space, layout } }`. `check_kernel` refuses an empty or repeated name, a layout that reaches past an `I32` offset, and a space other than `Global`, `Shared`, `Private` or `Constant` (`KernelError::TileDecl`). Declarations only: no statement reads or writes a tile yet, and a kernel without tiles keeps its text and revision hash. Covered by `tests/kernel_tile_ty.rs`.
