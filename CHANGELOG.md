@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.149.0` — **BREAKING**: `Stmt::Sample` gains `layer`, a layered texture read
+
+`Stmt::Sample` has a new field `layer: Option<ScalarExpr>`. With a layer, the buffer has one more dimension than `coords`, the layer is its first dimension, an integer that is never filtered and is clamped to the buffer, and the coordinates filter the rest (the layered 1D and 2D reads of CUDA). `check_kernel` requires an integer layer and at least one coordinate. The interpreter reads the clamped layer and filters inside it. A constructor of `Stmt::Sample` names `layer: None` for the unlayered read it had. `tests/kernel_sample_layered.rs` covers the 1D and 2D reads, the clamp, and each refusal beside an accepted control.
+
+---
+
 ## `0.148.2` — docs
 
 Design note for U90, an IR-level static `if`/`for`: it is needed only for a constant bound after the kernel is built, and waits for a named kernel.

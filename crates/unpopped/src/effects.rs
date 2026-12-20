@@ -494,9 +494,14 @@ impl<'a> Walk<'a> {
                     });
                 }
             }
-            Stmt::Sample { buffer, coords, .. } => self.read(&Place::Logical {
+            Stmt::Sample {
+                buffer,
+                coords,
+                layer,
+                ..
+            } => self.read(&Place::Logical {
                 buffer: *buffer,
-                coords: coords.clone(),
+                coords: layer.iter().chain(coords).cloned().collect(),
             }),
             Stmt::MatVec {
                 out,

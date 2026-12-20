@@ -28,6 +28,7 @@ fn kernel(elem: ElementKind, coords: &[f64], filter: SampleFilter) -> KernelFn {
             coords: coords.iter().map(|&c| ScalarExpr::Const(c)).collect(),
             filter,
             address: Clamp,
+            layer: None,
         },
         Stmt::Store {
             place: Place::Logical {
