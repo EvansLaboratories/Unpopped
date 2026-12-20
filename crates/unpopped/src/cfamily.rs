@@ -1415,6 +1415,11 @@ pub fn assert_no_int_div_or_const(
 /// `plan.dtype` above) guarantees a param-bearing plan has a spellable scalar
 /// ctype, so the `expect` is unreachable for any op that actually declares a param.
 pub fn param_ctype(plan: &KernelPlan<'_>) -> &'static str {
+    // a half plan computes in `float` (operands decode, one encode at the store), so its param is a `float` the caller passes as a
+    // value (ROADMAP D3, pm-kernels 2026-12-19)
+    if matches!(plan.dtype, ElementKind::F16 | ElementKind::Bf16) {
+        return "float";
+    }
     scalar_ctype(plan.dtype).expect("param dtype checked by the Backend::lower param assert")
 }
 
