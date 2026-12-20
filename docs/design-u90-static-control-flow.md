@@ -18,7 +18,7 @@ stays one kernel and each launch or generate step picks its arm. For a constant 
 builder emits the arm it wants.
 
 That needs a specialisation-constant leaf in `ScalarExpr` (exhaustive, so Breaking) and a rule for how the bound value reaches the key
-(KISS bytes: the board 501 case). Nothing in the corpus needs it: every census kernel whose value a caller states is served by the
+(it can move KISS bytes, which a person decides first). Nothing in the corpus needs it: every census kernel whose value a caller states is served by the
 lift-time bindings above. The row says to wait for a named kernel that needs the value to stay symbolic.
 
 ## Decision
