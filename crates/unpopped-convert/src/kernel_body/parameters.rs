@@ -111,6 +111,9 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = self.texture_parameter(p) {
             return r;
         }
+        if let Some(r) = self.surface_parameter(p) {
+            return r;
+        }
         let (is_void, vector, ty) = self.parameter_element(p)?;
         let mut d = p.child_by_field_name("declarator");
         let mut ptr = false;
@@ -222,6 +225,17 @@ impl<'s, 't> Walker<'s, 't> {
                     Some(spec.rank + u8::from(spec.layered)),
                 ));
                 self.texture_buffers.insert(buffer, spec);
+                Sym::Buffer(buffer, spec.texel)
+            }
+            PShape::Surface(spec) => {
+                let buffer = u32::try_from(index).unwrap_or(u32::MAX);
+                self.params.push(Param::buffer(
+                    name.clone(),
+                    spec.texel,
+                    BufferRole::Write,
+                    Some(spec.rank),
+                ));
+                self.surface_buffers.insert(buffer, spec);
                 Sym::Buffer(buffer, spec.texel)
             }
             PShape::Struct(sname) => self.bind_struct_param(&name, &sname, at)?,

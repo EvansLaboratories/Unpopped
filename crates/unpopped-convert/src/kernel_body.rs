@@ -90,7 +90,7 @@ mod context;
 mod decltype;
 mod half_atomic;
 mod half_atomic_cas;
-pub use context::{FieldLayout, LiftContext, ParamValue, StructLayout, TextureSpec};
+pub use context::{FieldLayout, LiftContext, ParamValue, StructLayout, SurfaceSpec, TextureSpec};
 mod auto_return;
 mod calls;
 mod calls_half;
@@ -140,6 +140,7 @@ mod structs;
 mod switch;
 mod template_alias;
 mod templates;
+mod surface;
 mod texture;
 mod tree;
 mod type_traits;
@@ -354,6 +355,7 @@ fn lift_preprocessed(
     w.param_values = ctx.param_values.iter().cloned().collect();
     w.buffer_alignments = ctx.buffer_alignments.iter().cloned().collect();
     w.textures = ctx.textures.iter().cloned().collect();
+    w.surfaces = ctx.surfaces.iter().cloned().collect();
     w.consts = collect_consts(root, src);
     w.type_aliases = aliases::collect_aliases(root, src);
     w.seed_complex_aliases();
@@ -476,6 +478,10 @@ struct Walker<'s, 't> {
     textures: HashMap<String, TextureSpec>,
     /// The texture parameters bound so far, by buffer index.
     texture_buffers: HashMap<u32, TextureSpec>,
+    /// What the caller states about each surface object parameter, by name (ROADMAP U21).
+    surfaces: HashMap<String, SurfaceSpec>,
+    /// The surface parameters bound so far, by buffer index.
+    surface_buffers: HashMap<u32, SurfaceSpec>,
     /// Macros the preprocessor could not expand, with why: a use declines naming the macro (`Walker::unexpanded_or`).
     unexpanded: context::Unexpanded,
     /// Object-like integer macros with one value (`#define QR4_0 2`), read where a name is used in code.
@@ -556,6 +562,8 @@ impl<'s, 't> Walker<'s, 't> {
             buffer_alignments: HashMap::new(),
             textures: HashMap::new(),
             texture_buffers: HashMap::new(),
+            surfaces: HashMap::new(),
+            surface_buffers: HashMap::new(),
             unexpanded: Vec::new(),
             macros: HashMap::new(),
             struct_layouts: HashMap::new(),
@@ -653,4 +661,6 @@ enum PShape {
     Laid(String, bool, Option<E>),
     /// A `cudaTextureObject_t` the caller described: a read-only `F32` buffer of the stated rank.
     Texture(TextureSpec),
+    /// A `cudaSurfaceObject_t` the caller described: a write-only buffer of the stated rank and texel type.
+    Surface(SurfaceSpec),
 }

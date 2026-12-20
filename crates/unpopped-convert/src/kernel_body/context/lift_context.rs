@@ -44,6 +44,18 @@ pub struct LiftContext {
     /// Texture objects (`cudaTextureObject_t` parameters) the CALLER describes, by parameter name: the host sets the dimension, the
     /// filter and the address mode when it builds the object, so the source does not carry them.
     pub textures: Vec<(String, TextureSpec)>,
+    /// Surface objects (`cudaSurfaceObject_t` parameters) the CALLER describes, by parameter name: the host sets the dimension
+    /// and the texel type when it builds the object.
+    pub surfaces: Vec<(String, SurfaceSpec)>,
+}
+
+/// What the host states about one surface object: its dimension and the type of its texels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SurfaceSpec {
+    /// One or two.
+    pub rank: u8,
+    /// The element type of the buffer the surface writes.
+    pub texel: unpopped_vocab::ElementKind,
 }
 
 /// What the host states about one texture object: its dimension, how texels combine and what an index outside the buffer names.
@@ -77,6 +89,7 @@ impl LiftContext {
             includes: Vec::new(),
             struct_layouts: Vec::new(),
             textures: Vec::new(),
+            surfaces: Vec::new(),
         }
     }
 
@@ -94,10 +107,11 @@ impl LiftContext {
             includes: Vec::new(),
             struct_layouts: Vec::new(),
             textures: Vec::new(),
+            surfaces: Vec::new(),
         }
     }
 
-    /// With the texture object parameter `name` of `rank` dimensions (one to three) read with `filter` and `address`.
+    /// With the texture object parameter `name` of `rank` dimensions (one or two) read with `filter` and `address`.
     #[must_use]
     pub fn with_texture(
         mut self,
@@ -119,7 +133,7 @@ impl LiftContext {
         self
     }
 
-    /// With the **layered** texture object parameter `name`: `rank` dimensions (one to three) per layer, and a buffer whose first
+    /// With the **layered** texture object parameter `name`: `rank` dimensions (one or two) per layer, and a buffer whose first
     /// dimension is the layer. The layer is never filtered; `filter` and `address` apply to the coordinates.
     #[must_use]
     pub fn with_layered_texture(
@@ -151,6 +165,19 @@ impl LiftContext {
                 spec.texel = texel;
             }
         }
+        self
+    }
+
+    /// With the surface object parameter `name` of `rank` dimensions (one or two) whose texels are `texel`.
+    #[must_use]
+    pub fn with_surface(
+        mut self,
+        name: impl Into<String>,
+        rank: u8,
+        texel: unpopped_vocab::ElementKind,
+    ) -> Self {
+        self.surfaces
+            .push((name.into(), SurfaceSpec { rank, texel }));
         self
     }
 
