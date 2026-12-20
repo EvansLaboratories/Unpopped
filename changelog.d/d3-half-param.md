@@ -1,0 +1,3 @@
+kind: `cfamily::param_ctype`: a half plan's runtime scalar param is a `float` (D3)
+---
+`param_ctype` returned the storage carrier (`unsigned short`) for an `F16` or `Bf16` plan, so a runtime scalar param was declared as the 16-bit carrier and the body read it as a number made of the pattern's bits. A half plan computes in `float` (operands decode, one encode at the store, the U26 contract), so its param is now a `float` the caller passes as a value. Every other dtype is unchanged. `tests/half_scalar_param.rs` runs every 16-bit input pattern for `F16` and `Bf16` through a real C compiler against the oracle; without the change the param is `unsigned short` and the test fails.
