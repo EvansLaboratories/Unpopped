@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.148.2` — docs
+
+Design note for U90, an IR-level static `if`/`for`: it is needed only for a constant bound after the kernel is built, and waits for a named kernel.
+
+---
+
 ## `0.148.1` — docs
 
 ROADMAP row U118 names its blocker.
