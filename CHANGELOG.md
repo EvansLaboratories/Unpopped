@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.153.0` — **BREAKING**: `LiftContext` gains a public `surfaces` field; the converter lifts linear surface writes
+
+`unpopped-convert` lifts `surf1Dwrite(v, s, x)` and `surf2Dwrite(v, s, x, y)` on a `cudaSurfaceObject_t` parameter the caller states through the new `LiftContext::with_surface` (dimension and texel type) to one plain linear store: `surf1Dwrite` at byte `x` of the buffer, `surf2Dwrite` at `[y, x / sizeof(texel)]` where `x` is written as `i * sizeof(T)` or `i * N`. An index outside the buffer traps like any buffer store. A boundary-mode argument, the other surface forms and every surface read decline by name. `LiftContext` gains a public `surfaces` field, so a struct-literal caller of it must state the field. Verified by `tests/kernel_body_surface_write.rs` against the same store through a pointer.
+
+---
+
 ## `0.152.1` — converter lifts three-dimensional texture reads
 
 `unpopped-convert` lifts `tex3D<float>(t, x, y, z)` for a texture the caller states with three dimensions (`LiftContext::with_texture`, rank 3): `Stmt::Sample` over a rank-3 buffer, `x` the last dimension, nearest or linear, clamp only. A layered three-dimensional texture declines by name. Verified by `tests/kernel_body_texture_3d.rs` (reads of a volume whose texel values name their positions).

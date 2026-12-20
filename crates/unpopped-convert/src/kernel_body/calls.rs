@@ -44,6 +44,9 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = callee.and_then(|c| self.wmma_statement(e, c, out)) {
             return r;
         }
+        if let Some(r) = callee.and_then(|c| self.surface_statement(e, c, out)) {
+            return r;
+        }
         match (callee, nargs) {
             (Some("__syncthreads"), 0) if self.launch.is_some() => push(
                 out,

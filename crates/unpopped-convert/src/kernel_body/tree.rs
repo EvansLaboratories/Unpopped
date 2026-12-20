@@ -148,6 +148,7 @@ pub(crate) fn pick_compute(raw: &[(String, PShape)]) -> E {
         PShape::Laid(_, _, t) => *t,
         PShape::Struct(_) => None,
         PShape::Texture(_) => Some(E::F32),
+        PShape::Surface(spec) => Some(spec.texel),
     });
     // a compute float is `F32` or `F64`; a narrow float (`half`) is an element type, never the compute type
     let mut types = types.collect::<Vec<_>>();
@@ -165,7 +166,8 @@ pub(crate) fn pick_compute(raw: &[(String, PShape)]) -> E {
         | PShape::Vector(..)
         | PShape::Struct(_)
         | PShape::Laid(..)
-        | PShape::Texture(_) => None,
+        | PShape::Texture(_)
+        | PShape::Surface(_) => None,
     });
     types.clear();
     match first_buffer {
