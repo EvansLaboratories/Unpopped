@@ -90,7 +90,7 @@ mod context;
 mod decltype;
 mod half_atomic;
 mod half_atomic_cas;
-pub use context::{FieldLayout, LiftContext, StructLayout, TextureSpec};
+pub use context::{FieldLayout, LiftContext, ParamValue, StructLayout, TextureSpec};
 mod auto_return;
 mod calls;
 mod calls_half;
@@ -351,6 +351,7 @@ fn lift_preprocessed(
         && ctx.struct_layouts.is_empty();
     w.struct_layouts = ctx.struct_layouts.iter().cloned().collect();
     w.null_buffers = ctx.null_buffers.iter().cloned().collect();
+    w.param_values = ctx.param_values.iter().cloned().collect();
     w.buffer_alignments = ctx.buffer_alignments.iter().cloned().collect();
     w.textures = ctx.textures.iter().cloned().collect();
     w.consts = collect_consts(root, src);
@@ -467,6 +468,8 @@ struct Walker<'s, 't> {
     pending_consts: Vec<(String, i64, E)>,
     /// Buffer parameters the caller declared null.
     null_buffers: HashSet<String>,
+    /// Values the caller binds to scalar parameters, by name; a name leaves the map when its parameter binds.
+    param_values: HashMap<String, ParamValue>,
     /// The alignment in bytes the caller states for a buffer parameter (ROADMAP U115).
     buffer_alignments: HashMap<String, u32>,
     /// What the caller states about each texture object parameter, by name (ROADMAP U21).
@@ -549,6 +552,7 @@ impl<'s, 't> Walker<'s, 't> {
             explicit_args: Vec::new(),
             pending_consts: Vec::new(),
             null_buffers: HashSet::new(),
+            param_values: HashMap::new(),
             buffer_alignments: HashMap::new(),
             textures: HashMap::new(),
             texture_buffers: HashMap::new(),

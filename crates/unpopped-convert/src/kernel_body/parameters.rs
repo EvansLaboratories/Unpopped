@@ -47,8 +47,14 @@ impl<'s, 't> Walker<'s, 't> {
                 PShape::Vector(elem, lanes) => {
                     self.bind_vector_param(&pname, (elem, lanes), &mut prologue)?;
                 }
-                shape => self.bind_param(i, pname, shape, f)?,
+                shape => self.bind_param(i, pname, shape, f, &mut prologue)?,
             }
+        }
+        if let Some(name) = self.param_values.keys().min() {
+            return self.not_yet(
+                f,
+                format!("a value bound to `{name}`, which is not a scalar parameter of the kernel"),
+            );
         }
         if let Some(m) = &entry {
             let shape = self.launch.map_or([1, 1, 1], |l| l.block);
@@ -164,6 +170,7 @@ impl<'s, 't> Walker<'s, 't> {
         name: String,
         shape: PShape,
         at: Node<'_>,
+        prologue: &mut Vec<Stmt>,
     ) -> R<()> {
         let sym = match shape {
             PShape::Buffer(elem, is_const) => {
@@ -201,7 +208,10 @@ impl<'s, 't> Walker<'s, 't> {
                     self.bools.locals.insert(local);
                 }
                 self.params.push(Param::scalar(name.clone(), ty, local));
-                Sym::Scalar(local, ty, Fixed::Param)
+                match self.param_values.remove(&name) {
+                    Some(value) => self.bound_scalar(&name, ty, value, at, prologue)?,
+                    None => Sym::Scalar(local, ty, Fixed::Param),
+                }
             }
             PShape::Texture(spec) => {
                 let buffer = u32::try_from(index).unwrap_or(u32::MAX);
@@ -222,6 +232,31 @@ impl<'s, 't> Walker<'s, 't> {
         };
         self.scopes[0].insert(name, sym);
         Ok(())
+    }
+
+    /// A scalar parameter the caller bound to `value`: the parameter stays (so positions hold), and the body reads a fresh local set
+    /// to the constant at the top of the kernel. An integer must fit the parameter's type and a float must be exact in it.
+    fn bound_scalar(
+        &mut self,
+        name: &str,
+        ty: E,
+        value: ParamValue,
+        at: Node<'_>,
+        prologue: &mut Vec<Stmt>,
+    ) -> R<Sym> {
+        let init = match value {
+            ParamValue::Int(v) => bound_int(v, ty),
+            ParamValue::Float(v) => bound_float(v, ty, self.compute),
+        };
+        let Some(init) = init else {
+            return self.not_yet(
+                at,
+                format!("the value {value:?} bound to `{name}`, which it does not fit exactly"),
+            );
+        };
+        let local = self.new_local(ty);
+        prologue.push(Stmt::Let { local, init });
+        Ok(Sym::Scalar(local, ty, Fixed::Param))
     }
 
     /// A CUDA vector passed by value: one `ParamKind::Struct` of the lanes `x`, `y`, `z`, `w` (laid out as the struct of
@@ -313,4 +348,43 @@ impl<'s, 't> Walker<'s, 't> {
             strukt: Some(sname),
         })
     }
+}
+
+/// An exact cast of a constant to `ty`.
+fn exact_cast(c: ScalarExpr, ty: E) -> ScalarExpr {
+    let spec = CastSpec {
+        to: ty,
+        round: RoundMode::NearestEven,
+        sat: Saturation::Wrap,
+    };
+    ScalarExpr::Cast(Box::new(c), spec)
+}
+
+/// The constant `v` as an integer parameter of type `ty`, or `None` if it does not fit. An integer leaf is I32, I64, U32 or U64, so a
+/// narrower parameter takes the value through an exact cast.
+fn bound_int(v: i64, ty: E) -> Option<ScalarExpr> {
+    let (lo, hi) = int_range(ty)?;
+    if !(lo..=hi).contains(&i128::from(v)) {
+        return None;
+    }
+    let leaf = if matches!(ty, E::I32 | E::I64 | E::U32 | E::U64) {
+        ty
+    } else {
+        E::I64
+    };
+    let c = ScalarExpr::ConstInt(i128::from(v), leaf);
+    Some(if leaf == ty { c } else { exact_cast(c, ty) })
+}
+
+/// The constant `v` as a float parameter of type `ty`, or `None` if it is not exact there. A float constant is typed at the compute
+/// type, so a parameter of the other float type takes it through a cast, and only a value exact at the narrower of the two survives.
+fn bound_float(v: f64, ty: E, compute: E) -> Option<ScalarExpr> {
+    let f32_exact = v.is_nan() || f64::from(v as f32) == v;
+    let exact = match ty {
+        E::F64 => compute == E::F64 || f32_exact,
+        E::F32 => f32_exact,
+        _ => false,
+    };
+    let c = ScalarExpr::Const(v);
+    exact.then(|| if ty == compute { c } else { exact_cast(c, ty) })
 }
