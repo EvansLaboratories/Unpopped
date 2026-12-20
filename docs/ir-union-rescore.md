@@ -1,5 +1,43 @@
 # The IR union, re-scored: where the seven surveys stand now
 
+## Sixth measurement (2026-12-20, `origin/main` `96216be1`)
+
+**A dated measurement; docs only, no code changed.** Same 519 survey rows, same Done rule as the fifth measurement, same 42 rows counted as n/a. Nothing was built or run.
+
+### Counts
+
+| Survey | Rows | Yes | Partial | No | n/a | Index |
+|---|---|---|---|---|---|---|
+| CUDA | 95 | 76 | 13 | 1 | 5 | 91.7% |
+| CuTe | 66 | 46 | 18 | 0 | 2 | 85.9% |
+| CUTLASS | 96 | 82 | 7 | 2 | 5 | 94.0% |
+| Mojo | 73 | 52 | 11 | 0 | 10 | 91.3% |
+| Slang | 61 | 50 | 3 | 1 | 7 | 95.4% |
+| ThunderKittens | 58 | 41 | 11 | 3 | 3 | 84.5% |
+| Triton | 70 | 53 | 7 | 0 | 10 | 94.2% |
+| All | 519 | 400 | 70 | 7 | 42 | 91.2% |
+
+**Union coverage index (Yes + half Partial, over 477 applicable rows): 91.2%.** Yes alone: 83.9%. The fifth measurement gave 84.3% and 71.3% (Yes 340).
+
+### Rows not Done (77)
+
+Row numbers are those of the per-survey evidence files.
+
+**CUDA** (14): 7 tensor memory (tcgen05 alloc/ld/st/cp/shift); 9 cache policy / L2; 21 mbarrier; 29 vote/ballot/activemask/match; 31 cg partitions (labeled/binary/tiled); 34 elect.sync / invoke_one; 40 wgmma sparse inputs; 41 tcgen05.mma .sp, .ws, tensor-memory A; 44 higher-rank / mixed-dtype contraction; 51 red.async / multimem / st.async; 62 fp4 / NVFP4; 76 pointer arithmetic, aliasing; 79 warp specialization (role node); 81 split-K / stream-K.
+**CuTe** (18): 16 shape expressions (Tuple, Select); 17 tensor value (SSA value, owning engine); 18 address-space pointers; 20 register fragments / TensorSSA; 22 slice / domain_offset / recast; 31 cute.gemm over mode patterns; 33 WGMMA; 34 tcgen05/UMMA; 35 runtime MMA fields; 39 rank>2, multi-K, batched; 40 CopyAtom/TiledCopy, fill, axpby; 42 ldmatrix/stmatrix; 43 TMA family; 45 bulk copies; 47 predication, identity tensors; 50 warp collectives; 58 warp specialisation; 64 compile-time evaluation.
+**CUTLASS** (9): 3 multiple batch / nested (hierarchical) modes; 4 multiple contracted K axes (GETT); 25 2:4 structured sparse GEMM; 31 C/D of another dtype or layout; compute dtype distinct from accumulator/output; 54 kernel schedule kinds (CpAsync/Tma/pingpong/cooperative); 60 warp-specialization roles; 63 TMA multicast; 67 tensor memory ops; 70 tensor-core MMA instructions.
+**Mojo** (11): 10 tensor memory; 11 cache hints on ld/st; buffer resources; 22 vote/match/elect; 27 wgmma; 28 tcgen05 / UMMA; 34 TMA tensor copies; 38 LayoutTensor/TileTensor; 39 LayoutTensor ops; 44 float8_e3m4; 71 multi-vendor; 72 AMD-specific ops.
+**Slang** (4): 8 Textures / samplers; 49 Autodiff; 50 Fast vs precise, per function; 52 NaN/Inf preservation mode.
+**ThunderKittens** (14): 1 register tile rt; 2 tile layout property and swap op; 3 register vectors rv; 14 leader election (elect.sync, any active lane); 17 wgmma operand legality; 18 Blackwell tcgen05; 20 complex MMA; 26 TMA multicast mask, remote arrive; 35 per-row vector broadcast operand; 38 convert / swap_layout / transpose; 39 tile-granular moves in a stated fragment layout; 48 TMA from peer / to multicast; 58 Hopper/Blackwell/Rubin target rows; 59 register pinning, wave scheduling (HipKittens).
+**Triton** (7): 5 max_contiguous, max_constancy, tt.annotate value facts; 18 dot_scaled unpacked k_pack (fp4 packed along M/N not K); 19 wgmma / tcgen05 / tmem: .sp sparse, tensor-memory A, .ws; 35 fp8 float8e4b15 storage, cast, compute; 58 warp specialization: per-partition warps/registers, a region node; 59 tensor memory: subslice; 60 clusters: tensor-map (descriptor) multicast copy.
+
+### Limits of this measurement
+
+- The fifth measurement recorded counts per survey but no per-row list, so the set of rows not Done was rebuilt from the 2026-12-07 evidence, the 2026-12-13 and 2026-12-15 addenda, ROADMAP and code symbols at the commit above. A row that could not be shown open was counted Done; about 12 CUDA rows are in that position.
+- Evidence is code symbols and test names read at the commit above; a test being present is not a passing run. Rows already Yes were not re-checked for downward moves.
+- About 60 rows moved from not Done to Done since the fifth measurement, counted as the difference between the two Yes totals. Which of them were already Done at the fifth measurement could not be checked row by row, so the size of the move is approximate.
+- Some calls are judgement: ThunderKittens 6, 8 and 44, CuTe 46 and 53, Triton 8, CUTLASS 12 and CUDA 56 and 61 were counted Done on a reading of the symbols; counting them not Done lowers the index by about one point.
+
 ## Fifth measurement (2026-12-12, `origin/main` `28b1292d`)
 
 **A dated measurement; docs only, no code changed.** Same 519 survey rows. Nothing was built or run.
