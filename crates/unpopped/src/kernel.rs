@@ -2191,12 +2191,13 @@ pub enum Stmt {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         nonuniform: bool,
     },
-    /// Declare `local` (`F32`) as a filtered read of an `F32` buffer parameter of rank 1 or 2 whose role is `Read`.
+    /// Declare `local` (`F32`) as a filtered read of a buffer parameter of rank 1 to 3 whose role is `Read`. A texel is `F32`, `F16`,
+    /// `Bf16`, `I8`, `U8`, `I16` or `U16`: each widens to `F32` without rounding, so the filter's weights act on the texel's own value.
     ///
     /// `coords` are `F32`, one per dimension, in the buffer's coordinate order, in texel units: texel `i` covers
     /// `[i, i + 1)` and its centre is at `i + 0.5`. [`SampleFilter::Nearest`] reads texel `floor(c)`.
     /// [`SampleFilter::Linear`] weighs the two texels whose centres surround `c` along each dimension (four texels at
-    /// rank 2). The oracle interpolates in `F32`, along the last dimension first; hardware may round or quantize the
+    /// rank 2, eight at rank 3). The oracle interpolates in `F32`, along the last dimension first; hardware may round or quantize the
     /// weights differently. [`SampleAddress`] says which texel an index outside the buffer names. A coordinate that is
     /// not finite traps.
     Sample {

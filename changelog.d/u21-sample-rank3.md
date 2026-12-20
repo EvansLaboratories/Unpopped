@@ -1,0 +1,3 @@
+kind: `Stmt::Sample` reads a rank-3 buffer and exactly-widening element types (U21)
+---
+`check_kernel` now accepts a `Stmt::Sample` of a `Read` buffer parameter of rank 1 to 3 (it was 1 or 2) whose element is `F32`, `F16`, `Bf16`, `I8`, `U8`, `I16` or `U16` (it was `F32`): each widens to `F32` without rounding, so the filter acts on the texel's own value. A rank-3 linear read weighs eight texels, last dimension first. The oracle already interpolated over any rank and read any element; other emitters keep declining `Sample` by name. `tests/kernel_sample_rank3.rs` checks trilinear and nearest reads against hand-computed values, the integer and half texels, and the refusals (rank 4, `I32`) each beside an accepted control.
