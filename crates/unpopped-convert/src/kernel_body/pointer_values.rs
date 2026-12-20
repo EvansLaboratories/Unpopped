@@ -305,6 +305,24 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(Place::Ptr { local, offset })
     }
 
+    /// Set a fresh pointer local of `elem` to `value` and store it at `index` of the pointer array `array`.
+    fn set_and_store(
+        &mut self,
+        elem: E,
+        value: PtrExpr,
+        slot: (u32, ScalarExpr),
+        out: &mut Vec<Stmt>,
+    ) {
+        let from = self.new_pointer_local(elem);
+        self.flush(out);
+        out.push(Stmt::SetPtr { local: from, value });
+        out.push(Stmt::StorePtr {
+            array: slot.0,
+            index: slot.1,
+            from,
+        });
+    }
+
     fn stored_pointer(&mut self, v: Node<'_>) -> R<PtrVal> {
         match self.ptr_expr(v)? {
             Some(p) => Ok(p),
@@ -348,25 +366,38 @@ impl<'s, 't> Walker<'s, 't> {
         out: &mut Vec<Stmt>,
     ) -> R<()> {
         let size = self.array_step(&p, elem, at)?;
-        let Some(by) = self.elements(&p.off, size) else {
-            return self.not_yet(
-                at,
-                "a pointer stored in an array whose offset is not known to be whole elements",
-            );
-        };
-        // an IR pointer is typed by its base: a pointer into an allocation or buffer of another element type (a byte region
-        // viewed as `T`) has no form in a pointer array
         let base_elem = match p.base {
             PBase::Buffer(b) => self.buffer_element_type(b, at).ok(),
             PBase::Alloc(a) => self.allocs.get(a as usize).map(|d| d.elem),
             PBase::Loaded(_) => None,
         };
         if base_elem.is_some_and(|e| e != p.pointee) {
+            // a byte region viewed as `T` is a typed view; a base of any other element type has no such form
+            let base = match (p.base, base_elem) {
+                (PBase::Buffer(b), Some(E::U8 | E::I8)) => PtrBase::Buffer(b),
+                (PBase::Alloc(a), Some(E::U8 | E::I8)) => PtrBase::Alloc(a),
+                _ => {
+                    return self.not_yet(
+                        at,
+                        "a pointer stored in an array whose base has another element type (not a byte region viewed as `T`)",
+                    );
+                }
+            };
+            // the byte offset is passed as written: nothing here rounds or masks it, and one that is not a whole `T` traps
+            // when the view is set
+            let value = PtrExpr::ByteView {
+                base,
+                byte_offset: p.off.clone(),
+            };
+            self.set_and_store(elem, value, (array, index), out);
+            return Ok(());
+        }
+        let Some(by) = self.elements(&p.off, size) else {
             return self.not_yet(
                 at,
-                "a pointer stored in an array whose base has another element type (a byte region viewed as `T`)",
+                "a pointer stored in an array whose offset is not known to be whole elements",
             );
-        }
+        };
         let value = match p.base {
             PBase::Buffer(b) => Some(PtrExpr::Base {
                 base: PtrBase::Buffer(b),
