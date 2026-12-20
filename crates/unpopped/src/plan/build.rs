@@ -49,6 +49,20 @@ pub fn try_build_plan<'a>(
     try_build_plan_with(op, key, (false, false))
 }
 
+/// [`try_build_plan`] for a caller that has checked its backend indexes K as a role set: a contraction may carry further
+/// `ContractedK` axes (the same count on both operands; the oracle sums over their product, K ascending, the first axis slowest).
+/// [`try_build_plan`] itself still refuses two `ContractedK` axes by name; a backend that indexes K as one axis calls this entry
+/// only after it lowers or declines the extra axes.
+///
+/// # Errors
+/// As [`try_build_plan`], except that further `ContractedK` axes are not an error.
+pub fn try_build_plan_multi_k<'a>(
+    op: &'a OpDef,
+    key: &'a StructureKey,
+) -> Result<KernelPlan<'a>, PlanError> {
+    try_build_plan_inner(op, key, (false, false), true)
+}
+
 /// [`try_build_plan`] for a backend that declares [`Backend::total_integer_ops`](crate::backend::Backend::total_integer_ops): integer `Div`
 /// and an integer-typed constant are admitted at an integer compute dtype, because that backend
 /// spells them by the total rule (`docs/int-div-shift-semantics.md`). A backend that does not
@@ -100,7 +114,16 @@ pub fn build_plan_for<'a, B: IntegerOpsGate + ?Sized>(
 pub(super) fn try_build_plan_with<'a>(
     op: &'a OpDef,
     key: &'a StructureKey,
+    gates: (bool, bool),
+) -> Result<KernelPlan<'a>, PlanError> {
+    try_build_plan_inner(op, key, gates, false)
+}
+
+fn try_build_plan_inner<'a>(
+    op: &'a OpDef,
+    key: &'a StructureKey,
     (total_ints, strided_rr): (bool, bool),
+    multi_k: bool,
 ) -> Result<KernelPlan<'a>, PlanError> {
     check_dtype_is_a_compute_dtype(key.dtype)?;
     check_no_half_nextafter(op, key.dtype)?;
@@ -127,7 +150,7 @@ pub(super) fn try_build_plan_with<'a>(
     {
         validate_scan(op, key, axis, reverse, exclusive)?;
     }
-    check_contraction(op, key)?;
+    check_contraction(op, key, multi_k)?;
     Ok(build_plan_core(op, key))
 }
 

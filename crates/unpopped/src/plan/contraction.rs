@@ -57,10 +57,22 @@ pub(super) fn contraction_epilogue_admissible(e: &crate::ir::ScalarExpr, n_input
 /// and `lhs`/`rhs` must agree on how many `Batch` axes they carry. A pure
 /// predicate over roles only — it does not look at concrete extents/strides.
 /// Consulted by [`build_plan`]'s `Access::Contraction` arm.
+#[cfg(test)]
 pub(crate) fn validate_contraction_roles(
     axes: &crate::ir::ContractionAxes,
     lhs_rank: usize,
     rhs_rank: usize,
+) -> Result<(), String> {
+    validate_contraction_roles_with(axes, lhs_rank, rhs_rank, false)
+}
+
+/// [`validate_contraction_roles`], with `multi_k` admitting further `ContractedK` axes (the same count on both operands, K ascending over
+/// their product) and any rank, at most one `Batch` axis still. Reached only through [`super::try_build_plan_multi_k`].
+pub(crate) fn validate_contraction_roles_with(
+    axes: &crate::ir::ContractionAxes,
+    lhs_rank: usize,
+    rhs_rank: usize,
+    multi_k: bool,
 ) -> Result<(), String> {
     use crate::ir::AxisRole::*;
     if axes.lhs.len() != lhs_rank || axes.rhs.len() != rhs_rank {
@@ -81,7 +93,12 @@ pub(crate) fn validate_contraction_roles(
         return Err("rhs must not carry FreeM".into());
     }
     // single K-group in v1
-    if count(&axes.lhs, ContractedK) != 1 || count(&axes.rhs, ContractedK) != 1 {
+    let (lhs_k, rhs_k) = (count(&axes.lhs, ContractedK), count(&axes.rhs, ContractedK));
+    if multi_k {
+        if lhs_k == 0 || lhs_k != rhs_k {
+            return Err("lhs and rhs must carry the same, nonzero ContractedK count".into());
+        }
+    } else if lhs_k != 1 || rhs_k != 1 {
         return Err("v1: exactly one ContractedK per operand (multi-group deferred)".into());
     }
     // Batch structure — v1 lowers a SINGLE batch coordinate (`blockIdx.z`), so a
@@ -90,12 +107,16 @@ pub(crate) fn validate_contraction_roles(
     // second batch coordinate). Each operand's Batch count must equal `rank - 2`,
     // and lhs/rhs must agree — a batched matmul needs BOTH operands batched (a
     // rank-3 · rank-2 pair is illegal).
-    if !matches!(lhs_rank, 2 | 3) || !matches!(rhs_rank, 2 | 3) {
+    if !multi_k && (!matches!(lhs_rank, 2 | 3) || !matches!(rhs_rank, 2 | 3)) {
         return Err("v1: contraction operands must be rank-2 or rank-3".into());
     }
     let lhs_batch = count(&axes.lhs, Batch);
     let rhs_batch = count(&axes.rhs, Batch);
-    if lhs_batch != lhs_rank - 2 || rhs_batch != rhs_rank - 2 {
+    if multi_k {
+        if lhs_batch > 1 || rhs_batch > 1 {
+            return Err("v1: at most one Batch axis (single batch coord)".into());
+        }
+    } else if lhs_batch != lhs_rank - 2 || rhs_batch != rhs_rank - 2 {
         return Err(
             "v1: rank-3 carries exactly one Batch and rank-2 none (single batch coord)".into(),
         );
@@ -114,7 +135,11 @@ pub(crate) fn validate_contraction_roles(
 /// Expected role-vector length is the key's rank, NOT `axes.*.len()` (which would make
 /// the length check vacuous): a malformed OpDef whose roles disagree with the keyed
 /// rank is refused here before it can panic downstream.
-pub(super) fn check_contraction(op: &OpDef, key: &StructureKey) -> Result<(), PlanError> {
+pub(super) fn check_contraction(
+    op: &OpDef,
+    key: &StructureKey,
+    multi_k: bool,
+) -> Result<(), PlanError> {
     use crate::ir::AxisRole;
     let Access::Contraction {
         ref axes,
@@ -134,7 +159,7 @@ pub(super) fn check_contraction(op: &OpDef, key: &StructureKey) -> Result<(), Pl
         }
     }
     let rank = key.rank as usize;
-    if let Err(detail) = validate_contraction_roles(axes, rank, rank) {
+    if let Err(detail) = validate_contraction_roles_with(axes, rank, rank, multi_k) {
         return decline(ContractionDecline::RolesInvalid { detail });
     }
     let Some(c) = key.contraction else {
