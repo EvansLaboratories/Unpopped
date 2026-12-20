@@ -217,12 +217,12 @@ impl<'s, 't> Walker<'s, 't> {
                 let buffer = u32::try_from(index).unwrap_or(u32::MAX);
                 self.params.push(Param::buffer(
                     name.clone(),
-                    E::F32,
+                    spec.texel,
                     BufferRole::Read,
                     Some(spec.rank + u8::from(spec.layered)),
                 ));
                 self.texture_buffers.insert(buffer, spec);
-                Sym::Buffer(buffer, E::F32)
+                Sym::Buffer(buffer, spec.texel)
             }
             PShape::Struct(sname) => self.bind_struct_param(&name, &sname, at)?,
             PShape::Laid(sname, is_const, _) => self.bind_laid_param(index, &name, sname, is_const),

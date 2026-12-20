@@ -2,7 +2,7 @@
 //! Texture reads (ROADMAP U21, slice 1): a `cudaTextureObject_t` parameter, `tex1Dfetch<float>`, `tex1D<float>`,
 //! `tex2D<float>`, `tex1DLayered<float>` and `tex2DLayered<float>` (the layer is the last argument and the buffer's first dimension).
 //!
-//! A texture parameter is a read-only `F32` buffer parameter of the rank the caller states. The source does not carry the
+//! A texture parameter is a read-only buffer parameter (`F32` unless the caller states `F16`, `Bf16` or an 8-bit float texel type) of the rank the caller states. The source does not carry the
 //! dimension, the filter or the address mode (the host sets them when it builds the object), so the caller gives all three
 //! through `LiftContext::with_texture`, once per texture; a texture it does not describe declines by name. `tex1Dfetch` is an
 //! ordinary indexed load; `tex1D` and `tex2D` are `Stmt::Sample` over the buffer, in the texel-unit coordinates that statement
@@ -73,6 +73,18 @@ impl Walker<'_, '_> {
                 ),
             );
         }
+        if !matches!(
+            spec.texel,
+            E::F32 | E::F16 | E::Bf16 | E::Fp8E4M3FN | E::Fp8E5M2
+        ) {
+            return self.not_yet(
+                at,
+                format!(
+                    "texture `{name}` of {:?} texels (float texels only: an integer texel is read as a normalised float by `tex*<float>`)",
+                    spec.texel
+                ),
+            );
+        }
         if spec.address != SampleAddress::Clamp {
             return self.not_yet(
                 at,
@@ -130,7 +142,11 @@ impl Walker<'_, '_> {
                 ),
             );
         }
-        let local = self.new_local(E::F32);
+        let local = self.new_local(if form == "tex1Dfetch" {
+            spec.texel
+        } else {
+            E::F32
+        });
         let stmt = if form == "tex1Dfetch" {
             let (index, it) = self.expr(args[1])?;
             if int_range(it).is_none() {
@@ -161,6 +177,11 @@ impl Walker<'_, '_> {
             }
         };
         self.hoisted.push(stmt);
+        // a `Sample` result is always `F32`; a fetch loads the texel type and widens it
+        if form == "tex1Dfetch" && spec.texel != E::F32 {
+            let wide = self.convert_c(ScalarExpr::Local(local), (spec.texel, E::F32), false, n)?;
+            return Ok((wide, E::F32));
+        }
         Ok((ScalarExpr::Local(local), E::F32))
     }
 

@@ -1,0 +1,3 @@
+kind: **BREAKING**: `TextureSpec` gains a public `texel` field; the converter reads narrow-float texels
+---
+`unpopped-convert` lifts `tex1Dfetch<float>`, `tex1D<float>` and `tex2D<float>` (and the layered forms) over a texture whose texels are `F16`, `Bf16`, `Fp8E4M3FN` or `Fp8E5M2`, stated through the new `LiftContext::with_texture_texels`: each texel widens to `float` exactly. An integer texel type declines by name. `TextureSpec` gains a public `texel` field, so a struct-literal caller of it must state the field. Verified by `tests/kernel_body_texture_texels.rs` (hand-encoded texel bytes against the oracle).

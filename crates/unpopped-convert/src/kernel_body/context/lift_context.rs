@@ -57,6 +57,8 @@ pub struct TextureSpec {
     pub address: SampleAddress,
     /// A layered texture: the buffer has one more dimension than `rank`, the first, naming the layer.
     pub layered: bool,
+    /// The element type of the buffer the texture reads: `F32` unless the caller states another with `with_texture_texels`.
+    pub texel: unpopped_vocab::ElementKind,
 }
 
 impl LiftContext {
@@ -111,6 +113,7 @@ impl LiftContext {
                 filter,
                 address,
                 layered: false,
+                texel: unpopped_vocab::ElementKind::F32,
             },
         ));
         self
@@ -133,8 +136,21 @@ impl LiftContext {
                 filter,
                 address,
                 layered: true,
+                texel: unpopped_vocab::ElementKind::F32,
             },
         ));
+        self
+    }
+
+    /// States the element type of the texels texture `name` holds (`F16`, `Bf16`, `Fp8E4M3FN` or `Fp8E5M2` lift; a read of any
+    /// of them is an exact widening to `float`). It changes the texture `name` already described; none described: no change.
+    #[must_use]
+    pub fn with_texture_texels(mut self, name: &str, texel: unpopped_vocab::ElementKind) -> Self {
+        for (n, spec) in &mut self.textures {
+            if n == name {
+                spec.texel = texel;
+            }
+        }
         self
     }
 
