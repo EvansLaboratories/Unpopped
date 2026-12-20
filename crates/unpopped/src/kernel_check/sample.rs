@@ -32,7 +32,7 @@ pub(super) fn check_sample(
         return bad("a Sample of other than a Read buffer parameter of rank 1 to 3");
     };
     if !widens_exactly(*elem) {
-        return bad("a Sample of an element other than F32, F16, Bf16, I8, U8, I16 or U16");
+        return bad("a Sample of an element other than F32, F16, Bf16, FP8, I8, U8, I16 or U16");
     }
     if coords.len() != usize::from(*rank) {
         return bad("a Sample with a coordinate count other than the buffer's rank");
@@ -52,6 +52,8 @@ fn widens_exactly(elem: ElementKind) -> bool {
         ElementKind::F32
             | ElementKind::F16
             | ElementKind::Bf16
+            | ElementKind::Fp8E4M3FN
+            | ElementKind::Fp8E5M2
             | ElementKind::I8
             | ElementKind::U8
             | ElementKind::I16
