@@ -46,6 +46,30 @@ pub(super) fn check_subbyte_dst_aligned(
     }
 }
 
+/// The source twin of [`check_subbyte_dst_aligned`]: a copy of sub-byte elements out of a global buffer reads whole bytes only if
+/// its first element starts a byte, so every coordinate of a `Logical` source must be, by its form, a multiple of the elements in a
+/// byte (the flat index is then a multiple whatever the strides are).
+pub(super) fn check_subbyte_src_aligned(
+    src: &Place,
+    elem: unpopped_vocab::ElementKind,
+    what: &'static str,
+) -> Result<(), KernelError> {
+    let bits = elem_bits(elem);
+    if bits >= 8 {
+        return Ok(());
+    }
+    let Place::Logical { coords, .. } = src else {
+        return Ok(());
+    };
+    let gcd = [4, 2].into_iter().find(|g| bits % g == 0).unwrap_or(1);
+    let per_byte = (8 / gcd) as u32;
+    if coords.iter().all(|c| multiple_of(c, per_byte)) {
+        Ok(())
+    } else {
+        Err(refuse(what))
+    }
+}
+
 fn refuse(what: &'static str) -> KernelError {
     KernelError::AsyncUnsupported { what }
 }
@@ -95,6 +119,11 @@ pub(super) fn check_async(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
         dst,
         de,
         "a CopyAsync into a sub-byte Shared allocation at an index that is not a whole byte",
+    )?;
+    check_subbyte_src_aligned(
+        src,
+        se,
+        "a CopyAsync from a sub-byte global buffer at an index that is not a whole byte",
     )?;
     let bits = elem_bits(de) * *elems as usize;
     if bits % 8 != 0 || !matches!(bits / 8, 4 | 8 | 16) {

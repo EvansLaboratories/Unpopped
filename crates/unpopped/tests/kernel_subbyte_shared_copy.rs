@@ -32,9 +32,13 @@ fn alloc(index: ScalarExpr, a: u32) -> Place {
 }
 
 fn src() -> Place {
+    src_at(cu(0))
+}
+
+fn src_at(index: ScalarExpr) -> Place {
     Place::Logical {
         buffer: 0,
-        coords: vec![cu(0)],
+        coords: vec![index],
     }
 }
 
@@ -112,4 +116,43 @@ fn a_bulk_copy_into_a_sub_byte_array_must_start_a_byte() {
     assert_eq!(bulk_copy(I4, mul(tid(), cu(32)), 32), Ok(()));
     assert!(mid_byte(&bulk_copy(I4, cu(1), 32)));
     assert!(mid_byte(&bulk_copy(I4, tid(), 32)));
+}
+
+fn async_from(elem: ElementKind, source: Place, elems: u32) -> Result<(), KernelError> {
+    let st = Stmt::CopyAsync {
+        valid: None,
+        cache: CacheHint::Auto,
+        l2_prefetch: None,
+        dst: alloc(cu(0), 0),
+        src: source,
+        elems,
+    };
+    check_kernel(&kernel(elem, st))
+}
+
+fn bulk_from(elem: ElementKind, source: Place, elems: u32) -> Result<(), KernelError> {
+    let st = Stmt::CopyBulk {
+        dst: alloc(cu(0), 0),
+        src: source,
+        elems,
+        bar: alloc(cu(0), 1),
+    };
+    check_kernel(&kernel(elem, st))
+}
+
+#[test]
+fn a_copy_out_of_a_sub_byte_buffer_must_start_a_byte() {
+    // source index 1, destination index 0
+    assert!(mid_byte(&async_from(I4, src_at(cu(1)), 8)));
+    assert!(mid_byte(&async_from(I4, src_at(tid()), 8)));
+    assert!(mid_byte(&async_from(B1, src_at(cu(4)), 32)));
+    assert!(mid_byte(&bulk_from(I4, src_at(cu(1)), 32)));
+    assert!(mid_byte(&bulk_from(I4, src_at(tid()), 32)));
+    // controls: a source that starts a byte
+    assert_eq!(async_from(I4, src_at(cu(2)), 8), Ok(()));
+    assert_eq!(async_from(I4, src_at(mul(tid(), cu(8))), 8), Ok(()));
+    assert_eq!(async_from(B1, src_at(cu(8)), 32), Ok(()));
+    assert_eq!(bulk_from(I4, src_at(mul(tid(), cu(32))), 32), Ok(()));
+    // an element of 8 bits or more has no such rule
+    assert_eq!(async_from(ElementKind::U8, src_at(cu(1)), 4), Ok(()));
 }
