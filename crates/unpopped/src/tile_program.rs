@@ -11,7 +11,7 @@
 //! the answer and is stated:** a thread first adds its own slots in order (slot 0, then 1, ...), then the threads add pairwise by
 //! halving (`sh[t] += sh[t + s]` for `s = block / 2, block / 4, ..., 1`), and the result is `sh[0]`, read by every thread.
 //! **A tile is a value**, not a view of a tensor: there is no operator that decomposes a tensor into tiles, and no layout is
-//! assigned, converted or propagated. `dot` exists so a front end can say it, and is declined by name; `trans` (slice 2) is the one conversion, through `Shared`.
+//! assigned, converted or propagated. `dot` (slice 3) is a square `f32` product through `Shared`, any other shape is declined by name; `trans` (slice 2) is the one conversion, through `Shared`.
 //!
 //! **Why every add of the sum is its own statement.** The launch oracle evaluates an expression at `f64` and rounds once per
 //! statement (`kernel_eval`'s `settle`), as serial C does for a `float` variable. A nested `(a + b) + c` is therefore not the same
@@ -107,7 +107,10 @@ pub enum TileExpr {
     RowReduce(TileReduce, Box<TileExpr>),
     /// Each element becomes the reduction of its **column**, folded top to bottom from row 0, on every element of that column.
     ColReduce(TileReduce, Box<TileExpr>),
-    /// A matrix product of two tiles. **Declined by name.**
+    /// A matrix product of two square `f32` tiles of `n x n` (the tile length is `n * n`): element `[i, j]` is the sum over `k` of
+    /// `a[i, k] * b[k, j]`, folded **left to right from `k = 0`**, each product rounded before it is added (no fused multiply-add),
+    /// the first product taken as it is (no zero seed). Any other shape is **declined by name**. The lowering is two `Shared`
+    /// arrays, a `Barrier`, a read loop and a closing `Barrier`.
     Dot(Box<TileExpr>, Box<TileExpr>),
     /// A transpose: a tile of `rows x cols` becomes one of `cols x rows` (`f32` or `u32`). The lowering is one `Shared` array
     /// written in element order, a `Barrier`, read at the swapped index, then a `Barrier`; there is no choice of layout.
@@ -263,7 +266,15 @@ pub(super) fn kind_of(p: &TileProgram, vars: &Kinds, e: &TileExpr) -> Result<Til
             )),
             k => Ok(k),
         },
-        X::Dot(..) => Err(declined(e)),
+        X::Dot(a, b) => {
+            let both = (kind_of(p, vars, a)?, kind_of(p, vars, b)?);
+            if both != (TileKind::F32, TileKind::F32) {
+                return Err(TileError::Malformed(
+                    "a tile product of tiles that are not `f32`",
+                ));
+            }
+            Ok(TileKind::F32)
+        }
     }
 }
 
@@ -348,7 +359,14 @@ pub(super) fn shape_of(
         }
         X::RowReduce(_, a) | X::ColReduce(_, a) => resolve(p, sh(a)?),
         X::Trans(a) => p.tile / resolve(p, sh(a)?),
-        X::Dot(a, b) => meet(sh(a)?, sh(b)?)?,
+        X::Dot(a, b) => {
+            let s = resolve(p, meet(sh(a)?, sh(b)?)?);
+            // one tile length for every tile: `M x K` times `K x N` fits only where all three are one square
+            if s.checked_mul(s) != Some(p.tile) {
+                return Err(declined(e));
+            }
+            s
+        }
     })
 }
 
@@ -383,7 +401,9 @@ fn same_kind(
 
 /// The named decline of `dot`.
 pub(super) fn declined(_: &TileExpr) -> TileError {
-    TileError::Declined("dot: a matrix product of tiles is not lowered in this slice")
+    TileError::Declined(
+        "dot: a matrix product of tiles that are not square (rows = columns) is not lowered",
+    )
 }
 
 fn buffer_param(p: &TileProgram, i: u32, store: bool) -> Result<(), TileError> {
