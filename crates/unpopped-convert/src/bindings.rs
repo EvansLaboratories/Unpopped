@@ -88,7 +88,7 @@ const GROUP_OR_GLOBAL_SPELLINGS: &[&str] = &[
 /// Decline an elementwise index (`idx_var`, the text of the subscript) that is bound, in one declaration, only from a local id.
 ///
 /// Each identifier of the index is looked up in `locals` (names bound once). An initializer that spells a local id and spells no
-/// group or global id names a position inside the work-group, so a lift that reads it as the global position would be wrong.
+/// group or global id names a group-relative position, which an elementwise index is not, so it declines.
 pub(crate) fn check_index_binding(
     locals: &[(String, Node<'_>)],
     idx_var: &str,
