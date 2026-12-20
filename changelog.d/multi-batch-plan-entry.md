@@ -1,3 +1,0 @@
-kind: `try_build_plan_multi_batch`, a plan entry for a contraction with several batch axes
----
-`plan::try_build_plan_multi_batch` plans a contraction with several `Batch` axes (the same count on both operands, outermost in both and in the output). The oracle runs over the product of the batch extents, first axis slowest. `try_build_plan` is unchanged: it still refuses a second `Batch` axis by name, so a backend with a single batch coordinate never sees one. A backend calls the new entry only after it lowers or declines the extra batch axes itself. The role-validation and integer-policy checks of the contraction gate are split into named helpers.
