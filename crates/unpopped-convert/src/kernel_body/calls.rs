@@ -198,6 +198,9 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = self.sync_shuffle(n, name) {
             return Some(r);
         }
+        if let Some(r) = self.sync_vote(n, name) {
+            return Some(r);
+        }
         if let Some(r) = self.convert_intrinsic(n, name) {
             return Some(r);
         }
