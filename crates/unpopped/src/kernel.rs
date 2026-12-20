@@ -2224,6 +2224,11 @@ pub enum Stmt {
         filter: SampleFilter,
         /// What an index outside the buffer names.
         address: SampleAddress,
+        /// A **layered** read: an integer expression naming the layer, the buffer's first dimension. The buffer's rank is then one more
+        /// than `coords` has, the layer is never filtered, and a layer outside the buffer is clamped to its first or last (the
+        /// `tex1DLayered` / `tex2DLayered` of CUDA), whatever `address` says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<ScalarExpr>,
     },
     /// A matrix-vector product by one thread: `out[i] = bias[i] + sum_j matrix[i * cols + j] * input[j]` for `i < rows`
     /// and `j < cols` (no `bias` adds nothing). Each place names the **first** element of a run of consecutive elements:
