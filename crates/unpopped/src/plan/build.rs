@@ -67,6 +67,25 @@ pub fn try_build_plan_multi_k<'a>(
     try_build_plan_inner(op, key, (false, false), scope)
 }
 
+/// [`try_build_plan`] for a caller that has checked its backend stores a contraction's epilogue in the op's output dtype: a float
+/// contraction may state `out_dtype` of `F32` or `F64` (no narrower than its `F16`, `Bf16` or `F32` operands), and the key must
+/// carry the same output dtype (`CellFacts::accumulator`). The oracle stores the epilogue in that dtype. [`try_build_plan`] itself
+/// still refuses such an `out_dtype` on a float contraction; a backend that stores the operand dtype calls this entry only after it
+/// stores the output dtype or declines it.
+///
+/// # Errors
+/// As [`try_build_plan`], plus [`ContractionDecline::WideOutMismatch`] when the cell does not fit.
+pub fn try_build_plan_wide_out<'a>(
+    op: &'a OpDef,
+    key: &'a StructureKey,
+) -> Result<KernelPlan<'a>, PlanError> {
+    let scope = RoleScope {
+        wide_out: true,
+        ..RoleScope::default()
+    };
+    try_build_plan_inner(op, key, (false, false), scope)
+}
+
 /// [`try_build_plan`] for a caller that has checked its backend indexes the batch as a role set: a contraction may carry several
 /// `Batch` axes (the same count on both operands, outermost in both and in the output). The oracle runs over the product of their
 /// extents, first axis slowest. [`try_build_plan`] itself still refuses a second `Batch` axis by name; a backend that has a single
@@ -173,7 +192,7 @@ fn try_build_plan_inner<'a>(
         validate_scan(op, key, axis, reverse, exclusive)?;
     }
     check_contraction(op, key, scope)?;
-    Ok(build_plan_core(op, key))
+    Ok(build_plan_core(op, key, scope.wide_out))
 }
 
 /// Choose the schedule for `op` at structure cell `key` and return a neutral
@@ -198,8 +217,12 @@ pub fn build_plan<'a>(op: &'a OpDef, key: &'a StructureKey) -> KernelPlan<'a> {
 ///
 /// Measured, not assumed: `tests/adversarial_input_panic_census.rs` fires none
 /// of them across 1280 `(OpDef, structure_key)` pairs.
-pub(super) fn build_plan_core<'a>(op: &'a OpDef, key: &'a StructureKey) -> KernelPlan<'a> {
-    assert_valid_out_dtype(op);
+pub(super) fn build_plan_core<'a>(
+    op: &'a OpDef,
+    key: &'a StructureKey,
+    wide_out: bool,
+) -> KernelPlan<'a> {
+    assert_valid_out_dtype(op, wide_out);
     assert_valid_multi_output(op, key);
     assert_valid_reduction_post(op);
     assert_valid_views(op, key);

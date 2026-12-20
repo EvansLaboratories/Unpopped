@@ -93,6 +93,8 @@ pub(super) struct RoleScope {
     pub(super) multi_k: bool,
     /// Further `Batch` axes (the same count on both operands, outermost; the batch ascends over their product).
     pub(super) multi_batch: bool,
+    /// An `F32` or `F64` output on a float contraction (the epilogue is stored in the output dtype).
+    pub(super) wide_out: bool,
 }
 
 /// [`validate_contraction_roles`], with `scope` admitting the role sets of [`super::try_build_plan_multi_k`] and
@@ -186,6 +188,11 @@ pub(super) fn check_contraction(
     let Some(c) = key.contraction else {
         return decline(ContractionDecline::KeyHasNoContractionFacts);
     };
+    if scope.wide_out {
+        if let Some(detail) = wide_out_decline(op, key, &c) {
+            return decline(ContractionDecline::WideOutMismatch { detail });
+        }
+    }
     if let Some(step) = accum_integer_step(accum) {
         let why = integer_policy_decline(op, key, &c, step);
         if let Some(detail) = why {
@@ -214,6 +221,45 @@ pub(super) fn check_contraction(
         }
     }
     Ok(())
+}
+
+/// Why a wide output does not fit the op and key, if it does not.
+fn wide_out_decline(
+    op: &OpDef,
+    key: &StructureKey,
+    c: &unpopped_vocab::ContractionKey,
+) -> Option<String> {
+    // no `out_dtype`: the output is the operand dtype, which is the default entry's own case
+    let od = op.out_dtype?;
+    let (Access::Contraction { accum, .. }, dt) = (&op.access, key.dtype) else {
+        return None;
+    };
+    let width = |t: ElementKind| match t {
+        ElementKind::F16 | ElementKind::Bf16 => Some(16),
+        ElementKind::F32 => Some(32),
+        ElementKind::F64 => Some(64),
+        _ => None,
+    };
+    if !matches!(dt, ElementKind::F16 | ElementKind::Bf16 | ElementKind::F32)
+        || !matches!(od, ElementKind::F32 | ElementKind::F64)
+    {
+        Some(format!(
+            "operands must be F16, Bf16 or F32 and the output F32 or F64, got {dt:?} and {od:?}"
+        ))
+    } else if width(od) < width(dt) {
+        Some(format!(
+            "the output {od:?} is narrower than the operand {dt:?}"
+        ))
+    } else if accum_policy_fit(accum).is_some() || accum_integer_step(accum).is_some() {
+        Some("an accumulation policy states its own output".to_string())
+    } else if c.out != od {
+        Some(format!(
+            "the key must carry the output dtype (CellFacts::accumulator), got {:?}, the op says {od:?}",
+            c.out
+        ))
+    } else {
+        None
+    }
 }
 
 /// Why an integer accumulation policy does not fit the op and key, if it does not.
