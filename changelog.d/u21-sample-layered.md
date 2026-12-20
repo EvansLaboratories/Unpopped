@@ -1,3 +1,0 @@
-kind: **BREAKING**: `Stmt::Sample` gains `layer`, a layered texture read
----
-`Stmt::Sample` has a new field `layer: Option<ScalarExpr>`. With a layer, the buffer has one more dimension than `coords`, the layer is its first dimension, an integer that is never filtered and is clamped to the buffer, and the coordinates filter the rest (the layered 1D and 2D reads of CUDA). `check_kernel` requires an integer layer and at least one coordinate. The interpreter reads the clamped layer and filters inside it. A constructor of `Stmt::Sample` names `layer: None` for the unlayered read it had. `tests/kernel_sample_layered.rs` covers the 1D and 2D reads, the clamp, and each refusal beside an accepted control.
