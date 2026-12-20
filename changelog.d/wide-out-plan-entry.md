@@ -1,3 +1,0 @@
-kind: `try_build_plan_wide_out`, a plan entry for a float contraction with a wider output
----
-`plan::try_build_plan_wide_out` plans a float contraction whose `out_dtype` is `F32` or `F64` (no narrower than its `F16`, `Bf16` or `F32` operands) when the key carries the same output dtype (`CellFacts::accumulator`); the oracle stores the epilogue in that dtype. A cell that does not fit declines by name with `ContractionDecline::WideOutMismatch` (a new variant of a `non_exhaustive` enum). `try_build_plan` is unchanged: it still refuses such an `out_dtype` on a float contraction, so a backend that stores the operand dtype never receives one. A backend calls the new entry only after it stores the output dtype or declines it.
