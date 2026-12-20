@@ -63,21 +63,12 @@ pub(crate) fn validate_contraction_roles(
     lhs_rank: usize,
     rhs_rank: usize,
 ) -> Result<(), String> {
-    validate_contraction_roles_with(axes, lhs_rank, rhs_rank, false)
+    validate_contraction_roles_with(axes, lhs_rank, rhs_rank, RoleScope::default())
 }
 
-/// [`validate_contraction_roles`], with `multi_k` admitting further `ContractedK` axes (the same count on both operands, K ascending over
-/// their product) and any rank, at most one `Batch` axis still. Reached only through [`super::try_build_plan_multi_k`].
-pub(crate) fn validate_contraction_roles_with(
-    axes: &crate::ir::ContractionAxes,
-    lhs_rank: usize,
-    rhs_rank: usize,
-    multi_k: bool,
-) -> Result<(), String> {
-    use crate::ir::AxisRole::*;
-    if axes.lhs.len() != lhs_rank || axes.rhs.len() != rhs_rank {
-        return Err("role vector length must equal operand rank".into());
-    }
+/// Each side carries exactly the free role it may produce: `lhs` one `FreeM` and no `FreeN`, `rhs` one `FreeN` and no `FreeM`.
+fn check_free_roles(axes: &crate::ir::ContractionAxes) -> Result<(), String> {
+    use crate::ir::AxisRole::{FreeM, FreeN};
     let count =
         |v: &[crate::ir::AxisRole], r: crate::ir::AxisRole| v.iter().filter(|&&x| x == r).count();
     if count(&axes.lhs, FreeM) != 1 {
@@ -92,9 +83,36 @@ pub(crate) fn validate_contraction_roles_with(
     if count(&axes.rhs, FreeM) != 0 {
         return Err("rhs must not carry FreeM".into());
     }
+    Ok(())
+}
+
+/// Which role sets a plan entry admits beyond one `ContractedK` and at most one `Batch` per operand. The default admits neither.
+#[derive(Clone, Copy, Default)]
+pub(super) struct RoleScope {
+    /// Further `ContractedK` axes (the same count on both operands; K ascends over their product).
+    pub(super) multi_k: bool,
+    /// Further `Batch` axes (the same count on both operands, outermost; the batch ascends over their product).
+    pub(super) multi_batch: bool,
+}
+
+/// [`validate_contraction_roles`], with `scope` admitting the role sets of [`super::try_build_plan_multi_k`] and
+/// [`super::try_build_plan_multi_batch`].
+pub(super) fn validate_contraction_roles_with(
+    axes: &crate::ir::ContractionAxes,
+    lhs_rank: usize,
+    rhs_rank: usize,
+    scope: RoleScope,
+) -> Result<(), String> {
+    use crate::ir::AxisRole::*;
+    if axes.lhs.len() != lhs_rank || axes.rhs.len() != rhs_rank {
+        return Err("role vector length must equal operand rank".into());
+    }
+    check_free_roles(axes)?;
+    let count =
+        |v: &[crate::ir::AxisRole], r: crate::ir::AxisRole| v.iter().filter(|&&x| x == r).count();
     // single K-group in v1
     let (lhs_k, rhs_k) = (count(&axes.lhs, ContractedK), count(&axes.rhs, ContractedK));
-    if multi_k {
+    if scope.multi_k {
         if lhs_k == 0 || lhs_k != rhs_k {
             return Err("lhs and rhs must carry the same, nonzero ContractedK count".into());
         }
@@ -107,12 +125,15 @@ pub(crate) fn validate_contraction_roles_with(
     // second batch coordinate). Each operand's Batch count must equal `rank - 2`,
     // and lhs/rhs must agree — a batched matmul needs BOTH operands batched (a
     // rank-3 · rank-2 pair is illegal).
-    if !multi_k && (!matches!(lhs_rank, 2 | 3) || !matches!(rhs_rank, 2 | 3)) {
+    let any_rank = scope.multi_k || scope.multi_batch;
+    if !any_rank && (!matches!(lhs_rank, 2 | 3) || !matches!(rhs_rank, 2 | 3)) {
         return Err("v1: contraction operands must be rank-2 or rank-3".into());
     }
     let lhs_batch = count(&axes.lhs, Batch);
     let rhs_batch = count(&axes.rhs, Batch);
-    if multi_k {
+    if scope.multi_batch {
+        // any number of Batch axes: the count only has to agree (below), and the operands must keep an M, an N and a K
+    } else if scope.multi_k {
         if lhs_batch > 1 || rhs_batch > 1 {
             return Err("v1: at most one Batch axis (single batch coord)".into());
         }
@@ -138,7 +159,7 @@ pub(crate) fn validate_contraction_roles_with(
 pub(super) fn check_contraction(
     op: &OpDef,
     key: &StructureKey,
-    multi_k: bool,
+    scope: RoleScope,
 ) -> Result<(), PlanError> {
     use crate::ir::AxisRole;
     let Access::Contraction {
@@ -159,34 +180,14 @@ pub(super) fn check_contraction(
         }
     }
     let rank = key.rank as usize;
-    if let Err(detail) = validate_contraction_roles_with(axes, rank, rank, multi_k) {
+    if let Err(detail) = validate_contraction_roles_with(axes, rank, rank, scope) {
         return decline(ContractionDecline::RolesInvalid { detail });
     }
     let Some(c) = key.contraction else {
         return decline(ContractionDecline::KeyHasNoContractionFacts);
     };
     if let Some(step) = accum_integer_step(accum) {
-        let int8 = |t| matches!(t, ElementKind::I8 | ElementKind::U8);
-        let why = if !int8(key.dtype) || !int8(c.wdt) {
-            Some(format!(
-                "operands must be I8 or U8, got {:?} and {:?}",
-                key.dtype, c.wdt
-            ))
-        } else if c.acc != ElementKind::I32 || c.out != ElementKind::I32 {
-            Some(format!(
-                "the key must carry an I32 accumulator and output (CellFacts::accumulator), got {:?} and {:?}",
-                c.acc, c.out
-            ))
-        } else if op.out_dtype != Some(ElementKind::I32) {
-            Some(format!(
-                "the op's out_dtype must be Some(I32), got {:?}",
-                op.out_dtype
-            ))
-        } else if step == Some(0) {
-            Some("k_step must be at least 1".to_string())
-        } else {
-            int_epilogue_decline(epilogue, op.n_inputs, key)
-        };
+        let why = integer_policy_decline(op, key, &c, step);
         if let Some(detail) = why {
             return decline(ContractionDecline::IntegerPolicyMismatch { detail });
         }
@@ -204,13 +205,48 @@ pub(super) fn check_contraction(
     }
     if key_batched {
         // A broadcast (stride-0) batch axis occupies no storage, so it is exempt.
+        let nb = axes.lhs.iter().filter(|r| **r == AxisRole::Batch).count();
         for (operand, order) in [(0, c.lhs_order), (1, c.rhs_order)] {
-            if !key.operands[operand].bcast.is_set(0) && order.perm()[0] != 0 {
+            let outermost = (0..nb).all(|i| usize::from(order.perm()[i]) < nb);
+            if !key.operands[operand].bcast.is_set(0) && !outermost {
                 return decline(ContractionDecline::BatchNotOutermost { operand });
             }
         }
     }
     Ok(())
+}
+
+/// Why an integer accumulation policy does not fit the op and key, if it does not.
+fn integer_policy_decline(
+    op: &OpDef,
+    key: &StructureKey,
+    c: &unpopped_vocab::ContractionKey,
+    step: Option<u32>,
+) -> Option<String> {
+    let Access::Contraction { ref epilogue, .. } = op.access else {
+        return None;
+    };
+    let int8 = |t| matches!(t, ElementKind::I8 | ElementKind::U8);
+    if !int8(key.dtype) || !int8(c.wdt) {
+        Some(format!(
+            "operands must be I8 or U8, got {:?} and {:?}",
+            key.dtype, c.wdt
+        ))
+    } else if c.acc != ElementKind::I32 || c.out != ElementKind::I32 {
+        Some(format!(
+            "the key must carry an I32 accumulator and output (CellFacts::accumulator), got {:?} and {:?}",
+            c.acc, c.out
+        ))
+    } else if op.out_dtype != Some(ElementKind::I32) {
+        Some(format!(
+            "the op's out_dtype must be Some(I32), got {:?}",
+            op.out_dtype
+        ))
+    } else if step == Some(0) {
+        Some("k_step must be at least 1".to_string())
+    } else {
+        int_epilogue_decline(epilogue, op.n_inputs, key)
+    }
 }
 
 /// Why an integer policy's epilogue is refused: it is the identity `Reduced(0)`, or `Reduced(0) + Input(i)` with `Input(i)` an

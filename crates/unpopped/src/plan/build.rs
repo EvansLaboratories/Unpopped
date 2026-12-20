@@ -60,7 +60,29 @@ pub fn try_build_plan_multi_k<'a>(
     op: &'a OpDef,
     key: &'a StructureKey,
 ) -> Result<KernelPlan<'a>, PlanError> {
-    try_build_plan_inner(op, key, (false, false), true)
+    let scope = RoleScope {
+        multi_k: true,
+        ..RoleScope::default()
+    };
+    try_build_plan_inner(op, key, (false, false), scope)
+}
+
+/// [`try_build_plan`] for a caller that has checked its backend indexes the batch as a role set: a contraction may carry several
+/// `Batch` axes (the same count on both operands, outermost in both and in the output). The oracle runs over the product of their
+/// extents, first axis slowest. [`try_build_plan`] itself still refuses a second `Batch` axis by name; a backend that has a single
+/// batch coordinate calls this entry only after it lowers or declines the extra axes.
+///
+/// # Errors
+/// As [`try_build_plan`], except that further `Batch` axes are not an error.
+pub fn try_build_plan_multi_batch<'a>(
+    op: &'a OpDef,
+    key: &'a StructureKey,
+) -> Result<KernelPlan<'a>, PlanError> {
+    let scope = RoleScope {
+        multi_batch: true,
+        ..RoleScope::default()
+    };
+    try_build_plan_inner(op, key, (false, false), scope)
 }
 
 /// [`try_build_plan`] for a backend that declares [`Backend::total_integer_ops`](crate::backend::Backend::total_integer_ops): integer `Div`
@@ -116,14 +138,14 @@ pub(super) fn try_build_plan_with<'a>(
     key: &'a StructureKey,
     gates: (bool, bool),
 ) -> Result<KernelPlan<'a>, PlanError> {
-    try_build_plan_inner(op, key, gates, false)
+    try_build_plan_inner(op, key, gates, RoleScope::default())
 }
 
 fn try_build_plan_inner<'a>(
     op: &'a OpDef,
     key: &'a StructureKey,
     (total_ints, strided_rr): (bool, bool),
-    multi_k: bool,
+    scope: RoleScope,
 ) -> Result<KernelPlan<'a>, PlanError> {
     check_dtype_is_a_compute_dtype(key.dtype)?;
     check_no_half_nextafter(op, key.dtype)?;
@@ -150,7 +172,7 @@ fn try_build_plan_inner<'a>(
     {
         validate_scan(op, key, axis, reverse, exclusive)?;
     }
-    check_contraction(op, key, multi_k)?;
+    check_contraction(op, key, scope)?;
     Ok(build_plan_core(op, key))
 }
 
