@@ -70,6 +70,20 @@ impl Machine<'_> {
     pub(super) fn set_ptr(&mut self, local: u32, value: &PtrExpr) -> Result<(), KernelTrap> {
         let (base, at) = match value {
             PtrExpr::Base { base, index } => (*base, self.ptr_int(index)?),
+            PtrExpr::ByteView { base, byte_offset } => {
+                let bytes = self.ptr_int(byte_offset)?;
+                let size = self.pointee_size(local)?;
+                if bytes % size != 0 {
+                    return Err(KernelTrap::MisalignedAccess {
+                        buffer: match base {
+                            PtrBase::Buffer(b) | PtrBase::Alloc(b) => *b,
+                            PtrBase::Peer { alloc, .. } => *alloc,
+                        },
+                        byte_offset: i128::from(bytes),
+                    });
+                }
+                (*base, bytes / size)
+            }
             PtrExpr::FromArray { array, index } => {
                 let i = self.ptr_int(index)?;
                 if !self.bufmap.is_empty() {
@@ -402,6 +416,21 @@ impl Machine<'_> {
         self.require_role(base, write)?;
         let by = self.ptr_int(offset)?;
         let at = at.checked_add(by).ok_or_else(overflow)?;
+        if let PtrBase::Alloc(alloc) = base {
+            let Ty::Scalar(elem) = self.local_tys[local as usize] else {
+                return Err(KernelTrap::Unsupported("a packed pointer"));
+            };
+            // a byte view: the allocation's elements are bytes and the pointer's are not, so the access is byte-addressed
+            if self.alloc_k.allocs[alloc as usize].elem != elem {
+                let size = i64::from(types::raw_access_bytes(elem).ok_or_else(overflow)?);
+                let bytes = at.checked_mul(size).ok_or_else(overflow)?;
+                return Ok(Place::AllocRaw {
+                    alloc,
+                    byte_offset: ScalarExpr::ConstInt(i128::from(bytes), I64),
+                    elem,
+                });
+            }
+        }
         Ok(match base {
             PtrBase::Alloc(alloc) => Place::Alloc {
                 alloc,

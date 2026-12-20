@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.148.0` — **BREAKING**: `PtrExpr::ByteView`, a typed view of a byte region as a pointer value
+
+`PtrExpr::ByteView { base, byte_offset }` sets a pointer local to the address `byte_offset` bytes into a `U8` or `I8` allocation (`Shared` or `Private`) or buffer, read and written as the local's pointee type. The offset is never rounded or masked: a multiple of the pointee size is a view and anything else traps when the pointer is set; later `Offset`s count pointee elements. `check_kernel` refuses a base that is not a byte element, a constant allocation, a peer pointer and a pointee that is not a whole number of bytes. The interpreter reads and writes through the view as byte-addressed access of the allocation. `PtrExpr` gains a variant, so a matching `match` over it needs an arm; every emitter declines it by name. `tests/kernel_ptr_byte_view.rs` covers reads at a byte offset and scale, a store read back as bytes, the misaligned traps beside an aligned control, the out-of-range trap beside an in-range control, and the checker refusals.
+
+---
+
 ## `0.147.4` — `LiftContext::with_param_value`, a lift binds a scalar kernel parameter to a constant
 
 A caller can bind a scalar kernel parameter to an integer or float value for one lift (`LiftContext::with_param_value(name, ParamValue::Int(..) | Float(..))`). The lifted body reads the constant; the parameter stays in the signature, so every other parameter keeps its position. A value that does not fit the parameter exactly, or a name that is no scalar parameter of the kernel, declines by name. `ParamValue` is a new public type; no IR item and no KISS byte changes. `tests/kernel_body_param_value.rs` runs each of integer, float, double and byte parameters bound and unbound with the argument passed in both.

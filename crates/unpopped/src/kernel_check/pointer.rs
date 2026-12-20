@@ -126,7 +126,7 @@ pub(super) fn bases(k: &KernelFn) -> Vec<Vec<PtrBase>> {
             let new: Vec<PtrBase> = match from {
                 Source::Local(from) => of(&out, from),
                 Source::Expr(value) => match value {
-                    PtrExpr::Base { base, .. } => vec![*base],
+                    PtrExpr::Base { base, .. } | PtrExpr::ByteView { base, .. } => vec![*base],
                     PtrExpr::FromArray { array, .. } => array_targets(k, *array),
                     // the rank is a run-time value: the checker sees the allocation alone
                     PtrExpr::Offset { from, .. } | PtrExpr::Peer { from, .. } => of(&out, *from),
@@ -265,6 +265,10 @@ fn check_ptr_value(
         PtrExpr::Base { base, index } => {
             check_base(k, local, *base, want, sc)?;
             integer(k, local, index, sc)?;
+        }
+        PtrExpr::ByteView { base, byte_offset } => {
+            check_byte_view(k, local, *base, want, sc)?;
+            integer(k, local, byte_offset, sc)?;
         }
         PtrExpr::Peer { from, rank } => check_peer(k, local, (*from, rank), want, sc)?,
         PtrExpr::FromArray { array, index } => {
@@ -535,6 +539,42 @@ pub(super) fn check_ptr_compare(
     }
     in_scope(k, lhs, sc)?;
     in_scope(k, rhs, sc)
+}
+
+/// A `ByteView`: the base is a byte allocation (`Shared` or `Private`) or a byte buffer, and the pointee a scalar of whole bytes.
+fn check_byte_view(
+    k: &KernelFn,
+    local: u32,
+    base: PtrBase,
+    want: (ElementKind, MemorySpace),
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let have = match base {
+        PtrBase::Buffer(b) => match k.params.get(b as usize).map(|p| &p.kind) {
+            Some(ParamKind::Buffer { elem, .. }) => *elem,
+            _ => return Err(KernelError::BadPlace { buffer: b }),
+        },
+        PtrBase::Alloc(a) => match k.allocs.get(a as usize) {
+            Some(d) if d.space == MemorySpace::Constant => {
+                return refuse(local, "a byte view of a constant allocation");
+            }
+            Some(d) => d.elem,
+            None => return Err(KernelError::BadPlace { buffer: a }),
+        },
+        PtrBase::Peer { .. } => {
+            return refuse(local, "a byte view of a peer pointer's memory");
+        }
+    };
+    if !matches!(have, ElementKind::U8 | ElementKind::I8) {
+        return refuse(local, "a byte view of a base whose element is not U8 or I8");
+    }
+    if types::raw_access_bytes(want.0).is_none() {
+        return refuse(
+            local,
+            "a byte view whose pointee is not a whole number of bytes",
+        );
+    }
+    check_base(k, local, base, (have, want.1), sc)
 }
 
 fn check_base(

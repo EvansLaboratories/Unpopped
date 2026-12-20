@@ -404,6 +404,19 @@ pub enum PtrExpr {
         /// An integer expression.
         value: ScalarExpr,
     },
+    /// A typed view of a byte region: the address `byte_offset` **bytes** into `base`, read and written as the destination local's
+    /// pointee `T` (the `(T*)(bytes + n)` of C). `base` is a `Shared` or `Private` allocation, or a buffer parameter, whose
+    /// element is `U8` or `I8`; `T` is a scalar of a whole number of bytes. The offset is never rounded, masked or aligned: it must
+    /// be a whole multiple of `T`'s size, and one that is not traps when the pointer is set (naming the line that made the view).
+    /// Later [`PtrExpr::Offset`]s count `T` elements. A view and its base name the same bytes (no aliasing rule); an access past the
+    /// end is the usual typed out-of-range trap, and an element read before its bytes were all written is the uninitialised-read
+    /// trap. The result keeps the base's memory space. No emitter lowers it yet: each declines by name.
+    ByteView {
+        /// The byte allocation or buffer.
+        base: PtrBase,
+        /// An integer expression: bytes from the start of `base`.
+        byte_offset: ScalarExpr,
+    },
 }
 
 /// A storage location. `Logical` is named by **logical** coordinates: the element the operand's
