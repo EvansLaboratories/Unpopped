@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.152.0` — **BREAKING**: `TextureSpec` gains a public `texel` field; the converter reads narrow-float texels
+
+`unpopped-convert` lifts `tex1Dfetch<float>`, `tex1D<float>` and `tex2D<float>` (and the layered forms) over a texture whose texels are `F16`, `Bf16`, `Fp8E4M3FN` or `Fp8E5M2`, stated through the new `LiftContext::with_texture_texels`: each texel widens to `float` exactly. An integer texel type declines by name. `TextureSpec` gains a public `texel` field, so a struct-literal caller of it must state the field. Verified by `tests/kernel_body_texture_texels.rs` (hand-encoded texel bytes against the oracle).
+
+---
+
 ## `0.151.0` — **BREAKING**: `check_kernel` refuses a `CopyAsync` or `CopyBulk` of sub-byte elements whose source starts mid-byte
 
 A copy of sub-byte elements must start on a byte boundary at the source as well as at the destination: `check_kernel` refuses a `CopyAsync` or `CopyBulk` whose global-buffer source coordinates are not, by their form, multiples of the elements in a byte (`KernelError::AsyncUnsupported`, naming the copy and "an index that is not a whole byte"). A kernel whose source index is a multiple of the elements in a byte (a constant, a product with such a multiple, a sum of two) is accepted. Covered by `tests/kernel_subbyte_shared_copy.rs`.
