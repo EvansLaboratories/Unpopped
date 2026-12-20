@@ -335,8 +335,8 @@ fn packed_4_bit_elements_are_copied_one_per_destination_element() {
         (ElementKind::I4, ElementKind::I8, -8),
         (ElementKind::U4, ElementKind::U8, 0),
     ] {
-        // even and odd first element, with and without a valid count
-        for (skew, valid) in [(0, None), (1, None), (0, Some(11)), (1, Some(11))] {
+        // a first element on a byte boundary (the source starts a byte), with and without a valid count
+        for (skew, valid) in [(0, None), (2, None), (0, Some(11)), (2, Some(11))] {
             let k = packed_copy(t, wide, skew, valid);
             assert_eq!(check_kernel(&k), Ok(()), "{t:?}: well formed");
             let data: Vec<i8> = (0..66).map(|i| ((i * 7) % 16 + low) as i8).collect();
@@ -350,5 +350,11 @@ fn packed_4_bit_elements_are_copied_one_per_destination_element() {
                 args,
             );
         }
+        // a source that starts mid-byte is refused
+        let odd = packed_copy(t, wide, 1, None);
+        assert!(
+            format!("{:?}", check_kernel(&odd)).contains("whole byte"),
+            "{t:?}: a mid-byte source"
+        );
     }
 }

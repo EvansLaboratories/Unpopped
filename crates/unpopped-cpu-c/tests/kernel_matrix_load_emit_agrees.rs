@@ -127,11 +127,12 @@ fn the_c_s4_to_s8_form_agrees_with_the_oracle_and_the_ptx_figure() {
 }
 
 #[test]
-fn a_c_async_copy_from_an_odd_nibble_unpacks_each_element() {
-    // the source offsets are odd, so every copy starts in the high half of a byte
+fn an_async_copy_from_an_odd_nibble_is_refused() {
+    // the source offsets are odd, so every copy would start in the high half of a byte
     use unpopped::ir::ScalarExpr;
-    use unpopped::kernel::{Place, Stmt};
+    use unpopped::kernel::{Place, Stmt, check_kernel};
     let mut k = matrix_load_s4_kernel(2);
+    assert_eq!(check_kernel(&k), Ok(()), "the control: even source offsets");
     let Stmt::If { then, .. } = &mut k.body.0[0] else {
         panic!("the staging arm");
     };
@@ -144,13 +145,6 @@ fn a_c_async_copy_from_an_odd_nibble_unpacks_each_element() {
     };
     let one = ScalarExpr::ConstInt(1, unpopped_vocab::ElementKind::U32);
     coords[0] = ScalarExpr::Add(Box::new(coords[0].clone()), Box::new(one));
-    let mut data = matrix_s4_input(2);
-    data.insert(0, 7);
-    let mut args = s4_args(2);
-    args[0] = KernelArg::Buffer(TypedBuffer::from_sub_byte(
-        unpopped_vocab::ElementKind::I4,
-        &[data.len() as i64],
-        &data,
-    ));
-    agree_launch("matrix load s4 odd source", &k, args);
+    let refused = format!("{:?}", check_kernel(&k));
+    assert!(refused.contains("whole byte"), "{refused}");
 }

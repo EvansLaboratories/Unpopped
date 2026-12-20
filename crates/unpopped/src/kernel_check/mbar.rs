@@ -66,6 +66,11 @@ pub(super) fn check_copy_bulk(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(),
         de,
         "a CopyBulk into a sub-byte Shared allocation at an index that is not a whole byte",
     )?;
+    super::async_copy::check_subbyte_src_aligned(
+        src,
+        se,
+        "a CopyBulk from a sub-byte global buffer at an index that is not a whole byte",
+    )?;
     let (be, _) = check_place(k, bar, sc)?;
     if elem_bits(be) != 64 {
         return Err(refuse_bulk("a barrier whose elements are not 64 bits"));
