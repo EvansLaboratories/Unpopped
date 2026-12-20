@@ -198,6 +198,21 @@ pub enum WorkDivision {
     },
 }
 
+/// How the mainloop gets its tiles into shared memory and how its warps divide the work (CUTLASS 54). Data only: it names a
+/// kind the emitter honours or declines by name, and states no instruction sequence.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MainloopKind {
+    /// Every thread copies its share with the asynchronous global-to-shared copy.
+    CpAsync,
+    /// One thread issues the bulk tensor copy and the other warps compute.
+    Tma,
+    /// The bulk tensor copy with two consumer groups that alternate between the mainloop and the epilogue.
+    TmaPingpong,
+    /// The bulk tensor copy with two consumer groups that split one output tile between them.
+    TmaCooperative,
+}
+
 /// The epilogue's own tiling (CUTLASS 41).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EpilogueSchedule {
@@ -226,6 +241,8 @@ pub struct ScheduleSpec {
     pub cluster: Option<[u32; 3]>,
     /// The pipeline part the kernel's threads play, when stated (CUDA 26, Mojo 35).
     pub pipeline: Option<PipelineSpec>,
+    /// The mainloop kind, when stated (CUTLASS 54).
+    pub mainloop: Option<MainloopKind>,
 }
 
 impl Default for ScheduleSpec {
@@ -239,6 +256,7 @@ impl Default for ScheduleSpec {
             epilogue: None,
             cluster: None,
             pipeline: None,
+            mainloop: None,
         }
     }
 }
@@ -265,6 +283,8 @@ pub enum ScheduleField {
     Cluster,
     /// [`ScheduleSpec::pipeline`].
     Pipeline,
+    /// [`ScheduleSpec::mainloop`].
+    Mainloop,
 }
 
 impl ScheduleField {
@@ -281,6 +301,7 @@ impl ScheduleField {
             Self::Epilogue => "epilogue schedule",
             Self::Cluster => "cluster shape",
             Self::Pipeline => "pipeline role",
+            Self::Mainloop => "mainloop kind",
         }
     }
 }
@@ -317,6 +338,9 @@ impl ScheduleSpec {
         }
         if self.pipeline.is_some() {
             out.push(ScheduleField::Pipeline);
+        }
+        if self.mainloop.is_some() {
+            out.push(ScheduleField::Mainloop);
         }
         out
     }
@@ -437,6 +461,7 @@ pub fn schedule_fixtures() -> Vec<(&'static str, ScheduleSpec, Result<(), Schedu
             scope: PipelineScope::WarpGroup,
             quit: PipelineQuit::Early,
         }),
+        mainloop: Some(MainloopKind::TmaCooperative),
     };
     let with = |f: fn(&mut ScheduleSpec)| {
         let mut s = full.clone();
