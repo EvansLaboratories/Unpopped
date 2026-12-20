@@ -179,39 +179,42 @@ impl Lower<'_> {
                 let at_a = ScalarExpr::Add(Box::new(base.clone()), Box::new(k.clone()));
                 let down = ScalarExpr::Mul(Box::new(k), Box::new(width.clone()));
                 let at_b = ScalarExpr::Add(Box::new(down), Box::new(col.clone()));
-                let (ga, gb) = (self.local(F32), self.local(F32));
-                let place = Place::Alloc {
-                    alloc: aa,
-                    index: at_a,
-                };
-                self.out.push(Stmt::Load { local: ga, place });
-                let place = Place::Alloc {
-                    alloc: ab,
-                    index: at_b,
-                };
-                self.out.push(Stmt::Load { local: gb, place });
-                // each product and each running sum is its own local, so the rounding of every step is stated
-                let init = combine(
-                    TileReduce::Prod,
-                    ScalarExpr::Local(ga),
-                    ScalarExpr::Local(gb),
-                );
-                let prod = self.local(F32);
-                self.out.push(Stmt::Let { local: prod, init });
-                let next = match acc {
-                    None => ScalarExpr::Local(prod),
-                    Some(s) => {
-                        let init = combine(TileReduce::Sum, s, ScalarExpr::Local(prod));
-                        let step = self.local(F32);
-                        self.out.push(Stmt::Let { local: step, init });
-                        ScalarExpr::Local(step)
-                    }
-                };
-                acc = Some(next);
+                acc = Some(self.dot_step(acc, [(aa, at_a), (ab, at_b)]));
             }
             result.push(acc.unwrap_or(ScalarExpr::Const(0.0)));
         }
         Ok(result)
+    }
+
+    /// One `k` of a product: load both operands' elements, round their product into its own local, then the running sum with it
+    /// (the first product starts the sum, unseeded).
+    fn dot_step(&mut self, acc: Option<ScalarExpr>, at: [(u32, ScalarExpr); 2]) -> ScalarExpr {
+        let [(aa, at_a), (ab, at_b)] = at;
+        let (ga, gb) = (self.local(F32), self.local(F32));
+        let place = Place::Alloc {
+            alloc: aa,
+            index: at_a,
+        };
+        self.out.push(Stmt::Load { local: ga, place });
+        let place = Place::Alloc {
+            alloc: ab,
+            index: at_b,
+        };
+        self.out.push(Stmt::Load { local: gb, place });
+        let init = combine(
+            TileReduce::Prod,
+            ScalarExpr::Local(ga),
+            ScalarExpr::Local(gb),
+        );
+        let prod = self.local(F32);
+        self.out.push(Stmt::Let { local: prod, init });
+        let Some(sum) = acc else {
+            return ScalarExpr::Local(prod);
+        };
+        let init = combine(TileReduce::Sum, sum, ScalarExpr::Local(prod));
+        let step = self.local(F32);
+        self.out.push(Stmt::Let { local: step, init });
+        ScalarExpr::Local(step)
     }
 
     /// A new `Shared` array of one tile of `f32`.
