@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.151.0` — **BREAKING**: `check_kernel` refuses a `CopyAsync` or `CopyBulk` of sub-byte elements whose source starts mid-byte
+
+A copy of sub-byte elements must start on a byte boundary at the source as well as at the destination: `check_kernel` refuses a `CopyAsync` or `CopyBulk` whose global-buffer source coordinates are not, by their form, multiples of the elements in a byte (`KernelError::AsyncUnsupported`, naming the copy and "an index that is not a whole byte"). A kernel whose source index is a multiple of the elements in a byte (a constant, a product with such a multiple, a sum of two) is accepted. Covered by `tests/kernel_subbyte_shared_copy.rs`.
+
+---
+
 ## `0.150.0` — **BREAKING**: `TextureSpec` gains a public `layered` field; the converter lifts layered texture reads
 
 `unpopped-convert` lifts `tex1DLayered<float>(t, x, layer)` and `tex2DLayered<float>(t, x, y, layer)` onto `Stmt::Sample` with `layer`, for a texture the caller states through the new `LiftContext::with_layered_texture` (the buffer's first dimension is the layer; the layer is clamped and never filtered). A layered form on a texture not stated layered, and a plain form on one that is, decline by name. Verified by `tests/kernel_body_texture_layered.rs` against a reference written without the oracle. `TextureSpec` gains a public `layered` field, so a struct-literal caller of it must state the field.

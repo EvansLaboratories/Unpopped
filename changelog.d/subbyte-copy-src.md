@@ -1,3 +1,0 @@
-kind: **BREAKING**: `check_kernel` refuses a `CopyAsync` or `CopyBulk` of sub-byte elements whose source starts mid-byte
----
-A copy of sub-byte elements must start on a byte boundary at the source as well as at the destination: `check_kernel` refuses a `CopyAsync` or `CopyBulk` whose global-buffer source coordinates are not, by their form, multiples of the elements in a byte (`KernelError::AsyncUnsupported`, naming the copy and "an index that is not a whole byte"). A kernel whose source index is a multiple of the elements in a byte (a constant, a product with such a multiple, a sum of two) is accepted. Covered by `tests/kernel_subbyte_shared_copy.rs`.
