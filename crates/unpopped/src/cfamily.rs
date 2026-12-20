@@ -1416,7 +1416,7 @@ pub fn assert_no_int_div_or_const(
 /// ctype, so the `expect` is unreachable for any op that actually declares a param.
 pub fn param_ctype(plan: &KernelPlan<'_>) -> &'static str {
     // a half plan computes in `float` (operands decode, one encode at the store), so its param is a `float` the caller passes as a
-    // value, never the 16-bit carrier `scalar_ctype` names (ROADMAP D3, pm-kernels 2026-12-19)
+    // value (ROADMAP D3, pm-kernels 2026-12-19)
     if matches!(plan.dtype, ElementKind::F16 | ElementKind::Bf16) {
         return "float";
     }
