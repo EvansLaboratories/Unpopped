@@ -1,0 +1,3 @@
+kind: `DotForm` and `lower_block_spmd_dot`, a tile product lowered to one `TileMma`
+---
+`tile_program::lower_block_spmd_dot(program, grid, form)` lowers a `Dot` of two square `f32` tiles either as before (`DotForm::SharedLoop`, the form `lower_block_spmd` uses, bit for bit the interpreter) or to one `Stmt::TileMma` over block tiles (`DotForm::TileMma`): the operands go to `Shared` arrays, are loaded into block tiles, one `TileMma` adds their product to a zero tile, and the result is stored and read back after a `Barrier`. The statement list holds no wait of any count. The products are exact and summed once, so the kernel agrees with the interpreter within a tolerance.
