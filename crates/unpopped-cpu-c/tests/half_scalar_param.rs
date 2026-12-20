@@ -30,7 +30,10 @@ fn a_half_plan_param_is_a_float_the_caller_passes() {
     let dir: PathBuf = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unpopped-e2e");
     std::fs::create_dir_all(&dir).expect("scratch dir");
     // 1.5 and 0.1 (not exact in either half: the product needs one rounding at the store)
-    for (tag, dt, scale) in [("f16", ElementKind::F16, 1.5f64), ("bf16", ElementKind::Bf16, 0.1)] {
+    for (tag, dt, scale) in [
+        ("f16", ElementKind::F16, 1.5f64),
+        ("bf16", ElementKind::Bf16, 0.1),
+    ] {
         let op = OpDef::elementwise("scaleh", 1, &[dt], input(0) * param(0));
         let n = 65536i64;
         let d = OperandDesc::new(1, &[n], &[1], dt, 2);
@@ -69,13 +72,26 @@ fn a_half_plan_param_is_a_float_the_caller_passes() {
         let have = half_buffer(dt, &got).to_f64_vec();
         let bad: Vec<_> = (0..got.len())
             .filter(|&i| {
-                if want[i].is_nan() { !have[i].is_nan() } else { have[i].to_bits() != want[i].to_bits() }
+                if want[i].is_nan() {
+                    !have[i].is_nan()
+                } else {
+                    have[i].to_bits() != want[i].to_bits()
+                }
             })
             .map(|i| (a[i], got[i]))
             .collect();
-        assert!(bad.is_empty(), "{tag}: {} of {n} outputs disagree with the oracle; first (in, got): {:04X?}", bad.len(), &bad[..bad.len().min(6)]);
+        assert!(
+            bad.is_empty(),
+            "{tag}: {} of {n} outputs disagree with the oracle; first (in, got): {:04X?}",
+            bad.len(),
+            &bad[..bad.len().min(6)]
+        );
         // control: the param changed the answer (a product with 1.0 would match even if the param were ignored)
         let unscaled = half_buffer(dt, &a).to_f64_vec();
-        assert!((0..a.len()).any(|i| unscaled[i].is_finite() && unscaled[i] != 0.0 && unscaled[i] != have[i]), "{tag}: the param had no effect");
+        assert!(
+            (0..a.len())
+                .any(|i| unscaled[i].is_finite() && unscaled[i] != 0.0 && unscaled[i] != have[i]),
+            "{tag}: the param had no effect"
+        );
     }
 }
