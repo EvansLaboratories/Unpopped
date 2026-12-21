@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.155.4` — ROADMAP: U121 elect recorded as decided
+
+A new ROADMAP row U121 records elect as not built (decided 2026-12-21), with the fixed lane `invoke_one` form built and any other form only on need. No code changes.
+
+---
+
 ## `0.155.3` — ROADMAP: U65 slice 4 recorded as decided
 
 The ROADMAP U65 row records slice 4 as not built (decided 2026-12-21) and the explicit offsets and extents form as built. No code changes.
