@@ -498,6 +498,21 @@ impl<'a> Walk<'a> {
             }
             // reads the buffer's shape, not a texel
             Stmt::ImageQuery { .. } => {}
+            Stmt::SurfaceStore {
+                buffer,
+                coords,
+                layer,
+                value,
+                ..
+            } => {
+                for e in layer.iter().chain(coords).chain(value) {
+                    self.pure_calls(e);
+                }
+                self.write(&Place::Logical {
+                    buffer: *buffer,
+                    coords: layer.iter().chain(coords).cloned().collect(),
+                });
+            }
             Stmt::Sample {
                 buffer,
                 coords,

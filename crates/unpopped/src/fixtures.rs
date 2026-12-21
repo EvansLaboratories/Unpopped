@@ -28,7 +28,7 @@ use crate::kernel::{
     CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter,
     ImageQueryKind, KernelError, KernelFn, L1Eviction, LaneRelation, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major,
     MbarClusterOp, MbarClusterTarget, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place,
-    PrintPart, PtrBase, PtrCompareOp, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle,
+    PrintPart, PtrBase, PtrCompareOp, PtrExpr, SampleAddress, SampleFilter, Stmt, SurfaceBoundary, Swizzle,
     TargetBody, Tcgen05CpShape, TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
@@ -177,6 +177,7 @@ variants! {
     BindlessStore { .. },
     Sample { .. },
     ImageQuery { .. },
+    SurfaceStore { .. },
     MatVec { .. },
     OuterAccumulate { .. },
     ProxyFence { .. },
@@ -791,6 +792,21 @@ fn sample() -> KernelFn {
         }],
     )
     .with_launch(block32())
+}
+
+/// `SurfaceStore`: one element to a one-dimensional surface (NVIDIA only; the interpreter refuses it).
+fn surface_store() -> KernelFn {
+    f32_kernel(
+        "surface_store",
+        &[],
+        vec![Stmt::SurfaceStore {
+            buffer: 0,
+            coords: vec![u(0)],
+            layer: None,
+            value: vec![c(1.0)],
+            boundary: SurfaceBoundary::Clamp,
+        }],
+    )
 }
 
 /// `ImageQuery`: the size of a one-dimensional image.
@@ -2459,6 +2475,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("BindlessStore", k(bindless_store())),
         ("Sample", k(sample())),
         ("ImageQuery", k(image_query())),
+        ("SurfaceStore", k(surface_store())),
         ("MatVec", k(mat_vec())),
         ("OuterAccumulate", k(outer_accumulate())),
         ("ProxyFence", k(proxy_fence())),
@@ -2862,7 +2879,7 @@ mod tests {
         // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `ImageQuery` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            124,
+            125,
             "the Stmt variants this list was written for"
         );
     }
