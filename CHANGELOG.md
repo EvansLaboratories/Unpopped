@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.155.2` — a binary partition of a warp as a recipe over the ballot and the masked collective
+
+`docs/design-cg-partitions.md` states how a tiled, binary or labeled partition of a warp is written with the statements that exist (`Ballot`, `MatchAny`, `MaskedCollective`, `MaskedSync`), and `tests/kernel_partition_recipes.rs` checks the binary form (it passes `check_kernel`; the interpreter refuses the masked reduction by name). No statement, field or variant is added.
+
+---
+
 ## `0.155.1` — `try_build_plan_wide_out`, a plan entry for a float contraction with a wider output
 
 `plan::try_build_plan_wide_out` plans a float contraction whose `out_dtype` is `F32` or `F64` (no narrower than its `F16`, `Bf16` or `F32` operands) when the key carries the same output dtype (`CellFacts::accumulator`); the oracle stores the epilogue in that dtype. A cell that does not fit declines by name with `ContractionDecline::WideOutMismatch` (a new variant of a `non_exhaustive` enum). `try_build_plan` is unchanged: it still refuses such an `out_dtype` on a float contraction, so a backend that stores the operand dtype never receives one. A backend calls the new entry only after it stores the output dtype or declines it.
