@@ -452,6 +452,13 @@ pub enum ContractionDecline {
         /// What is wrong, verbatim.
         detail: String,
     },
+    /// A wide output (`out_dtype` of `F32` or `F64` on a float contraction) does not fit the cell: it needs `F16`, `Bf16` or
+    /// `F32` operands, an output no narrower than the operand, no accumulation policy, and the same output dtype in the key
+    /// (`CellFacts::accumulator`). Reached only through [`try_build_plan_wide_out`](super::try_build_plan_wide_out).
+    WideOutMismatch {
+        /// What is wrong, verbatim.
+        detail: String,
+    },
     /// The op has a `Batch` axis and the key declares no batch (or the reverse): the
     /// key and the op describe different cells. A rank-3 key whose caller declared
     /// no batch axis is the usual way to reach this.
@@ -492,6 +499,9 @@ impl std::fmt::Display for ContractionDecline {
                     f,
                     "contraction: the integer accumulation policy does not fit: {detail}"
                 )
+            }
+            Self::WideOutMismatch { detail } => {
+                write!(f, "contraction: the wide output does not fit: {detail}")
             }
             Self::BatchDisagrees {
                 op_batched,

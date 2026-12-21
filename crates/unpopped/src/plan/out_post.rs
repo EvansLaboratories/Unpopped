@@ -37,7 +37,7 @@ use super::*;
 /// A `Cmp*` NESTED inside a float body (mask-multiply `dy * (x > 0)`) is legal
 /// with `out_dtype = None` — it is an inline 0.0/1.0 float, no u8 store — and a
 /// top-level cmp with `out_dtype = None` (a float mask) is likewise legal.
-pub(super) fn assert_valid_out_dtype(op: &OpDef) {
+pub(super) fn assert_valid_out_dtype(op: &OpDef, wide_out: bool) {
     let Some(od) = op.out_dtype else { return };
     // A typed body's store type is checked by `check_typed_admissibility` (the body's
     // inferred type must equal this dtype), which `try_build_plan` ran first; the
@@ -105,6 +105,8 @@ pub(super) fn assert_valid_out_dtype(op: &OpDef) {
         // An integer accumulation policy stores its `i32` accumulator (`try_build_plan` has checked the rest).
         Access::Contraction { accum, .. }
             if od == ElementKind::I32 && accum_integer_step(accum).is_some() => {}
+        // a wide float output: `check_contraction` has checked it against the key
+        Access::Contraction { .. } if wide_out => {}
         Access::RowReduce { .. } | Access::Contraction { .. } => panic!(
             "OpDef '{}': out_dtype = Some({od:?}) is rejected under \
              RowReduce/Contraction — a fused reduction/contraction stores its \
