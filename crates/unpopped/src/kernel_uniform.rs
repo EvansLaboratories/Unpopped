@@ -874,7 +874,9 @@ impl Walk<'_> {
                     _ => {}
                 }
             }
-            Stmt::LaneFact { .. } => self.collective_site(Scope::Subgroup, skipped, skipped_lane)?,
+            Stmt::LaneFact { .. } => {
+                self.collective_site(Scope::Subgroup, skipped, skipped_lane)?
+            }
             Stmt::Collective { result, scope, .. } => {
                 self.mark(*result);
                 self.collective_site(*scope, skipped, skipped_lane)?;

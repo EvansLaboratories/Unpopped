@@ -59,7 +59,7 @@ fn words() -> Vec<KernelArg> {
             U32,
             vec![1],
             vec![1],
-            vec![5u32.to_le_bytes().to_vec()].concat(),
+            5u32.to_le_bytes().to_vec(),
         )),
         KernelArg::Buffer(TypedBuffer::new(U32, vec![1], vec![1], vec![0u8; 4])),
     ]

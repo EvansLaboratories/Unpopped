@@ -26,10 +26,11 @@ use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AccessMark, AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg,
     CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter,
-    ImageQueryKind, KernelError, KernelFn, L1Eviction, LaneRelation, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major,
-    MbarClusterOp, MbarClusterTarget, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place,
-    PrintPart, PtrBase, PtrCompareOp, PtrExpr, SampleAddress, SampleFilter, Stmt, SurfaceBoundary, Swizzle,
-    TargetBody, Tcgen05CpShape, TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
+    ImageQueryKind, KernelError, KernelFn, L1Eviction, L2Eviction, LaneRelation, LaunchStream,
+    LocalDecl, LocalGroup, Major, MbarClusterOp, MbarClusterTarget, MemoryOrder, Module,
+    OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase, PtrCompareOp, PtrExpr,
+    SampleAddress, SampleFilter, Stmt, SurfaceBoundary, Swizzle, TargetBody, Tcgen05CpShape,
+    TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;

@@ -92,13 +92,14 @@ fn walk(
                 }
             }
             Stmt::For { body, .. } | Stmt::While { body, .. } => walk(k, body, in_role, seen)?,
-            Stmt::Barrier { kind, .. } if in_role => {
-                if !matches!(
-                    kind,
-                    BarrierKind::Named { .. } | BarrierKind::NamedArrive { .. }
-                ) {
-                    return Err(refuse("a block-wide barrier inside a warp role"));
-                }
+            Stmt::Barrier { kind, .. }
+                if in_role
+                    && !matches!(
+                        kind,
+                        BarrierKind::Named { .. } | BarrierKind::NamedArrive { .. }
+                    ) =>
+            {
+                return Err(refuse("a block-wide barrier inside a warp role"));
             }
             _ => {}
         }

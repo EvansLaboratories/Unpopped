@@ -17,11 +17,11 @@ mod participants;
 pub(crate) mod pointer;
 mod register_budget;
 mod sample;
-mod warp_role;
 mod store_async;
 mod tcgen05;
 mod tensor_map;
 mod tile;
+mod warp_role;
 mod wgmma;
 
 use unpopped_vocab::ElementKind;

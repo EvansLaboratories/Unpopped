@@ -44,7 +44,6 @@ use std::ops::Range;
 
 use super::Val;
 use super::kernel_collective::{Contribution, TupleContribution, results, tuple_results};
-use super::kernel_resume::LaneFactContribution;
 use super::kernel_eval::{KernelArg, KernelTrap, Machine, STEP_LIMIT, check_restrict_bindings};
 use super::kernel_launch_grid::{LaunchArg, Launched, MAX_LAUNCHES};
 use super::kernel_matrix::{
@@ -52,13 +51,16 @@ use super::kernel_matrix::{
 };
 use super::kernel_mem::{AllocMem, AsyncQueue, BlockMem, Log, Peers, ThreadCtx, cluster_of};
 use super::kernel_mma::{MmaContribution, compute};
+use super::kernel_resume::LaneFactContribution;
 use super::kernel_resume::{Frame, Stop, initial_stack};
 use super::kernel_sched::{Seeded, Watch};
 use super::kernel_sync::Edges;
 use super::kernel_wgmma::{WgmmaContribution, compute as wgmma_compute};
 use crate::exec::{AllocDecl, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::ScalarExpr;
-use crate::kernel::{KernelFn, LaneRelation, LaunchStream, MemoryOrder, Module, check_kernel, check_module};
+use crate::kernel::{
+    KernelFn, LaneRelation, LaunchStream, MemoryOrder, Module, check_kernel, check_module,
+};
 
 /// Run every thread of `k`'s launch on `args` (one per parameter), choosing the smallest subgroup
 /// size the launch allows.
