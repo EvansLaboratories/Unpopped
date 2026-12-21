@@ -38,9 +38,9 @@
 //! }
 //! ```
 
-use crate::exec::SubgroupSize;
-use crate::ir::{Expr, OpDef, ScalarExpr, UnaryOp, input};
-use crate::kernel::{KernelFn, LocalDecl, Param, Stmt, StructField};
+use crate::exec::{ExecId, LaunchShape, SubgroupSize};
+use crate::ir::{CastSpec, Expr, OpDef, RoundMode, Saturation, ScalarExpr, UnaryOp, input};
+use crate::kernel::{Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt, StructField};
 use crate::kernel_lift::lift_elementwise_opdef_launched;
 use crate::oracle::TypedBuffer;
 use crate::oracle::kernel_eval::KernelArg;
@@ -170,6 +170,125 @@ fn abs(e: &ScalarExpr) -> ScalarExpr {
     ScalarExpr::Unary(UnaryOp::Abs, bx(e.clone()))
 }
 
+/// Deterministic input values for a 2-byte float `dtype`, rounded from the same pattern the 4-byte cases use, in the dtype's
+/// own storage (`zero` gives the output buffer).
+fn small_buffer(dtype: ElementKind, shape: &[i64], seed: u32, zero: bool) -> TypedBuffer {
+    let n = shape.iter().product::<i64>() as usize;
+    let v: Vec<f64> = (0..n)
+        .map(|i| {
+            let x = (i as u32 * 7919 + seed * 104_729) % 2003;
+            if zero {
+                0.0
+            } else {
+                f64::from(x) / 97.0 - 10.0
+            }
+        })
+        .collect();
+    TypedBuffer::from_f64_as(dtype, shape, &v)
+}
+
+/// A case over a 2-byte float: `body` over two inputs of `dtype` read from `small_buffer`, named `name`.
+fn small_case(
+    name: &str,
+    dtype: ElementKind,
+    body: ScalarExpr,
+    shape: &[i64],
+    (block, grid): (u32, u32),
+    ulps: u64,
+) -> LaunchCase {
+    let rank = u8::try_from(shape.len()).expect("rank fits u8");
+    let opdef = OpDef::elementwise(name, 2, &[dtype], Expr(body));
+    let kernel = lift_elementwise_opdef_launched(&opdef, dtype, rank, block, grid)
+        .expect("the corpus's kernels lift");
+    let mut args: Vec<KernelArg> = vec![
+        KernelArg::Buffer(small_buffer(dtype, shape, 1, false)),
+        KernelArg::Buffer(small_buffer(dtype, shape, 2, false)),
+        KernelArg::Buffer(small_buffer(dtype, shape, 0, true)),
+    ];
+    args.extend(shape.iter().map(|&e| KernelArg::Int(i128::from(e))));
+    let mut run = args.clone();
+    run_launch(&kernel, &mut run).expect("the oracle runs the corpus's kernels");
+    let KernelArg::Buffer(result) = run.swap_remove(2) else {
+        unreachable!("parameter 2 is the output buffer")
+    };
+    LaunchCase {
+        name: name.to_string(),
+        kernel,
+        args,
+        expected: vec![(2, result)],
+        ulps,
+    }
+}
+
+/// `out[t] = (i32) w[t]` over seven packed 4-bit values, one thread each: a buffer of sub-byte elements is read-only in a
+/// kernel, so the copy widens to `I32` (`I4` sign-extends, `U4` zero-extends). Seven elements leave the last byte half used.
+fn widen_case(name: &str, sub: ElementKind, values: &[i8; 7]) -> LaunchCase {
+    let at = |buffer| Place::Logical {
+        buffer,
+        coords: vec![ScalarExpr::Exec(ExecId::ThreadIdx(0))],
+    };
+    let kernel = KernelFn::new(
+        name,
+        I32,
+        vec![
+            Param::buffer("w", sub, BufferRole::Read, Some(1)),
+            Param::buffer("out", I32, BufferRole::ReadWrite, Some(1)),
+        ],
+        vec![LocalDecl::scalar(sub)],
+        Block(vec![
+            Stmt::Load {
+                local: 0,
+                place: at(0),
+            },
+            Stmt::Store {
+                place: at(1),
+                value: ScalarExpr::Cast(
+                    bx(ScalarExpr::Local(0)),
+                    CastSpec {
+                        to: I32,
+                        round: RoundMode::NearestEven,
+                        sat: Saturation::Wrap,
+                    },
+                ),
+            },
+        ]),
+    )
+    .with_launch(LaunchShape::new([7, 1, 1], [1, 1, 1]));
+    let args = vec![
+        KernelArg::Buffer(TypedBuffer::from_sub_byte(sub, &[7], values)),
+        KernelArg::Buffer(TypedBuffer::from_i32(&[7], &[0; 7])),
+    ];
+    let mut run = args.clone();
+    run_launch(&kernel, &mut run).expect("the oracle runs the corpus's kernels");
+    let KernelArg::Buffer(result) = run.swap_remove(1) else {
+        unreachable!("parameter 1 is the output buffer")
+    };
+    LaunchCase {
+        name: name.to_string(),
+        kernel,
+        args,
+        expected: vec![(1, result)],
+        ulps: 0,
+    }
+}
+
+/// The fourth slice: 2-byte floats and 4-bit integers (appended; every case above is unchanged).
+fn small_dtype_cases() -> Vec<LaunchCase> {
+    use ElementKind::{Bf16, F16, I4, U4};
+    let (a, b) = (input(0).0, input(1).0);
+    let add = || ScalarExpr::Add(bx(a.clone()), bx(b.clone()));
+    // `|a| * |b| + |a|`, as the F32 case: the oracle rounds once, an emitter rounds per operation, so 3 ULPs.
+    let fma = || ScalarExpr::Add(bx(ScalarExpr::Mul(bx(abs(&a)), bx(abs(&b)))), bx(abs(&a)));
+    vec![
+        small_case("f16_add", F16, add(), &[5, 7], (4, 2), 0),
+        small_case("bf16_add", Bf16, add(), &[5, 7], (4, 2), 0),
+        small_case("f16_fma", F16, fma(), &[5, 7], (4, 2), 3),
+        small_case("bf16_fma", Bf16, fma(), &[5, 7], (4, 2), 3),
+        widen_case("u4_copy", U4, &[0, 15, 7, 8, 1, 14, 9]),
+        widen_case("i4_copy", I4, &[0, -1, 7, -8, 1, -7, 6]),
+    ]
+}
+
 /// The corpus, in a fixed order. Each call rebuilds it (the oracle runs once per case; the cases are small).
 #[must_use]
 pub fn launch_cases() -> Vec<LaunchCase> {
@@ -289,6 +408,9 @@ pub fn launch_cases() -> Vec<LaunchCase> {
         // ---- the third slice: a params block ----
         params_block_case(),
     ]
+    .into_iter()
+    .chain(small_dtype_cases())
+    .collect()
 }
 
 /// `out[i] = (a[i] - b[i]) * cfg.scale + cfg.bias`: two scalars passed as one struct parameter. The two values differ and
