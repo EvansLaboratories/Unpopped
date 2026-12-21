@@ -4410,6 +4410,12 @@ pub enum KernelError {
         /// What is wrong.
         what: &'static str,
     },
+    /// A warp role the checker refuses (`ExecId::WarpRole`): a range outside the block, an overlap, a nesting, a block-wide
+    /// barrier inside a role, or the leaf used other than as the whole condition of an `if` with no `else`.
+    WarpRoleUnsupported {
+        /// What is wrong.
+        what: &'static str,
+    },
     /// A `Stmt::Wgmma` the checker refuses: a launch that is not whole warpgroups of 32-lane subgroups, an `n` or element
     /// type outside the modelled set, a tile that is not a `Shared` place, or a fragment of the wrong space or length.
     WgmmaUnsupported {
