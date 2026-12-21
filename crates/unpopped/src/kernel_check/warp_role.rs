@@ -53,6 +53,34 @@ pub(super) fn check(k: &KernelFn) -> Result<(), KernelError> {
     walk(k, &k.body, false, &mut seen)
 }
 
+/// Admit a role `(first, warps)` into the set already `seen`; `(nested, has_else)` describe where the `if` sits.
+fn enter_role(
+    k: &KernelFn,
+    (first, warps): (u8, u8),
+    (nested, has_else): (bool, bool),
+    seen: &mut Vec<(u8, u8)>,
+) -> Result<(), KernelError> {
+    if nested {
+        return Err(refuse("a warp role inside a warp role"));
+    }
+    if has_else {
+        return Err(refuse("a warp role with an else"));
+    }
+    let n = block_warps(k)?;
+    if warps == 0 || u32::from(first) + u32::from(warps) > n {
+        return Err(refuse("a warp role outside the block's subgroups"));
+    }
+    let end = u32::from(first) + u32::from(warps);
+    if seen
+        .iter()
+        .any(|&(f, w)| u32::from(first) < u32::from(f) + u32::from(w) && u32::from(f) < end)
+    {
+        return Err(refuse("two warp roles that overlap"));
+    }
+    seen.push((first, warps));
+    Ok(())
+}
+
 fn walk(
     k: &KernelFn,
     b: &Block,
@@ -63,23 +91,7 @@ fn walk(
         match st {
             Stmt::If { cond, then, els } => {
                 if let Some((first, warps)) = role_of(cond) {
-                    if in_role {
-                        return Err(refuse("a warp role inside a warp role"));
-                    }
-                    if !els.0.is_empty() {
-                        return Err(refuse("a warp role with an else"));
-                    }
-                    let n = block_warps(k)?;
-                    if warps == 0 || u32::from(first) + u32::from(warps) > n {
-                        return Err(refuse("a warp role outside the block's subgroups"));
-                    }
-                    let end = u32::from(first) + u32::from(warps);
-                    if seen.iter().any(|&(f, w)| {
-                        u32::from(first) < u32::from(f) + u32::from(w) && u32::from(f) < end
-                    }) {
-                        return Err(refuse("two warp roles that overlap"));
-                    }
-                    seen.push((first, warps));
+                    enter_role(k, (first, warps), (in_role, !els.0.is_empty()), seen)?;
                     walk(k, then, true, seen)?;
                 } else {
                     if mentions(cond) {
