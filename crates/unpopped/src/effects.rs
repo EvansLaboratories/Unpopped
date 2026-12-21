@@ -456,6 +456,7 @@ impl<'a> Walk<'a> {
             Stmt::Load { place, .. }
             | Stmt::MarkedLoad { place, .. }
             | Stmt::MaskedLoad { place, .. }
+            | Stmt::MarkedMaskedLoad { place, .. }
             | Stmt::MulticastLoadReduce { place, .. }
             // rewritten into lane accesses before the effects are read; a malformed one names its place
             | Stmt::LoadLanes { place, .. } => self.read(place),

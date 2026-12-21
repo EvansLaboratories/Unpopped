@@ -34,6 +34,7 @@ fn writes(b: &Block, out: &mut BTreeSet<u32>) -> bool {
             | Stmt::Assign { .. }
             | Stmt::Load { .. }
             | Stmt::MarkedLoad { .. }
+            | Stmt::MarkedMaskedLoad { .. }
             | Stmt::AtomicLoad { .. }
             | Stmt::Barrier { .. }
             | Stmt::CopyAsync { .. }

@@ -282,6 +282,7 @@ impl<'a> Machine<'a> {
             | Stmt::TileShape { .. }
             | Stmt::TileStore { .. } => self.exec_tile(st)?,
             Stmt::MarkedLoad { .. }
+            | Stmt::MarkedMaskedLoad { .. }
             | Stmt::MarkedStore { .. }
             | Stmt::AtomicLoad { .. }
             | Stmt::AtomicStore { .. } => return Err(nvidia_only_refusal(st)),

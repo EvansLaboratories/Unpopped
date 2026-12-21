@@ -58,6 +58,7 @@ fn written(s: &Stmt) -> Vec<u32> {
         | Stmt::MarkedLoad { local, .. }
         | Stmt::AtomicLoad { local, .. }
         | Stmt::MaskedLoad { local, .. }
+        | Stmt::MarkedMaskedLoad { local, .. }
         | Stmt::LoadLanes { local, .. }
         | Stmt::BindlessLoad { local, .. }
         | Stmt::Sample { local, .. }

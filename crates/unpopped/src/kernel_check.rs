@@ -1256,6 +1256,37 @@ fn check_stmt(
             }
             declare(k, *local, Ty::Scalar(elem), sc, declared_here)?;
         }
+        Stmt::MarkedMaskedLoad {
+            local,
+            place,
+            mask,
+            fill,
+            mark,
+        } => {
+            if !matches!(mark, AccessMark::Cache(_) | AccessMark::Evict(_)) {
+                return Err(KernelError::TypeMismatch {
+                    what: "a MarkedMaskedLoad mark other than a cache operator or an eviction priority",
+                });
+            }
+            if !matches!(place, Place::Logical { .. } | Place::Raw { .. }) {
+                return Err(KernelError::TypeMismatch {
+                    what: "a MarkedMaskedLoad through a place other than a buffer element",
+                });
+            }
+            if matches!(mark, AccessMark::Cache(op) if !op.on_load()) {
+                return Err(KernelError::TypeMismatch {
+                    what: "a cache operator that a load does not take",
+                });
+            }
+            check_mask(k, mask, sc)?;
+            let elem = check_load_elem(k, place, sc)?;
+            if check_expr(k, fill, sc)? != Ty::Scalar(elem) {
+                return Err(KernelError::TypeMismatch {
+                    what: "MarkedMaskedLoad fill",
+                });
+            }
+            declare(k, *local, Ty::Scalar(elem), sc, declared_here)?;
+        }
         Stmt::MaskedStore { place, value, mask } => {
             if matches!(place, Place::Multicast { .. }) {
                 return Err(KernelError::MulticastUnsupported {
