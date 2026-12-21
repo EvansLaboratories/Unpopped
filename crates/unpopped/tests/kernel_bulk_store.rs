@@ -58,6 +58,7 @@ fn copy(elems: u32) -> Stmt {
         dst: out(0),
         src: tile(0),
         elems,
+        byte_mask: None,
     }
 }
 fn wait(pending: u32) -> Stmt {
@@ -284,6 +285,7 @@ fn the_checker_refuses_what_a_bulk_store_cannot_be() {
             dst: out(0),
             src: out(4),
             elems: 4,
+            byte_mask: None,
         }),
         "a global source"
     );
@@ -292,6 +294,7 @@ fn the_checker_refuses_what_a_bulk_store_cannot_be() {
             dst: tile(0),
             src: tile(0),
             elems: 4,
+            byte_mask: None,
         }),
         "a Shared destination"
     );
@@ -359,7 +362,7 @@ fn copy_to(at: i64) -> Stmt {
     Stmt::CopyBulkStore {
         dst: out(at),
         src: tile(0),
-        elems: 4,
+        elems: 4,        byte_mask: None,
     }
 }
 

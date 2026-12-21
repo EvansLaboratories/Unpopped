@@ -23,6 +23,7 @@ impl Machine<'_> {
         dst: &Place,
         src: &Place,
         elems: u32,
+        byte_mask: Option<u16>,
     ) -> Result<(), KernelTrap> {
         if matches!(dst, Place::Peer { .. }) {
             return Err(KernelTrap::Unsupported(
@@ -54,6 +55,7 @@ impl Machine<'_> {
             alloc: *alloc,
             src: at,
             src_released: false,
+            byte_mask,
         })
     }
 
@@ -133,8 +135,31 @@ impl Machine<'_> {
         let KernelArg::Buffer(tb) = &mut self.args[s.buffer] else {
             unreachable!("a bulk store destination is a buffer");
         };
+        let Some(mask) = s.byte_mask else {
+            for (j, v) in s.vals.into_iter().enumerate() {
+                store_val(v, tb.dtype, &mut tb.bytes, s.from + j);
+            }
+            return Ok(());
+        };
+        // `.cp_mask`: land the whole copy in a scratch image of the destination, then take only the bytes whose mask bit
+        // is set. The ISA text does not say what a clear byte holds afterwards; the oracle leaves it as it was.
+        let bits = elem_bits(tb.dtype);
+        let start = s.from * bits;
+        if bits % 8 != 0 || start % 8 != 0 {
+            return Err(KernelTrap::Unsupported(
+                "a masked bulk store of an element narrower than a byte",
+            ));
+        }
+        let mut image = tb.bytes.clone();
         for (j, v) in s.vals.into_iter().enumerate() {
-            store_val(v, tb.dtype, &mut tb.bytes, s.from + j);
+            store_val(v, tb.dtype, &mut image, s.from + j);
+        }
+        let first = start / 8;
+        let len = s.src.len() * bits / 8;
+        for b in 0..len {
+            if mask >> (b % 16) & 1 == 1 {
+                tb.bytes[first + b] = image[first + b];
+            }
         }
         Ok(())
     }

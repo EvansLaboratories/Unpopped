@@ -403,6 +403,8 @@ pub(super) struct PendingStore {
     pub(super) src: Vec<usize>,
     /// A `.read` wait has already ended the reads of `src`.
     pub(super) src_released: bool,
+    /// `.cp_mask`: bit `i` says byte `i` of every 16-byte chunk of the source is copied; `None` copies every byte.
+    pub(super) byte_mask: Option<u16>,
 }
 
 impl AsyncQueue {

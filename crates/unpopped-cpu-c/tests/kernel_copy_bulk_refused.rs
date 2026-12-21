@@ -78,6 +78,7 @@ fn a_bulk_store_and_its_group_statements_are_refused() {
             index: u(0),
         },
         elems: 4,
+        byte_mask: None,
     };
     for s in [
         store,

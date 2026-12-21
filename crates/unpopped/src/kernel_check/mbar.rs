@@ -103,7 +103,9 @@ pub(super) fn check_copy_bulk_store(
     st: &Stmt,
     sc: &Scope,
 ) -> Result<(), KernelError> {
-    let Stmt::CopyBulkStore { dst, src, elems } = st else {
+    let Stmt::CopyBulkStore {
+        dst, src, elems, ..
+    } = st else {
         unreachable!("check_copy_bulk_store is called for a CopyBulkStore");
     };
     let shared = matches!(src, Place::Alloc { alloc, .. }

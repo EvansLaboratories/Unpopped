@@ -105,6 +105,7 @@ fn store_to_peer() -> Stmt {
         dst: peer_device(),
         src: at(0),
         elems: 4,
+        byte_mask: None,
     }
 }
 
