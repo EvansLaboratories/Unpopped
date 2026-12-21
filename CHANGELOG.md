@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.156.1` — test: launch_cases gains six cases over 2-byte floats and 4-bit integers (append-only)
+
+`unpopped::launch_cases::launch_cases()` gains a fourth slice, appended after the params block (no existing case changes, so a pinned consumer's earlier cases are the same bytes): `f16_add`, `bf16_add` (one operation, 0 ULPs), `f16_fma`, `bf16_fma` (`|a|*|b|+|a|`, 3 ULPs like the F32 case) over `[5, 7]` with block 4, grid 2; and `u4_copy`, `i4_copy`, which read seven packed 4-bit values (the last byte half used) and widen each to `I32` with a wrapping cast, one thread per element. A sub-byte buffer is read-only in a kernel, so the 4-bit cases widen into an `I32` output rather than store a 4-bit value.
+
+The oracle runs all six. `unpopped-cpu-c`'s interface test passes on them; its C comparison is skipped on a box with no host C compiler, so CI's gcc is the first run of those. Baracuda's census rerun follows any corpus change. Vulkan and CUDA emitter results on the 4070 and 610M wait on emitters built on this unpopped (the published ones require 0.143.x).
+
+---
+
 ## `0.156.0` — **BREAKING**: `Stmt::ImageQuery`, the size or level count of an image
 
 A new statement `Stmt::ImageQuery { local, buffer, query }` with `ImageQueryKind::{Size(axis), Levels}` declares a `U32` local as the texel count of a readable buffer parameter along one dimension, or as its level count (always 1; a mip chain is not modelled). The checker refuses a write-only buffer and an axis at or past the buffer's rank; the interpreter answers from the argument's shape; the uniformity pass treats the value as launch-uniform; `unpopped-cpu-c` refuses it by name. It reads no texel. Every exhaustive match on `Stmt` gains an arm. Verified by `tests/kernel_image_query.rs`.
