@@ -605,6 +605,11 @@ impl<'a> Machine<'a> {
             | Stmt::Fence { .. } => {
                 self.exec_simple(st)?;
             }
+            Stmt::LaneFact { .. } => {
+                return Err(KernelTrap::Unsupported(
+                    "a LaneFact needs a launch (it relates the values of several lanes)",
+                ));
+            }
             Stmt::Collective { .. } | Stmt::CollectiveTuple { .. } => {
                 return Err(KernelTrap::Unsupported("Collective"));
             }

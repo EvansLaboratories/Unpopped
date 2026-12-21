@@ -255,6 +255,7 @@ fn carries_no_value(s: &Stmt) -> bool {
             | Stmt::Print { .. }
             | Stmt::Sleep { .. }
             | Stmt::Assume { .. }
+            | Stmt::LaneFact { .. }
             | Stmt::ScheduleHint { .. }
     )
 }
