@@ -2096,6 +2096,7 @@ fn copy_bulk_store() -> KernelFn {
             dst: buf0(),
             src: alloc_at(0, u(0)),
             elems: 4,
+            byte_mask: None,
         }],
     )
     .with_launch(block32())

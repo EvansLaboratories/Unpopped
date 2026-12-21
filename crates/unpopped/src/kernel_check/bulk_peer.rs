@@ -54,6 +54,7 @@ pub(super) fn check_copy_bulk_reduce(
             dst: dst.clone(),
             src: src.clone(),
             elems: *elems,
+            byte_mask: None,
         },
         sc,
     )?;

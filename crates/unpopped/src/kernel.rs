@@ -3045,6 +3045,11 @@ pub enum Stmt {
         src: Place,
         /// How many consecutive elements; `elems` times the element size is a multiple of 16 bytes.
         elems: u32,
+        /// `.cp_mask`: bit `i` of the mask says whether byte `i` of every 16-byte chunk of the source is copied (set) or not
+        /// (clear). `None` copies every byte. A clear byte's destination is **not stated** by the PTX ISA text this was
+        /// written from (9.7.10.28.4.1): a kernel must not read it back, and the oracle leaves it as it was. Only an NVIDIA
+        /// emitter lowers a masked copy; the interpreter runs it, and a peer destination stays refused.
+        byte_mask: Option<u16>,
     },
     /// [`Stmt::CopyBulkStore`] that combines each source element into the destination element with `op` instead of
     /// overwriting it (`cp.reduce.async.bulk.global.shared::cta.bulk_group`; ROADMAP U94). It joins the same bulk
