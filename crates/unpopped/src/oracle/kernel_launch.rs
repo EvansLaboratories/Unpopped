@@ -44,6 +44,7 @@ use std::ops::Range;
 
 use super::Val;
 use super::kernel_collective::{Contribution, TupleContribution, results, tuple_results};
+use super::kernel_resume::LaneFactContribution;
 use super::kernel_eval::{KernelArg, KernelTrap, Machine, STEP_LIMIT, check_restrict_bindings};
 use super::kernel_launch_grid::{LaunchArg, Launched, MAX_LAUNCHES};
 use super::kernel_matrix::{
@@ -57,7 +58,7 @@ use super::kernel_sync::Edges;
 use super::kernel_wgmma::{WgmmaContribution, compute as wgmma_compute};
 use crate::exec::{AllocDecl, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::ScalarExpr;
-use crate::kernel::{KernelFn, LaunchStream, MemoryOrder, Module, check_kernel, check_module};
+use crate::kernel::{KernelFn, LaneRelation, LaunchStream, MemoryOrder, Module, check_kernel, check_module};
 
 /// Run every thread of `k`'s launch on `args` (one per parameter), choosing the smallest subgroup
 /// size the launch allows.
@@ -970,6 +971,8 @@ struct ThreadRun<'a> {
     pending: Vec<PendingStore>,
     /// What the thread contributed to the tuple collective it waits at.
     tuple: Option<Box<TupleContribution>>,
+    /// What the thread contributed to the `Stmt::LaneFact` it waits at.
+    fact: Option<LaneFactContribution>,
     /// The named barrier that opened while the thread waited at it: the acquire it owes before it runs on.
     named_acq: Option<(u32, u32)>,
 }
@@ -1053,6 +1056,7 @@ fn start_block<'a>(b: &BlockRun<'a>) -> BlockState<'a> {
             matrix_store: None,
             pending: Vec::new(),
             tuple: None,
+            fact: None,
             wgmma: None,
             wg_open: Vec::new(),
             wg_groups: std::collections::VecDeque::new(),
@@ -1312,6 +1316,13 @@ fn status_after(stop: Stop, t: &mut ThreadRun<'_>) -> Status {
             t.contrib = Some(c);
             Status::Waiting { scope, at }
         }
+        Stop::Fact { at, c } => {
+            t.fact = Some(c);
+            Status::Waiting {
+                scope: Scope::Subgroup,
+                at,
+            }
+        }
         Stop::Tuple { scope, at, c } => {
             t.tuple = Some(c);
             Status::Waiting { scope, at }
@@ -1384,6 +1395,32 @@ fn deliver(
     for ((t, c), v) in members.iter_mut().zip(&lanes).zip(out) {
         t.locals[c.result as usize] = Some(v);
         t.contrib = None;
+    }
+    Ok(())
+}
+
+/// A `Stmt::LaneFact` whose every lane has arrived: in each aligned run of `group` lanes, neighbouring values must hold the
+/// relation, or the fact is false. A lane that has returned never arrives (the rendezvous then fails as a mismatch), so
+/// no run is checked with a missing lane.
+fn check_lane_fact(members: &mut [ThreadRun<'_>]) -> Result<(), KernelTrap> {
+    let lanes: Vec<LaneFactContribution> = members
+        .iter_mut()
+        .map(|t| t.fact.take().expect("every lane contributed"))
+        .collect();
+    let Some(first) = lanes.first() else {
+        return Ok(());
+    };
+    let group = first.group.max(1) as usize;
+    for run in lanes.chunks(group) {
+        for w in run.windows(2) {
+            let step = match w[0].relation {
+                LaneRelation::Contiguous => 1,
+                LaneRelation::Constant => 0,
+            };
+            if w[1].value != w[0].value + step {
+                return Err(KernelTrap::AssumptionViolated);
+            }
+        }
     }
     Ok(())
 }
@@ -1563,6 +1600,8 @@ fn release(
             deliver_matrix(members)?;
         } else if members.iter().all(|t| t.matrix_store.is_some()) {
             deliver_matrix_store(members)?;
+        } else if members.iter().all(|t| t.fact.is_some()) {
+            check_lane_fact(members)?;
         } else if members.iter().all(|t| t.tuple.is_some()) {
             deliver_tuple(members, b.module)?;
         } else if members.iter().all(|t| t.contrib.is_some()) {
@@ -1649,6 +1688,7 @@ mod tests {
                 matrix_store: None,
                 pending: Vec::new(),
                 tuple: None,
+                fact: None,
                 wgmma: None,
                 wg_open: Vec::new(),
                 wg_groups: std::collections::VecDeque::new(),

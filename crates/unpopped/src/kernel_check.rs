@@ -1393,6 +1393,34 @@ fn check_stmt(
             declare(k, *local, Ty::Scalar(ElementKind::Bool), sc, declared_here)?;
         }
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
+        Stmt::LaneFact { value, group, .. } => {
+            let Some(l) = k.launch.as_ref() else {
+                return Err(KernelError::ExecWithoutLaunch);
+            };
+            let fits = *group >= 2 && l.subgroup.is_none_or(|s| s.min % *group == 0);
+            if *group < 2 || !group.is_power_of_two() || !fits {
+                return Err(KernelError::TypeMismatch {
+                    what: "a LaneFact group that is not a power of two of at least 2 dividing the subgroup size",
+                });
+            }
+            match check_expr(k, value, sc)? {
+                Ty::Scalar(
+                    ElementKind::U8
+                    | ElementKind::U16
+                    | ElementKind::U32
+                    | ElementKind::U64
+                    | ElementKind::I8
+                    | ElementKind::I16
+                    | ElementKind::I32
+                    | ElementKind::I64,
+                ) => {}
+                _ => {
+                    return Err(KernelError::TypeMismatch {
+                        what: "a LaneFact value that is not an integer",
+                    });
+                }
+            }
+        }
         Stmt::Trap => {}
         Stmt::Sleep { nanos } => check_sleep(k, nanos, sc)?,
         Stmt::ReadCounter { counter, result } => {

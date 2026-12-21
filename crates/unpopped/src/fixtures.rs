@@ -26,7 +26,7 @@ use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AccessMark, AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg,
     CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter,
-    ImageQueryKind, KernelError, KernelFn, L1Eviction, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major,
+    ImageQueryKind, KernelError, KernelFn, L1Eviction, LaneRelation, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major,
     MbarClusterOp, MbarClusterTarget, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place,
     PrintPart, PtrBase, PtrCompareOp, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle,
     TargetBody, Tcgen05CpShape, TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
@@ -145,6 +145,7 @@ variants! {
     WorkRequest { .. },
     GridRegisters { .. },
     Assume { .. },
+    LaneFact { .. },
     ScheduleHint { .. },
     Fence { .. },
     Collective { .. },
@@ -1022,6 +1023,20 @@ fn grid_registers() -> KernelFn {
         }],
     )
     .with_launch(block32())
+}
+
+/// `LaneFact`: neighbouring lanes of each run of four hold consecutive values (a lane index, so the fact holds).
+fn lane_fact() -> KernelFn {
+    f32_kernel(
+        "lane_fact",
+        &[],
+        vec![Stmt::LaneFact {
+            value: ScalarExpr::Exec(ExecId::ThreadIdx(0)),
+            group: 4,
+            relation: LaneRelation::Contiguous,
+        }],
+    )
+    .with_launch(warp())
 }
 
 /// `Assume`: a value fact that holds (a thread index is below 32), so the oracle does not trap.
@@ -2413,6 +2428,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("WorkRequest", k(work_request())),
         ("GridRegisters", k(grid_registers())),
         ("Assume", k(assume())),
+        ("LaneFact", k(lane_fact())),
         ("ScheduleHint", k(schedule_hint())),
         ("Fence", k(fence())),
         ("Collective", k(collective())),
@@ -2847,7 +2863,7 @@ mod tests {
         // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `ImageQuery` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            123,
+            124,
             "the Stmt variants this list was written for"
         );
     }

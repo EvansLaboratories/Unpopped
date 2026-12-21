@@ -557,6 +557,16 @@ pub enum Place {
     },
 }
 
+/// What a [`Stmt::LaneFact`] states about neighbouring lanes of an aligned run.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LaneRelation {
+    /// `x(lane + 1) == x(lane) + 1` (Triton `max_contiguous`).
+    Contiguous,
+    /// `x(lane + 1) == x(lane)` (Triton `max_constancy`).
+    Constant,
+}
+
 /// A scheduling hint of [`Stmt::ScheduleHint`] (ROADMAP U55): carried with no semantics, as the [`Unroll`] hint is. The masks are
 /// opaque `u32` values passed through to the target's scheduling control; this crate never interprets them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1793,6 +1803,21 @@ pub enum Stmt {
     Assume {
         /// The fact, any scalar expression `check_kernel` accepts as an `If` condition.
         cond: ScalarExpr,
+    },
+    /// A fact that relates the values of **several lanes** of one subgroup (ROADMAP U50b, `docs/design-lane-facts.md`):
+    /// within each aligned run of `group` lanes, `value` is [`LaneRelation::Contiguous`] (`x(lane + 1) == x(lane) + 1`) or
+    /// [`LaneRelation::Constant`] (`x(lane + 1) == x(lane)`). Every lane of the subgroup reaches it together, as for a
+    /// [`Stmt::Collective`], and the oracle, which sees every lane's value at that rendezvous, traps with
+    /// [`KernelTrap::AssumptionViolated`] when a run does not hold the relation. It returns nothing, defines no local, reads
+    /// and writes no memory and orders nothing. An emitter spells the target's own annotation or ignores it, and does not use
+    /// the fact to change the code it generates; `unpopped-cpu-c` ignores it. `value` is an integer.
+    LaneFact {
+        /// The integer value the relation is about.
+        value: ScalarExpr,
+        /// The length of an aligned run of lanes: a power of two of at least 2 that divides the subgroup size.
+        group: u32,
+        /// What holds between neighbouring lanes of a run.
+        relation: LaneRelation,
     },
     /// A non-semantic **scheduling hint** (ROADMAP U55, PM Q14 A; `docs/options-u55-scheduling-hints.md`): a request to the emitter about
     /// how it orders its own instructions, never a meaning. The oracle ignores it (no memory effect, no ordering, no log entry),

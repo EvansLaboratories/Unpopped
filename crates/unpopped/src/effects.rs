@@ -448,6 +448,7 @@ impl<'a> Walk<'a> {
             | Stmt::Continue
             | Stmt::Return
             | Stmt::Assume { .. }
+            | Stmt::LaneFact { .. }
             | Stmt::ScheduleHint { .. }
             | Stmt::RegisterBudget { .. }
             | Stmt::Tcgen05RelinquishPermit
