@@ -44,6 +44,11 @@ impl Machine<'_> {
                 .map_or(0, |cl| c.block_idx[axis(a)] % cl[axis(a)]),
             ExecId::ClusterDim(a) => c.launch.cluster.map_or(1, |cl| cl[axis(a)]),
             ExecId::WarpgroupId => c.thread_lin / (4 * c.subgroup),
+            ExecId::WarpRole { .. } => {
+                return Err(KernelTrap::Unsupported(
+                    "a warp role: only an NVIDIA emitter lowers it",
+                ));
+            }
         }))
     }
 

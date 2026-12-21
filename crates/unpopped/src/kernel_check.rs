@@ -17,6 +17,7 @@ mod participants;
 pub(crate) mod pointer;
 mod register_budget;
 mod sample;
+mod warp_role;
 mod store_async;
 mod tcgen05;
 mod tensor_map;
@@ -90,6 +91,7 @@ pub(crate) fn check_kernel_with(
     let resolved = k.resolve_aggregates();
     let k = &*resolved;
     check_launch(k)?;
+    warp_role::check(k)?;
     if let Some(s) = &k.schedule {
         crate::schedule::check_schedule(s).map_err(KernelError::Schedule)?;
     }

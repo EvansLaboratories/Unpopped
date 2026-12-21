@@ -318,7 +318,9 @@ impl Walk<'_> {
             ) => self.device,
             // every lane of a subgroup is in the same subgroup, and the warpgroup is the subgroup index divided by four: a
             // function of the subgroup, so the same for every lane of one
-            ScalarExpr::Exec(ExecId::SubgroupId | ExecId::WarpgroupId) if lane => false,
+            ScalarExpr::Exec(
+                ExecId::SubgroupId | ExecId::WarpgroupId | ExecId::WarpRole { .. },
+            ) if lane => false,
             // When the launch states one subgroup size and the block's x extent is a multiple of it, a subgroup lies in one
             // (y, z) row of the block, so `threadIdx.y` and `.z` are the same for every lane of a subgroup.
             ScalarExpr::Exec(ExecId::ThreadIdx(1 | 2)) if lane && self.warp.is_some() => false,
