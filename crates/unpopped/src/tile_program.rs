@@ -503,4 +503,4 @@ mod interp;
 mod lower;
 
 pub use interp::{TileArg, interpret};
-pub use lower::lower_block_spmd;
+pub use lower::{DotForm, lower_block_spmd, lower_block_spmd_dot};

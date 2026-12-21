@@ -10,8 +10,23 @@ use crate::ir::{BinaryOp, ScalarExpr};
 use crate::kernel::{BarrierKind, Block, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel};
 use unpopped_vocab::ElementKind;
 
+/// How a `Dot` of two square tiles is lowered.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum DotForm {
+    /// Two `Shared` arrays, a `Barrier` and a left-to-right fold over `k`, each product and sum rounded on its own: bit for bit the
+    /// array interpreter's result.
+    #[default]
+    SharedLoop,
+    /// The same two `Shared` arrays loaded into block tiles and multiplied by one [`Stmt::TileMma`], whose products are exact and
+    /// summed in ascending `k` and rounded once. It states no wait of any count. The result agrees with the array interpreter
+    /// within a tolerance, not bit for bit.
+    TileMma,
+}
+
 struct Lower<'p> {
     p: &'p TileProgram,
+    dot: DotForm,
     slots: u32,
     locals: Vec<LocalDecl>,
     allocs: Vec<AllocDecl>,
@@ -167,6 +182,9 @@ impl Lower<'_> {
             }
         }
         self.barrier();
+        if self.dot == DotForm::TileMma {
+            return Ok(self.dot_tile_mma(n, aa, ab));
+        }
         let width = ScalarExpr::ConstInt(i128::from(n), U32);
         let mut result = Vec::new();
         for d in self.arange() {
@@ -184,6 +202,68 @@ impl Lower<'_> {
             result.push(acc.unwrap_or(ScalarExpr::Const(0.0)));
         }
         Ok(result)
+    }
+
+    /// The [`DotForm::TileMma`] product of the two `n x n` operands in the `Shared` arrays `aa` and `ab`: block tiles are loaded
+    /// from them, one `TileMma` adds their product to a zero tile, the result tile is stored to a third `Shared` array, and each
+    /// result element is read back from it after a `Barrier`.
+    fn dot_tile_mma(&mut self, n: u32, aa: u32, ab: u32) -> Vec<ScalarExpr> {
+        let ar = self.shared_f32("r");
+        let mut tiles = Vec::new();
+        for tag in ["a", "b", "c", "d"] {
+            let alloc = u32::try_from(self.allocs.len()).unwrap_or(u32::MAX);
+            self.allocs.push(AllocDecl::workgroup_tile(
+                format!("tile_dot_{tag}_{alloc}"),
+                F32,
+                n,
+                n,
+            ));
+            tiles.push(alloc);
+        }
+        let (ta, tb, tc, td) = (tiles[0], tiles[1], tiles[2], tiles[3]);
+        let width = ScalarExpr::ConstInt(i128::from(n), U32);
+        let zero = || ScalarExpr::ConstInt(0, U32);
+        let at = |alloc| Place::Alloc {
+            alloc,
+            index: zero(),
+        };
+        for (d, src) in [(ta, aa), (tb, ab)] {
+            self.out.push(Stmt::TileLoad {
+                d,
+                src: at(src),
+                elements_per_row: width.clone(),
+                origin: [zero(), zero()],
+                transpose: false,
+            });
+        }
+        self.out.push(Stmt::TileFill {
+            d: tc,
+            value: ScalarExpr::Const(0.0),
+        });
+        self.out.push(Stmt::TileMma {
+            d: td,
+            a: ta,
+            b: tb,
+            c: tc,
+        });
+        self.out.push(Stmt::TileStore {
+            a: td,
+            dst: at(ar),
+            elements_per_row: width,
+            origin: [zero(), zero()],
+            transpose: false,
+        });
+        self.barrier();
+        let mut result = Vec::new();
+        for index in self.arange() {
+            let local = self.local(F32);
+            self.out.push(Stmt::Load {
+                local,
+                place: Place::Alloc { alloc: ar, index },
+            });
+            result.push(ScalarExpr::Local(local));
+        }
+        result
     }
 
     /// One `k` of a product: load both operands' elements, round their product into its own local, then the running sum with it
@@ -561,9 +641,22 @@ impl Lower<'_> {
 /// # Errors
 /// [`TileError::Malformed`] for an ill-formed program, [`TileError::Declined`] for `dot`.
 pub fn lower_block_spmd(p: &TileProgram, grid: u32) -> Result<KernelFn, TileError> {
+    lower_block_spmd_dot(p, grid, DotForm::SharedLoop)
+}
+
+/// [`lower_block_spmd`] with the form a `Dot` is lowered to.
+///
+/// # Errors
+/// As [`lower_block_spmd`].
+pub fn lower_block_spmd_dot(
+    p: &TileProgram,
+    grid: u32,
+    dot: DotForm,
+) -> Result<KernelFn, TileError> {
     check_tile_program(p)?;
     let mut l = Lower {
         p,
+        dot,
         slots: p.tile / p.block,
         locals: Vec::new(),
         allocs: Vec::new(),
