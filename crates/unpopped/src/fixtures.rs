@@ -26,7 +26,7 @@ use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AccessMark, AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg,
     CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter,
-    ImageQueryKind, KernelError, KernelFn, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major,
+    ImageQueryKind, KernelError, KernelFn, L1Eviction, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major,
     MbarClusterOp, MbarClusterTarget, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place,
     PrintPart, PtrBase, PtrCompareOp, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle,
     TargetBody, Tcgen05CpShape, TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
@@ -111,6 +111,7 @@ variants! {
     StoreAggregate { .. },
     LoadGroup { .. },
     MarkedLoad { .. },
+    MarkedMaskedLoad { .. },
     MarkedStore { .. },
     AtomicLoad { .. },
     AtomicStore { .. },
@@ -405,6 +406,21 @@ fn marked_load() -> KernelFn {
             local: 0,
             place: buf0(),
             mark: AccessMark::Volatile,
+        }],
+    )
+}
+
+/// `MarkedMaskedLoad`: a predicated read with a cache operator (NVIDIA only; the interpreter refuses it).
+fn marked_masked_load() -> KernelFn {
+    f32_kernel(
+        "marked_masked_load",
+        &[F32],
+        vec![Stmt::MarkedMaskedLoad {
+            local: 0,
+            place: buf0(),
+            mask: u(1),
+            fill: c(0.0),
+            mark: AccessMark::Evict(L1Eviction::First),
         }],
     )
 }
@@ -2362,6 +2378,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("StoreAggregate", k(store_aggregate())),
         ("LoadGroup", k(load_group())),
         ("MarkedLoad", k(marked_load())),
+        ("MarkedMaskedLoad", k(marked_masked_load())),
         ("MarkedStore", k(marked_store())),
         ("AtomicLoad", k(atomic_load())),
         ("AtomicStore", k(atomic_store())),
@@ -2630,6 +2647,7 @@ fn retype_block(b: &mut Block, to: ElementKind) {
             | Stmt::StoreAsyncCluster { value: e, .. }
             | Stmt::MaskedStore { value: e, .. }
             | Stmt::MaskedLoad { fill: e, .. }
+            | Stmt::MarkedMaskedLoad { fill: e, .. }
             | Stmt::AtomicRmw { value: e, .. }
             | Stmt::TileFill { value: e, .. } => int(e),
             Stmt::If { then, els, .. } => {
@@ -2828,7 +2846,7 @@ mod tests {
         // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `ImageQuery` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            122,
+            123,
             "the Stmt variants this list was written for"
         );
     }

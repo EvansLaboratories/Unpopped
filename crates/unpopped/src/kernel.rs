@@ -1513,6 +1513,21 @@ pub enum Stmt {
         /// The value the local takes where the mask is false (the buffer's element type).
         fill: ScalarExpr,
     },
+    /// A [`Stmt::MaskedLoad`] with an [`AccessMark`] the program supplies (a cache operator or an L1 eviction priority; a
+    /// performance hint, never a meaning). **NVIDIA only:** only an NVIDIA emitter lowers it; the reference interpreter and
+    /// every other emitter refuse it by name. A buffer element only.
+    MarkedMaskedLoad {
+        /// The local id.
+        local: u32,
+        /// Where to read when the mask holds (a buffer element).
+        place: Place,
+        /// The predicate: any scalar type, tested `!= 0`.
+        mask: ScalarExpr,
+        /// The value the local takes where the mask is false (the buffer's element type).
+        fill: ScalarExpr,
+        /// What the access is marked as: a [`AccessMark::Cache`] or [`AccessMark::Evict`].
+        mark: AccessMark,
+    },
     /// Write one element where `mask != 0`; where it is zero nothing happens and the memory is not touched (no bounds
     /// check, no race record).
     MaskedStore {

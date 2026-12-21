@@ -63,3 +63,23 @@ fn marked_accesses_decline_by_name_and_a_plain_store_lowers() {
     };
     assert!(CpuC.lower_kernel(&kernel(plain)).is_ok());
 }
+
+#[test]
+fn a_marked_masked_load_declines_by_name() {
+    let st = Stmt::MarkedMaskedLoad {
+        local: 0,
+        place: Place::Logical {
+            buffer: 0,
+            coords: vec![ScalarExpr::ConstInt(0, U32)],
+        },
+        mask: ScalarExpr::ConstInt(1, U32),
+        fill: ScalarExpr::ConstInt(0, U32),
+        mark: AccessMark::Evict(L1Eviction::First),
+    };
+    let k = kernel(st);
+    assert_eq!(check_kernel(&k), Ok(()));
+    let err = CpuC
+        .lower_kernel(&k)
+        .expect_err("a marked masked load is not lowered");
+    assert!(format!("{err:?}").contains("MarkedMaskedLoad"), "{err:?}");
+}

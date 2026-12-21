@@ -569,6 +569,7 @@ impl Walk<'_> {
             | Stmt::MarkedLoad { .. }
             | Stmt::AtomicLoad { .. }
             | Stmt::MaskedLoad { .. }
+            | Stmt::MarkedMaskedLoad { .. }
             | Stmt::Sample { .. }
             | Stmt::ImageQuery { .. }
             | Stmt::BindlessLoad { .. }
@@ -764,6 +765,13 @@ impl Walk<'_> {
                 place,
                 mask,
                 fill,
+            }
+            | Stmt::MarkedMaskedLoad {
+                local,
+                place,
+                mask,
+                fill,
+                ..
             } => {
                 let block = self.load_divergent(place, false) || self.expr(mask) || self.expr(fill);
                 let lane = self.load_divergent(place, true)
@@ -1068,6 +1076,7 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             | Stmt::MarkedLoad { local, .. }
             | Stmt::AtomicLoad { local, .. }
             | Stmt::MaskedLoad { local, .. }
+            | Stmt::MarkedMaskedLoad { local, .. }
             | Stmt::Sample { local, .. }
             | Stmt::ImageQuery { local, .. }
             | Stmt::BindlessLoad { local, .. }

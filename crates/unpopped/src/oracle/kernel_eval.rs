@@ -624,6 +624,7 @@ impl<'a> Machine<'a> {
             }
             Stmt::Mma { .. } => return Err(KernelTrap::Unsupported("Mma")),
             Stmt::MarkedLoad { .. }
+            | Stmt::MarkedMaskedLoad { .. }
             | Stmt::MarkedStore { .. }
             | Stmt::AtomicLoad { .. }
             | Stmt::AtomicStore { .. } => return Err(nvidia_only_refusal(st)),
@@ -2626,6 +2627,7 @@ impl<'a> Machine<'a> {
 pub(super) fn nvidia_only_refusal(st: &Stmt) -> KernelTrap {
     KernelTrap::Unsupported(match st {
         Stmt::MarkedLoad { .. } => "a MarkedLoad is lowered only by an NVIDIA emitter",
+        Stmt::MarkedMaskedLoad { .. } => "a MarkedMaskedLoad is lowered only by an NVIDIA emitter",
         Stmt::MarkedStore { .. } => "a MarkedStore is lowered only by an NVIDIA emitter",
         Stmt::AtomicLoad { .. } => "an AtomicLoad is lowered only by an NVIDIA emitter",
         _ => "an AtomicStore is lowered only by an NVIDIA emitter",
