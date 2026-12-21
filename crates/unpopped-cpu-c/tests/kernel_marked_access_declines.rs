@@ -83,3 +83,27 @@ fn a_marked_masked_load_declines_by_name() {
         .expect_err("a marked masked load is not lowered");
     assert!(format!("{err:?}").contains("MarkedMaskedLoad"), "{err:?}");
 }
+
+#[test]
+fn a_surface_store_declines_by_name() {
+    let st = Stmt::SurfaceStore {
+        buffer: 0,
+        coords: vec![ScalarExpr::ConstInt(0, U32)],
+        layer: None,
+        value: vec![ScalarExpr::ConstInt(1, U32)],
+        boundary: unpopped::kernel::SurfaceBoundary::Clamp,
+    };
+    let k = KernelFn::new(
+        "surface",
+        U32,
+        vec![Param::buffer("img", U32, BufferRole::Write, Some(1))],
+        vec![LocalDecl::scalar(U32)],
+        Block(vec![st]),
+    )
+    .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+    assert_eq!(check_kernel(&k), Ok(()));
+    let err = CpuC
+        .lower_kernel(&k)
+        .expect_err("a surface store is not lowered");
+    assert!(format!("{err:?}").contains("SurfaceStore"), "{err:?}");
+}

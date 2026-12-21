@@ -841,6 +841,18 @@ pub enum SampleFilter {
     Linear,
 }
 
+/// What a [`Stmt::SurfaceStore`] does with an out-of-bounds coordinate.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SurfaceBoundary {
+    /// An execution trap.
+    Trap,
+    /// The store goes to the nearest surface location.
+    Clamp,
+    /// The store is dropped.
+    Zero,
+}
+
 /// What a [`Stmt::ImageQuery`] asks of an image (a buffer parameter read through [`Stmt::Sample`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -2280,6 +2292,24 @@ pub enum Stmt {
         /// `tex1DLayered` / `tex2DLayered` of CUDA), whatever `address` says.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layer: Option<ScalarExpr>,
+    },
+    /// A store to a surface (PTX `sust.b`, the unformatted form): `value` (one, two or four elements of the buffer's element type) is
+    /// written at `coords`, which are integers, one per dimension in the buffer's coordinate order (`layer` names the layer of a layered
+    /// surface, the buffer's first dimension, as for [`Stmt::Sample`]). The buffer is a parameter of rank 1 to 3 whose role is `Write` or
+    /// `ReadWrite`. [`SurfaceBoundary`] says what an out-of-bounds coordinate does. **NVIDIA only:** only an NVIDIA emitter lowers it;
+    /// the reference interpreter and every other emitter refuse it by name. It reads no memory.
+    SurfaceStore {
+        /// The buffer parameter.
+        buffer: u32,
+        /// One integer coordinate per dimension (not counting `layer`).
+        coords: Vec<ScalarExpr>,
+        /// The layer of a layered surface.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<ScalarExpr>,
+        /// The elements written: one, two or four.
+        value: Vec<ScalarExpr>,
+        /// What an out-of-bounds coordinate does.
+        boundary: SurfaceBoundary,
     },
     /// Declare `local` (`U32`) as the size of an image: the texel count along one dimension, or the number of levels (see
     /// [`ImageQueryKind`]). The image is a buffer parameter of rank 1 or more whose role is `Read` or `ReadWrite`. The value
