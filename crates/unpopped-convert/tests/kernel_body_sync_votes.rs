@@ -76,6 +76,21 @@ fn any_and_all_fold_the_predicate() {
 }
 
 #[test]
+fn match_any_names_the_lanes_that_hold_an_equal_value() {
+    let src = "void k(float* out, const float* in) { unsigned m = __match_any_sync(0xffffffffu, (int)in[threadIdx.x]); out[threadIdx.x] = (float)(m & 0xffu); }";
+    let k = lift(src, Some(32)).unwrap();
+    let input: Vec<f32> = (0..32).map(|i| (i % 4) as f32).collect();
+    // lanes with residue r hold bits r, r+4, ...: the low byte is 0x11 << r
+    let want: Vec<f64> = (0..32).map(|i| f64::from(0x11u32 << (i % 4))).collect();
+    assert_eq!(run(&k, &input), want);
+    // control: all lanes equal gives every lane the full mask, whose low byte is 0xff
+    assert_eq!(run(&k, &[3.0; 32]), vec![255.0; 32]);
+    // a partial mask declines like the votes
+    let partial = src.replace("0xffffffffu", "0x0000ffffu");
+    not_yet(lift(&partial, Some(32)), "member mask");
+}
+
+#[test]
 fn a_partial_mask_a_bad_arity_and_a_wrong_subgroup_decline() {
     not_yet(
         lift(&body("__ballot_sync(0x0000ffffu, p)"), Some(32)),
