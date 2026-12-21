@@ -1,3 +1,0 @@
-kind: **BREAKING**: `Stmt::ImageQuery`, the size or level count of an image
----
-A new statement `Stmt::ImageQuery { local, buffer, query }` with `ImageQueryKind::{Size(axis), Levels}` declares a `U32` local as the texel count of a readable buffer parameter along one dimension, or as its level count (always 1; a mip chain is not modelled). The checker refuses a write-only buffer and an axis at or past the buffer's rank; the interpreter answers from the argument's shape; the uniformity pass treats the value as launch-uniform; `unpopped-cpu-c` refuses it by name. It reads no texel. Every exhaustive match on `Stmt` gains an arm. Verified by `tests/kernel_image_query.rs`.
