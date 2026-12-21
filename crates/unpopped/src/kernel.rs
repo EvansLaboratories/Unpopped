@@ -831,6 +831,17 @@ pub enum SampleFilter {
     Linear,
 }
 
+/// What a [`Stmt::ImageQuery`] asks of an image (a buffer parameter read through [`Stmt::Sample`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ImageQueryKind {
+    /// The number of texels along dimension `axis`, counting from 0 in the buffer's coordinate order (`axis` is below the
+    /// buffer's rank).
+    Size(u8),
+    /// The number of mip levels. An image here has one level, so this is always 1; a mip chain is not modelled.
+    Levels,
+}
+
 /// What an index outside the buffer names in a [`Stmt::Sample`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -2229,6 +2240,17 @@ pub enum Stmt {
         /// `tex1DLayered` / `tex2DLayered` of CUDA), whatever `address` says.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layer: Option<ScalarExpr>,
+    },
+    /// Declare `local` (`U32`) as the size of an image: the texel count along one dimension, or the number of levels (see
+    /// [`ImageQueryKind`]). The image is a buffer parameter of rank 1 or more whose role is `Read` or `ReadWrite`. The value
+    /// is the same for every thread of a launch. It reads no texel; it has no other query forms.
+    ImageQuery {
+        /// The local declared.
+        local: u32,
+        /// The buffer parameter.
+        buffer: u32,
+        /// What is asked.
+        query: ImageQueryKind,
     },
     /// A matrix-vector product by one thread: `out[i] = bias[i] + sum_j matrix[i * cols + j] * input[j]` for `i < rows`
     /// and `j < cols` (no `bias` adds nothing). Each place names the **first** element of a run of consecutive elements:

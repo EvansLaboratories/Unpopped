@@ -3,7 +3,7 @@
 
 use super::kernel_eval::{KernelArg, KernelTrap, Machine};
 use crate::ir::ScalarExpr;
-use crate::kernel::{Place, SampleAddress, SampleFilter};
+use crate::kernel::{ImageQueryKind, Place, SampleAddress, SampleFilter};
 use unpopped_vocab::ElementKind;
 
 /// The texels one dimension reads, as (index, weight).
@@ -26,6 +26,31 @@ fn taps(c: f32, extent: i64, filter: SampleFilter, address: SampleAddress) -> Ve
 }
 
 impl Machine<'_> {
+    /// A `Stmt::ImageQuery`: the extent of one dimension of the buffer argument, or its one level.
+    pub(super) fn image_query(
+        &self,
+        buffer: u32,
+        query: ImageQueryKind,
+    ) -> Result<u32, KernelTrap> {
+        let KernelArg::Buffer(tb) = self
+            .args
+            .get(self.root(buffer))
+            .ok_or(KernelTrap::Unsupported("an ImageQuery of an allocation"))?
+        else {
+            return Err(KernelTrap::ArgMismatch(
+                "an ImageQuery of a non-buffer argument",
+            ));
+        };
+        match query {
+            ImageQueryKind::Levels => Ok(1),
+            ImageQueryKind::Size(axis) => tb
+                .shape
+                .get(usize::from(axis))
+                .and_then(|&n| u32::try_from(n).ok())
+                .ok_or(KernelTrap::OutOfBounds { buffer }),
+        }
+    }
+
     pub(super) fn sample(
         &mut self,
         buffer: u32,

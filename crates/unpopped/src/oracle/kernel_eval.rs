@@ -571,6 +571,7 @@ impl<'a> Machine<'a> {
             | Stmt::Load { .. }
             | Stmt::MaskedLoad { .. }
             | Stmt::Sample { .. }
+            | Stmt::ImageQuery { .. }
             | Stmt::BindlessLoad { .. }
             | Stmt::BindlessStore { .. }
             | Stmt::LaneShuffle { .. }
@@ -862,6 +863,15 @@ impl<'a> Machine<'a> {
             } => {
                 let v = self.sample(*buffer, layer.as_ref(), coords, (*filter, *address))?;
                 self.locals[*local as usize] = Some(Val::Float(f64::from(v)));
+            }
+            Stmt::ImageQuery {
+                local,
+                buffer,
+                query,
+            } => {
+                let n = self.image_query(*buffer, *query)?;
+                self.locals[*local as usize] =
+                    Some(super::expr_eval::int_val(i128::from(n), ElementKind::U32));
             }
             Stmt::LaneShuffle {
                 values,

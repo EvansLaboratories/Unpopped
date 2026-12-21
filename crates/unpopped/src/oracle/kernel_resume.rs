@@ -199,6 +199,7 @@ impl<'a> Machine<'a> {
             | Stmt::Load { .. }
             | Stmt::MaskedLoad { .. }
             | Stmt::Sample { .. }
+            | Stmt::ImageQuery { .. }
             | Stmt::BindlessLoad { .. }
             | Stmt::BindlessStore { .. }
             | Stmt::LaneShuffle { .. }

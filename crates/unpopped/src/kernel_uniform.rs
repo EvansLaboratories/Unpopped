@@ -570,6 +570,7 @@ impl Walk<'_> {
             | Stmt::AtomicLoad { .. }
             | Stmt::MaskedLoad { .. }
             | Stmt::Sample { .. }
+            | Stmt::ImageQuery { .. }
             | Stmt::BindlessLoad { .. }
             | Stmt::LaneShuffle { .. }
             | Stmt::Assign { .. }
@@ -784,6 +785,8 @@ impl Walk<'_> {
                     written || self.expr_lane(handle) || coords.iter().any(|c| self.expr_lane(c));
                 self.mark_by(*local, block, lane);
             }
+            // a launch-wide constant: uniform in the block and in the lane
+            Stmt::ImageQuery { local, .. } => self.mark_by(*local, false, false),
             Stmt::Sample {
                 local,
                 buffer,
@@ -1066,6 +1069,7 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             | Stmt::AtomicLoad { local, .. }
             | Stmt::MaskedLoad { local, .. }
             | Stmt::Sample { local, .. }
+            | Stmt::ImageQuery { local, .. }
             | Stmt::BindlessLoad { local, .. }
             | Stmt::Assign { local, .. }
             | Stmt::MulticastLoadReduce { local, .. } => one(*local, defs),

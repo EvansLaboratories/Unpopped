@@ -61,6 +61,7 @@ fn written(s: &Stmt) -> Vec<u32> {
         | Stmt::LoadLanes { local, .. }
         | Stmt::BindlessLoad { local, .. }
         | Stmt::Sample { local, .. }
+        | Stmt::ImageQuery { local, .. }
         | Stmt::MulticastLoadReduce { local, .. } => vec![*local],
         Stmt::Call { result, .. } => result.iter().copied().collect(),
         Stmt::CallTuple { results, .. }

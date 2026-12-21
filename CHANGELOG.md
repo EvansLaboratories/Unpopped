@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.156.0` — **BREAKING**: `Stmt::ImageQuery`, the size or level count of an image
+
+A new statement `Stmt::ImageQuery { local, buffer, query }` with `ImageQueryKind::{Size(axis), Levels}` declares a `U32` local as the texel count of a readable buffer parameter along one dimension, or as its level count (always 1; a mip chain is not modelled). The checker refuses a write-only buffer and an axis at or past the buffer's rank; the interpreter answers from the argument's shape; the uniformity pass treats the value as launch-uniform; `unpopped-cpu-c` refuses it by name. It reads no texel. Every exhaustive match on `Stmt` gains an arm. Verified by `tests/kernel_image_query.rs`.
+
+---
+
 ## `0.155.5` — layout conversion between tiles as a recipe over a copy
 
 `docs/design-layout-convert-recipe.md` states that a tile's layout is a property of its type and that converting between layouts is a copy between two tiles (`TileLoad` with `transpose`, or a `Load` and `Store` pair through two allocation layouts), and `tests/kernel_layout_convert_recipe.rs` checks a 4x4 transposing layout against the plain-layout control. The ROADMAP U119 row is recorded as not built (decided 2026-12-21). No statement, field or variant is added.
