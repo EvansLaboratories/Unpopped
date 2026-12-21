@@ -71,6 +71,18 @@ pub enum ExecId {
     /// Index of the warpgroup in its block: the thread's subgroup index divided by four (a warpgroup is four consecutive
     /// subgroups, [`Scope::Warpgroup`]).
     WarpgroupId,
+    /// `1` for a thread whose subgroup index is in `first..first + warps`, else `0`: the predicate of a **warp role**, a
+    /// region only the named subgroups of one block run (`if` of this leaf is the role's body). The launch names one
+    /// subgroup size, `warps` is at least 1, and the range lies inside the block's subgroups. Roles are inside one block
+    /// only, two roles of a kernel do not overlap, a role does not nest in another, its body holds no block-wide barrier, and
+    /// the leaf is the whole condition of an `if` with no `else` (`docs/design-warp-role.md`). **NVIDIA only:** only an NVIDIA
+    /// emitter lowers it; the reference interpreter and every other emitter refuse it by name.
+    WarpRole {
+        /// The first subgroup of the role.
+        first: u8,
+        /// How many consecutive subgroups the role covers.
+        warps: u8,
+    },
 }
 
 impl ExecId {
@@ -91,7 +103,8 @@ impl ExecId {
             | Self::DeviceRank
             | Self::DeviceCount
             | Self::ClusterCtaRank
-            | Self::WarpgroupId => None,
+            | Self::WarpgroupId
+            | Self::WarpRole { .. } => None,
         }
     }
 
@@ -105,6 +118,7 @@ impl ExecId {
                 | Self::SubgroupSize
                 | Self::SubgroupCount
                 | Self::WarpgroupId
+                | Self::WarpRole { .. }
         )
     }
 
@@ -126,6 +140,7 @@ impl ExecId {
             Self::ClusterCtaId(_) => "ClusterCtaId",
             Self::ClusterDim(_) => "ClusterDim",
             Self::WarpgroupId => "WarpgroupId",
+            Self::WarpRole { .. } => "WarpRole",
         }
     }
 }
