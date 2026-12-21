@@ -578,6 +578,7 @@ impl Walk<'_> {
             | Stmt::LaneShuffle { .. }
             | Stmt::Assign { .. }
             | Stmt::AtomicRmw { .. }
+            | Stmt::AtomicRmwL2 { .. }
             | Stmt::AtomicCas { .. }
             | Stmt::AtomicCasWeak { .. }
             | Stmt::MbarTestWait { .. }
@@ -888,7 +889,9 @@ impl Walk<'_> {
             }
             // The old value depends on the order the threads reach the element, so it differs
             // between threads whatever the operands are: a barrier under `if old == 0` is divergent.
-            Stmt::AtomicRmw { old, .. } | Stmt::AtomicCas { old, .. } => {
+            Stmt::AtomicRmw { old, .. }
+            | Stmt::AtomicRmwL2 { old, .. }
+            | Stmt::AtomicCas { old, .. } => {
                 if let Some(local) = old {
                     self.mark(*local);
                 }
@@ -1110,7 +1113,9 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             | Stmt::ExternCall { results, .. } => results.iter().for_each(|r| one(*r, defs)),
             Stmt::Call { result, .. } => result.as_slice().iter().for_each(|r| one(*r, defs)),
             Stmt::MbarTestWait { result, .. } => one(*result, defs),
-            Stmt::AtomicRmw { old, .. } | Stmt::AtomicCas { old, .. } => {
+            Stmt::AtomicRmw { old, .. }
+            | Stmt::AtomicRmwL2 { old, .. }
+            | Stmt::AtomicCas { old, .. } => {
                 if let Some(l) = old {
                     one(*l, defs);
                 }

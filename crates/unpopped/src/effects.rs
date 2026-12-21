@@ -553,6 +553,7 @@ impl<'a> Walk<'a> {
             Stmt::MaskedSync { .. } => add_scope(&mut self.out.barriers, Scope::Subgroup),
             Stmt::MaskedCollective { kind, .. } => self.collective(kind, Scope::Subgroup),
             Stmt::AtomicRmw { place, .. }
+            | Stmt::AtomicRmwL2 { place, .. }
             | Stmt::AtomicCas { place, .. }
             | Stmt::AtomicCasWeak { place, .. } => self.rmw(place),
             Stmt::AtomicLoad { place, .. } => {

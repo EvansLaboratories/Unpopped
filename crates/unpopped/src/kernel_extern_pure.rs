@@ -97,7 +97,7 @@ macro_rules! address_exprs {
                     out.push(mask);
                     out
                 }
-                Stmt::AtomicRmw { place, value, .. } => {
+                Stmt::AtomicRmw { place, value, .. } | Stmt::AtomicRmwL2 { place, value, .. } => {
                     let mut out = $place(place);
                     out.push(value);
                     out

@@ -685,6 +685,45 @@ fn check_atomic_stmt(
             };
             check_atomic(k, place, value, form, sc, declared_here)?;
         }
+        Stmt::AtomicRmwL2 {
+            op,
+            place,
+            value,
+            old,
+            order,
+            scope,
+            ..
+        } => {
+            if !matches!(place, Place::Logical { .. } | Place::Raw { .. }) {
+                return Err(KernelError::AtomicUnsupported {
+                    what: "an AtomicRmwL2 on other than a buffer element",
+                });
+            }
+            let allowed = if old.is_some() {
+                matches!(
+                    order,
+                    MemoryOrder::Relaxed
+                        | MemoryOrder::Acquire
+                        | MemoryOrder::Release
+                        | MemoryOrder::AcqRel
+                )
+            } else {
+                matches!(order, MemoryOrder::Relaxed | MemoryOrder::Release)
+            };
+            if !allowed {
+                return Err(KernelError::AtomicUnsupported {
+                    what: "an AtomicRmwL2 with a memory order its form does not take",
+                });
+            }
+            let form = AtomicForm {
+                op: *op,
+                site: AtomicSite {
+                    old: *old,
+                    scope: *scope,
+                },
+            };
+            check_atomic(k, place, value, form, sc, declared_here)?;
+        }
         Stmt::AtomicCas {
             place,
             expected,
@@ -737,7 +776,10 @@ fn check_sync_stmt(
     declared_here: &mut Vec<usize>,
 ) -> Result<(), KernelError> {
     match st {
-        Stmt::AtomicRmw { .. } | Stmt::AtomicCas { .. } | Stmt::AtomicCasWeak { .. } => {
+        Stmt::AtomicRmw { .. }
+        | Stmt::AtomicRmwL2 { .. }
+        | Stmt::AtomicCas { .. }
+        | Stmt::AtomicCasWeak { .. } => {
             check_atomic_stmt(k, st, sc, declared_here)?;
         }
         Stmt::Fence { scope, order } => {
@@ -1299,6 +1341,7 @@ fn check_stmt(
             check_store(k, place, value, sc)?;
         }
         Stmt::AtomicRmw { .. }
+        | Stmt::AtomicRmwL2 { .. }
         | Stmt::AtomicCas { .. }
         | Stmt::AtomicCasWeak { .. }
         | Stmt::Fence { .. }
