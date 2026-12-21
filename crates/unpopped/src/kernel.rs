@@ -2243,8 +2243,7 @@ pub enum Stmt {
     },
     /// Declare `local` (`U32`) as the size of an image: the texel count along one dimension, or the number of levels (see
     /// [`ImageQueryKind`]). The image is a buffer parameter of rank 1 or more whose role is `Read` or `ReadWrite`. The value
-    /// is the same for every thread of a launch. It reads no texel, and it takes no residency map and returns no finest
-    /// level.
+    /// is the same for every thread of a launch. It reads no texel; it has no other query forms.
     ImageQuery {
         /// The local declared.
         local: u32,
