@@ -494,6 +494,8 @@ impl<'a> Walk<'a> {
                     });
                 }
             }
+            // reads the buffer's shape, not a texel
+            Stmt::ImageQuery { .. } => {}
             Stmt::Sample {
                 buffer,
                 coords,

@@ -2,7 +2,7 @@
 //! The checker for `Stmt::Sample`.
 
 use super::{Scope, check_expr, declare};
-use crate::kernel::{BufferRole, KernelError, KernelFn, ParamKind, Stmt};
+use crate::kernel::{BufferRole, ImageQueryKind, KernelError, KernelFn, ParamKind, Stmt};
 use crate::types::{Ty, int_range};
 use unpopped_vocab::ElementKind;
 
@@ -54,6 +54,41 @@ pub(super) fn check_sample(
         }
     }
     declare(k, *local, f32_ty, sc, declared_here)
+}
+
+/// Check a `Stmt::ImageQuery`: a buffer parameter that can be read, an axis inside its rank, and a fresh `U32` local.
+pub(super) fn check_image_query(
+    k: &KernelFn,
+    st: &Stmt,
+    sc: &mut Scope,
+    declared_here: &mut Vec<usize>,
+) -> Result<(), KernelError> {
+    let Stmt::ImageQuery {
+        local,
+        buffer,
+        query,
+    } = st
+    else {
+        unreachable!("called for an ImageQuery");
+    };
+    let Some(ParamKind::Buffer {
+        role: BufferRole::Read | BufferRole::ReadWrite,
+        rank: Some(rank @ 1..),
+        ..
+    }) = k.params.get(*buffer as usize).map(|p| &p.kind)
+    else {
+        return Err(KernelError::TypeMismatch {
+            what: "an ImageQuery of other than a readable buffer parameter of known rank",
+        });
+    };
+    if let ImageQueryKind::Size(axis) = query {
+        if axis >= rank {
+            return Err(KernelError::TypeMismatch {
+                what: "an ImageQuery axis at or past the buffer's rank",
+            });
+        }
+    }
+    declare(k, *local, Ty::Scalar(ElementKind::U32), sc, declared_here)
 }
 
 /// The elements a texel may be: each widens to `F32` with no rounding, so the filter's weights act on the texel's own value.

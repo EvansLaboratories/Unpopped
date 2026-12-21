@@ -25,11 +25,11 @@ use crate::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AccessMark, AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg,
-    CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter, KernelError,
-    KernelFn, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major, MbarClusterOp,
-    MbarClusterTarget, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place, PrintPart,
-    PtrBase, PtrCompareOp, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle, TargetBody,
-    Tcgen05CpShape, TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
+    CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter,
+    ImageQueryKind, KernelError, KernelFn, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major,
+    MbarClusterOp, MbarClusterTarget, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place,
+    PrintPart, PtrBase, PtrCompareOp, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle,
+    TargetBody, Tcgen05CpShape, TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -174,6 +174,7 @@ variants! {
     BindlessLoad { .. },
     BindlessStore { .. },
     Sample { .. },
+    ImageQuery { .. },
     MatVec { .. },
     OuterAccumulate { .. },
     ProxyFence { .. },
@@ -770,6 +771,22 @@ fn sample() -> KernelFn {
             filter: SampleFilter::Nearest,
             address: SampleAddress::Clamp,
             layer: None,
+        }],
+    )
+    .with_launch(block32())
+}
+
+/// `ImageQuery`: the size of a one-dimensional image.
+fn image_query() -> KernelFn {
+    kernel(
+        "image_query",
+        F32,
+        Some((F32, BufferRole::Read)),
+        &[U32],
+        vec![Stmt::ImageQuery {
+            local: 0,
+            buffer: 0,
+            query: ImageQueryKind::Size(0),
         }],
     )
     .with_launch(block32())
@@ -2408,6 +2425,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("BindlessLoad", k(bindless_load())),
         ("BindlessStore", k(bindless_store())),
         ("Sample", k(sample())),
+        ("ImageQuery", k(image_query())),
         ("MatVec", k(mat_vec())),
         ("OuterAccumulate", k(outer_accumulate())),
         ("ProxyFence", k(proxy_fence())),
@@ -2807,10 +2825,10 @@ mod tests {
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
         // `PtrCompare` one, U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
-        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `LoadLanes` and `StoreLanes`
+        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `ImageQuery` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            121,
+            122,
             "the Stmt variants this list was written for"
         );
     }

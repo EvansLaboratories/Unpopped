@@ -1379,6 +1379,7 @@ fn check_stmt(
             grid_work::check(k, st, sc, declared_here)?;
         }
         Stmt::Sample { .. } => sample::check_sample(k, st, sc, declared_here)?,
+        Stmt::ImageQuery { .. } => sample::check_image_query(k, st, sc, declared_here)?,
         Stmt::BindlessLoad { .. } | Stmt::BindlessStore { .. } => {
             bindless::check_bindless(k, st, sc, declared_here)?;
         }
