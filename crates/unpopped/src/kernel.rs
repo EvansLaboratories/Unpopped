@@ -1639,6 +1639,27 @@ pub enum Stmt {
         /// The scope the atomicity holds at: `Subgroup`, `Block`, `Device`, or `Cluster` in a launch that names cluster dimensions.
         scope: Scope,
     },
+    /// A [`Stmt::AtomicRmw`] with an L2 eviction priority the program supplies (`.L2::cache_hint`; see [`L2Eviction`]): a hint, never
+    /// a meaning. Every field is as `AtomicRmw`'s. The place is a buffer element (never a `Shared` or multicast one), `order` is
+    /// `Relaxed`, `Acquire`, `Release` or `AcqRel` (a form that returns no old value takes `Relaxed` or `Release`). **NVIDIA only:**
+    /// only an NVIDIA emitter lowers it; the interpreter and every other emitter refuse it by name. Nothing in the crate computes
+    /// the priority.
+    AtomicRmwL2 {
+        /// The combine.
+        op: AtomicOp,
+        /// The element updated: a buffer element.
+        place: Place,
+        /// The operand, as for [`Stmt::AtomicRmw`].
+        value: ScalarExpr,
+        /// The local that receives the old value, if the kernel wants it.
+        old: Option<u32>,
+        /// The memory order.
+        order: MemoryOrder,
+        /// The scope the atomicity holds at.
+        scope: Scope,
+        /// The L2 eviction priority.
+        l2: L2Eviction,
+    },
     /// Compare-and-exchange: if the element equals `expected`, set it to `desired`; `old` receives the
     /// value found either way. Checked (an integer element, `expected` and `desired` of its type) and run by the
     /// oracle and `unpopped-cpu-c` (`docs/options-u4-sync-and-atomics.md`, S3).

@@ -320,6 +320,9 @@ impl Emitter<'_> {
             Stmt::MarkedLoad { .. } => {
                 return Err(refuse("a MarkedLoad is lowered only by an NVIDIA emitter"));
             }
+            Stmt::AtomicRmwL2 { .. } => {
+                return Err(refuse("an AtomicRmwL2 is lowered only by an NVIDIA emitter"));
+            }
             Stmt::SurfaceStore { .. } => {
                 return Err(refuse("a SurfaceStore is lowered only by an NVIDIA emitter"));
             }

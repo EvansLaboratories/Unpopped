@@ -131,6 +131,7 @@ variants! {
     Return,
     Barrier { .. },
     AtomicRmw { .. },
+    AtomicRmwL2 { .. },
     AtomicCas { .. },
     AtomicCasWeak { .. },
     MulticastLoadReduce { .. },
@@ -652,6 +653,24 @@ fn atomic_rmw() -> KernelFn {
         "atomic_rmw",
         &[],
         vec![Stmt::atomic_rmw(AtomicOp::Add, buf0(), c(1.0))],
+    )
+    .with_launch(block32())
+}
+
+/// `AtomicRmwL2`: an atomic add on a global buffer element with an L2 eviction priority (NVIDIA only).
+fn atomic_rmw_l2() -> KernelFn {
+    f32_kernel(
+        "atomic_rmw_l2",
+        &[],
+        vec![Stmt::AtomicRmwL2 {
+            op: AtomicOp::Add,
+            place: buf0(),
+            value: c(1.0),
+            old: None,
+            order: MemoryOrder::Relaxed,
+            scope: Scope::Device,
+            l2: L2Eviction::Last,
+        }],
     )
     .with_launch(block32())
 }
@@ -2430,6 +2449,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Return", k(return_())),
         ("Barrier", k(barrier())),
         ("AtomicRmw", k(atomic_rmw())),
+        ("AtomicRmwL2", k(atomic_rmw_l2())),
         ("AtomicCas", k(atomic_cas())),
         ("AtomicCasWeak", k(atomic_cas_weak())),
         ("MulticastLoadReduce", k(multicast_load_reduce())),
@@ -2683,6 +2703,7 @@ fn retype_block(b: &mut Block, to: ElementKind) {
             | Stmt::MaskedLoad { fill: e, .. }
             | Stmt::MarkedMaskedLoad { fill: e, .. }
             | Stmt::AtomicRmw { value: e, .. }
+            | Stmt::AtomicRmwL2 { value: e, .. }
             | Stmt::TileFill { value: e, .. } => int(e),
             Stmt::If { then, els, .. } => {
                 retype_block(then, to);
@@ -2880,7 +2901,7 @@ mod tests {
         // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `ImageQuery` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            125,
+            126,
             "the Stmt variants this list was written for"
         );
     }

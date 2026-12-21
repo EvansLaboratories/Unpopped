@@ -107,3 +107,27 @@ fn a_surface_store_declines_by_name() {
         .expect_err("a surface store is not lowered");
     assert!(format!("{err:?}").contains("SurfaceStore"), "{err:?}");
 }
+
+#[test]
+fn an_atomic_with_an_l2_priority_declines_by_name() {
+    use unpopped::exec::Scope;
+    use unpopped::kernel::{AtomicOp, L2Eviction, MemoryOrder};
+    let st = Stmt::AtomicRmwL2 {
+        op: AtomicOp::Add,
+        place: Place::Logical {
+            buffer: 0,
+            coords: vec![ScalarExpr::ConstInt(0, U32)],
+        },
+        value: ScalarExpr::ConstInt(1, U32),
+        old: None,
+        order: MemoryOrder::Relaxed,
+        scope: Scope::Device,
+        l2: L2Eviction::First,
+    };
+    let k = kernel(st);
+    assert_eq!(check_kernel(&k), Ok(()));
+    let err = CpuC
+        .lower_kernel(&k)
+        .expect_err("an L2-hinted atomic is not lowered");
+    assert!(format!("{err:?}").contains("AtomicRmwL2"), "{err:?}");
+}

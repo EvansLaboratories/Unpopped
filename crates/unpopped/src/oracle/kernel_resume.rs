@@ -293,6 +293,7 @@ impl<'a> Machine<'a> {
             | Stmt::TileStore { .. } => self.exec_tile(st)?,
             Stmt::MarkedLoad { .. }
             | Stmt::MarkedMaskedLoad { .. }
+            | Stmt::AtomicRmwL2 { .. }
             | Stmt::SurfaceStore { .. }
             | Stmt::MarkedStore { .. }
             | Stmt::AtomicLoad { .. }
