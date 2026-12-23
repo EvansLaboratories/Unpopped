@@ -11,6 +11,48 @@ use crate::kernel_check::{CalleeSig, check_kernel_with};
 use crate::kernel_extern::ExternSig;
 use crate::kernel_uniform::syncs_across_blocks;
 
+/// A module whose `f32` denormal mode is `Preserve` holds no function that flushes `f32`: neither a `Qualified` with `ftz`
+/// nor a `fast_math` function. The serialized form of a function is scanned, so every expression position is seen.
+fn check_numerics(m: &Module) -> Result<(), KernelError> {
+    if m.numerics.f32 != crate::kernel::DenormMode::Preserve {
+        return Ok(());
+    }
+    for f in &m.fns {
+        if f.fast_math {
+            return Err(KernelError::NumericsConflict {
+                what: "a fast-math function in a module whose f32 denormal mode is Preserve",
+            });
+        }
+        let json = serde_json::to_value(f).expect("a KernelFn always serialises");
+        if json_flushes(&json) {
+            return Err(KernelError::NumericsConflict {
+                what: "an operation that flushes subnormals in a module whose f32 denormal mode is Preserve",
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Whether `v` holds a `Qualified` node whose numerics set `ftz`.
+fn json_flushes(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(o) => {
+            let own = match o.get("Qualified") {
+                Some(serde_json::Value::Array(a)) => {
+                    a.get(1).and_then(|n| n.get("ftz")) == Some(&serde_json::Value::Bool(true))
+                }
+                _ => false,
+            };
+            if own {
+                return true;
+            }
+            o.values().any(json_flushes)
+        }
+        serde_json::Value::Array(a) => a.iter().any(json_flushes),
+        _ => false,
+    }
+}
+
 /// Check every function of `m`, with `entry` the function a launch starts at.
 ///
 /// A `Call` resolves against the module: the callee exists, arity and argument kinds and types match, a
@@ -29,6 +71,7 @@ pub fn check_module(m: &Module, entry: u32) -> Result<(), KernelError> {
         return Err(KernelError::BadCallee { callee: entry });
     }
     crate::kernel_extern::check_extern_decls(m)?;
+    check_numerics(m)?;
     let edges = call_edges(m)?;
     let launches = launch_edges(m)?;
     check_cycles(m, &edges, &launches)?;

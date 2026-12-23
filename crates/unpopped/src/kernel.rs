@@ -1205,6 +1205,12 @@ pub enum AccessMark {
     /// performance hint, never a meaning. A load or a store takes any of them. On a buffer only. An access carries this
     /// or a cache operator, not both.
     Evict(L1Eviction),
+    /// An L2 eviction priority the program supplies (PTX `.L2::cache_hint` with a 64-bit cache-policy operand; ROADMAP
+    /// U102): a performance hint, never a meaning. An emitter builds the policy with `createpolicy.fractional` at
+    /// fraction 1.0 from the [`L2Eviction`], as for the tensor-map copies. On a buffer element only (never a `Shared`
+    /// one). An access carries this alone: it is not combined with a cache operator or an L1 priority, and the direct
+    /// L2 qualifier of the 256-bit vector forms is not modelled. A [`Stmt::MarkedMaskedLoad`] does not take it.
+    L2(L2Eviction),
 }
 
 /// The cache operator of an [`AccessMark::Cache`] (PTX ISA 9.5 9.7.10.8 and .11).
@@ -3384,6 +3390,98 @@ pub struct Module {
     /// The opaque declarations a [`Stmt::ExternCall`] names, by index.
     #[serde(default)]
     pub externs: Vec<ExternDecl>,
+    /// The floating-point defaults of the build that produced this module (see [`ModuleNumerics`]). The default value is
+    /// not serialized, so a module without one keeps its text and its revision hash.
+    #[serde(default, skip_serializing_if = "ModuleNumerics::is_default")]
+    pub numerics: ModuleNumerics,
+}
+
+/// The floating-point mode of a build (a compiler-wide setting, not source syntax). **A licence, never a meaning:** `Fast`
+/// lets an emitter assume finite inputs and reassociate, and the reference interpreter still computes the strict result.
+/// A promise the kernel then breaks is its author's, and the IR carries it as stated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum FpMode {
+    /// Strict IEEE 754 behaviour is wanted.
+    Precise,
+    /// The compiler's own default; nothing is stated.
+    #[default]
+    Default,
+    /// Finite-only and relaxed arithmetic is permitted.
+    Fast,
+}
+
+/// What a build does with subnormal values of one float width.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum DenormMode {
+    /// Nothing is stated: each operation's own `Numerics` decides.
+    #[default]
+    Any,
+    /// Subnormals are kept. An operation that asks to flush contradicts it, and `check_module` refuses the module.
+    Preserve,
+    /// Subnormal operands and results are flushed to a same-signed zero, as for an operation's own `ftz`.
+    Ftz,
+}
+
+/// The module-level floating-point defaults: a build's mode and its denormal mode at each width. It composes with the
+/// per-operation `Numerics`: an `f32` operation flushes when its own `ftz` is set, **or** the module's `f32` mode is
+/// [`DenormMode::Ftz`], **or** its function is [`KernelFn::fast_math`]. The reference interpreter flushes `f32` only, and
+/// refuses [`DenormMode::Ftz`] at `f16` or `f64` by name; `unpopped-cpu-c` ignores the mode and refuses `Ftz` by name; any
+/// other emitter is its own lane's to honour or ignore.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ModuleNumerics {
+    /// The floating-point mode.
+    pub fp_mode: FpMode,
+    /// The denormal mode at `f16`.
+    pub f16: DenormMode,
+    /// The denormal mode at `f32`.
+    pub f32: DenormMode,
+    /// The denormal mode at `f64`.
+    pub f64: DenormMode,
+}
+
+impl ModuleNumerics {
+    /// Whether nothing is stated (the value a module without a build setting has).
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// These defaults with the floating-point mode `m`.
+    #[must_use]
+    pub fn with_fp_mode(mut self, m: FpMode) -> Self {
+        self.fp_mode = m;
+        self
+    }
+
+    /// These defaults with the `f16` denormal mode `m`.
+    #[must_use]
+    pub fn with_f16(mut self, m: DenormMode) -> Self {
+        self.f16 = m;
+        self
+    }
+
+    /// These defaults with the `f32` denormal mode `m`.
+    #[must_use]
+    pub fn with_f32(mut self, m: DenormMode) -> Self {
+        self.f32 = m;
+        self
+    }
+
+    /// These defaults with the `f64` denormal mode `m`.
+    #[must_use]
+    pub fn with_f64(mut self, m: DenormMode) -> Self {
+        self.f64 = m;
+        self
+    }
+
+    /// Whether any width is [`DenormMode::Ftz`].
+    #[must_use]
+    pub fn flushes_any(&self) -> bool {
+        [self.f16, self.f32, self.f64].contains(&DenormMode::Ftz)
+    }
 }
 
 impl Module {
@@ -3393,7 +3491,15 @@ impl Module {
         Self {
             fns,
             externs: Vec::new(),
+            numerics: ModuleNumerics::default(),
         }
+    }
+
+    /// This module with the build defaults `numerics`.
+    #[must_use]
+    pub fn with_numerics(mut self, numerics: ModuleNumerics) -> Self {
+        self.numerics = numerics;
+        self
     }
 
     /// This module with the extern declarations `externs`.
@@ -4423,6 +4529,12 @@ pub enum KernelError {
     /// An `AtomicRmw` or `AtomicCas` outside the v1 form: a `ReadWrite` global buffer or `Shared`
     /// element of an integer type, `Relaxed` order, `Device` scope, no compare-and-exchange yet.
     AtomicUnsupported {
+        /// What is wrong.
+        what: &'static str,
+    },
+    /// A function that contradicts the module's [`ModuleNumerics`]: an `f32` flush (an operation's own `ftz`, or
+    /// [`KernelFn::fast_math`]) in a module whose `f32` denormal mode is [`DenormMode::Preserve`].
+    NumericsConflict {
         /// What is wrong.
         what: &'static str,
     },

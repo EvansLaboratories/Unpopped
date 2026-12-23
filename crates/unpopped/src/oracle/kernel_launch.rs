@@ -240,6 +240,7 @@ pub fn run_launch_with_limit(
 /// A [`KernelTrap`]; `Malformed` if the module does not check.
 pub fn run_launch_module(m: &Module, entry: u32, args: &mut [KernelArg]) -> Result<(), KernelTrap> {
     check_module(m, entry).map_err(KernelTrap::Malformed)?;
+    super::kernel_call::refuse_unflushable_modes(m)?;
     let hoisted = crate::kernel_extern_pure::hoist_extern_pure(m).map_err(KernelTrap::Malformed)?;
     let m = hoisted.as_ref();
     launch_checked(
