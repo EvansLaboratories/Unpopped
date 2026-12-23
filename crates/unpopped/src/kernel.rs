@@ -1841,7 +1841,7 @@ pub enum Stmt {
     /// within each aligned run of `group` lanes, `value` is [`LaneRelation::Contiguous`] (`x(lane + 1) == x(lane) + 1`) or
     /// [`LaneRelation::Constant`] (`x(lane + 1) == x(lane)`). Every lane of the subgroup reaches it together, as for a
     /// [`Stmt::Collective`], and the oracle, which sees every lane's value at that rendezvous, traps with
-    /// [`KernelTrap::AssumptionViolated`] when a run does not hold the relation. It returns nothing, defines no local, reads
+    /// `KernelTrap::AssumptionViolated` when a run does not hold the relation. It returns nothing, defines no local, reads
     /// and writes no memory and orders nothing. An emitter spells the target's own annotation or ignores it, and does not use
     /// the fact to change the code it generates; `unpopped-cpu-c` ignores it. `value` is an integer.
     LaneFact {
