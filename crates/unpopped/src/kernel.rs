@@ -1205,6 +1205,12 @@ pub enum AccessMark {
     /// performance hint, never a meaning. A load or a store takes any of them. On a buffer only. An access carries this
     /// or a cache operator, not both.
     Evict(L1Eviction),
+    /// An L2 eviction priority the program supplies (PTX `.L2::cache_hint` with a 64-bit cache-policy operand; ROADMAP
+    /// U102): a performance hint, never a meaning. An emitter builds the policy with `createpolicy.fractional` at
+    /// fraction 1.0 from the [`L2Eviction`], as for the tensor-map copies. On a buffer element only (never a `Shared`
+    /// one). An access carries this alone: it is not combined with a cache operator or an L1 priority, and the direct
+    /// L2 qualifier of the 256-bit vector forms is not modelled. A [`Stmt::MarkedMaskedLoad`] does not take it.
+    L2(L2Eviction),
 }
 
 /// The cache operator of an [`AccessMark::Cache`] (PTX ISA 9.5 9.7.10.8 and .11).
