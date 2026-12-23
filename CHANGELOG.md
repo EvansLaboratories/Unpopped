@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.158.1` — `tex1Dfetch<T>` of an integer texture lifts (U21)
+
+The converter lifts `tex1Dfetch<T>` for `T` of 8, 16 and 32 bits, signed or unsigned, on a texture the caller states holds `T` texels (`with_texture_texels`): an indexed load that returns the texel as it is. A `float` read of an integer texture (a normalised float in the source) and any other integer form decline by name. Verified by `tests/kernel_body_texture_int.rs` (six texel types on the oracle, declines by name).
+
+The converter lifts `surf3Dwrite(v, s, x, y, z)` for a rank-3 surface the caller states with `LiftContext::with_surface`: one plain linear store at `[z, y, x / sizeof(texel)]`, `x` written as `i * sizeof(T)`. A boundary-mode argument and a floating-point coordinate decline by name. Verified by `tests/kernel_body_surface_write.rs` on the oracle.
+
+---
+
 ## `0.158.0` — **BREAKING** `Stmt::ReleaseAsyncGlobal`, an asynchronous release store or add to a global buffer element
 
 A new `Stmt` variant `ReleaseAsyncGlobal { kind, place, value, scope }` with `ReleaseAsyncKind::{Store, Add}`: a store of one, two or four values, or an add of one value, to a global buffer element with release ordering at `Device` or `System` scope. Only an NVIDIA emitter lowers it; the interpreter and `unpopped-cpu-c` refuse it by name. Code that matches `Stmt` exhaustively must add the arm. ROADMAP U92 notes the forms that are not modelled.
