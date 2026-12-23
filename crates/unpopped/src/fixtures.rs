@@ -209,6 +209,7 @@ variants! {
     CopyBulkMulticast { .. },
     CopyUnpack { .. },
     CopyTensor { .. },
+    CopyTensorMulticast { .. },
     PrefetchTensor { .. },
     PrefetchBulk { .. },
     CopyTensorStore { .. },
@@ -1978,6 +1979,33 @@ fn copy_tensor() -> KernelFn {
     ])
 }
 
+/// `CopyTensorMulticast`: [`copy_tensor`] to both blocks of a two-block cluster. Only an NVIDIA emitter lowers it.
+fn copy_tensor_multicast() -> KernelFn {
+    let mut k = with_tensor_map(
+        "copy_tensor_multicast",
+        vec![on_thread0(vec![Stmt::CopyTensorMulticast {
+            dst: alloc_at(0, u(0)),
+            src: 0,
+            map: tensor_map_at_0(),
+            coords: vec![u(0)],
+            bar: alloc_at(1, u(0)),
+            im2col_offsets: vec![],
+            l2: None,
+            cta_mask: u(3),
+            mask32: false,
+        }])],
+    )
+    .with_allocs(vec![
+        alloc("dst", MemorySpace::Shared, F32, 4),
+        alloc("bar", MemorySpace::Shared, U64, 1),
+    ]);
+    k.launch = k.launch.map(|mut l| {
+        l.grid = [2, 1, 1];
+        l.with_cluster([2, 1, 1])
+    });
+    k
+}
+
 /// `PrefetchTensor`: the same tile, brought into L2. Only an NVIDIA emitter lowers it.
 fn prefetch_tensor() -> KernelFn {
     with_tensor_map(
@@ -2544,6 +2572,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("CopyBulkMulticast", k(copy_bulk_multicast())),
         ("CopyUnpack", k(copy_unpack())),
         ("CopyTensor", k(copy_tensor())),
+        ("CopyTensorMulticast", k(copy_tensor_multicast())),
         ("PrefetchTensor", k(prefetch_tensor())),
         ("PrefetchBulk", k(prefetch_bulk())),
         ("CopyTensorStore", k(copy_tensor_store())),
@@ -2856,6 +2885,7 @@ pub fn needs(name: &str) -> &'static str {
         "MbarCluster" => "launch, two-block cluster, mbarrier",
         "ClusterProxyFence" => "launch, two-block cluster",
         "CopyTensor" => "launch, shared tile, mbarrier, tensor map",
+        "CopyTensorMulticast" => "launch, two-block cluster, shared tile, mbarrier, tensor map",
         "PrefetchTensor" => "launch, tensor map",
         "PrefetchBulk" => "launch",
         "CopyTensorStore" | "ScatterTensor" => "launch, shared tile, tensor map",
@@ -2920,7 +2950,7 @@ mod tests {
         // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `ImageQuery` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            127,
+            128,
             "the Stmt variants this list was written for"
         );
     }

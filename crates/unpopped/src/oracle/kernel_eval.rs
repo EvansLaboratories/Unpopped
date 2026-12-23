@@ -84,6 +84,7 @@ const COMMIT_MULTICAST_REFUSAL: &str =
 /// Why the interpreter does not run an operation that reaches other blocks of a cluster (ROADMAP U93).
 const MBAR_CLUSTER_REFUSAL: &str =
     "MbarCluster (an mbarrier operation on other blocks): only an NVIDIA emitter lowers it";
+const TENSOR_MULTICAST_REFUSAL: &str = "CopyTensorMulticast (cp.async.bulk.tensor.multicast::cluster): only an NVIDIA emitter lowers it";
 const BULK_MULTICAST_REFUSAL: &str =
     "CopyBulkMulticast (cp.async.bulk.multicast::cluster): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a bulk copy that combines at the destination or lands in another block (ROADMAP U94).
@@ -685,6 +686,9 @@ impl<'a> Machine<'a> {
             Stmt::CopyBulkMulticast { .. } => {
                 return Err(KernelTrap::Unsupported(BULK_MULTICAST_REFUSAL));
             }
+            Stmt::CopyTensorMulticast { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_MULTICAST_REFUSAL));
+            }
             Stmt::CopyBulkReduce { .. } => {
                 return Err(KernelTrap::Unsupported(BULK_REDUCE_REFUSAL));
             }
@@ -1017,6 +1021,9 @@ impl<'a> Machine<'a> {
             }
             Stmt::CopyBulkMulticast { .. } => {
                 return Err(KernelTrap::Unsupported(BULK_MULTICAST_REFUSAL));
+            }
+            Stmt::CopyTensorMulticast { .. } => {
+                return Err(KernelTrap::Unsupported(TENSOR_MULTICAST_REFUSAL));
             }
             Stmt::CopyBulkReduce { .. } => {
                 return Err(KernelTrap::Unsupported(BULK_REDUCE_REFUSAL));

@@ -227,6 +227,7 @@ impl<'a> Machine<'a> {
             | Stmt::MbarCluster { .. }
             | Stmt::CopyUnpack { .. }
             | Stmt::CopyTensor { .. }
+            | Stmt::CopyTensorMulticast { .. }
             | Stmt::PrefetchTensor { .. }
             | Stmt::CopyTensorStore { .. }
             | Stmt::GatherTensor { .. }

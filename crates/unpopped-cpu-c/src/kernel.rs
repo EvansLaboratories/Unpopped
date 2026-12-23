@@ -533,6 +533,11 @@ impl Emitter<'_> {
                     "a tensor-map copy (CopyTensor) is lowered by an NVIDIA emitter only",
                 ));
             }
+            Stmt::CopyTensorMulticast { .. } => {
+                return Err(refuse(
+                    "a multicast tensor-map copy (CopyTensorMulticast) is lowered by an NVIDIA emitter only",
+                ));
+            }
             Stmt::PrefetchTensor { .. } => {
                 return Err(refuse(
                     "a tensor-map prefetch (PrefetchTensor) is lowered by an NVIDIA emitter only",

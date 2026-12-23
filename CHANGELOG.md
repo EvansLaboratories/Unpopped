@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.159.0` — **BREAKING**: `Stmt::CopyTensorMulticast`, the multicast form of the tensor-map copy
+
+A new statement, `Stmt::CopyTensorMulticast`: `Stmt::CopyTensor` with a program-supplied mask over the blocks of a cluster (`cta_mask`, 16-bit or, with `mask32`, 32-bit). The tile lands at the same shared offset in each named block and completes on each receiving block's own barrier at the same offset. The launch must name cluster dimensions. The checker applies the `CopyTensor` rules, a clustered launch and a `U32` mask; the interpreter and `unpopped-cpu-c` refuse it by name, and only an NVIDIA emitter lowers it. Adding a variant to `Stmt` breaks exhaustive matches. Verified by `tests/kernel_tensor_copy_multicast.rs` and `unpopped-cpu-c/tests/kernel_tensor_copy_multicast_declines.rs`; the fixture count is 128.
+
+---
+
 ## `0.158.1` — `tex1Dfetch<T>` of an integer texture lifts (U21)
 
 The converter lifts `tex1Dfetch<T>` for `T` of 8, 16 and 32 bits, signed or unsigned, on a texture the caller states holds `T` texels (`with_texture_texels`): an indexed load that returns the texel as it is. A `float` read of an integer texture (a normalised float in the source) and any other integer form decline by name. Verified by `tests/kernel_body_texture_int.rs` (six texel types on the oracle, declines by name).

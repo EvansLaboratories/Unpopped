@@ -183,7 +183,7 @@ pub(super) fn check_copy_unpack(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(
     Ok(())
 }
 
-fn is_u32(k: &KernelFn, e: &ScalarExpr, sc: &Scope) -> Result<bool, KernelError> {
+pub(super) fn is_u32(k: &KernelFn, e: &ScalarExpr, sc: &Scope) -> Result<bool, KernelError> {
     Ok(matches!(
         check_expr(k, e, sc)?,
         Ty::Scalar(ElementKind::U32)
