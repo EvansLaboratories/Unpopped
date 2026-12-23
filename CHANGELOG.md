@@ -15,6 +15,26 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.157.0` — **BREAKING** `Stmt::AtomicRmwL2`, an atomic read-modify-write carrying an L2 eviction priority
+
+A new `Stmt` variant `AtomicRmwL2 { op, place, value, old, order, scope, l2 }`: an `AtomicRmw` of a buffer element with a program-supplied `L2Eviction`, a hint that changes no value. A form with no old value takes `Relaxed` or `Release`; one with an old value takes `Relaxed`, `Acquire`, `Release` or `AcqRel`. Only an NVIDIA emitter lowers it; the interpreter and `unpopped-cpu-c` refuse it by name. Code that matches `Stmt` exhaustively must add the arm. ROADMAP U102 notes it.
+
+A pointer array whose element type is in the `ClusterShared` space checks as a declaration; `tests/kernel_cluster_pointer_array.rs` pins it. No statement is added.
+
+`tests/kernel_c_recipes_copy_atom.rs` writes a copy atom as a pair of layouts the program names (where each thread starts and how its values step) and applies it as index arithmetic; two atoms, each compared with a hand-written formula and each with a value-changing mutant. No new statement.
+
+A new `Stmt` variant `LaneFact { value, group, relation }` with `LaneRelation::{Contiguous, Constant}` (Triton `max_contiguous` / `max_constancy`): within each aligned run of `group` lanes of a subgroup, neighbouring values differ by one or are equal. Every lane of the subgroup reaches it together; the launch oracle checks the runs and traps with `AssumptionViolated` when one does not hold; `unpopped-cpu-c` ignores it. A divergent reach is `BarrierDivergent`. Code that matches `Stmt` exhaustively must add the arm. ROADMAP U50b and `docs/design-lane-facts.md` are updated.
+
+A new `Stmt` variant: `MarkedMaskedLoad { local, place, mask, fill, mark }`, a `MaskedLoad` of a buffer element with a program-supplied `AccessMark::Cache` or `AccessMark::Evict` (a hint, never a meaning). Only an NVIDIA emitter lowers it; the interpreter and `unpopped-cpu-c` refuse it by name. Code that matches `Stmt` exhaustively must add the arm. The mark is a field the program supplies; nothing in the crate computes one. ROADMAP U102 notes the form.
+
+The converter lifts `__match_any_sync(0xffffffff, v)` to `Collective { kind: MatchAny, scope: Subgroup }`, the mask of lanes whose value is bit-for-bit equal, under the same full-mask and 32-lane rules as `__ballot_sync`; a partial mask or a wrong argument count declines by name. `__match_all_sync` (it also writes a predicate through a pointer) still declines. Only an NVIDIA emitter lowers the statement. Verified by `crates/unpopped-convert/tests/kernel_body_sync_votes.rs`.
+
+A new `Stmt` variant `SurfaceStore { buffer, coords, layer, value, boundary }` with `SurfaceBoundary::{Trap, Clamp, Zero}`: it writes one, two or four elements of a writable buffer parameter of rank 1 to 3 at integer coordinates (a layer counts as the first dimension). Only an NVIDIA emitter lowers it; the interpreter and `unpopped-cpu-c` refuse it by name. Code that matches `Stmt` exhaustively must add the arm. ROADMAP U21 notes the statement.
+
+`ExecId::WarpRole { first, warps }` is the predicate of a warp role: an `if` of it with no `else` is a region run by the subgroups `first..first + warps` of one block. The checker (`KernelError::WarpRoleUnsupported`) refuses a range outside the block, an overlap, a nesting, an `else`, a block-wide barrier inside a role, the leaf inside a larger condition, and a launch with no single subgroup size; a named barrier is allowed. The uniformity pass treats the value as the same for every lane of a subgroup. Only an NVIDIA emitter lowers it: the interpreter and `unpopped-cpu-c` refuse it by name. See `docs/design-warp-role.md` and `tests/kernel_warp_role.rs`.
+
+---
+
 ## `0.156.1` — test: launch_cases gains six cases over 2-byte floats and 4-bit integers (append-only)
 
 `unpopped::launch_cases::launch_cases()` gains a fourth slice, appended after the params block (no existing case changes, so a pinned consumer's earlier cases are the same bytes): `f16_add`, `bf16_add` (one operation, 0 ULPs), `f16_fma`, `bf16_fma` (`|a|*|b|+|a|`, 3 ULPs like the F32 case) over `[5, 7]` with block 4, grid 2; and `u4_copy`, `i4_copy`, which read seven packed 4-bit values (the last byte half used) and widen each to `I32` with a wrapping cast, one thread per element. A sub-byte buffer is read-only in a kernel, so the 4-bit cases widen into an `I32` output rather than store a 4-bit value.

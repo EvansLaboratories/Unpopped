@@ -1,3 +1,0 @@
-kind: **BREAKING** `Stmt::LaneFact`, a checked fact over the values of several lanes
----
-A new `Stmt` variant `LaneFact { value, group, relation }` with `LaneRelation::{Contiguous, Constant}` (Triton `max_contiguous` / `max_constancy`): within each aligned run of `group` lanes of a subgroup, neighbouring values differ by one or are equal. Every lane of the subgroup reaches it together; the launch oracle checks the runs and traps with `AssumptionViolated` when one does not hold; `unpopped-cpu-c` ignores it. A divergent reach is `BarrierDivergent`. Code that matches `Stmt` exhaustively must add the arm. ROADMAP U50b and `docs/design-lane-facts.md` are updated.

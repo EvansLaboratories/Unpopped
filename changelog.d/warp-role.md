@@ -1,3 +1,0 @@
-kind: **BREAKING**: `ExecId::WarpRole`, a region only named subgroups of one block run
----
-`ExecId::WarpRole { first, warps }` is the predicate of a warp role: an `if` of it with no `else` is a region run by the subgroups `first..first + warps` of one block. The checker (`KernelError::WarpRoleUnsupported`) refuses a range outside the block, an overlap, a nesting, an `else`, a block-wide barrier inside a role, the leaf inside a larger condition, and a launch with no single subgroup size; a named barrier is allowed. The uniformity pass treats the value as the same for every lane of a subgroup. Only an NVIDIA emitter lowers it: the interpreter and `unpopped-cpu-c` refuse it by name. See `docs/design-warp-role.md` and `tests/kernel_warp_role.rs`.
