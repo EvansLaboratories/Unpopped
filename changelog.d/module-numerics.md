@@ -1,3 +1,0 @@
-kind: `Module::numerics`, the floating-point defaults of a build carried on a module
----
-A new field `numerics: ModuleNumerics` on `Module` (`FpMode` and a `DenormMode` at `f16`, `f32` and `f64`; the default is not serialized). An `f32` operation flushes when its own `ftz` is set, the module's `f32` mode is `Ftz`, or its function is `fast_math`. `check_module` refuses an operation that flushes in a module whose `f32` mode is `Preserve`. `FpMode::Fast` is a licence an emitter may use; the interpreter still computes the strict result. The interpreter flushes `f32` and refuses `Ftz` at `f16` or `f64` by name; `unpopped-cpu-c` ignores the mode and refuses `Ftz` by name.

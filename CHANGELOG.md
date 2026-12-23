@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.157.1` — `AccessMark::L2`, an L2 eviction priority on a marked load or store
+
+A new variant of the non-exhaustive `AccessMark`: `L2(L2Eviction)`, a program-supplied L2 eviction priority on a `MarkedLoad` or `MarkedStore` of a buffer element. It is a hint that changes no value; it is carried alone (not with a cache operator or an L1 priority) and a `MarkedMaskedLoad` does not take it. Only an NVIDIA emitter lowers it; the interpreter and `unpopped-cpu-c` refuse the statement by name. ROADMAP U102 notes it.
+
+A new field `numerics: ModuleNumerics` on `Module` (`FpMode` and a `DenormMode` at `f16`, `f32` and `f64`; the default is not serialized). An `f32` operation flushes when its own `ftz` is set, the module's `f32` mode is `Ftz`, or its function is `fast_math`. `check_module` refuses an operation that flushes in a module whose `f32` mode is `Preserve`. `FpMode::Fast` is a licence an emitter may use; the interpreter still computes the strict result. The interpreter flushes `f32` and refuses `Ftz` at `f16` or `f64` by name; `unpopped-cpu-c` ignores the mode and refuses `Ftz` by name.
+
+---
+
 ## `0.157.0` — **BREAKING** `Stmt::AtomicRmwL2`, an atomic read-modify-write carrying an L2 eviction priority
 
 A new `Stmt` variant `AtomicRmwL2 { op, place, value, old, order, scope, l2 }`: an `AtomicRmw` of a buffer element with a program-supplied `L2Eviction`, a hint that changes no value. A form with no old value takes `Relaxed` or `Release`; one with an old value takes `Relaxed`, `Acquire`, `Release` or `AcqRel`. Only an NVIDIA emitter lowers it; the interpreter and `unpopped-cpu-c` refuse it by name. Code that matches `Stmt` exhaustively must add the arm. ROADMAP U102 notes it.
