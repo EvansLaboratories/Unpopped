@@ -37,9 +37,13 @@ fn check_numerics(m: &Module) -> Result<(), KernelError> {
 fn json_flushes(v: &serde_json::Value) -> bool {
     match v {
         serde_json::Value::Object(o) => {
-            if let Some(serde_json::Value::Array(a)) = o.get("Qualified")
-                && a.get(1).and_then(|n| n.get("ftz")) == Some(&serde_json::Value::Bool(true))
-            {
+            let own = match o.get("Qualified") {
+                Some(serde_json::Value::Array(a)) => {
+                    a.get(1).and_then(|n| n.get("ftz")) == Some(&serde_json::Value::Bool(true))
+                }
+                _ => false,
+            };
+            if own {
                 return true;
             }
             o.values().any(json_flushes)
