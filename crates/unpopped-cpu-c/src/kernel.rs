@@ -320,6 +320,15 @@ impl Emitter<'_> {
             Stmt::MarkedLoad { .. } => {
                 return Err(refuse("a MarkedLoad is lowered only by an NVIDIA emitter"));
             }
+            Stmt::AtomicRmwL2 { .. } => {
+                return Err(refuse("an AtomicRmwL2 is lowered only by an NVIDIA emitter"));
+            }
+            Stmt::SurfaceStore { .. } => {
+                return Err(refuse("a SurfaceStore is lowered only by an NVIDIA emitter"));
+            }
+            Stmt::MarkedMaskedLoad { .. } => {
+                return Err(refuse("a MarkedMaskedLoad is lowered only by an NVIDIA emitter"));
+            }
             Stmt::MarkedStore { .. } => {
                 return Err(refuse("a MarkedStore is lowered only by an NVIDIA emitter"));
             }
@@ -339,6 +348,8 @@ impl Emitter<'_> {
             // an `Assume` is a fact for an optimiser, undefined behaviour when false: the serial C ignores it (a correct kernel
             // cannot tell), the oracle is what checks it
             Stmt::Assume { .. }
+            // a cross-lane fact is as an `Assume` is: the serial C ignores it, the oracle checks it
+            | Stmt::LaneFact { .. }
             // a scheduling hint has no meaning: ignoring it is always correct (ROADMAP U55)
             | Stmt::ScheduleHint { .. }
             // a prefetch hint fills a cache the serial C does not have

@@ -86,7 +86,8 @@ macro_rules! address_exprs {
                 | Stmt::AtomicLoad { place, .. }
                 | Stmt::AtomicStore { place, .. }
                 | Stmt::MulticastLoadReduce { place, .. } => $place(place),
-                Stmt::MaskedLoad { place, mask, fill, .. } => {
+                Stmt::MaskedLoad { place, mask, fill, .. }
+                | Stmt::MarkedMaskedLoad { place, mask, fill, .. } => {
                     let mut out = $place(place);
                     out.extend([mask, fill]);
                     out
@@ -96,7 +97,7 @@ macro_rules! address_exprs {
                     out.push(mask);
                     out
                 }
-                Stmt::AtomicRmw { place, value, .. } => {
+                Stmt::AtomicRmw { place, value, .. } | Stmt::AtomicRmwL2 { place, value, .. } => {
                     let mut out = $place(place);
                     out.push(value);
                     out

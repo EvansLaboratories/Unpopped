@@ -557,6 +557,16 @@ pub enum Place {
     },
 }
 
+/// What a [`Stmt::LaneFact`] states about neighbouring lanes of an aligned run.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LaneRelation {
+    /// `x(lane + 1) == x(lane) + 1` (Triton `max_contiguous`).
+    Contiguous,
+    /// `x(lane + 1) == x(lane)` (Triton `max_constancy`).
+    Constant,
+}
+
 /// A scheduling hint of [`Stmt::ScheduleHint`] (ROADMAP U55): carried with no semantics, as the [`Unroll`] hint is. The masks are
 /// opaque `u32` values passed through to the target's scheduling control; this crate never interprets them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -829,6 +839,18 @@ pub enum SampleFilter {
     Nearest,
     /// Linear interpolation between neighbouring texel centres.
     Linear,
+}
+
+/// What a [`Stmt::SurfaceStore`] does with an out-of-bounds coordinate.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SurfaceBoundary {
+    /// An execution trap.
+    Trap,
+    /// The store goes to the nearest surface location.
+    Clamp,
+    /// The store is dropped.
+    Zero,
 }
 
 /// What a [`Stmt::ImageQuery`] asks of an image (a buffer parameter read through [`Stmt::Sample`]).
@@ -1513,6 +1535,21 @@ pub enum Stmt {
         /// The value the local takes where the mask is false (the buffer's element type).
         fill: ScalarExpr,
     },
+    /// A [`Stmt::MaskedLoad`] with an [`AccessMark`] the program supplies (a cache operator or an L1 eviction priority; a
+    /// performance hint, never a meaning). **NVIDIA only:** only an NVIDIA emitter lowers it; the reference interpreter and
+    /// every other emitter refuse it by name. A buffer element only.
+    MarkedMaskedLoad {
+        /// The local id.
+        local: u32,
+        /// Where to read when the mask holds (a buffer element).
+        place: Place,
+        /// The predicate: any scalar type, tested `!= 0`.
+        mask: ScalarExpr,
+        /// The value the local takes where the mask is false (the buffer's element type).
+        fill: ScalarExpr,
+        /// What the access is marked as: a [`AccessMark::Cache`] or [`AccessMark::Evict`].
+        mark: AccessMark,
+    },
     /// Write one element where `mask != 0`; where it is zero nothing happens and the memory is not touched (no bounds
     /// check, no race record).
     MaskedStore {
@@ -1601,6 +1638,27 @@ pub enum Stmt {
         order: MemoryOrder,
         /// The scope the atomicity holds at: `Subgroup`, `Block`, `Device`, or `Cluster` in a launch that names cluster dimensions.
         scope: Scope,
+    },
+    /// A [`Stmt::AtomicRmw`] with an L2 eviction priority the program supplies (`.L2::cache_hint`; see [`L2Eviction`]): a hint, never
+    /// a meaning. Every field is as `AtomicRmw`'s. The place is a buffer element (never a `Shared` or multicast one), `order` is
+    /// `Relaxed`, `Acquire`, `Release` or `AcqRel` (a form that returns no old value takes `Relaxed` or `Release`). **NVIDIA only:**
+    /// only an NVIDIA emitter lowers it; the interpreter and every other emitter refuse it by name. Nothing in the crate computes
+    /// the priority.
+    AtomicRmwL2 {
+        /// The combine.
+        op: AtomicOp,
+        /// The element updated: a buffer element.
+        place: Place,
+        /// The operand, as for [`Stmt::AtomicRmw`].
+        value: ScalarExpr,
+        /// The local that receives the old value, if the kernel wants it.
+        old: Option<u32>,
+        /// The memory order.
+        order: MemoryOrder,
+        /// The scope the atomicity holds at.
+        scope: Scope,
+        /// The L2 eviction priority.
+        l2: L2Eviction,
     },
     /// Compare-and-exchange: if the element equals `expected`, set it to `desired`; `old` receives the
     /// value found either way. Checked (an integer element, `expected` and `desired` of its type) and run by the
@@ -1778,6 +1836,21 @@ pub enum Stmt {
     Assume {
         /// The fact, any scalar expression `check_kernel` accepts as an `If` condition.
         cond: ScalarExpr,
+    },
+    /// A fact that relates the values of **several lanes** of one subgroup (ROADMAP U50b, `docs/design-lane-facts.md`):
+    /// within each aligned run of `group` lanes, `value` is [`LaneRelation::Contiguous`] (`x(lane + 1) == x(lane) + 1`) or
+    /// [`LaneRelation::Constant`] (`x(lane + 1) == x(lane)`). Every lane of the subgroup reaches it together, as for a
+    /// [`Stmt::Collective`], and the oracle, which sees every lane's value at that rendezvous, traps with
+    /// `KernelTrap::AssumptionViolated` when a run does not hold the relation. It returns nothing, defines no local, reads
+    /// and writes no memory and orders nothing. An emitter spells the target's own annotation or ignores it, and does not use
+    /// the fact to change the code it generates; `unpopped-cpu-c` ignores it. `value` is an integer.
+    LaneFact {
+        /// The integer value the relation is about.
+        value: ScalarExpr,
+        /// The length of an aligned run of lanes: a power of two of at least 2 that divides the subgroup size.
+        group: u32,
+        /// What holds between neighbouring lanes of a run.
+        relation: LaneRelation,
     },
     /// A non-semantic **scheduling hint** (ROADMAP U55, PM Q14 A; `docs/options-u55-scheduling-hints.md`): a request to the emitter about
     /// how it orders its own instructions, never a meaning. The oracle ignores it (no memory effect, no ordering, no log entry),
@@ -2240,6 +2313,24 @@ pub enum Stmt {
         /// `tex1DLayered` / `tex2DLayered` of CUDA), whatever `address` says.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layer: Option<ScalarExpr>,
+    },
+    /// A store to a surface (PTX `sust.b`, the unformatted form): `value` (one, two or four elements of the buffer's element type) is
+    /// written at `coords`, which are integers, one per dimension in the buffer's coordinate order (`layer` names the layer of a layered
+    /// surface, the buffer's first dimension, as for [`Stmt::Sample`]). The buffer is a parameter of rank 1 to 3 whose role is `Write` or
+    /// `ReadWrite`. [`SurfaceBoundary`] says what an out-of-bounds coordinate does. **NVIDIA only:** only an NVIDIA emitter lowers it;
+    /// the reference interpreter and every other emitter refuse it by name. It reads no memory.
+    SurfaceStore {
+        /// The buffer parameter.
+        buffer: u32,
+        /// One integer coordinate per dimension (not counting `layer`).
+        coords: Vec<ScalarExpr>,
+        /// The layer of a layered surface.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<ScalarExpr>,
+        /// The elements written: one, two or four.
+        value: Vec<ScalarExpr>,
+        /// What an out-of-bounds coordinate does.
+        boundary: SurfaceBoundary,
     },
     /// Declare `local` (`U32`) as the size of an image: the texel count along one dimension, or the number of levels (see
     /// [`ImageQueryKind`]). The image is a buffer parameter of rank 1 or more whose role is `Read` or `ReadWrite`. The value
@@ -4392,6 +4483,12 @@ pub enum KernelError {
     /// space the statement needs, mismatched element types, a size that is not a multiple of 16 bytes, or a barrier that
     /// is not a `Shared` 64-bit element.
     BulkCopyUnsupported {
+        /// What is wrong.
+        what: &'static str,
+    },
+    /// A warp role the checker refuses (`ExecId::WarpRole`): a range outside the block, an overlap, a nesting, a block-wide
+    /// barrier inside a role, or the leaf used other than as the whole condition of an `if` with no `else`.
+    WarpRoleUnsupported {
         /// What is wrong.
         what: &'static str,
     },

@@ -448,6 +448,7 @@ impl<'a> Walk<'a> {
             | Stmt::Continue
             | Stmt::Return
             | Stmt::Assume { .. }
+            | Stmt::LaneFact { .. }
             | Stmt::ScheduleHint { .. }
             | Stmt::RegisterBudget { .. }
             | Stmt::Tcgen05RelinquishPermit
@@ -456,6 +457,7 @@ impl<'a> Walk<'a> {
             Stmt::Load { place, .. }
             | Stmt::MarkedLoad { place, .. }
             | Stmt::MaskedLoad { place, .. }
+            | Stmt::MarkedMaskedLoad { place, .. }
             | Stmt::MulticastLoadReduce { place, .. }
             // rewritten into lane accesses before the effects are read; a malformed one names its place
             | Stmt::LoadLanes { place, .. } => self.read(place),
@@ -496,6 +498,21 @@ impl<'a> Walk<'a> {
             }
             // reads the buffer's shape, not a texel
             Stmt::ImageQuery { .. } => {}
+            Stmt::SurfaceStore {
+                buffer,
+                coords,
+                layer,
+                value,
+                ..
+            } => {
+                for e in layer.iter().chain(coords).chain(value) {
+                    self.pure_calls(e);
+                }
+                self.write(&Place::Logical {
+                    buffer: *buffer,
+                    coords: layer.iter().chain(coords).cloned().collect(),
+                });
+            }
             Stmt::Sample {
                 buffer,
                 coords,
@@ -536,6 +553,7 @@ impl<'a> Walk<'a> {
             Stmt::MaskedSync { .. } => add_scope(&mut self.out.barriers, Scope::Subgroup),
             Stmt::MaskedCollective { kind, .. } => self.collective(kind, Scope::Subgroup),
             Stmt::AtomicRmw { place, .. }
+            | Stmt::AtomicRmwL2 { place, .. }
             | Stmt::AtomicCas { place, .. }
             | Stmt::AtomicCasWeak { place, .. } => self.rmw(place),
             Stmt::AtomicLoad { place, .. } => {

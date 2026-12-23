@@ -21,6 +21,7 @@ mod store_async;
 mod tcgen05;
 mod tensor_map;
 mod tile;
+mod warp_role;
 mod wgmma;
 
 use unpopped_vocab::ElementKind;
@@ -90,6 +91,7 @@ pub(crate) fn check_kernel_with(
     let resolved = k.resolve_aggregates();
     let k = &*resolved;
     check_launch(k)?;
+    warp_role::check(k)?;
     if let Some(s) = &k.schedule {
         crate::schedule::check_schedule(s).map_err(KernelError::Schedule)?;
     }
@@ -683,6 +685,45 @@ fn check_atomic_stmt(
             };
             check_atomic(k, place, value, form, sc, declared_here)?;
         }
+        Stmt::AtomicRmwL2 {
+            op,
+            place,
+            value,
+            old,
+            order,
+            scope,
+            ..
+        } => {
+            if !matches!(place, Place::Logical { .. } | Place::Raw { .. }) {
+                return Err(KernelError::AtomicUnsupported {
+                    what: "an AtomicRmwL2 on other than a buffer element",
+                });
+            }
+            let allowed = if old.is_some() {
+                matches!(
+                    order,
+                    MemoryOrder::Relaxed
+                        | MemoryOrder::Acquire
+                        | MemoryOrder::Release
+                        | MemoryOrder::AcqRel
+                )
+            } else {
+                matches!(order, MemoryOrder::Relaxed | MemoryOrder::Release)
+            };
+            if !allowed {
+                return Err(KernelError::AtomicUnsupported {
+                    what: "an AtomicRmwL2 with a memory order its form does not take",
+                });
+            }
+            let form = AtomicForm {
+                op: *op,
+                site: AtomicSite {
+                    old: *old,
+                    scope: *scope,
+                },
+            };
+            check_atomic(k, place, value, form, sc, declared_here)?;
+        }
         Stmt::AtomicCas {
             place,
             expected,
@@ -735,7 +776,10 @@ fn check_sync_stmt(
     declared_here: &mut Vec<usize>,
 ) -> Result<(), KernelError> {
     match st {
-        Stmt::AtomicRmw { .. } | Stmt::AtomicCas { .. } | Stmt::AtomicCasWeak { .. } => {
+        Stmt::AtomicRmw { .. }
+        | Stmt::AtomicRmwL2 { .. }
+        | Stmt::AtomicCas { .. }
+        | Stmt::AtomicCasWeak { .. } => {
             check_atomic_stmt(k, st, sc, declared_here)?;
         }
         Stmt::Fence { scope, order } => {
@@ -1256,6 +1300,37 @@ fn check_stmt(
             }
             declare(k, *local, Ty::Scalar(elem), sc, declared_here)?;
         }
+        Stmt::MarkedMaskedLoad {
+            local,
+            place,
+            mask,
+            fill,
+            mark,
+        } => {
+            if !matches!(mark, AccessMark::Cache(_) | AccessMark::Evict(_)) {
+                return Err(KernelError::TypeMismatch {
+                    what: "a MarkedMaskedLoad mark other than a cache operator or an eviction priority",
+                });
+            }
+            if !matches!(place, Place::Logical { .. } | Place::Raw { .. }) {
+                return Err(KernelError::TypeMismatch {
+                    what: "a MarkedMaskedLoad through a place other than a buffer element",
+                });
+            }
+            if matches!(mark, AccessMark::Cache(op) if !op.on_load()) {
+                return Err(KernelError::TypeMismatch {
+                    what: "a cache operator that a load does not take",
+                });
+            }
+            check_mask(k, mask, sc)?;
+            let elem = check_load_elem(k, place, sc)?;
+            if check_expr(k, fill, sc)? != Ty::Scalar(elem) {
+                return Err(KernelError::TypeMismatch {
+                    what: "MarkedMaskedLoad fill",
+                });
+            }
+            declare(k, *local, Ty::Scalar(elem), sc, declared_here)?;
+        }
         Stmt::MaskedStore { place, value, mask } => {
             if matches!(place, Place::Multicast { .. }) {
                 return Err(KernelError::MulticastUnsupported {
@@ -1266,6 +1341,7 @@ fn check_stmt(
             check_store(k, place, value, sc)?;
         }
         Stmt::AtomicRmw { .. }
+        | Stmt::AtomicRmwL2 { .. }
         | Stmt::AtomicCas { .. }
         | Stmt::AtomicCasWeak { .. }
         | Stmt::Fence { .. }
@@ -1360,6 +1436,34 @@ fn check_stmt(
             declare(k, *local, Ty::Scalar(ElementKind::Bool), sc, declared_here)?;
         }
         Stmt::Assume { cond } => scalar_cond(k, cond, sc)?,
+        Stmt::LaneFact { value, group, .. } => {
+            let Some(l) = k.launch.as_ref() else {
+                return Err(KernelError::ExecWithoutLaunch);
+            };
+            let fits = *group >= 2 && l.subgroup.is_none_or(|s| s.min % *group == 0);
+            if *group < 2 || !group.is_power_of_two() || !fits {
+                return Err(KernelError::TypeMismatch {
+                    what: "a LaneFact group that is not a power of two of at least 2 dividing the subgroup size",
+                });
+            }
+            match check_expr(k, value, sc)? {
+                Ty::Scalar(
+                    ElementKind::U8
+                    | ElementKind::U16
+                    | ElementKind::U32
+                    | ElementKind::U64
+                    | ElementKind::I8
+                    | ElementKind::I16
+                    | ElementKind::I32
+                    | ElementKind::I64,
+                ) => {}
+                _ => {
+                    return Err(KernelError::TypeMismatch {
+                        what: "a LaneFact value that is not an integer",
+                    });
+                }
+            }
+        }
         Stmt::Trap => {}
         Stmt::Sleep { nanos } => check_sleep(k, nanos, sc)?,
         Stmt::ReadCounter { counter, result } => {
@@ -1380,6 +1484,7 @@ fn check_stmt(
         }
         Stmt::Sample { .. } => sample::check_sample(k, st, sc, declared_here)?,
         Stmt::ImageQuery { .. } => sample::check_image_query(k, st, sc, declared_here)?,
+        Stmt::SurfaceStore { .. } => sample::check_surface_store(k, st, sc)?,
         Stmt::BindlessLoad { .. } | Stmt::BindlessStore { .. } => {
             bindless::check_bindless(k, st, sc, declared_here)?;
         }

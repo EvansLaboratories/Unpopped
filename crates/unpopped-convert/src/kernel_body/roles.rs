@@ -17,6 +17,7 @@ fn writes(b: &Block, out: &mut BTreeSet<u32>) -> bool {
             | Stmt::MarkedStore { place, .. }
             | Stmt::AtomicStore { place, .. }
             | Stmt::AtomicRmw { place, .. }
+            | Stmt::AtomicRmwL2 { place, .. }
             | Stmt::AtomicCas { place, .. }
             | Stmt::AtomicCasWeak { place, .. } => {
                 if let Place::Logical { buffer, .. } | Place::Raw { buffer, .. } = place {
@@ -34,6 +35,7 @@ fn writes(b: &Block, out: &mut BTreeSet<u32>) -> bool {
             | Stmt::Assign { .. }
             | Stmt::Load { .. }
             | Stmt::MarkedLoad { .. }
+            | Stmt::MarkedMaskedLoad { .. }
             | Stmt::AtomicLoad { .. }
             | Stmt::Barrier { .. }
             | Stmt::CopyAsync { .. }
@@ -61,6 +63,7 @@ fn store_counts(b: &Block, out: &mut std::collections::BTreeMap<u32, usize>) {
             | Stmt::MarkedStore { place, .. }
             | Stmt::AtomicStore { place, .. }
             | Stmt::AtomicRmw { place, .. }
+            | Stmt::AtomicRmwL2 { place, .. }
             | Stmt::AtomicCas { place, .. }
             | Stmt::AtomicCasWeak { place, .. } => {
                 if let Place::Logical { buffer, .. } | Place::Raw { buffer, .. } = place {

@@ -605,6 +605,11 @@ impl<'a> Machine<'a> {
             | Stmt::Fence { .. } => {
                 self.exec_simple(st)?;
             }
+            Stmt::LaneFact { .. } => {
+                return Err(KernelTrap::Unsupported(
+                    "a LaneFact needs a launch (it relates the values of several lanes)",
+                ));
+            }
             Stmt::Collective { .. } | Stmt::CollectiveTuple { .. } => {
                 return Err(KernelTrap::Unsupported("Collective"));
             }
@@ -624,6 +629,9 @@ impl<'a> Machine<'a> {
             }
             Stmt::Mma { .. } => return Err(KernelTrap::Unsupported("Mma")),
             Stmt::MarkedLoad { .. }
+            | Stmt::MarkedMaskedLoad { .. }
+            | Stmt::AtomicRmwL2 { .. }
+            | Stmt::SurfaceStore { .. }
             | Stmt::MarkedStore { .. }
             | Stmt::AtomicLoad { .. }
             | Stmt::AtomicStore { .. } => return Err(nvidia_only_refusal(st)),
@@ -2626,6 +2634,9 @@ impl<'a> Machine<'a> {
 pub(super) fn nvidia_only_refusal(st: &Stmt) -> KernelTrap {
     KernelTrap::Unsupported(match st {
         Stmt::MarkedLoad { .. } => "a MarkedLoad is lowered only by an NVIDIA emitter",
+        Stmt::MarkedMaskedLoad { .. } => "a MarkedMaskedLoad is lowered only by an NVIDIA emitter",
+        Stmt::AtomicRmwL2 { .. } => "an AtomicRmwL2 is lowered only by an NVIDIA emitter",
+        Stmt::SurfaceStore { .. } => "a SurfaceStore is lowered only by an NVIDIA emitter",
         Stmt::MarkedStore { .. } => "a MarkedStore is lowered only by an NVIDIA emitter",
         Stmt::AtomicLoad { .. } => "an AtomicLoad is lowered only by an NVIDIA emitter",
         _ => "an AtomicStore is lowered only by an NVIDIA emitter",

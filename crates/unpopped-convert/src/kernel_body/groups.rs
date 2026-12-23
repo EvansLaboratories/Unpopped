@@ -340,13 +340,14 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// `__ballot_sync(mask, p)`, `__any_sync(mask, p)`, `__all_sync(mask, p)`: a vote over the subgroup, as the IR's subgroup
-    /// `Collective::Vote`. The mask must be all ones and the launch's subgroup, when it names one, exactly 32. `None` when `name`
-    /// is not one.
+    /// `Collective::Vote`; `__match_any_sync(mask, v)`: the mask of lanes holding an equal value, as `Collective::MatchAny`. The
+    /// mask must be all ones and the launch's subgroup, when it names one, exactly 32. `None` when `name` is not one.
     pub(super) fn sync_vote(&mut self, call: Node<'_>, name: &str) -> Option<R<(ScalarExpr, E)>> {
-        let vote = match name {
-            "__ballot_sync" => VoteKind::Ballot,
-            "__any_sync" => VoteKind::Any,
-            "__all_sync" => VoteKind::All,
+        let kind = match name {
+            "__ballot_sync" => CollectiveKind::Vote(VoteKind::Ballot),
+            "__any_sync" => CollectiveKind::Vote(VoteKind::Any),
+            "__all_sync" => CollectiveKind::Vote(VoteKind::All),
+            "__match_any_sync" => CollectiveKind::MatchAny,
             _ => return None,
         };
         let args = self.call_args(call);
@@ -360,7 +361,7 @@ impl<'s, 't> Walker<'s, 't> {
             let value = self.convert(value, vt, wt, *p)?;
             let result = self.new_local(E::U32);
             self.hoisted.push(Stmt::Collective {
-                kind: CollectiveKind::Vote(vote),
+                kind,
                 value,
                 result,
                 scope: Scope::Subgroup,

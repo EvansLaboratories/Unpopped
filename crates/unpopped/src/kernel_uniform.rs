@@ -318,7 +318,9 @@ impl Walk<'_> {
             ) => self.device,
             // every lane of a subgroup is in the same subgroup, and the warpgroup is the subgroup index divided by four: a
             // function of the subgroup, so the same for every lane of one
-            ScalarExpr::Exec(ExecId::SubgroupId | ExecId::WarpgroupId) if lane => false,
+            ScalarExpr::Exec(
+                ExecId::SubgroupId | ExecId::WarpgroupId | ExecId::WarpRole { .. },
+            ) if lane => false,
             // When the launch states one subgroup size and the block's x extent is a multiple of it, a subgroup lies in one
             // (y, z) row of the block, so `threadIdx.y` and `.z` are the same for every lane of a subgroup.
             ScalarExpr::Exec(ExecId::ThreadIdx(1 | 2)) if lane && self.warp.is_some() => false,
@@ -569,17 +571,20 @@ impl Walk<'_> {
             | Stmt::MarkedLoad { .. }
             | Stmt::AtomicLoad { .. }
             | Stmt::MaskedLoad { .. }
+            | Stmt::MarkedMaskedLoad { .. }
             | Stmt::Sample { .. }
             | Stmt::ImageQuery { .. }
             | Stmt::BindlessLoad { .. }
             | Stmt::LaneShuffle { .. }
             | Stmt::Assign { .. }
             | Stmt::AtomicRmw { .. }
+            | Stmt::AtomicRmwL2 { .. }
             | Stmt::AtomicCas { .. }
             | Stmt::AtomicCasWeak { .. }
             | Stmt::MbarTestWait { .. }
             | Stmt::MulticastLoadReduce { .. }
             | Stmt::Collective { .. }
+            | Stmt::LaneFact { .. }
             | Stmt::MaskedCollective { .. }
             | Stmt::CollectiveTuple { .. }
             | Stmt::ReadCounter { .. }
@@ -601,6 +606,7 @@ impl Walk<'_> {
                 handle, nonuniform, ..
             } => self.handle_site(handle, *nonuniform)?,
             Stmt::Store { .. }
+            | Stmt::SurfaceStore { .. }
             | Stmt::MarkedStore { .. }
             | Stmt::AtomicStore { .. }
             | Stmt::LaunchGrid { .. }
@@ -764,6 +770,13 @@ impl Walk<'_> {
                 place,
                 mask,
                 fill,
+            }
+            | Stmt::MarkedMaskedLoad {
+                local,
+                place,
+                mask,
+                fill,
+                ..
             } => {
                 let block = self.load_divergent(place, false) || self.expr(mask) || self.expr(fill);
                 let lane = self.load_divergent(place, true)
@@ -861,6 +874,9 @@ impl Walk<'_> {
                     _ => {}
                 }
             }
+            Stmt::LaneFact { .. } => {
+                self.collective_site(Scope::Subgroup, skipped, skipped_lane)?
+            }
             Stmt::Collective { result, scope, .. } => {
                 self.mark(*result);
                 self.collective_site(*scope, skipped, skipped_lane)?;
@@ -875,7 +891,9 @@ impl Walk<'_> {
             }
             // The old value depends on the order the threads reach the element, so it differs
             // between threads whatever the operands are: a barrier under `if old == 0` is divergent.
-            Stmt::AtomicRmw { old, .. } | Stmt::AtomicCas { old, .. } => {
+            Stmt::AtomicRmw { old, .. }
+            | Stmt::AtomicRmwL2 { old, .. }
+            | Stmt::AtomicCas { old, .. } => {
                 if let Some(local) = old {
                     self.mark(*local);
                 }
@@ -1068,6 +1086,7 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             | Stmt::MarkedLoad { local, .. }
             | Stmt::AtomicLoad { local, .. }
             | Stmt::MaskedLoad { local, .. }
+            | Stmt::MarkedMaskedLoad { local, .. }
             | Stmt::Sample { local, .. }
             | Stmt::ImageQuery { local, .. }
             | Stmt::BindlessLoad { local, .. }
@@ -1096,7 +1115,9 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             | Stmt::ExternCall { results, .. } => results.iter().for_each(|r| one(*r, defs)),
             Stmt::Call { result, .. } => result.as_slice().iter().for_each(|r| one(*r, defs)),
             Stmt::MbarTestWait { result, .. } => one(*result, defs),
-            Stmt::AtomicRmw { old, .. } | Stmt::AtomicCas { old, .. } => {
+            Stmt::AtomicRmw { old, .. }
+            | Stmt::AtomicRmwL2 { old, .. }
+            | Stmt::AtomicCas { old, .. } => {
                 if let Some(l) = old {
                     one(*l, defs);
                 }

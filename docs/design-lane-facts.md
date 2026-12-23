@@ -1,6 +1,6 @@
 # Design note: facts that relate the values of several lanes (ROADMAP U50b)
 
-Status: **proposed**, nothing built. Base: `origin/main` at the time of writing.
+Status: **built**: `Stmt::LaneFact` and `LaneRelation` (the checker, the launch oracle, `unpopped-cpu-c` ignoring it; tests `kernel_lane_fact.rs`). Base: `origin/main` at the time of writing.
 
 ## The need
 

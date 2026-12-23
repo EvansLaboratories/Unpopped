@@ -16,8 +16,16 @@ use super::kernel_mma::MmaContribution;
 use super::kernel_wgmma::WgmmaContribution;
 use crate::exec::Scope;
 use crate::ir::ScalarExpr;
-use crate::kernel::{BarrierKind, Block, CallArg, KernelFn, Module, Stmt};
+use crate::kernel::{BarrierKind, Block, CallArg, KernelFn, LaneRelation, Module, Stmt};
 use crate::types::{self, Ty};
+
+/// One lane's share of a `Stmt::LaneFact`: its value, and what the statement says about aligned runs of lanes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LaneFactContribution {
+    pub(super) value: i128,
+    pub(super) group: u32,
+    pub(super) relation: LaneRelation,
+}
 
 /// The reference kernel of the extern declaration `decl` and the call arguments that pass `args` to it (the reference
 /// is a plain function with the declared scalar parameters, so an `ExternCall` is a `Call` of it). Traps when the
@@ -99,6 +107,8 @@ pub(super) enum Stop {
         at: usize,
         c: Contribution,
     },
+    /// At a `Stmt::LaneFact`, having contributed its lane's value, waiting for the rest of the subgroup.
+    Fact { at: usize, c: LaneFactContribution },
     /// At a tuple collective, having contributed its components, waiting for the rest of `scope`.
     Tuple {
         scope: Scope,
@@ -282,6 +292,9 @@ impl<'a> Machine<'a> {
             | Stmt::TileShape { .. }
             | Stmt::TileStore { .. } => self.exec_tile(st)?,
             Stmt::MarkedLoad { .. }
+            | Stmt::MarkedMaskedLoad { .. }
+            | Stmt::AtomicRmwL2 { .. }
+            | Stmt::SurfaceStore { .. }
             | Stmt::MarkedStore { .. }
             | Stmt::AtomicLoad { .. }
             | Stmt::AtomicStore { .. } => return Err(nvidia_only_refusal(st)),
@@ -300,6 +313,21 @@ impl<'a> Machine<'a> {
                 ));
             }
             Stmt::Collective { .. } => return self.collective_stop(st).map(Some),
+            Stmt::LaneFact {
+                value,
+                group,
+                relation,
+            } => {
+                let value = self.eval_expr(value)?.i128();
+                return Ok(Some(Stop::Fact {
+                    at: std::ptr::from_ref(st) as usize,
+                    c: LaneFactContribution {
+                        value,
+                        group: *group,
+                        relation: *relation,
+                    },
+                }));
+            }
             Stmt::CollectiveTuple { scope, .. } => {
                 return Ok(Some(Stop::Tuple {
                     scope: *scope,

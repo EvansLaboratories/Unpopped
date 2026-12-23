@@ -26,10 +26,11 @@ use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AccessMark, AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg,
     CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter,
-    ImageQueryKind, KernelError, KernelFn, L2Eviction, LaunchStream, LocalDecl, LocalGroup, Major,
-    MbarClusterOp, MbarClusterTarget, MemoryOrder, Module, OperandLayout, Param, ParamKind, Place,
-    PrintPart, PtrBase, PtrCompareOp, PtrExpr, SampleAddress, SampleFilter, Stmt, Swizzle,
-    TargetBody, Tcgen05CpShape, TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
+    ImageQueryKind, KernelError, KernelFn, L1Eviction, L2Eviction, LaneRelation, LaunchStream,
+    LocalDecl, LocalGroup, Major, MbarClusterOp, MbarClusterTarget, MemoryOrder, Module,
+    OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase, PtrCompareOp, PtrExpr,
+    SampleAddress, SampleFilter, Stmt, SurfaceBoundary, Swizzle, TargetBody, Tcgen05CpShape,
+    TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -111,6 +112,7 @@ variants! {
     StoreAggregate { .. },
     LoadGroup { .. },
     MarkedLoad { .. },
+    MarkedMaskedLoad { .. },
     MarkedStore { .. },
     AtomicLoad { .. },
     AtomicStore { .. },
@@ -130,6 +132,7 @@ variants! {
     Return,
     Barrier { .. },
     AtomicRmw { .. },
+    AtomicRmwL2 { .. },
     AtomicCas { .. },
     AtomicCasWeak { .. },
     MulticastLoadReduce { .. },
@@ -144,6 +147,7 @@ variants! {
     WorkRequest { .. },
     GridRegisters { .. },
     Assume { .. },
+    LaneFact { .. },
     ScheduleHint { .. },
     Fence { .. },
     Collective { .. },
@@ -175,6 +179,7 @@ variants! {
     BindlessStore { .. },
     Sample { .. },
     ImageQuery { .. },
+    SurfaceStore { .. },
     MatVec { .. },
     OuterAccumulate { .. },
     ProxyFence { .. },
@@ -409,6 +414,21 @@ fn marked_load() -> KernelFn {
     )
 }
 
+/// `MarkedMaskedLoad`: a predicated read with a cache operator (NVIDIA only; the interpreter refuses it).
+fn marked_masked_load() -> KernelFn {
+    f32_kernel(
+        "marked_masked_load",
+        &[F32],
+        vec![Stmt::MarkedMaskedLoad {
+            local: 0,
+            place: buf0(),
+            mask: u(1),
+            fill: c(0.0),
+            mark: AccessMark::Evict(L1Eviction::First),
+        }],
+    )
+}
+
 /// `MarkedStore`: a coherent write (NVIDIA only).
 fn marked_store() -> KernelFn {
     f32_kernel(
@@ -638,6 +658,24 @@ fn atomic_rmw() -> KernelFn {
     .with_launch(block32())
 }
 
+/// `AtomicRmwL2`: an atomic add on a global buffer element with an L2 eviction priority (NVIDIA only).
+fn atomic_rmw_l2() -> KernelFn {
+    f32_kernel(
+        "atomic_rmw_l2",
+        &[],
+        vec![Stmt::AtomicRmwL2 {
+            op: AtomicOp::Add,
+            place: buf0(),
+            value: c(1.0),
+            old: None,
+            order: MemoryOrder::Relaxed,
+            scope: Scope::Device,
+            l2: L2Eviction::Last,
+        }],
+    )
+    .with_launch(block32())
+}
+
 /// `AtomicCas`: a compare-and-exchange on an integer buffer element.
 fn atomic_cas() -> KernelFn {
     kernel(
@@ -774,6 +812,21 @@ fn sample() -> KernelFn {
         }],
     )
     .with_launch(block32())
+}
+
+/// `SurfaceStore`: one element to a one-dimensional surface (NVIDIA only; the interpreter refuses it).
+fn surface_store() -> KernelFn {
+    f32_kernel(
+        "surface_store",
+        &[],
+        vec![Stmt::SurfaceStore {
+            buffer: 0,
+            coords: vec![u(0)],
+            layer: None,
+            value: vec![c(1.0)],
+            boundary: SurfaceBoundary::Clamp,
+        }],
+    )
 }
 
 /// `ImageQuery`: the size of a one-dimensional image.
@@ -1006,6 +1059,20 @@ fn grid_registers() -> KernelFn {
         }],
     )
     .with_launch(block32())
+}
+
+/// `LaneFact`: neighbouring lanes of each run of four hold consecutive values (a lane index, so the fact holds).
+fn lane_fact() -> KernelFn {
+    f32_kernel(
+        "lane_fact",
+        &[],
+        vec![Stmt::LaneFact {
+            value: ScalarExpr::Exec(ExecId::ThreadIdx(0)),
+            group: 4,
+            relation: LaneRelation::Contiguous,
+        }],
+    )
+    .with_launch(warp())
 }
 
 /// `Assume`: a value fact that holds (a thread index is below 32), so the oracle does not trap.
@@ -2362,6 +2429,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("StoreAggregate", k(store_aggregate())),
         ("LoadGroup", k(load_group())),
         ("MarkedLoad", k(marked_load())),
+        ("MarkedMaskedLoad", k(marked_masked_load())),
         ("MarkedStore", k(marked_store())),
         ("AtomicLoad", k(atomic_load())),
         ("AtomicStore", k(atomic_store())),
@@ -2381,6 +2449,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Return", k(return_())),
         ("Barrier", k(barrier())),
         ("AtomicRmw", k(atomic_rmw())),
+        ("AtomicRmwL2", k(atomic_rmw_l2())),
         ("AtomicCas", k(atomic_cas())),
         ("AtomicCasWeak", k(atomic_cas_weak())),
         ("MulticastLoadReduce", k(multicast_load_reduce())),
@@ -2395,6 +2464,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("WorkRequest", k(work_request())),
         ("GridRegisters", k(grid_registers())),
         ("Assume", k(assume())),
+        ("LaneFact", k(lane_fact())),
         ("ScheduleHint", k(schedule_hint())),
         ("Fence", k(fence())),
         ("Collective", k(collective())),
@@ -2426,6 +2496,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("BindlessStore", k(bindless_store())),
         ("Sample", k(sample())),
         ("ImageQuery", k(image_query())),
+        ("SurfaceStore", k(surface_store())),
         ("MatVec", k(mat_vec())),
         ("OuterAccumulate", k(outer_accumulate())),
         ("ProxyFence", k(proxy_fence())),
@@ -2630,7 +2701,9 @@ fn retype_block(b: &mut Block, to: ElementKind) {
             | Stmt::StoreAsyncCluster { value: e, .. }
             | Stmt::MaskedStore { value: e, .. }
             | Stmt::MaskedLoad { fill: e, .. }
+            | Stmt::MarkedMaskedLoad { fill: e, .. }
             | Stmt::AtomicRmw { value: e, .. }
+            | Stmt::AtomicRmwL2 { value: e, .. }
             | Stmt::TileFill { value: e, .. } => int(e),
             Stmt::If { then, els, .. } => {
                 retype_block(then, to);
@@ -2828,7 +2901,7 @@ mod tests {
         // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `ImageQuery` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            122,
+            126,
             "the Stmt variants this list was written for"
         );
     }

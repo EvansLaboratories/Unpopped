@@ -58,6 +58,7 @@ fn written(s: &Stmt) -> Vec<u32> {
         | Stmt::MarkedLoad { local, .. }
         | Stmt::AtomicLoad { local, .. }
         | Stmt::MaskedLoad { local, .. }
+        | Stmt::MarkedMaskedLoad { local, .. }
         | Stmt::LoadLanes { local, .. }
         | Stmt::BindlessLoad { local, .. }
         | Stmt::Sample { local, .. }
@@ -72,7 +73,9 @@ fn written(s: &Stmt) -> Vec<u32> {
         | Stmt::Collective { result, .. }
         | Stmt::MaskedCollective { result, .. }
         | Stmt::MbarTestWait { result, .. } => vec![*result],
-        Stmt::AtomicRmw { old, .. } | Stmt::AtomicCas { old, .. } => old.iter().copied().collect(),
+        Stmt::AtomicRmw { old, .. }
+        | Stmt::AtomicRmwL2 { old, .. }
+        | Stmt::AtomicCas { old, .. } => old.iter().copied().collect(),
         Stmt::AtomicCasWeak { old, stored, .. } => old.iter().copied().chain([*stored]).collect(),
         Stmt::StreamKShare { first, count, .. } => vec![*first, *count],
         _ => Vec::new(),
