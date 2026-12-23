@@ -295,6 +295,7 @@ impl<'a> Machine<'a> {
             | Stmt::MarkedMaskedLoad { .. }
             | Stmt::AtomicRmwL2 { .. }
             | Stmt::SurfaceStore { .. }
+            | Stmt::ReleaseAsyncGlobal { .. }
             | Stmt::MarkedStore { .. }
             | Stmt::AtomicLoad { .. }
             | Stmt::AtomicStore { .. } => return Err(nvidia_only_refusal(st)),

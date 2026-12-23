@@ -1485,6 +1485,7 @@ fn check_stmt(
         Stmt::Sample { .. } => sample::check_sample(k, st, sc, declared_here)?,
         Stmt::ImageQuery { .. } => sample::check_image_query(k, st, sc, declared_here)?,
         Stmt::SurfaceStore { .. } => sample::check_surface_store(k, st, sc)?,
+        Stmt::ReleaseAsyncGlobal { .. } => store_async::check_release_async_global(k, st, sc)?,
         Stmt::BindlessLoad { .. } | Stmt::BindlessStore { .. } => {
             bindless::check_bindless(k, st, sc, declared_here)?;
         }

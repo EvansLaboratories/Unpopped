@@ -632,6 +632,7 @@ impl<'a> Machine<'a> {
             | Stmt::MarkedMaskedLoad { .. }
             | Stmt::AtomicRmwL2 { .. }
             | Stmt::SurfaceStore { .. }
+            | Stmt::ReleaseAsyncGlobal { .. }
             | Stmt::MarkedStore { .. }
             | Stmt::AtomicLoad { .. }
             | Stmt::AtomicStore { .. } => return Err(nvidia_only_refusal(st)),
@@ -2644,6 +2645,9 @@ pub(super) fn nvidia_only_refusal(st: &Stmt) -> KernelTrap {
         Stmt::MarkedMaskedLoad { .. } => "a MarkedMaskedLoad is lowered only by an NVIDIA emitter",
         Stmt::AtomicRmwL2 { .. } => "an AtomicRmwL2 is lowered only by an NVIDIA emitter",
         Stmt::SurfaceStore { .. } => "a SurfaceStore is lowered only by an NVIDIA emitter",
+        Stmt::ReleaseAsyncGlobal { .. } => {
+            "a ReleaseAsyncGlobal is lowered only by an NVIDIA emitter"
+        }
         Stmt::MarkedStore { .. } => "a MarkedStore is lowered only by an NVIDIA emitter",
         Stmt::AtomicLoad { .. } => "an AtomicLoad is lowered only by an NVIDIA emitter",
         _ => "an AtomicStore is lowered only by an NVIDIA emitter",

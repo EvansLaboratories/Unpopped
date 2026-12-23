@@ -841,6 +841,16 @@ pub enum SampleFilter {
     Linear,
 }
 
+/// What a [`Stmt::ReleaseAsyncGlobal`] does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ReleaseAsyncKind {
+    /// Write the values.
+    Store,
+    /// Add the value into the element.
+    Add,
+}
+
 /// What a [`Stmt::SurfaceStore`] does with an out-of-bounds coordinate.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2338,6 +2348,22 @@ pub enum Stmt {
         /// What an out-of-bounds coordinate does.
         boundary: SurfaceBoundary,
     },
+    /// An asynchronous release operation on a global buffer element: a store of one, two or four values
+    /// ([`ReleaseAsyncKind::Store`]), or an add of one value ([`ReleaseAsyncKind::Add`]), with release ordering at `scope`
+    /// (`Device` or `System`) and no `mbarrier` to complete on. ROADMAP U92. The place is a buffer element
+    /// ([`Place::Logical`]) of a `Write` or `ReadWrite` buffer (`ReadWrite` for the add). A store of two values takes a 32 or
+    /// 64-bit element and of four values a 32-bit element; the add takes `U32`, `I32`, `U64` or `I64`. **NVIDIA only:** only an
+    /// NVIDIA emitter lowers it; the reference interpreter and every other emitter refuse it by name.
+    ReleaseAsyncGlobal {
+        /// What it does.
+        kind: ReleaseAsyncKind,
+        /// The first element written: a buffer element.
+        place: Place,
+        /// The values, of the buffer's element type: one, two or four for a store, one for an add.
+        value: Vec<ScalarExpr>,
+        /// The scope the release holds at: `Device` or `System`.
+        scope: Scope,
+    },
     /// Declare `local` (`U32`) as the size of an image: the texel count along one dimension, or the number of levels (see
     /// [`ImageQueryKind`]). The image is a buffer parameter of rank 1 or more whose role is `Read` or `ReadWrite`. The value
     /// is the same for every thread of a launch. It reads no texel; it has no other query forms.
@@ -3221,7 +3247,7 @@ pub enum Stmt {
     /// `U32`, `I32`; `Inc` and `Dec` take `U32`; `And`, `Or` and `Xor` take 32-bit integers.
     ///
     /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
-    /// emulation. Not modelled: the `.release` forms into global memory, the `.vec` and `.b128` forms.
+    /// emulation. Not modelled: the `.vec` and `.b128` forms. The release forms into global memory are [`Stmt::ReleaseAsyncGlobal`].
     StoreAsyncCluster {
         /// The destination element: a [`Place::ClusterPeer`].
         dst: Place,
