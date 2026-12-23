@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Surface writes (ROADMAP U21): a `cudaSurfaceObject_t` parameter with `surf1Dwrite(v, s, x)` and `surf2Dwrite(v, s, x, y)`.
+//! Surface writes (ROADMAP U21): a `cudaSurfaceObject_t` parameter with `surf1Dwrite(v, s, x)`, `surf2Dwrite(v, s, x, y)` and `surf3Dwrite(v, s, x, y, z)`.
 //!
 //! A surface parameter is a write-only buffer of the rank and texel type the caller states through `LiftContext::with_surface`
 //! (the host sets both when it builds the object). The write is an ordinary linear store: `surf1Dwrite` stores `v` at byte `x`
-//! of the buffer (a byte offset, as in the source), and `surf2Dwrite` stores it at `[y, x / sizeof(texel)]`, which needs `x`
+//! of the buffer (a byte offset, as in the source), `surf2Dwrite` stores it at `[y, x / sizeof(texel)]` and `surf3Dwrite` at `[z, y, x / sizeof(texel)]`, which need `x`
 //! written as `i * sizeof(T)` or `i * N` with `N` the texel size. A boundary-mode argument, the other surface forms and every read
 //! decline by name. An index outside the buffer traps, as for any buffer.
 
@@ -17,7 +17,6 @@ use unpopped_vocab::ElementKind as E;
 
 /// Surface forms that decline by name.
 const OTHER_FORMS: &[&str] = &[
-    "surf3Dwrite",
     "surf1DLayeredwrite",
     "surf2DLayeredwrite",
     "surfCubemapwrite",
@@ -56,11 +55,11 @@ impl Walker<'_, '_> {
                 format!("the dimension and texel type of surface `{name}` are not stated"),
             );
         };
-        if !matches!(spec.rank, 1 | 2) {
+        if !matches!(spec.rank, 1..=3) {
             return self.not_yet(
                 at,
                 format!(
-                    "surface `{name}` of {} dimensions (one or two only)",
+                    "surface `{name}` of {} dimensions (one to three only)",
                     spec.rank
                 ),
             );
@@ -85,12 +84,13 @@ impl Walker<'_, '_> {
         if OTHER_FORMS.contains(&form) {
             return Some(self.not_yet(
                 e,
-                format!("`{form}`, a surface form other than `surf1Dwrite` and `surf2Dwrite`"),
+                format!("`{form}`, a surface form other than `surf1Dwrite`, `surf2Dwrite` and `surf3Dwrite`"),
             ));
         }
         let dims: usize = match form {
             "surf1Dwrite" => 1,
             "surf2Dwrite" => 2,
+            "surf3Dwrite" => 3,
             _ => return None,
         };
         let elem = rest.and_then(|r| r.strip_suffix('>')).map(str::trim);
@@ -156,14 +156,19 @@ impl Walker<'_, '_> {
                 );
             };
             let (x, xt) = self.expr(index)?;
-            let (y, yt) = self.expr(args[3])?;
-            if int_range(xt).is_none() || int_range(yt).is_none() {
-                return self.not_yet(args[3], "a floating-point surface coordinate");
+            // the later coordinates name the outer dimensions, so the buffer takes them last-written first
+            let mut coords = vec![x];
+            for &a in &args[3..dims + 2] {
+                let (c, ct) = self.expr(a)?;
+                if int_range(ct).is_none() {
+                    return self.not_yet(a, "a floating-point surface coordinate");
+                }
+                coords.insert(0, c);
             }
-            Place::Logical {
-                buffer,
-                coords: vec![y, x],
+            if int_range(xt).is_none() {
+                return self.not_yet(args[2], "a floating-point surface coordinate");
             }
+            Place::Logical { buffer, coords }
         })
     }
 

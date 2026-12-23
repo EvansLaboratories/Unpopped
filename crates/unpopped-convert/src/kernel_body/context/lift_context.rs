@@ -168,7 +168,7 @@ impl LiftContext {
         self
     }
 
-    /// With the surface object parameter `name` of `rank` dimensions (one or two) whose texels are `texel`.
+    /// With the surface object parameter `name` of `rank` dimensions (one to three) whose texels are `texel`.
     #[must_use]
     pub fn with_surface(
         mut self,

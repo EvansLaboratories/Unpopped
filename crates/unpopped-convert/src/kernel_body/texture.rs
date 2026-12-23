@@ -16,6 +16,11 @@ use unpopped::kernel::{Place, SampleAddress, Stmt};
 use unpopped::types::int_range;
 use unpopped_vocab::ElementKind as E;
 
+/// The integer texel types a `tex1Dfetch<T>` returns as they are.
+fn is_int_texel(e: E) -> bool {
+    matches!(e, E::I8 | E::U8 | E::I16 | E::U16 | E::I32 | E::U32)
+}
+
 /// Texture forms that decline by name.
 const OTHER_FORMS: &[&str] = &[
     "texCubemap",
@@ -81,11 +86,12 @@ impl Walker<'_, '_> {
         if !matches!(
             spec.texel,
             E::F32 | E::F16 | E::Bf16 | E::Fp8E4M3FN | E::Fp8E5M2
-        ) {
+        ) && !is_int_texel(spec.texel)
+        {
             return self.not_yet(
                 at,
                 format!(
-                    "texture `{name}` of {:?} texels (float texels only: an integer texel is read as a normalised float by `tex*<float>`)",
+                    "texture `{name}` of {:?} texels (float or 8, 16 or 32-bit integer texels only)",
                     spec.texel
                 ),
             );
@@ -128,10 +134,11 @@ impl Walker<'_, '_> {
         (form, elem): (&str, &str),
         dims: usize,
     ) -> R<(ScalarExpr, E)> {
-        if elem != "float" {
+        let int_elem = self.ctype(elem).ok().filter(|&e| is_int_texel(e));
+        if elem != "float" && int_elem.is_none() {
             return self.not_yet(
                 n,
-                format!("`{form}<{elem}>`, a texture read of other than `float`"),
+                format!("`{form}<{elem}>`, a texture read of other than `float` or a 8, 16 or 32-bit integer"),
             );
         }
         let args = self.call_args(n);
@@ -148,6 +155,22 @@ impl Walker<'_, '_> {
                     if spec.layered { "layered " } else { "" },
                     spec.rank
                 ),
+            );
+        }
+        // an integer read (`tex1Dfetch<int>`) is the texel itself, so it needs a fetch of an integer texture of that type; a
+        // `float` read of an integer texture is a normalised float in the source, which is not a widening
+        if let Some(e) = int_elem
+            && (form != "tex1Dfetch" || spec.texel != e)
+        {
+            return self.not_yet(
+                n,
+                format!("`{form}<{elem}>` on a texture of {:?} texels (an integer read is `tex1Dfetch` of the stated type only)", spec.texel),
+            );
+        }
+        if int_elem.is_none() && is_int_texel(spec.texel) {
+            return self.not_yet(
+                n,
+                format!("`{form}<float>` on a texture of {:?} texels (the source reads a normalised float, which is not a widening)", spec.texel),
             );
         }
         let local = self.new_local(if form == "tex1Dfetch" {
@@ -186,6 +209,9 @@ impl Walker<'_, '_> {
         };
         self.hoisted.push(stmt);
         // a `Sample` result is always `F32`; a fetch loads the texel type and widens it
+        if let Some(e) = int_elem {
+            return Ok((ScalarExpr::Local(local), e));
+        }
         if form == "tex1Dfetch" && spec.texel != E::F32 {
             let wide = self.convert_c(ScalarExpr::Local(local), (spec.texel, E::F32), false, n)?;
             return Ok((wide, E::F32));

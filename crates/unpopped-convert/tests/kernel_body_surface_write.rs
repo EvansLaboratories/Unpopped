@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Surface writes** (`unpopped_convert`, ROADMAP U21): a `cudaSurfaceObject_t` parameter with `surf1Dwrite(v, s, x)` and
-//! `surf2Dwrite(v, s, x, y)`, lifted to a plain linear store and run by `unpopped`'s launch oracle. The caller states each
+//! `surf2Dwrite(v, s, x, y)` and `surf3Dwrite(v, s, x, y, z)`, lifted to a plain linear store and run by `unpopped`'s launch oracle. The caller states each
 //! surface's dimension and texel type. A boundary-mode argument, the other forms and a read decline by name.
 
 use unpopped::exec::LaunchShape;
@@ -68,6 +68,24 @@ fn a_two_dimensional_write_stores_at_row_y_and_column_x_over_the_texel_size() {
     .expect("lifts");
     // [y = 2, x = 1] is element 7; [y = 0, x = 2] is element 2
     assert_eq!(got, vec![0.0, 0.0, 7.0, 0.0, 0.0, 0.0, 0.0, 2.5, 0.0]);
+}
+
+#[test]
+fn a_three_dimensional_write_stores_at_plane_z_row_y_and_column_x() {
+    let got = run(
+        "surf3Dwrite(v, s, 1 * sizeof(float), 2, 1); surf3Dwrite(7.0f, s, 0 * sizeof(float), 0, 0);",
+        &[2, 3, 2],
+        3,
+    )
+    .expect("lifts");
+    // [z = 1, y = 2, x = 1] is element 1 * 6 + 2 * 2 + 1 = 11; [0, 0, 0] is element 0
+    let mut want = vec![0.0; 12];
+    want[11] = 2.5;
+    want[0] = 7.0;
+    assert_eq!(got, want);
+    // a floating-point or a non-texel-unit coordinate declines
+    declines("surf3Dwrite(v, s, 5, 2, 1);", &[2, 3, 2], 3);
+    declines("surf3Dwrite(v, s, 4, 2.0f, 1);", &[2, 3, 2], 3);
 }
 
 #[test]

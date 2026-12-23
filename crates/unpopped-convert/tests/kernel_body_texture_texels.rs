@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Texel element types** (`unpopped_convert`, ROADMAP U21): a texture the caller states holds `F16`, `Bf16`, `Fp8E4M3FN` or
 //! `Fp8E5M2` texels is read as `float` (`tex1D<float>`, `tex2D<float>`, `tex1Dfetch<float>`): each texel widens to `F32`
-//! exactly. An integer texel type declines by name (the source would read a normalised float, which is not a widening).
+//! exactly. A `float` read of an integer texel type declines by name (the source would read a normalised float, which is not a widening); the integer read is `kernel_body_texture_int.rs`.
 
 use unpopped::exec::LaunchShape;
 use unpopped::kernel::{SampleAddress, SampleFilter};
@@ -107,5 +107,5 @@ fn an_integer_texel_declines_by_name() {
         SampleFilter::Nearest,
     )
     .expect_err("declines");
-    assert!(format!("{err:?}").contains("float texels only"), "{err:?}");
+    assert!(format!("{err:?}").contains("not a widening"), "{err:?}");
 }
