@@ -131,3 +131,24 @@ fn an_atomic_with_an_l2_priority_declines_by_name() {
         .expect_err("an L2-hinted atomic is not lowered");
     assert!(format!("{err:?}").contains("AtomicRmwL2"), "{err:?}");
 }
+
+#[test]
+fn an_asynchronous_release_declines_by_name() {
+    use unpopped::exec::Scope;
+    use unpopped::kernel::ReleaseAsyncKind;
+    let st = Stmt::ReleaseAsyncGlobal {
+        kind: ReleaseAsyncKind::Store,
+        place: Place::Logical {
+            buffer: 0,
+            coords: vec![ScalarExpr::ConstInt(0, U32)],
+        },
+        value: vec![ScalarExpr::ConstInt(1, U32)],
+        scope: Scope::Device,
+    };
+    let k = kernel(st);
+    assert_eq!(check_kernel(&k), Ok(()));
+    let err = CpuC
+        .lower_kernel(&k)
+        .expect_err("an asynchronous release is not lowered");
+    assert!(format!("{err:?}").contains("ReleaseAsyncGlobal"), "{err:?}");
+}

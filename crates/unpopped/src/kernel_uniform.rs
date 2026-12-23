@@ -607,6 +607,7 @@ impl Walk<'_> {
             } => self.handle_site(handle, *nonuniform)?,
             Stmt::Store { .. }
             | Stmt::SurfaceStore { .. }
+            | Stmt::ReleaseAsyncGlobal { .. }
             | Stmt::MarkedStore { .. }
             | Stmt::AtomicStore { .. }
             | Stmt::LaunchGrid { .. }

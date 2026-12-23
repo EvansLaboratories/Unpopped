@@ -498,6 +498,18 @@ impl<'a> Walk<'a> {
             }
             // reads the buffer's shape, not a texel
             Stmt::ImageQuery { .. } => {}
+            Stmt::ReleaseAsyncGlobal {
+                kind, place, value, ..
+            } => {
+                for e in value {
+                    self.pure_calls(e);
+                }
+                if matches!(kind, crate::kernel::ReleaseAsyncKind::Add) {
+                    self.rmw(place);
+                } else {
+                    self.write(place);
+                }
+            }
             Stmt::SurfaceStore {
                 buffer,
                 coords,

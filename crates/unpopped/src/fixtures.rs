@@ -29,8 +29,8 @@ use crate::kernel::{
     ImageQueryKind, KernelError, KernelFn, L1Eviction, L2Eviction, LaneRelation, LaunchStream,
     LocalDecl, LocalGroup, Major, MbarClusterOp, MbarClusterTarget, MemoryOrder, Module,
     OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase, PtrCompareOp, PtrExpr,
-    SampleAddress, SampleFilter, Stmt, SurfaceBoundary, Swizzle, TargetBody, Tcgen05CpShape,
-    TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
+    ReleaseAsyncKind, SampleAddress, SampleFilter, Stmt, SurfaceBoundary, Swizzle, TargetBody,
+    Tcgen05CpShape, TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
 };
 use crate::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
@@ -180,6 +180,7 @@ variants! {
     Sample { .. },
     ImageQuery { .. },
     SurfaceStore { .. },
+    ReleaseAsyncGlobal { .. },
     MatVec { .. },
     OuterAccumulate { .. },
     ProxyFence { .. },
@@ -825,6 +826,23 @@ fn surface_store() -> KernelFn {
             layer: None,
             value: vec![c(1.0)],
             boundary: SurfaceBoundary::Clamp,
+        }],
+    )
+}
+
+/// `ReleaseAsyncGlobal`: an asynchronous add with release ordering to a global buffer element (NVIDIA only; the interpreter
+/// refuses it).
+fn release_async_global() -> KernelFn {
+    kernel(
+        "release_async_global",
+        I32,
+        Some((I32, BufferRole::ReadWrite)),
+        &[],
+        vec![Stmt::ReleaseAsyncGlobal {
+            kind: ReleaseAsyncKind::Add,
+            place: buf0(),
+            value: vec![ScalarExpr::ConstInt(1, I32)],
+            scope: Scope::Device,
         }],
     )
 }
@@ -2497,6 +2515,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("Sample", k(sample())),
         ("ImageQuery", k(image_query())),
         ("SurfaceStore", k(surface_store())),
+        ("ReleaseAsyncGlobal", k(release_async_global())),
         ("MatVec", k(mat_vec())),
         ("OuterAccumulate", k(outer_accumulate())),
         ("ProxyFence", k(proxy_fence())),
@@ -2901,7 +2920,7 @@ mod tests {
         // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `ImageQuery` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            126,
+            127,
             "the Stmt variants this list was written for"
         );
     }

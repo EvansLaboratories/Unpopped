@@ -323,6 +323,11 @@ impl Emitter<'_> {
             Stmt::AtomicRmwL2 { .. } => {
                 return Err(refuse("an AtomicRmwL2 is lowered only by an NVIDIA emitter"));
             }
+            Stmt::ReleaseAsyncGlobal { .. } => {
+                return Err(refuse(
+                    "a ReleaseAsyncGlobal is lowered only by an NVIDIA emitter",
+                ));
+            }
             Stmt::SurfaceStore { .. } => {
                 return Err(refuse("a SurfaceStore is lowered only by an NVIDIA emitter"));
             }
