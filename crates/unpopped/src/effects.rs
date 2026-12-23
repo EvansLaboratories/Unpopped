@@ -783,6 +783,14 @@ impl<'a> Walk<'a> {
                 coords,
                 bar,
                 ..
+            }
+            | Stmt::CopyTensorMulticast {
+                dst,
+                src,
+                map,
+                coords,
+                bar,
+                ..
             } => {
                 self.tensor_read(*src, map, coords);
                 self.write(dst);

@@ -871,6 +871,7 @@ fn check_sync_stmt(
         Stmt::AsyncCopyArrive { .. } => mbar::check_mbar(k, st, sc)?,
         Stmt::BulkCommit | Stmt::BulkWait { .. } => {}
         Stmt::CopyTensor { .. }
+        | Stmt::CopyTensorMulticast { .. }
         | Stmt::PrefetchTensor { .. }
         | Stmt::CopyTensorStore { .. }
         | Stmt::GatherTensor { .. }
@@ -1396,6 +1397,7 @@ fn check_stmt(
         | Stmt::MbarCluster { .. }
         | Stmt::CopyUnpack { .. }
         | Stmt::CopyTensor { .. }
+        | Stmt::CopyTensorMulticast { .. }
         | Stmt::PrefetchTensor { .. }
         | Stmt::CopyTensorStore { .. }
         | Stmt::GatherTensor { .. }

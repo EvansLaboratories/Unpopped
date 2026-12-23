@@ -3032,6 +3032,37 @@ pub enum Stmt {
         #[serde(default)]
         l2: Option<L2Eviction>,
     },
+    /// [`Stmt::CopyTensor`] with `.multicast::cluster`: the tile is copied to the same offset as `dst` in the shared
+    /// memory of every block of the cluster that `cta_mask` names (bit `i` for cluster rank `i`), and the completion is
+    /// signalled on the `mbarrier` at the same offset as `bar` in each of them. `mask32` picks the 32-bit mask form;
+    /// `false` is the 16-bit one (an emitter passes the low 16 bits). Every other field is as [`Stmt::CopyTensor`]'s. The
+    /// launch must name cluster dimensions, and the program supplies the mask.
+    ///
+    /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
+    /// emulation.
+    CopyTensorMulticast {
+        /// The first destination element, by this block's own: a `Shared` allocation place of the source buffer's element type.
+        dst: Place,
+        /// The buffer parameter the tensor map describes.
+        src: u32,
+        /// The first element of the tensor map: a place of a readable 64-bit global buffer.
+        map: Place,
+        /// Where the tile starts, as in [`Stmt::CopyTensor`].
+        coords: Vec<ScalarExpr>,
+        /// The `mbarrier` (a `Shared` 64-bit element) the copy completes on.
+        bar: Place,
+        /// The im2col offsets, as in [`Stmt::CopyTensor`]; empty for the tile mode.
+        #[serde(default)]
+        im2col_offsets: Vec<ScalarExpr>,
+        /// An L2 eviction priority, as in [`Stmt::CopyTensor`].
+        #[serde(default)]
+        l2: Option<L2Eviction>,
+        /// Which blocks of the cluster receive it: a `U32` expression.
+        cta_mask: ScalarExpr,
+        /// The 32-bit form (`false`, the default, is the 16-bit one).
+        #[serde(default)]
+        mask32: bool,
+    },
     /// Ask for one tile of a tensor to be brought into the L2 cache, with the tensor map and coordinates of a
     /// [`Stmt::CopyTensor`] (`cp.async.bulk.prefetch.tensor.{1d..5d}.L2.global`; ROADMAP U82). It changes no value
     /// and completes on nothing. **Only an NVIDIA emitter lowers it**: the interpreter and `unpopped-cpu-c` refuse it

@@ -167,6 +167,9 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
             Some("a multicast tcgen05.commit (Stmt::Tcgen05CommitMulticast)")
         }
         Stmt::CopyTensor { .. } => Some("a tensor-map copy (Stmt::CopyTensor)"),
+        Stmt::CopyTensorMulticast { .. } => {
+            Some("a multicast tensor-map copy (Stmt::CopyTensorMulticast)")
+        }
         Stmt::PrefetchTensor { .. } => Some("a tensor-map prefetch (Stmt::PrefetchTensor)"),
         Stmt::CopyTensorStore { .. } => Some("a tensor-map store (Stmt::CopyTensorStore)"),
         Stmt::GatherTensor { .. } => Some("a four-row tensor-map gather (Stmt::GatherTensor)"),

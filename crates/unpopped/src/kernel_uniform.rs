@@ -638,6 +638,7 @@ impl Walk<'_> {
             | Stmt::MbarCluster { .. }
             | Stmt::CopyUnpack { .. }
             | Stmt::CopyTensor { .. }
+            | Stmt::CopyTensorMulticast { .. }
             | Stmt::PrefetchTensor { .. }
             | Stmt::CopyTensorStore { .. }
             | Stmt::GatherTensor { .. }

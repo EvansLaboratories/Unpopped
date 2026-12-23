@@ -28,6 +28,7 @@ enum Map {
 pub(super) fn check_tensor_map(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     match st {
         Stmt::CopyTensor { .. } => check_load(k, st, sc),
+        Stmt::CopyTensorMulticast { .. } => check_copy_tensor_multicast(k, st, sc),
         Stmt::PrefetchTensor {
             src, map, coords, ..
         } => {
@@ -90,6 +91,50 @@ fn check_load(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     }
     if elem_bits(shared_elem(k, bar, sc)?) != 64 {
         return Err(refuse("a barrier whose elements are not 64 bits"));
+    }
+    Ok(())
+}
+
+/// A `CopyTensorMulticast`: the `CopyTensor` rules, a launch that names clusters and a `U32` mask.
+pub(super) fn check_copy_tensor_multicast(
+    k: &KernelFn,
+    st: &Stmt,
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let Stmt::CopyTensorMulticast {
+        dst,
+        src,
+        map,
+        coords,
+        bar,
+        im2col_offsets,
+        l2,
+        cta_mask,
+        ..
+    } = st
+    else {
+        unreachable!("check_copy_tensor_multicast is called for CopyTensorMulticast");
+    };
+    if !super::mbar::names_clusters(k)? {
+        return Err(refuse(
+            "a multicast tensor-map copy in a launch that does not name clusters",
+        ));
+    }
+    check_load(
+        k,
+        &Stmt::CopyTensor {
+            dst: dst.clone(),
+            src: *src,
+            map: map.clone(),
+            coords: coords.clone(),
+            bar: bar.clone(),
+            im2col_offsets: im2col_offsets.clone(),
+            l2: *l2,
+        },
+        sc,
+    )?;
+    if !super::mbar::is_u32(k, cta_mask, sc)? {
+        return Err(refuse("a multicast mask that is not U32"));
     }
     Ok(())
 }
