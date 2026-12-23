@@ -2189,7 +2189,14 @@ impl<'a> Machine<'a> {
             coord: &coord,
         };
         if self.k.fast_math {
-            return eval(&fast_math_reading(e, dtype), &ev);
+            return eval(&fast_math_reading(e, dtype, true), &ev);
+        }
+        // the module's f32 denormal mode Ftz flushes as an operation's own `ftz` does, with no approximation
+        if self
+            .module
+            .is_some_and(|m| m.numerics.f32 == crate::kernel::DenormMode::Ftz)
+        {
+            return eval(&fast_math_reading(e, dtype, false), &ev);
         }
         eval(e, &ev)
     }
@@ -2981,14 +2988,14 @@ fn packed_bytes(words: &[u128], width: u32) -> Vec<u8> {
 
 /// `e` as a [`KernelFn::fast_math`](crate::kernel::KernelFn::fast_math) function reads it: each qualifiable operation on `f32`
 /// operands, without a `Qualified` of its own, gets `ftz`, and `approx` where the operation takes it. `dtype` types the leaves.
-fn fast_math_reading(e: &ScalarExpr, dtype: ElementKind) -> ScalarExpr {
+fn fast_math_reading(e: &ScalarExpr, dtype: ElementKind, approx: bool) -> ScalarExpr {
     // a node that already states its qualifiers keeps them: only what is under it is read again
     if let ScalarExpr::Qualified(x, n) = e {
-        let inner = map_children(x, &mut |c| Ok::<_, ()>(fast_math_reading(c, dtype)))
+        let inner = map_children(x, &mut |c| Ok::<_, ()>(fast_math_reading(c, dtype, approx)))
             .unwrap_or_else(|()| unreachable!("the reading never fails"));
         return ScalarExpr::Qualified(Box::new(inner), *n);
     }
-    let node = map_children(e, &mut |c| Ok::<_, ()>(fast_math_reading(c, dtype)))
+    let node = map_children(e, &mut |c| Ok::<_, ()>(fast_math_reading(c, dtype, approx)))
         .unwrap_or_else(|()| unreachable!("the reading never fails"));
     let Some((op, _)) = crate::ir::QualOp::of(&node) else {
         return node;
@@ -2998,7 +3005,7 @@ fn fast_math_reading(e: &ScalarExpr, dtype: ElementKind) -> ScalarExpr {
     }
     let n = crate::ir::Numerics {
         ftz: true,
-        approx: op.takes_approx(),
+        approx: approx && op.takes_approx(),
         ..Default::default()
     };
     ScalarExpr::Qualified(Box::new(node), n)

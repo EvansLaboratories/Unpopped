@@ -18,6 +18,7 @@ use crate::types::Ty;
 /// A [`KernelTrap`]: `Malformed` if [`check_module`] refuses the module.
 pub fn run_module(m: &Module, entry: u32, args: &mut [KernelArg]) -> Result<(), KernelTrap> {
     check_module(m, entry).map_err(KernelTrap::Malformed)?;
+    refuse_unflushable_modes(m)?;
     let hoisted = crate::kernel_extern_pure::hoist_extern_pure(m).map_err(KernelTrap::Malformed)?;
     let m = hoisted.as_ref();
     let k = &m.fns[entry as usize];
@@ -31,6 +32,18 @@ pub fn run_module(m: &Module, entry: u32, args: &mut [KernelArg]) -> Result<(), 
     }
     check_restrict_bindings(k, args)?;
     Machine::new(k, args, None).with_module(m, entry).run_body()
+}
+
+/// The interpreter flushes `f32` only: a module that asks for a flush at `f16` or `f64` is refused by name, not run
+/// unflushed.
+pub(super) fn refuse_unflushable_modes(m: &Module) -> Result<(), KernelTrap> {
+    use crate::kernel::DenormMode::Ftz;
+    if m.numerics.f16 == Ftz || m.numerics.f64 == Ftz {
+        return Err(KernelTrap::Unsupported(
+            "a module whose f16 or f64 denormal mode is Ftz: the interpreter flushes f32 only",
+        ));
+    }
+    Ok(())
 }
 
 /// `f(a, b)` for the module function `callee`, on a machine of its own with no threads, memory or launch: what a
