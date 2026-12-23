@@ -54,35 +54,9 @@ fn sub_store(col: i64, count: u32) -> Stmt {
     }
 }
 
-/// Zero the whole lane, then write a two-column sub-range at `first` and a one-column sub-range at `second`.
-fn kernel(first: i64, second: i64) -> KernelFn {
-    let t10 = ScalarExpr::Mul(Box::new(tid()), Box::new(u(10)));
-    let plus = |k: i64| ScalarExpr::Add(Box::new(t10.clone()), Box::new(u(k)));
-    let mut body = vec![
-        thread0(Stmt::Tcgen05Alloc { d: 0, ncols: COLS }),
-        Stmt::barrier(Scope::Block),
-    ];
-    body.extend((0..COLS).map(|c| store(1, c.into(), u(0))));
-    body.extend([
-        Stmt::Tcgen05St {
-            dst: 0,
-            col: u(0),
-            count: COLS,
-            src: 1,
-            shape: TmemShape::L32B32,
-            pack: false,
-        },
-        Stmt::Tcgen05WaitSt,
-        Stmt::barrier(Scope::Block),
-        store(2, 0, plus(1)),
-        store(2, 1, plus(2)),
-        sub_store(first, 2),
-        Stmt::Tcgen05WaitSt,
-        Stmt::barrier(Scope::Block),
-        store(2, 0, plus(3)),
-        sub_store(second, 1),
-        Stmt::Tcgen05WaitSt,
-        Stmt::barrier(Scope::Block),
+/// Read the whole lane back into private memory, then copy it to the output row of this thread.
+fn read_back() -> Vec<Stmt> {
+    vec![
         Stmt::Tcgen05Ld {
             src: 0,
             col: u(0),
@@ -116,6 +90,41 @@ fn kernel(first: i64, second: i64) -> KernelFn {
                 },
             ]),
         },
+    ]
+}
+
+/// Zero the whole lane, then write a two-column sub-range at `first` and a one-column sub-range at `second`.
+fn kernel(first: i64, second: i64) -> KernelFn {
+    let t10 = ScalarExpr::Mul(Box::new(tid()), Box::new(u(10)));
+    let plus = |k: i64| ScalarExpr::Add(Box::new(t10.clone()), Box::new(u(k)));
+    let mut body = vec![
+        thread0(Stmt::Tcgen05Alloc { d: 0, ncols: COLS }),
+        Stmt::barrier(Scope::Block),
+    ];
+    body.extend((0..COLS).map(|c| store(1, c.into(), u(0))));
+    body.extend([
+        Stmt::Tcgen05St {
+            dst: 0,
+            col: u(0),
+            count: COLS,
+            src: 1,
+            shape: TmemShape::L32B32,
+            pack: false,
+        },
+        Stmt::Tcgen05WaitSt,
+        Stmt::barrier(Scope::Block),
+        store(2, 0, plus(1)),
+        store(2, 1, plus(2)),
+        sub_store(first, 2),
+        Stmt::Tcgen05WaitSt,
+        Stmt::barrier(Scope::Block),
+        store(2, 0, plus(3)),
+        sub_store(second, 1),
+        Stmt::Tcgen05WaitSt,
+        Stmt::barrier(Scope::Block),
+    ]);
+    body.extend(read_back());
+    body.extend([
         Stmt::barrier(Scope::Block),
         thread0(Stmt::Tcgen05Dealloc { d: 0, ncols: COLS }),
     ]);

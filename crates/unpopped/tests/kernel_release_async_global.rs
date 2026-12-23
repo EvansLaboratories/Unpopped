@@ -112,6 +112,10 @@ fn widths_scopes_roles_and_element_types_are_held_to_what_each_form_takes() {
     )
     .with_launch(LaunchShape::new([1, 1, 1], [1, 1, 1]));
     assert_eq!(check_kernel(&two), Ok(()));
+    refused_forms();
+}
+
+fn refused_forms() {
     // a block scope, a read-only buffer, an add with two values, a store of three values
     assert!(refused(check_kernel(&kernel(
         U32,
@@ -139,6 +143,10 @@ fn widths_scopes_roles_and_element_types_are_held_to_what_each_form_takes() {
         BufferRole::Write,
         vec![op(ReleaseAsyncKind::Add, 1, Scope::Device)]
     ))));
+    add_element_types();
+}
+
+fn add_element_types() {
     // an add on a signed 32-bit element is admitted; on a float it is not
     let signed = KernelFn::new(
         "s",
