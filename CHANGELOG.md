@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.158.0` — **BREAKING** `Stmt::ReleaseAsyncGlobal`, an asynchronous release store or add to a global buffer element
+
+A new `Stmt` variant `ReleaseAsyncGlobal { kind, place, value, scope }` with `ReleaseAsyncKind::{Store, Add}`: a store of one, two or four values, or an add of one value, to a global buffer element with release ordering at `Device` or `System` scope. Only an NVIDIA emitter lowers it; the interpreter and `unpopped-cpu-c` refuse it by name. Code that matches `Stmt` exhaustively must add the arm. ROADMAP U92 notes the forms that are not modelled.
+
+`tests/kernel_tcgen05_subslice.rs` writes a two-column and a one-column sub-range of a tensor-memory lane through `Stmt::Tcgen05St` at integer column offsets and reads the whole lane back, comparing with a hand-written array; a mutant that moves the offset by one column differs. No new statement.
+
+---
+
 ## `0.157.1` — `AccessMark::L2`, an L2 eviction priority on a marked load or store
 
 A new variant of the non-exhaustive `AccessMark`: `L2(L2Eviction)`, a program-supplied L2 eviction priority on a `MarkedLoad` or `MarkedStore` of a buffer element. It is a hint that changes no value; it is carried alone (not with a cache operator or an L1 priority) and a `MarkedMaskedLoad` does not take it. Only an NVIDIA emitter lowers it; the interpreter and `unpopped-cpu-c` refuse the statement by name. ROADMAP U102 notes it.
