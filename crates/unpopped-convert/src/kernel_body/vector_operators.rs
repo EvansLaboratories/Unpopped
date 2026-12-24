@@ -142,16 +142,7 @@ impl<'s, 't> Walker<'s, 't> {
             "parenthesized_expression" => n
                 .named_child(0)
                 .map_or(Operand::Unknown, |x| self.operand(x, depth + 1)),
-            // a read of a vector in memory: only its type is wanted, so what the probe emitted is dropped
-            "subscript_expression" | "pointer_expression" if !self.has_effects(n) => {
-                let (locals, hoisted) = (self.locals.len(), self.hoisted.len());
-                let target = self.vector_target(n).ok().flatten();
-                self.locals.truncate(locals);
-                self.hoisted.truncate(hoisted);
-                target.map_or(Operand::Unknown, |(p, _)| {
-                    Operand::Vector(p.pointee, p.lanes)
-                })
-            }
+            "subscript_expression" | "pointer_expression" => self.memory_operand(n),
             // a lane of a vector (`v.x`)
             "field_expression" => match n.child_by_field_name("argument") {
                 Some(a) if matches!(self.operand(a, depth + 1), Operand::Vector(..)) => {
@@ -159,39 +150,57 @@ impl<'s, 't> Walker<'s, 't> {
                 }
                 _ => Operand::Unknown,
             },
-            "call_expression" => {
-                let Some(f) = n.child_by_field_name("function") else {
-                    return Operand::Unknown;
-                };
-                let callee = text(f, self.src);
-                callee
-                    .strip_prefix("make_")
-                    .and_then(vector_type)
-                    .or_else(|| {
-                        let func = self.functions.get(self.short_callee(callee))?;
-                        self.returned_vector(*func)
-                    })
-                    .map_or(Operand::Unknown, |(e, k)| Operand::Vector(e, k))
-            }
-            "binary_expression" => {
-                let Some((l, op, r)) = self.operator_parts(n) else {
-                    return Operand::Unknown;
-                };
-                let operands = [self.operand(l, depth + 1), self.operand(r, depth + 1)];
-                if operands == [Operand::Scalar; 2] {
-                    return Operand::Scalar;
-                }
-                let mut results = self
-                    .operators_fitting(&format!("operator{op}"), operands)
-                    .into_iter()
-                    .map(|f| self.returned_vector(f));
-                match results.next() {
-                    Some(Some((e, k))) if results.all(|x| x == Some((e, k))) => {
-                        Operand::Vector(e, k)
-                    }
-                    _ => Operand::Unknown,
-                }
-            }
+            "call_expression" => self.call_operand(n),
+            "binary_expression" => self.binary_operand(n, depth),
+            _ => Operand::Unknown,
+        }
+    }
+
+    /// A read of a vector in memory: only its type is wanted, so what the probe emitted is dropped.
+    fn memory_operand(&mut self, n: Node<'_>) -> Operand {
+        if self.has_effects(n) {
+            return Operand::Unknown;
+        }
+        let (locals, hoisted) = (self.locals.len(), self.hoisted.len());
+        let target = self.vector_target(n).ok().flatten();
+        self.locals.truncate(locals);
+        self.hoisted.truncate(hoisted);
+        target.map_or(Operand::Unknown, |(p, _)| {
+            Operand::Vector(p.pointee, p.lanes)
+        })
+    }
+
+    /// `make_<type>(...)`, or a call to a function of this source that returns a vector.
+    fn call_operand(&self, n: Node<'_>) -> Operand {
+        let Some(f) = n.child_by_field_name("function") else {
+            return Operand::Unknown;
+        };
+        let callee = text(f, self.src);
+        callee
+            .strip_prefix("make_")
+            .and_then(vector_type)
+            .or_else(|| {
+                let func = self.functions.get(self.short_callee(callee))?;
+                self.returned_vector(*func)
+            })
+            .map_or(Operand::Unknown, |(e, k)| Operand::Vector(e, k))
+    }
+
+    /// The result of a nested `l op r`, known when every operator fitting its operands returns the same vector type.
+    fn binary_operand(&mut self, n: Node<'_>, depth: usize) -> Operand {
+        let Some((l, op, r)) = self.operator_parts(n) else {
+            return Operand::Unknown;
+        };
+        let operands = [self.operand(l, depth + 1), self.operand(r, depth + 1)];
+        if operands == [Operand::Scalar; 2] {
+            return Operand::Scalar;
+        }
+        let mut results = self
+            .operators_fitting(&format!("operator{op}"), operands)
+            .into_iter()
+            .map(|f| self.returned_vector(f));
+        match results.next() {
+            Some(Some((e, k))) if results.all(|x| x == Some((e, k))) => Operand::Vector(e, k),
             _ => Operand::Unknown,
         }
     }
