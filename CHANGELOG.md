@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.162.5` — Fixed: the cpu-c exactness probe harness no longer fails with "Text file busy"
+
+The test helper `compiler_version` compiled and ran the same `version.exe` from two parallel tests, which raced into ETXTBSY on Linux (seen on the msrv job of #946). It now runs once per process behind a `OnceLock`. Test-only change; no library behaviour moves.
+
+---
+
 ## `0.162.4` — `BitcastPacked` to `F32Strict` lanes
 
 `types::bitcast_lane` spells a `BitcastPacked` into `F32Strict` lanes, as it does into `F32` lanes, so `unpopped-cpu-c` and the

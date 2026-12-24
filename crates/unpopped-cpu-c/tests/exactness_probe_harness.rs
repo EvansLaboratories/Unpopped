@@ -203,7 +203,15 @@ fn measure(c: &Case, g: &GeneratedKernel, flush: bool) -> Option<ExactnessVerdic
 }
 
 /// The host compiler's own version string, from a program it compiles.
+///
+/// Computed once per process: the tests run in parallel, and two of them rewriting and running the
+/// same `version.exe` raced into "Text file busy" (ETXTBSY) on Linux.
 fn compiler_version() -> Option<String> {
+    static VERSION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    VERSION.get_or_init(compiler_version_uncached).clone()
+}
+
+fn compiler_version_uncached() -> Option<String> {
     let compiler = cc::find_compiler()?;
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("probe_harness");
     std::fs::create_dir_all(&dir).unwrap();
