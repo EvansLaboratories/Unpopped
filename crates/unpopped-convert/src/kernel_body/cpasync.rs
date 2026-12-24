@@ -5,6 +5,8 @@
 //!
 //! - `cp.async.cg.shared.global.L2::128B [%d], [%s], N, %n` (the **fill-zero** form): `valid` = `%n` bytes / element size, so
 //!   a zero count reads nothing and zero-fills.
+//! - `__pipeline_memcpy_async(dst, src, 4|8|16)`, `__pipeline_commit()` and `__pipeline_wait_prior(N)` are the same three
+//!   statements (the plain `cp.async.ca` copy); the zero-fill fourth argument declines.
 //! - `{ .reg .pred p; setp.ne.b32 p, %k, 0; @p cp.async... [%d], [%s], N; }` (the **no-fill** form): `If(%k != 0)` around the
 //!   copy, so a false predicate leaves the destination untouched.
 
@@ -110,8 +112,8 @@ impl<'s, 't> Walker<'s, 't> {
         ) else {
             return self.not_yet(e, format!("the asm template `{}`", words.join(" ")));
         };
-        let (alloc, dp, buffer, sp, bytes) =
-            self.cp_async_endpoints(e, dst.value, src.value, size.value)?;
+        let bytes = self.cp_async_bytes(e, size.value)?;
+        let (alloc, dp, buffer, sp) = self.cp_async_endpoints(e, dst.value, src.value)?;
         let (elem, esize) = self.cp_async_elem(e, alloc, bytes)?;
         let valid = match rest.get(3).and_then(|w| operand(w)) {
             Some(o) => Some(self.cp_async_valid(o.value, esize)?),
@@ -134,20 +136,8 @@ impl<'s, 't> Walker<'s, 't> {
         })
     }
 
-    /// The shared destination, the global source and the literal byte count of a `cp.async`.
-    fn cp_async_endpoints(
-        &mut self,
-        e: Node<'_>,
-        dst: Node<'_>,
-        src: Node<'_>,
-        size: Node<'_>,
-    ) -> R<(u32, PtrVal, u32, PtrVal, i64)> {
-        let (Some(dp), Some(sp)) = (self.ptr_expr(dst)?, self.ptr_expr(src)?) else {
-            return self.not_yet(
-                e,
-                "a `cp.async` whose operands are not shared/global pointers",
-            );
-        };
+    /// The literal byte count of a `cp.async` template.
+    fn cp_async_bytes(&mut self, e: Node<'_>, size: Node<'_>) -> R<i64> {
         let size_text = text(size, self.src).trim();
         // a leading `0` is octal in C: declined by name
         if size_text.len() > 1 && size_text.starts_with('0') {
@@ -156,13 +146,116 @@ impl<'s, 't> Walker<'s, 't> {
                 format!("a `cp.async` byte count `{size_text}` with a leading 0 (octal in C)"),
             );
         }
-        let Ok(bytes) = size_text.parse::<i64>() else {
-            return self.not_yet(e, "a `cp.async` whose byte count is not a literal");
+        match size_text.parse::<i64>() {
+            Ok(bytes) => Ok(bytes),
+            Err(_) => self.not_yet(e, "a `cp.async` whose byte count is not a literal"),
+        }
+    }
+
+    /// The shared destination and the global source of a `cp.async`.
+    fn cp_async_endpoints(
+        &mut self,
+        e: Node<'_>,
+        dst: Node<'_>,
+        src: Node<'_>,
+    ) -> R<(u32, PtrVal, u32, PtrVal)> {
+        let (Some(dp), Some(sp)) = (self.ptr_expr(dst)?, self.ptr_expr(src)?) else {
+            return self.not_yet(
+                e,
+                "a `cp.async` whose operands are not shared/global pointers",
+            );
         };
         let (PBase::Alloc(alloc), PBase::Buffer(buffer)) = (dp.base, sp.base) else {
             return self.not_yet(e, "a `cp.async` that is not shared-from-global");
         };
-        Ok((alloc, dp, buffer, sp, bytes))
+        Ok((alloc, dp, buffer, sp))
+    }
+
+    /// `__pipeline_memcpy_async`, `__pipeline_commit` or `__pipeline_wait_prior` as a statement. `None` for any other callee,
+    /// or a function of that name the source defines itself.
+    pub(super) fn pipeline_statement(
+        &mut self,
+        call: Node<'_>,
+        callee: &str,
+        out: &mut Vec<Stmt>,
+    ) -> Option<R<()>> {
+        if !matches!(
+            callee,
+            "__pipeline_memcpy_async" | "__pipeline_commit" | "__pipeline_wait_prior"
+        ) || self.defines(callee)
+        {
+            return None;
+        }
+        let args = self.call_args(call);
+        Some(match (callee, args.as_slice()) {
+            ("__pipeline_commit", []) => {
+                out.push(Stmt::AsyncCommit);
+                Ok(())
+            }
+            ("__pipeline_wait_prior", [n]) => self.pipeline_wait(call, *n, out),
+            ("__pipeline_memcpy_async", [dst, src, size]) => {
+                self.pipeline_copy(call, [*dst, *src, *size], out)
+            }
+            _ => self.not_yet(call, format!("a `{callee}` with {} arguments", args.len())),
+        })
+    }
+
+    /// A constant integer argument of a pipeline call.
+    fn pipeline_constant(&mut self, n: Node<'_>) -> R<Option<i128>> {
+        let mark = self.hoisted.len();
+        let e = self.expr(n)?.0;
+        self.hoisted.truncate(mark);
+        Ok(self.launch_fold(&e))
+    }
+
+    fn pipeline_wait(&mut self, call: Node<'_>, n: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
+        let Some(pending) = self
+            .pipeline_constant(n)?
+            .and_then(|v| u32::try_from(v).ok())
+        else {
+            return self.not_yet(
+                call,
+                "a `__pipeline_wait_prior` whose count is not a constant",
+            );
+        };
+        out.push(Stmt::AsyncWait { pending });
+        Ok(())
+    }
+
+    fn pipeline_copy(
+        &mut self,
+        call: Node<'_>,
+        [dst, src, size]: [Node<'_>; 3],
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let Some(bytes @ (4 | 8 | 16)) = self
+            .pipeline_constant(size)?
+            .and_then(|v| i64::try_from(v).ok())
+        else {
+            return self.not_yet(
+                call,
+                "a `__pipeline_memcpy_async` whose byte count is not the constant 4, 8 or 16",
+            );
+        };
+        let (alloc, dp, buffer, sp) = self.cp_async_endpoints(call, dst, src)?;
+        let (elem, esize) = self.cp_async_elem(call, alloc, bytes)?;
+        out.append(&mut self.hoisted);
+        out.push(Stmt::CopyAsync {
+            dst: Place::Alloc {
+                alloc,
+                index: scaled(dp.off, esize),
+            },
+            src: Place::Raw {
+                buffer,
+                byte_offset: sp.off,
+                elem,
+            },
+            elems: u32::try_from(bytes / esize).unwrap_or(0),
+            valid: None,
+            cache: CacheHint::All,
+            l2_prefetch: None,
+        });
+        Ok(())
     }
 
     /// The element type of the destination allocation and its byte size: the copy is in the allocation's own element type, so a
