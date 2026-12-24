@@ -107,7 +107,7 @@ fn directed_allowed(spec: CastSpec) -> bool {
 }
 
 /// Pick the neighbour a directed `mode` wants from the nearest-even result: `down` and `up` are the expressions that
-/// step it one place toward -inf and +inf when it landed on the wrong side, and `x` is the exact source value.
+/// step it one place toward -inf and +inf when it landed on the far side of the exact value, and `x` is the exact source value.
 fn by_mode(mode: RoundMode, x: &str, down: String, up: String) -> String {
     match mode {
         RoundMode::TowardNegInf => down,
@@ -117,7 +117,7 @@ fn by_mode(mode: RoundMode, x: &str, down: String, up: String) -> String {
 }
 
 /// A `float` from `x` rounded in a directed mode: the nearest-even `float`, then one `nextafterf` step when it lies on
-/// the wrong side of the exact source. No `fesetround`; the comparison is exact (a `double` holds any `float`, `int`
+/// the far side of the exact source. No `fesetround`; the comparison is exact (a `double` holds any `float`, `int`
 /// or `unsigned` source; a `long long` source is compared as an integer, guarding the one `float` above its range).
 fn directed_to_f32(x: &str, from: ElementKind, mode: RoundMode) -> Option<String> {
     let y = format!("((float)({x}))");
@@ -137,7 +137,7 @@ fn directed_to_f32(x: &str, from: ElementKind, mode: RoundMode) -> Option<String
     Some(by_mode(mode, x, down, up))
 }
 
-/// The 16-bit pattern `enc(src)` (nearest even), stepped one place in magnitude when it lies on the wrong side of
+/// The 16-bit pattern `enc(src)` (nearest even), stepped one place in magnitude when it lies on the far side of
 /// `src`. `dec` reads a pattern back as a `float`; `src` is a `float` or `double` expression.
 fn directed_to_narrow(src: &str, enc: &str, dec: &str, mode: RoundMode) -> String {
     let r = format!("{enc}({src})");
