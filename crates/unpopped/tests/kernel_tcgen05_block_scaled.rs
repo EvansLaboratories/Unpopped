@@ -234,6 +234,8 @@ fn body(sc: Sc) -> Vec<Stmt> {
         negate_b: false,
         disable_output_lane: [0; 4],
         block_scale: None,
+        a_tmem: None,
+        collector_a: None,
     };
     let main = Stmt::Tcgen05Mma {
         n: sc.n,
@@ -253,6 +255,8 @@ fn body(sc: Sc) -> Vec<Stmt> {
         negate_b: false,
         disable_output_lane: [0; 4],
         block_scale: Some(sc.block_scale()),
+        a_tmem: None,
+        collector_a: None,
     };
     let mut opening = vec![
         Stmt::Tcgen05Alloc {
@@ -778,6 +782,8 @@ fn edit_scale(k: &mut KernelFn, edit: &dyn Fn(&mut Tcgen05BlockScale)) {
             match s {
                 Stmt::Tcgen05Mma {
                     block_scale: Some(bs),
+                    a_tmem: None,
+                    collector_a: None,
                     ..
                 } => edit(bs),
                 Stmt::If { then, .. } => each(&mut then.0, edit),

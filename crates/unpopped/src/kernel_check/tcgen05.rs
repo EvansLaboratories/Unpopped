@@ -67,6 +67,7 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
         negate_a,
         negate_b,
         block_scale,
+        a_tmem,
         ..
     } = st
     else {
@@ -154,8 +155,18 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
             "an accumulator that is not f32 (F32 tensor memory) or f16 (U32 tensor memory words), or i32 (I32 tensor memory) for integer inputs",
         ));
     }
-    check_tile(k, a, tile_ty(*ab), sc)
-        .map_err(|_| refuse("an A tile that is not a Shared place of the input type"))?;
+    if let Some(t) = a_tmem {
+        check_a_tmem(
+            k,
+            t,
+            (*ab, *acc, *m, *d_lane),
+            (a_layout, block_scale.is_some()),
+            sc,
+        )?;
+    } else {
+        check_tile(k, a, tile_ty(*ab), sc)
+            .map_err(|_| refuse("an A tile that is not a Shared place of the input type"))?;
+    }
     check_tile(k, b, tile_ty(bt), sc)
         .map_err(|_| refuse("a B tile that is not a Shared place of the input type"))?;
     // the tcgen05 descriptor's leading field is 15 bits (PTX ISA 9.5 9.7.18.4.1): twice the wgmma range
@@ -166,7 +177,9 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
             "an m other than 128 (d_lane 0) or 64 (d_lane 0 or 16)",
         ));
     }
-    check_layout(k, a, a_layout, *m as usize, max_lbo, bytes(*ab)).map_err(refuse)?;
+    if a_tmem.is_none() {
+        check_layout(k, a, a_layout, *m as usize, max_lbo, bytes(*ab)).map_err(refuse)?;
+    }
     check_layout(k, b, b_layout, *n as usize, max_lbo, bytes(bt)).map_err(refuse)?;
     check_int(k, d_col, sc)?;
     check_int(k, scale_d, sc)?;
@@ -180,6 +193,36 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
         )?;
     }
     Ok(())
+}
+
+/// `A` from tensor memory (`[a-tmem]`): the dense one-block `.kind::f16` form only, see [`crate::kernel::Tcgen05ATmem`].
+fn check_a_tmem(
+    k: &KernelFn,
+    t: &crate::kernel::Tcgen05ATmem,
+    (ab, acc, m, d_lane): (ElementKind, ElementKind, u32, u32),
+    (a_layout, scaled): (&OperandLayout, bool),
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    if !matches!(ab, ElementKind::F16 | ElementKind::Bf16) || acc != ElementKind::F32 {
+        return Err(refuse(
+            "a tensor-memory A other than f16 or bf16 operands with an f32 accumulator",
+        ));
+    }
+    if m != 128 || d_lane != 0 {
+        return Err(refuse("a tensor-memory A with an m other than 128"));
+    }
+    if scaled {
+        return Err(refuse("a tensor-memory A in a block-scaled product"));
+    }
+    if *a_layout != OperandLayout::RowMajor {
+        return Err(refuse("a tensor-memory A with an operand layout"));
+    }
+    if check_tmem(k, t.alloc)? != ElementKind::U32 {
+        return Err(refuse(
+            "a tensor-memory A in an allocation that is not U32 words",
+        ));
+    }
+    check_int(k, &t.col, sc)
 }
 
 /// The two-block form (`.cta_group::2`, ROADMAP U85): the shapes of PTX ISA 9.5 Tables 50 and 65, a launch whose
@@ -240,6 +283,8 @@ fn check_mma_pair(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError
         negate_b: *negate_b,
         disable_output_lane: [0; 4],
         block_scale: None,
+        a_tmem: None,
+        collector_a: None,
     };
     check_mma(k, &share, sc)
 }

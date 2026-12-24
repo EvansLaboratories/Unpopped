@@ -48,6 +48,8 @@ fn tcgen05() -> Stmt {
         negate_b: false,
         disable_output_lane: [0; 4],
         block_scale: None,
+        a_tmem: None,
+        collector_a: None,
     }
 }
 

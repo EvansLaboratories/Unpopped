@@ -324,11 +324,18 @@ impl Machine<'_> {
             b_ty,
             disable_output_lane,
             block_scale,
+            a_tmem,
+            collector_a,
             ..
         } = st
         else {
             unreachable!("tcgen05_mma is called for a Tcgen05Mma");
         };
+        if a_tmem.is_some() || collector_a.is_some() {
+            return Err(KernelTrap::Unsupported(
+                "tcgen05.mma with A in tensor memory or a .collector::a usage (NVIDIA only; the interpreter does not run it)",
+            ));
+        }
         let (n, d) = (*n as usize, *d);
         self.require_tmem(d)?;
         let cols = self.tmem_columns(d);

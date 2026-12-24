@@ -1132,6 +1132,36 @@ pub enum Tcgen05ScaleKind {
     Mxf4Nvf4,
 }
 
+/// `A` of a [`Stmt::Tcgen05Mma`] read from tensor memory (`[a-tmem]`, PTX ISA 9.5 9.7.18.10.10.1): the `U32` `Tensor`
+/// allocation `alloc` from column `col` (an integer expression). Admitted: the dense one-block form (`m` 128, `d_lane` 0)
+/// of `.kind::f16` (`F16` or `Bf16` operands, an `F32` accumulator), row-major, not block-scaled and not negated through
+/// a layout. Each lane holds one row of `A`, its 16 elements packed two to a 32-bit column, K ascending, the even element
+/// in the low half (one source: CUTLASS `mma_traits_sm100_frag.hpp`, `tmem_frg` with a 16-bit value in a 16-bit
+/// storage; the PTX ISA text states no packing for a 16-bit `A`). The allocation must be at least `col + 8` columns.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tcgen05ATmem {
+    /// The `Tensor` allocation (index into [`KernelFn::allocs`]) holding `A`.
+    pub alloc: u32,
+    /// The first column of `A`. An integer expression.
+    pub col: ScalarExpr,
+}
+
+/// The collector-buffer usage of `A` in a [`Stmt::Tcgen05Mma`] (`.collector::a::fill`, `::use`, `::lastuse`, `::discard`,
+/// PTX ISA 9.5 9.7.18.10.10.1). It is a hint about a buffer that caches `A`: `Fill` reads `A` into it, `Use` reads it from
+/// there (a previous `Fill` must still be valid), `LastUse` reads it and then lets it go, `Discard` lets it go. No form of
+/// `Tcgen05Mma` here is `.ws`; the `.ws` collector forms are not built (ROADMAP U117).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tcgen05CollectorOp {
+    /// `.collector::a::fill`.
+    Fill,
+    /// `.collector::a::use`.
+    Use,
+    /// `.collector::a::lastuse`.
+    LastUse,
+    /// `.collector::a::discard`, the default.
+    Discard,
+}
+
 /// The block-scaling operands of a [`Stmt::Tcgen05Mma`] (PTX ISA 9.5 9.7.18.10.7): `D = (A * scale_A) . (B * scale_B) + D`,
 /// the scale matrices living in tensor memory. Each row of `A` and each column of `B` is cut into `vec` chunks of
 /// `K / vec` elements and chunk `c` of a row (column) is multiplied by the row's (column's) scale `c`.
@@ -2625,6 +2655,17 @@ pub enum Stmt {
         /// [`Tcgen05BlockScale`] for what is modelled.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         block_scale: Option<Tcgen05BlockScale>,
+        /// `A` from **tensor memory** (`tcgen05.mma ... [a-tmem], b-desc, ...`): `None` (the default) reads `A` from the
+        /// `Shared` tile `a`. With `Some`, `a` is not read (give it as `Place::Alloc` of the same allocation, index 0) and
+        /// `a_layout` is `RowMajor`. See [`Tcgen05ATmem`] for the shapes admitted. **NVIDIA only: the interpreter and every
+        /// emitter that does not print it refuse it by name.**
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a_tmem: Option<Tcgen05ATmem>,
+        /// The `.collector::a::*` usage of `A` (PTX ISA 9.5 9.7.18.10.10.1): `None` (the default) is the instruction's
+        /// default, [`Tcgen05CollectorOp::Discard`]. **NVIDIA only: the interpreter and every emitter that does not print it
+        /// refuse it by name.**
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collector_a: Option<Tcgen05CollectorOp>,
     },
     /// `tcgen05.mma.cta_group::2` (ROADMAP U85): one matrix multiply and accumulate run jointly by the **two blocks of a
     /// pair**, the blocks whose rank in their cluster differs in the last bit only (PTX ISA 9.5 9.7.18.5.1), `D = A.B` or
