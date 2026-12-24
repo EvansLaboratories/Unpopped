@@ -100,6 +100,8 @@ fn the_wildcard_holds_exactly_the_dtypes_with_no_c_spelling() {
             ElementKind::Fp8E4M3B15,
             // the E5M3 scale (KISS-CLASSIFY-6.1-0022): a stored element, appended last
             ElementKind::F8UE5M3,
+            // `s1z4m11` (KISS-CLASSIFY-6.1-0024): an NVIDIA-only element, no C spelling, declined by name
+            ElementKind::S1Z4M11,
         ],
         "the wildcard set moved. The MX scales (F8E8M0/F8E6M2) are sibling operands \
          rather than element compute dtypes, and the fnuz pair is reserved, the MX element formats (F4E2M1/F6E2M3/F6E3M2) are storage only — none \

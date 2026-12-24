@@ -119,14 +119,14 @@ fn the_vendored_artifacts_are_the_revisions_this_leg_was_written_against() {
         (
             "structure_key_vectors.json",
             VECTORS,
-            43_422_usize,
-            0xb7a7_1028_fbee_5fc2_u64,
+            44_186_usize,
+            0x023f_1895_4a87_faa2_u64,
         ),
         (
             "dtype_manifest.json",
             MANIFEST,
-            4_988_usize,
-            0x4f1b_74fb_c7ba_1405_u64,
+            5_113_usize,
+            0xfd8c_8f8f_0371_0e81_u64,
         ),
     ] {
         assert_eq!(
@@ -279,7 +279,7 @@ fn the_artifact_shape_is_pinned_so_any_new_field_is_loud() {
 #[test]
 fn positive_vectors_round_trip_byte_exact() {
     let vectors = positives();
-    assert_eq!(vectors.len(), 36, "artifact positive-vector count changed");
+    assert_eq!(vectors.len(), 38, "artifact positive-vector count changed");
 
     let mut matched = Vec::new();
     let mut skipped = Vec::new();
@@ -744,13 +744,13 @@ fn target_match_vectors_are_byte_exact() {
 fn the_artifact_scanner_actually_reads_the_vectors() {
     let pos = positives();
     let dec = declines();
-    assert_eq!(pos.len(), 36);
+    assert_eq!(pos.len(), 38);
     assert_eq!(dec.len(), 38);
 
     // Namespaces are tagged and split the way the artifact says.
     let vulkan = pos.iter().filter(|p| p.namespace == "vulkan").count();
     let cuda = pos.iter().filter(|p| p.namespace == "cuda").count();
-    assert_eq!((cuda, vulkan), (35, 1), "namespace split changed");
+    assert_eq!((cuda, vulkan), (37, 1), "namespace split changed");
 
     // Tokens and targets are non-empty and internally consistent: the tag must
     // agree with the token's own field 3, or the skip axis is being read from a

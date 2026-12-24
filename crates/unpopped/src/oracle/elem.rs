@@ -114,6 +114,7 @@ pub(super) fn is_int(dt: ElementKind) -> bool {
             | ElementKind::I8
             | ElementKind::U8
             | ElementKind::I16
+            | ElementKind::S1Z4M11
             | ElementKind::U16
             | ElementKind::U32
             | ElementKind::U64

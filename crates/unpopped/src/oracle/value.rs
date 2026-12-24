@@ -45,7 +45,7 @@ pub(super) fn raw_to_i128(bits: u128, dt: ElementKind) -> i128 {
         ElementKind::I32 => i128::from(bits as u32 as i32),
         ElementKind::I64 => i128::from(bits as i64),
         ElementKind::I8 => i128::from(bits as u8 as i8),
-        ElementKind::I16 => i128::from(bits as u16 as i16),
+        ElementKind::I16 | ElementKind::S1Z4M11 => i128::from(bits as u16 as i16),
         ElementKind::U8 | ElementKind::Bool => i128::from(bits as u8),
         ElementKind::U16 => i128::from(bits as u16),
         // Zero-extended: `u32` does NOT promote to signed `int`.
@@ -158,6 +158,7 @@ pub(super) fn raw_to_f64(bits: u128, dt: ElementKind) -> f64 {
         | ElementKind::I64
         | ElementKind::I8
         | ElementKind::I16
+        | ElementKind::S1Z4M11
         | ElementKind::U8
         | ElementKind::U16
         | ElementKind::U32

@@ -1610,7 +1610,11 @@ pub(crate) fn elem_bits(dt: ElementKind) -> usize {
 /// Element byte size for the v1-supported dtypes (the CONTAINER width for a sub-byte dtype).
 pub(crate) fn elem_size(dt: ElementKind) -> usize {
     match dt {
-        ElementKind::F16 | ElementKind::Bf16 | ElementKind::I16 | ElementKind::U16 => 2,
+        ElementKind::F16
+        | ElementKind::Bf16
+        | ElementKind::I16
+        | ElementKind::U16
+        | ElementKind::S1Z4M11 => 2,
         ElementKind::F32 | ElementKind::F32Strict | ElementKind::I32 | ElementKind::U32 => 4,
         ElementKind::F64 | ElementKind::I64 | ElementKind::U64 => 8,
         ElementKind::I8

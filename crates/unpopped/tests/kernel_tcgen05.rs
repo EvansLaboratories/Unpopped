@@ -129,11 +129,14 @@ impl Opt {
         }
     }
     fn int(self) -> bool {
-        matches!(self.a_ty, ElementKind::I8 | ElementKind::U8)
+        matches!(
+            self.a_ty,
+            ElementKind::I8 | ElementKind::U8 | ElementKind::S1Z4M11
+        )
     }
     fn k(self) -> usize {
         match self.a_ty {
-            BF16 => 16,
+            BF16 | ElementKind::S1Z4M11 => 16,
             F32 => 8,
             _ => 32,
         }
@@ -141,14 +144,14 @@ impl Opt {
     /// Bytes per element of A and of B.
     fn a_eb(self) -> usize {
         match self.a_ty {
-            BF16 => 2,
+            BF16 | ElementKind::S1Z4M11 => 2,
             F32 => 4,
             _ => 1,
         }
     }
     fn b_eb(self) -> usize {
         match self.b_ty {
-            BF16 => 2,
+            BF16 | ElementKind::S1Z4M11 => 2,
             F32 => 4,
             _ => 1,
         }
@@ -484,6 +487,7 @@ fn typed_buf(ty: ElementKind, rows: usize, k: usize, f: impl Fn(usize, usize) ->
         F32 => vals.flat_map(f32::to_le_bytes).collect(),
         ElementKind::I8 => vals.map(|v| v as i8 as u8).collect(),
         ElementKind::U8 => vals.map(|v| v as u8).collect(),
+        ElementKind::S1Z4M11 => vals.flat_map(|v| (v as i16).to_le_bytes()).collect(),
         _ => unreachable!("a type this test feeds"),
     };
     KernelArg::Buffer(TypedBuffer::new(
@@ -520,8 +524,16 @@ fn b_s8(n: usize, k: usize) -> f32 {
 fn b_u8(n: usize, k: usize) -> f32 {
     ((n * 29 + k * 53 + 7) % 256) as f32
 }
+/// `s1z4m11` operands: every value of `[-2047, 2047]` appears, the two ends included, so a sign or a width mistake shows.
+fn a_ti16(m: usize, k: usize) -> f32 {
+    (((m * 37 + k * 53) % 4095) as i32 - 2047) as f32
+}
+fn b_ti16(n: usize, k: usize) -> f32 {
+    (((n * 61 + k * 29 + 5) % 4095) as i32 - 2047) as f32
+}
 fn val_a(o: Opt) -> fn(usize, usize) -> f32 {
     match o.a_ty {
+        ElementKind::S1Z4M11 => a_ti16,
         ElementKind::I8 => a_s8,
         ElementKind::U8 => a_u8,
         BF16 => a_val,
@@ -531,6 +543,7 @@ fn val_a(o: Opt) -> fn(usize, usize) -> f32 {
 }
 fn val_b(o: Opt) -> fn(usize, usize) -> f32 {
     match o.b_ty {
+        ElementKind::S1Z4M11 => b_ti16,
         ElementKind::I8 => b_s8,
         ElementKind::U8 => b_u8,
         BF16 => b_val,
@@ -1580,4 +1593,89 @@ fn a_disabled_output_lane_keeps_its_old_value() {
         .collect();
     assert_ne!(want, expected(o));
     assert_eq!(run(&k, o), Ok(want));
+}
+
+const TI16: ElementKind = ElementKind::S1Z4M11;
+
+#[test]
+fn ti16_k16_matches_the_reference_at_m128_and_m64() {
+    for (m, d_lane, n) in [
+        (128u32, 0u32, 16u32),
+        (128, 0, 64),
+        (64, 0, 32),
+        (64, 16, 8),
+    ] {
+        let o = Opt {
+            m,
+            d_lane,
+            a_ty: TI16,
+            b_ty: TI16,
+            ..Opt::plain(n)
+        };
+        assert_eq!(run(&kernel(o), o), Ok(expected(o)), "m = {m}, n = {n}");
+    }
+}
+
+#[test]
+fn ti16_accumulates_and_covers_the_whole_k() {
+    let o = Opt {
+        products: 2,
+        a_ty: TI16,
+        b_ty: TI16,
+        ..Opt::plain(16)
+    };
+    assert_eq!(run(&kernel(o), o), Ok(expected(o)));
+    // the sum over all 16 k differs from the sum over the first 8
+    let (fa, fb) = (val_a(o), val_b(o));
+    let half: f32 = (0..8).map(|k| fa(1, k) * fb(0, k)).sum();
+    assert_ne!(expected(o)[16] / 2.0, half);
+}
+
+#[test]
+fn the_checker_applies_the_ti16_rules() {
+    let ti = |n: u32| Opt {
+        a_ty: TI16,
+        b_ty: TI16,
+        ..Opt::plain(n)
+    };
+    assert_eq!(check_kernel(&kernel(ti(16))), Ok(()));
+    // n steps by 16 at m = 128, by 8 at m = 64
+    assert!(check_kernel(&kernel(ti(8))).is_err());
+    assert_eq!(check_kernel(&kernel(Opt { m: 64, ..ti(8) })), Ok(()));
+    // A and B are alike, there is no negate bit, and no transposed operand
+    assert!(
+        check_kernel(&kernel(Opt {
+            b_ty: BF16,
+            ..ti(16)
+        }))
+        .is_err()
+    );
+    assert!(
+        check_kernel(&kernel(Opt {
+            b_ty: ElementKind::I16,
+            ..ti(16)
+        }))
+        .is_err()
+    );
+    assert!(
+        check_kernel(&kernel(Opt {
+            neg_a: true,
+            ..ti(16)
+        }))
+        .is_err()
+    );
+    assert!(
+        check_kernel(&kernel(Opt {
+            half_d: true,
+            ..ti(16)
+        }))
+        .is_err()
+    );
+    assert!(
+        check_kernel(&kernel(Opt {
+            a_layout: dense_mn(128),
+            ..ti(16)
+        }))
+        .is_err()
+    );
 }

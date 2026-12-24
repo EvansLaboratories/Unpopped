@@ -88,10 +88,12 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     let tf32 = *ab == ElementKind::F32;
     // `.kind::i8`: `atype` and `btype` are independent signed or unsigned 8-bit fields (PTX ISA 9.5 Table 53)
     let int8 = |t: ElementKind| matches!(t, ElementKind::I8 | ElementKind::U8);
-    let int = int8(*ab) && int8(bt);
+    // `.kind::ti16`: `atype` and `btype` are both `s1z4m11` (a 16-bit signed integer in [-2047, 2047]), `K` is 16, `dtype` is `S32`
+    let ti16 = *ab == ElementKind::S1Z4M11 && bt == ElementKind::S1Z4M11;
+    let int = (int8(*ab) && int8(bt)) || ti16;
     if !(((half(*ab) || tf32) && bt == *ab) || (f8f6f4(*ab) && f8f6f4(bt)) || int) {
         return Err(refuse(
-            "input types other than f16, bf16, tf32 (F32; A and B alike) or 8-bit floats (e4m3, e5m2) and FP4 (e2m1), or 8-bit integers (s8, u8)",
+            "input types other than f16, bf16, tf32 (F32; A and B alike) or 8-bit floats (e4m3, e5m2) and FP4 (e2m1), or 8-bit integers (s8, u8), or s1z4m11 (A and B alike)",
         ));
     }
     // PTX ISA 9.5 9.7.18.10.1: transposed `.kind::tf32` operands need a swizzle that is not modelled
@@ -115,12 +117,18 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
         if is_mn_major(a_layout) || is_mn_major(b_layout) {
             return Err(refuse("a transposed (MN-major) integer operand"));
         }
-        if *n > 32 && *n % 16 != 0 {
+        if !ti16 && *n > 32 && *n % 16 != 0 {
             return Err(refuse("an integer n above 32 that is not a multiple of 16"));
+        }
+        // M = 128 steps N by 16 for `.kind::ti16`; M = 64 steps it by 8 (the general rule above)
+        if ti16 && *m == 128 && *n % 16 != 0 {
+            return Err(refuse(
+                "an s1z4m11 n at m = 128 that is not a multiple of 16",
+            ));
         }
     }
     let bytes = |t: ElementKind| match t {
-        t if half(t) => 2,
+        t if half(t) || t == ElementKind::S1Z4M11 => 2,
         ElementKind::F32 => 4,
         _ => 1,
     };
