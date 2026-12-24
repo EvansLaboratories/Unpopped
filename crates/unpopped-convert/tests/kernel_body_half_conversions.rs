@@ -94,6 +94,39 @@ fn bfloat16_rounds_to_nearest_even_with_an_eight_bit_significand() {
     assert_eq!(got, vec![1.0, 3.140_625, 1.0 + 2f64.powi(-6)]);
 }
 
+/// One value of each sign that no 16-bit format holds, converted under `suffix`, then an overflow.
+fn narrowed(to: &str, back: &str, suffix: &str, input: [f32; 3]) -> Vec<f64> {
+    let src = format!(
+        "void k(float* out, const float* in, const half* h) {{ \
+         for (int i = 0; i < 3; i++) {{ out[i] = {back}(__float2{to}{suffix}(in[i])); }} }}"
+    );
+    run(&src, &input, &[0], 3)
+}
+
+#[test]
+fn the_directed_names_round_as_they_say() {
+    let step = 2f64.powi(-10);
+    let third = 1.0 + 2f32.powi(-12); // a quarter of a step above 1
+    let input = [third, -third, 70000.0];
+    let half = |s| narrowed("half", "__half2float", s, input);
+    assert_eq!(half("_rz"), vec![1.0, -1.0, 65504.0]);
+    assert_eq!(half("_rd"), vec![1.0, -1.0 - step, 65504.0]);
+    assert_eq!(half("_ru"), vec![1.0 + step, -1.0, f64::INFINITY]);
+    assert_eq!(half("_rn"), vec![1.0, -1.0, f64::INFINITY]);
+}
+
+#[test]
+fn the_directed_names_round_bfloat16_too() {
+    let step = 2f64.powi(-7);
+    let small = 1.0 + 2f32.powi(-9); // a quarter of a step above 1
+    let input = [small, -small, f32::MAX];
+    let bf = |s| narrowed("bfloat16", "__bfloat162float", s, input);
+    let largest = f64::from(f32::from_bits(0x7f7f_0000));
+    assert_eq!(bf("_rz"), vec![1.0, -1.0, largest]);
+    assert_eq!(bf("_rd"), vec![1.0, -1.0 - step, largest]);
+    assert_eq!(bf("_ru"), vec![1.0 + step, -1.0, f64::INFINITY]);
+}
+
 #[test]
 fn the_wrong_argument_type_or_count_declines() {
     // a float where `__half2float` takes a half, and `__bfloat162float` of a half
