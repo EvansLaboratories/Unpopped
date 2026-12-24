@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.161.1` — `Lifted::hints`, `Hint`, `HintKind` and `Origin`
+
+`Lifted` gains `hints: Vec<Hint>`, empty unless a frontend attaches some with `Lifted::with_hints`. A `Hint` is a `HintKind` (`Tile`, `Unroll`, `Block`, `VecWidth`), the `TargetId` the source was tuned for, an `Origin` (`InHouse`, or `ThirdParty` with project, repository, commit, path, licence and notice) and an optional source byte range. Hints are advisory: they do not change `Lifted::op`. The idiom recognizers, the `Frontend` intrinsic and idiom fields, and the move of `unary_fn` and `binary_fn` out of the `unpopped` crate are not built.
+
+---
+
 ## `0.161.0` — **BREAKING**: `ElementKind::S1Z4M11` and the `.kind::ti16` form of `Stmt::Tcgen05Mma`
 
 Adds the element kind `ElementKind::S1Z4M11` (token `s1z4m11`, KISS-CLASSIFY-6.1-0024): a 16-bit signed integer with values in `[-2047, 2047]`, defined by its range. `Stmt::Tcgen05Mma` takes it as the input type of the `.kind::ti16` form: `K` is 16, `A` and `B` are alike, the accumulator is `I32` over `I32` tensor memory, `n` steps by 8 at `m` 64 and by 16 at `m` 128; negation and transposed operands are refused. The oracle runs the form; the C emitter declines the element by name. The KISS corpus files are re-vendored at `7ab8247`. Verified by `kernel_tcgen05` (two new run tests against an independent reference over the whole value range, and a checker test) and the vocabulary token tests.
