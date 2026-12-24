@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.160.1` — Tests: the portable-C refusal of an early `Return` in a kernel with a barrier or collective (U41)
+
+`unpopped-cpu-c` already refused such a kernel by name; `tests/kernel_return_with_barrier_refused.rs` pins it for a block barrier and a subgroup collective, on kernels `check_kernel` admits, with the same kernel without the `Return` as the control. ROADMAP U41 records it as this emitter's decision.
+
+---
+
 ## `0.160.0` — **BREAKING**: an elementwise lift of a 2-D or 3-D dispatch requires a linear store index
 
 `unpopped-convert`: in a 2-D or 3-D dispatch `lift_elementwise`, `lift_elementwise_with` and `lift_elementwise_multi` accept the
