@@ -1,0 +1,3 @@
+kind: `Lifted::hints`, `Hint`, `HintKind` and `Origin`
+---
+`Lifted` gains `hints: Vec<Hint>`, empty unless a frontend attaches some with `Lifted::with_hints`. A `Hint` is a `HintKind` (`Tile`, `Unroll`, `Block`, `VecWidth`), the `TargetId` the source was tuned for, an `Origin` (`InHouse`, or `ThirdParty` with project, repository, commit, path, licence and notice) and an optional source byte range. Hints are advisory: they do not change `Lifted::op`. The idiom recognizers, the `Frontend` intrinsic and idiom fields, and the move of `unary_fn` and `binary_fn` out of the `unpopped` crate are not built.

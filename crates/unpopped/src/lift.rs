@@ -17,7 +17,7 @@
 //! against the oracle.
 
 use crate::ir::{BinaryOp, Expr, OpDef, ScalarExpr, UnaryOp};
-use unpopped_vocab::ElementKind;
+use unpopped_vocab::{ElementKind, TargetId};
 
 /// Why a source kernel could not be fully lifted — the KISS-Consume refusal
 /// taxonomy. Each variant is one machine-actionable category (see
@@ -133,6 +133,98 @@ pub struct Lifted {
     /// The resource map the lift resolved names through; `None` exactly when
     /// [`provenance`](Self::provenance) is [`LiftProvenance::Inferred`].
     pub resources: Option<crate::resource_map::ResourceMap>,
+    /// Advisory tuning observed in the source (tile shape, unroll count, block shape, vector
+    /// width). Hints never change what the op computes and are never part of its identity;
+    /// empty unless the frontend recognised one.
+    pub hints: Vec<Hint>,
+}
+
+/// Where a technique came from. A hint must choose one of the two, so an origin cannot be left
+/// unrecorded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Origin {
+    /// Written in this ecosystem; nothing to credit.
+    InHouse,
+    /// Read from another project, with what is needed to credit and verify it.
+    ThirdParty {
+        /// The project's name.
+        project: &'static str,
+        /// Its repository URL.
+        repository: &'static str,
+        /// The exact upstream revision the technique was read at.
+        commit: &'static str,
+        /// The upstream file, with a line range where applicable.
+        path: &'static str,
+        /// The upstream licence, as an SPDX expression.
+        license: &'static str,
+        /// The upstream copyright line, verbatim.
+        notice: &'static str,
+    },
+}
+
+/// What a [`Hint`] says about the source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HintKind {
+    /// A tile of `m` by `n` by `k` elements.
+    Tile {
+        /// Rows.
+        m: u32,
+        /// Columns.
+        n: u32,
+        /// Depth of the contraction.
+        k: u32,
+    },
+    /// A loop unrolled by this many iterations.
+    Unroll(u32),
+    /// A thread-block shape.
+    Block {
+        /// Threads along x.
+        x: u32,
+        /// Threads along y.
+        y: u32,
+        /// Threads along z.
+        z: u32,
+    },
+    /// A vector access of this many elements.
+    VecWidth(u32),
+}
+
+/// One piece of advisory tuning read from a source kernel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Hint {
+    /// What the source chose.
+    pub kind: HintKind,
+    /// The target the source was tuned for.
+    pub observed_for: TargetId,
+    /// Where the technique came from.
+    pub origin: Origin,
+    /// The byte range of the construct in the lifted source, when known.
+    pub source_span: Option<(usize, usize)>,
+}
+
+impl Hint {
+    /// A hint with no source span.
+    #[must_use]
+    pub fn new(kind: HintKind, observed_for: TargetId, origin: Origin) -> Self {
+        Self {
+            kind,
+            observed_for,
+            origin,
+            source_span: None,
+        }
+    }
+
+    /// This hint with the byte range of the construct it was read from.
+    #[must_use]
+    pub fn with_span(self, start: usize, end: usize) -> Self {
+        Self {
+            source_span: Some((start, end)),
+            ..self
+        }
+    }
 }
 
 impl Lifted {
@@ -145,7 +237,14 @@ impl Lifted {
             n_inputs,
             provenance: LiftProvenance::Inferred,
             resources: None,
+            hints: Vec::new(),
         }
+    }
+
+    /// This lift with the hints its frontend read from the source.
+    #[must_use]
+    pub fn with_hints(self, hints: Vec<Hint>) -> Self {
+        Self { hints, ..self }
     }
 }
 
@@ -216,6 +315,7 @@ pub fn lift_elementwise(
         n_inputs,
         provenance: LiftProvenance::Inferred,
         resources: None,
+        hints: Vec::new(),
     })
 }
 
@@ -551,6 +651,23 @@ mod tests {
                 Box::new(ScalarExpr::Input(2)),
             )
         );
+    }
+
+    #[test]
+    fn a_lift_carries_no_hints_until_a_frontend_attaches_them() {
+        use unpopped_vocab::TargetId;
+        let src =
+            "__global__ void k(const float* in0, float* out, long long n){ out[i] = in0[i]; }";
+        let lifted = lift_elementwise(src, "id", F32).unwrap();
+        assert!(lifted.hints.is_empty());
+        let target = TargetId::parse("cuda:sm80").expect("a grammar-valid token");
+        let hint = Hint::new(HintKind::Unroll(4), target, Origin::InHouse).with_span(3, 9);
+        assert_eq!(hint.source_span, Some((3, 9)));
+        let before = lifted.op.clone();
+        let hinted = lifted.with_hints(vec![hint.clone()]);
+        assert_eq!(hinted.hints, vec![hint]);
+        // Advisory only: the op is the one the lift produced.
+        assert_eq!(hinted.op, before);
     }
 
     #[test]

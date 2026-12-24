@@ -155,7 +155,9 @@ pub use jit::{
     ArtifactKind, Compiler, JitBudget, JitError, JitRequest, JitResponse, Recipe, StubCompiler,
     SynthKernel, synthesize,
 };
-pub use lift::{ConsumeRefusal, LiftError, LiftProvenance, Lifted, lift_elementwise};
+pub use lift::{
+    ConsumeRefusal, Hint, HintKind, LiftError, LiftProvenance, Lifted, Origin, lift_elementwise,
+};
 pub use link::{LinkEntry, emit_link_registry, link_entry};
 pub use optimize::{optimize, optimize_top_k};
 pub use oracle::{Fidelity, TypedBuffer, compare, evaluate};
