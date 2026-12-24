@@ -143,13 +143,37 @@ fn an_int_constant_expression_is_picked_by_its_value() {
 }
 
 #[test]
+fn a_literal_of_any_base_and_a_comparison_are_picked_by_value() {
+    let eight =
+        "template <int N> float g() { return 1.0f; } template <> float g<8>() { return 2.0f; }";
+    let hex =
+        "template <int N> float g() { return 1.0f; } template <> float g<0x10>() { return 2.0f; }";
+    check(&[
+        // a leading `0` is octal
+        (eight, "g<010>()", 2.0),
+        (eight, "g<10>()", 1.0),
+        (eight, "g<0x8>()", 2.0),
+        (eight, "g<0b1000>()", 2.0),
+        // the specialisation's own argument is read by value too
+        (hex, "g<16>()", 2.0),
+        (G, "g<0x0>()", 2.0),
+        (B, "g<1 == 1>()", 2.0),
+        (B, "g<(2 > 3)>()", 1.0),
+        (B, "g<(!0 && 3 >= 3)>()", 2.0),
+        (G, "g<1 != 1 || 2 < 1>()", 2.0),
+    ]);
+}
+
+#[test]
 fn a_value_the_text_does_not_give_declines_beside_a_specialisation() {
     let constant = format!("{G} constexpr int K = 0;");
     let class_constant = format!("{S} constexpr int K = 0;");
     for (head, value) in [
         (constant.as_str(), "g<K>()"),
-        (G, "g<0x0>()"),
-        (B, "g<1 == 1>()"),
+        (G, "g<0u>()"),
+        (G, "g<0xFFFFFFFF>()"),
+        (G, "g<1 << 1>()"),
+        (G, "g<1 / 0>()"),
         (class_constant.as_str(), "S<K>::v()"),
     ] {
         let got = run(head, value);
