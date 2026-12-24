@@ -15,6 +15,24 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.162.4` — `BitcastPacked` to `F32Strict` lanes
+
+`types::bitcast_lane` spells a `BitcastPacked` into `F32Strict` lanes, as it does into `F32` lanes, so `unpopped-cpu-c` and the
+other lowerings that use it no longer decline that lane type (ROADMAP U15). Verified by the packed differential test against the
+interpreter.
+
+---
+
+## `0.162.3` — a narrow `CoordInt` wraps at its type's width, now stated and tested
+
+`CoordInt(axis, T)` at `I8`, `I16`, `U8` or `U16` (0.162.0) is the coordinate while it fits `T` and wraps at `T`'s width past it, the oracle's rule for
+every integer value (coordinate 200 at `I8` is -56; 300 at `U8` is 44). The leaf table and the `Lowering::coord_int` seam doc say so: an emitter spells
+the wrapped value or declines. `unpopped-cpu-c` spells the narrow `ConstInt` and the integer arithmetic; it has no `coord_int` seam, so any `CoordInt`, narrow or
+wide, is declined there by name. Tests: coordinate 100, 200 and 255 at `I8` and `U8`, 300 at `U8`, and the wrap of `I16` addition, `I8` multiplication and
+narrow subtraction. Comments that listed the old four leaf types now say a narrow leaf exists and the cast route in the converter is kept.
+
+---
+
 ## `0.162.2` — `CpuC::lower_kernel_with` and `StructAbi`: a struct parameter as a C struct, by value or by address
 
 `unpopped-cpu-c` can now pass a struct-typed parameter (ROADMAP U23) as one C `struct` argument instead of one argument per field:

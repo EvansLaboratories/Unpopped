@@ -20,7 +20,7 @@ pub(crate) const F64: ElementKind = ElementKind::F64;
 
 pub(crate) fn ctype(t: ElementKind) -> &'static str {
     match t {
-        ElementKind::F32 => "float",
+        ElementKind::F32 | ElementKind::F32Strict => "float",
         ElementKind::F64 => "double",
         ElementKind::I64 => "long long",
         ElementKind::U32 => "unsigned int",

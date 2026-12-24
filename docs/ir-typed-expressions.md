@@ -24,7 +24,7 @@ expression language must carry types.
 |---|---|---|
 | `Input(i)` | `C` | Unchanged: loads convert to `C` today. A later increment may let an op declare per-input dtypes, which `Input(i)` then returns, with an explicit `Cast` required to use it at another type. |
 | `Const`, `Param`, `Coord` | `C` | Unchanged. |
-| `CoordInt(axis, T)` (later slice) | `T` in `{I32, I64, U32}` | Exact integer coordinate, no float round-trip. Ships with `ConstInt` and integer arithmetic, because alone it is only `Cast(Coord)`. |
+| `CoordInt(axis, T)` (later slice) | `T` in `{I8, I16, I32, I64, U8, U16, U32, U64}` | Integer coordinate, no float round-trip (exact while it fits `T`, section 8). Ships with `ConstInt` and integer arithmetic, because alone it is only `Cast(Coord)`. |
 | `Add/Sub/Mul/Div/Unary/Binary/Fma` | operand type | **Operands must have identical types**; a mismatch is `TypeError::Mismatch`, never an implicit promotion. |
 | `Select(c, a, b)` | type of `a` (= type of `b`) | `c` may be any scalar type (tested `!= 0`); arms must match. Integer arms become legal once the integer cond-observer question (U8/I8) is closed by this rule: the cond is the typed expression, so its type is explicit. |
 | `Cast{x, to, round, sat}` (new) | `to` | Section 3. |
@@ -126,7 +126,7 @@ refusal applies only to a type that differs from the compute dtype):
 
 | Node | Result | Semantics |
 |---|---|---|
-| `CoordInt(axis, T)` | `T` | The exact output coordinate: no float round-trip, so no 2^24 bound. Elementwise-only, `axis < rank`, lowers via `Schedule::Strided`, like `Coord`. |
+| `CoordInt(axis, T)` | `T` | The output coordinate: no float round-trip, so no 2^24 bound. **At a narrow `T` a coordinate past `T`'s range wraps at `T`'s width** (`CoordInt(0, I8)` at coordinate 200 is -56, `CoordInt(0, U8)` at 300 is 44), the oracle's rule for every integer value; an emitter spells the wrapped value or declines. Elementwise-only, `axis < rank`, lowers via `Schedule::Strided`, like `Coord`. |
 | `ConstInt(v, T)` | `T` | An exact constant. |
 | `Add`, `Sub`, `Mul` | `T` | **Two's-complement wrapping** at `T`'s width. Defined, never C's undefined signed overflow: an emitter widens to an unsigned type, operates, converts back. |
 | `Binary(Min \| Max)` | `T` | The smaller or larger value (NaN rules do not arise). |
