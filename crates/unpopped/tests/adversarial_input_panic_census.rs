@@ -106,7 +106,8 @@ const KNOWN_PANICKING: usize = 0;
 /// plan gate and is refused by `check_dtype_is_a_compute_dtype`.
 /// 3060 -> 3172 (+112, all declined, 0 panicked): `F8UE5M3` (KISS-CLASSIFY-6.1-0022) reaches the plan gate and is refused there too.
 /// 3172 -> 3300 (+128 declined and +96 lowered, 972 -> 1068, 0 panicked): `I2`/`U2` (KISS-CLASSIFY-6.1-0023) are compute dtypes like `I4`/`U4`.
-const KNOWN_DECLINED: usize = 3300;
+/// 3300 -> 3364 (+64 declined, 0 panicked): `S1Z4M11` (KISS-CLASSIFY-6.1-0024) is declined by name as a compute dtype of the C emitter.
+const KNOWN_DECLINED: usize = 3364;
 
 /// Spells every dtype and every plan, so a panic is never a backend decline in
 /// disguise. A backend that declined would mask the very thing being counted.

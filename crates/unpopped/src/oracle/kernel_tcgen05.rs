@@ -353,7 +353,9 @@ impl Machine<'_> {
             8
         } else if matches!(
             ab,
-            unpopped_vocab::ElementKind::F16 | unpopped_vocab::ElementKind::Bf16
+            unpopped_vocab::ElementKind::F16
+                | unpopped_vocab::ElementKind::Bf16
+                | unpopped_vocab::ElementKind::S1Z4M11
         ) {
             16
         } else {

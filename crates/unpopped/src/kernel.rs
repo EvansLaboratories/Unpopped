@@ -2555,7 +2555,9 @@ pub enum Stmt {
         n: u32,
         /// The input element type: `F16`, `Bf16`, an 8-bit float or FP4 (see `b_ty`), `I8` or `U8` (**`.kind::i8`**: `K` is
         /// 32, `B` may differ in signedness through `b_ty`, `acc` is `I32` over `I32` tensor memory and wraps, no negation or
-        /// MN-major layout, and `n` above 32 steps by 16), or `F32` meaning **`.kind::tf32`**
+        /// MN-major layout, and `n` above 32 steps by 16), `S1Z4M11` (**`.kind::ti16`**: `K` is 16, `A` and `B` are both `S1Z4M11`,
+        /// `acc` is `I32` over `I32` tensor memory and wraps, no negation or MN-major layout, `n` steps by 8 at `m` 64 and by 16 at
+        /// `m` 128), or `F32` meaning **`.kind::tf32`**
         /// (`K` is 8, each element rounded to tf32 before its product, `A` and `B` alike, `acc` `F32`, no MN-major layout:
         /// PTX allows transposed tf32 only under a swizzle that is not modelled).
         #[serde(with = "crate::text::ek")]

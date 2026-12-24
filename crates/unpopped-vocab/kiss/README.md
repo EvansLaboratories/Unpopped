@@ -14,6 +14,16 @@ vendoring better than retyping.
 `bafbe07` is KISS `main` as read on 2026-10-28 (KISS#713). It is a single commit
 for all three files, so the table cannot name two different spec states.
 
+### Re-vendored 2026-12-24 from KISS `7ab8247` (0.38.1, `sk8`): dtype `s1z4m11` (KISS-CLASSIFY-6.1-0024)
+
+`dtype_manifest.json` gains the row `s1z4m11` (int, 16 bits, usable) and `structure_key_vectors.json` gains it in the recognition and usable sets and two positive vectors; `structure_key_derivation_vectors.json` is unchanged (blob `c11f2bbbabd3f5928460b8bcec7a6be371d1a4ab` at both). All three are copied verbatim with `git show 7ab8247:conformance/corpus/<file>`; each `git hash-object` equals the KISS blob.
+
+| File | KISS blob | sha256 | bytes |
+|---|---|---|---|
+| `dtype_manifest.json` | `79ecba898619c3e1fc3b72a86bfab559aac39d1d` | `5851724eb1dd7f194ed76794a4ac3ce4fb3acd0630e8f4f62e1d8757c5010a32` | 5113 |
+| `structure_key_vectors.json` | `b46ef24a65e16773b96f17d31be10823a4aee513` | `1f33029ff2410b76aba5c24694f4b4f11021146aff058b2043e8cfd4c8e5be54` | 44186 |
+| `structure_key_derivation_vectors.json` | `c11f2bbbabd3f5928460b8bcec7a6be371d1a4ab` | `e8d5065dd35f3ac0da413fe7cb40e61b0ec0100bb600ecce86b9830b466118f4` | 79694 |
+
 ### Re-vendored 2026-12-12 from KISS `870eb2b2` (0.36.0 proposed, `sk8`): dtypes `i2` and `u2` (KISS-CLASSIFY-6.1-0023)
 
 `dtype_manifest.json` gains the rows `i2` (int, 2 bits) and `u2` (uint, 2 bits), and `structure_key_vectors.json` gains them in the recognition and usable sets (`recognition_count` 36 to 38, `usable_count` 32 to 34). Verified after writing: each `git hash-object` equals the KISS blob at `870eb2b2`, 0 CR bytes. `structure_key_derivation_vectors.json` is unchanged (blob `c11f2bbbabd3f5928460b8bcec7a6be371d1a4ab` at both).

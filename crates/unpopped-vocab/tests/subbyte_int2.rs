@@ -26,9 +26,9 @@ fn the_tokens_widths_and_kinds() {
         assert_eq!(dtype_storage_bits(kind), 2);
         assert_eq!(dtype_numeric_kind(kind), numeric);
     }
-    // appended last: the ordinals of the earlier kinds do not move
+    // appended after the 4-bit kinds' successors: the ordinals of the earlier kinds do not move (`S1Z4M11` follows)
     assert_eq!(
-        ElementKind::ALL[ElementKind::ALL.len() - 2..],
+        ElementKind::ALL[ElementKind::ALL.len() - 3..ElementKind::ALL.len() - 1],
         [ElementKind::I2, ElementKind::U2]
     );
 }
