@@ -4866,8 +4866,8 @@ fn dtype_from_code(s: &str) -> Option<ElementKind> {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
         F8UE4M3, F8UE5M3, F16, F32, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ, Fp8E5M2,
-        Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, S1Z4M11, U2, U4, U8, U16, U32, U64, U128,
-        U256,
+        Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, S1Z4M11, U2, U4, U8, U16, U32, U64,
+        U128, U256,
     };
     Some(match s {
         "f16" => F16,

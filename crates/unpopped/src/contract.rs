@@ -2143,8 +2143,8 @@ fn fkc_dtype(dt: ElementKind) -> Option<&'static str> {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
         F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ,
-        Fp8E5M2, Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, S1Z4M11, U2, U4, U8, U16, U32, U64,
-        U128, U256,
+        Fp8E5M2, Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, S1Z4M11, U2, U4, U8, U16, U32,
+        U64, U128, U256,
     };
     Some(match dt {
         F32 | F32Strict => "F32",
@@ -2183,8 +2183,8 @@ fn dtype_short(dt: ElementKind) -> &'static str {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
         F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ,
-        Fp8E5M2, Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, S1Z4M11, U2, U4, U8, U16, U32, U64,
-        U128, U256,
+        Fp8E5M2, Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, S1Z4M11, U2, U4, U8, U16, U32,
+        U64, U128, U256,
     };
     match dt {
         F32 | F32Strict => "f32",
@@ -2253,8 +2253,8 @@ fn dtype_size(dt: ElementKind) -> u32 {
     use ElementKind::{
         B1, Bf16, Bool, Complex64, Complex128, F4E2M1, F6E2M3, F6E3M2, F8E3M4, F8E6M2, F8E8M0,
         F8UE4M3, F8UE5M3, F16, F32, F32Strict, F64, F128, Fp8E4M3B15, Fp8E4M3FN, Fp8E4M3FNUZ,
-        Fp8E5M2, Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, S1Z4M11, U2, U4, U8, U16, U32, U64,
-        U128, U256,
+        Fp8E5M2, Fp8E5M2FNUZ, I2, I4, I8, I16, I32, I64, I128, I256, S1Z4M11, U2, U4, U8, U16, U32,
+        U64, U128, U256,
     };
     match dt {
         I2 | U2 | I4 | U4 | B1 | F4E2M1 | F6E2M3 | F6E3M2 => 1, // sub-byte: round up to a byte for the declared estimate
