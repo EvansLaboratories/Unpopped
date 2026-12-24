@@ -3,6 +3,7 @@
 //! specialisations, member specialisations and pattern matching (split out of `templates.rs`, ROADMAP U39 slice C2).
 
 use super::template_alias::resolve_alias;
+use super::template_value::value_of;
 use super::templates::*;
 use super::{KernelLiftError, text};
 use std::collections::HashMap;
@@ -274,87 +275,6 @@ pub(super) fn bare(x: &str) -> String {
         }
         s = inner.to_string();
     }
-}
-
-/// The value of a template argument written as a literal (`7`, `(-1)`, `true`).
-fn value_of(x: &str) -> Option<i128> {
-    let x = bare(x);
-    // a typed parameter's value is substituted as `((unsigned)(7))`
-    if let Some((cast, value)) = x.strip_prefix('(').and_then(|r| r.split_once(")("))
-        && cast
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == ':')
-        && cast != "bool"
-    {
-        return value_of(value.strip_suffix(')')?);
-    }
-    match x.as_str() {
-        "true" => Some(1),
-        "false" => Some(0),
-        s => s.parse().ok().or_else(|| fold_int(s)),
-    }
-}
-
-/// The value of an `int` constant expression of decimal literals, `+ - * / %`, unary signs and parentheses (`2 + 2`, `(8 / 2) - 1`),
-/// as C evaluates it: every operand and result must fit `int` and `/`, `%` by zero have no value, so anything else is `None` (the
-/// caller then leaves the use undecided, as for a name).
-fn fold_int(s: &str) -> Option<i128> {
-    fn expr(t: &[u8], i: &mut usize) -> Option<i128> {
-        let mut v = term(t, i)?;
-        while let Some(&op) = t.get(*i).filter(|c| matches!(c, b'+' | b'-')) {
-            *i += 1;
-            let r = term(t, i)?;
-            v = fit(if op == b'+' { v + r } else { v - r })?;
-        }
-        Some(v)
-    }
-    fn term(t: &[u8], i: &mut usize) -> Option<i128> {
-        let mut v = atom(t, i)?;
-        while let Some(&op) = t.get(*i).filter(|c| matches!(c, b'*' | b'/' | b'%')) {
-            *i += 1;
-            let r = atom(t, i)?;
-            v = fit(match op {
-                b'*' => v * r,
-                _ if r == 0 => return None,
-                b'/' => v / r,
-                _ => v % r,
-            })?;
-        }
-        Some(v)
-    }
-    fn atom(t: &[u8], i: &mut usize) -> Option<i128> {
-        match *t.get(*i)? {
-            b'(' => {
-                *i += 1;
-                let v = expr(t, i)?;
-                (*t.get(*i)? == b')').then(|| *i += 1)?;
-                Some(v)
-            }
-            b'-' => {
-                *i += 1;
-                fit(-atom(t, i)?)
-            }
-            b'+' => {
-                *i += 1;
-                atom(t, i)
-            }
-            b'0'..=b'9' => {
-                let start = *i;
-                while t.get(*i).is_some_and(u8::is_ascii_digit) {
-                    *i += 1;
-                }
-                fit(std::str::from_utf8(&t[start..*i]).ok()?.parse().ok()?)
-            }
-            _ => None,
-        }
-    }
-    fn fit(v: i128) -> Option<i128> {
-        i32::try_from(v).ok().map(i128::from)
-    }
-    let t = s.as_bytes();
-    let mut i = 0;
-    let v = expr(t, &mut i)?;
-    (i == t.len()).then_some(v)
 }
 
 /// A template argument as specialisations are matched: a literal by its value, an integer type by one of its spellings

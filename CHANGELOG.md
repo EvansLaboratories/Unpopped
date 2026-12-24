@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.164.0` — **BREAKING**
+
+non-decimal template arguments are now read in their own base
+
+---
+
 ## `0.163.0` — **BREAKING**: `approx` at f64 is admitted on `Div`, `Sqrt`, `Rsqrt`, `Recip`, `Exp2` and `Log2`
 
 A `Qualified` node with `approx` over f64 operands now passes `check_kernel` and the plan gate (ROADMAP U43b) on `Div`, `Sqrt`,
