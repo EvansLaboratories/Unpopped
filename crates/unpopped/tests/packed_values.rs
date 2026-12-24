@@ -46,7 +46,7 @@ fn lane_counts_other_than_two_three_and_four_are_refused() {
 
 // ROADMAP U15: 8- and 16-lane packed values, of any typed lane.
 fn const_pack(n: usize, ty: ElementKind) -> ScalarExpr {
-    // A narrow lane is a cast of an I32 leaf: an integer leaf itself is I32/I64/U32/U64.
+    // A narrow lane is a cast of an I32 leaf (a narrow integer leaf exists too; the cast route is kept).
     let lane = |i: usize| {
         ScalarExpr::Cast(
             Box::new(ScalarExpr::ConstInt(i128::from(i as i64), ElementKind::I32)),

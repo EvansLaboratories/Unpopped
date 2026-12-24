@@ -43,7 +43,7 @@ fn integer_leaves_have_their_declared_type() {
 
 #[test]
 fn an_integer_leaf_outside_the_index_types_or_range_is_a_typed_error() {
-    for t in [F32, ElementKind::I8, ElementKind::U16, ElementKind::F64] {
+    for t in [F32, ElementKind::F64, ElementKind::F16] {
         assert!(
             matches!(
                 infer(&coord_int(0, t).0, F32),
@@ -75,6 +75,33 @@ fn an_integer_leaf_outside_the_index_types_or_range_is_a_typed_error() {
             Ok(t),
             "{v} fits {t:?}"
         );
+    }
+}
+
+/// The narrow integer leaves (ROADMAP U1, small-int leaves): `I8`, `I16`, `U8`, `U16` are leaf types, each with its own range.
+#[test]
+fn narrow_integer_leaves_have_their_declared_type_and_range() {
+    let narrow = [
+        (ElementKind::I8, -128, 127),
+        (ElementKind::I16, -32768, 32767),
+        (ElementKind::U8, 0, 255),
+        (ElementKind::U16, 0, 65535),
+    ];
+    for (t, lo, hi) in narrow {
+        assert_eq!(infer(&coord_int(0, t).0, F32), Ok(t), "CoordInt at {t:?}");
+        for v in [lo, hi] {
+            assert_eq!(infer(&konst_int(v, t).0, F32), Ok(t), "{v} fits {t:?}");
+        }
+        // Controls: one past each end is refused, as for the wide types.
+        for v in [lo - 1, hi + 1] {
+            assert!(
+                matches!(
+                    infer(&konst_int(v, t).0, F32),
+                    Err(TypeError::IllegalIntLeaf { ty, .. }) if ty == t
+                ),
+                "{v} is outside {t:?}"
+            );
+        }
     }
 }
 
@@ -398,6 +425,61 @@ fn integer_arithmetic_wraps_at_the_types_width() {
     );
     // Control: a non-overflowing sum is the sum.
     assert_eq!(wrap(konst_int(40, I32) + konst_int(2, I32), I32) as u32, 42);
+}
+
+/// A narrow leaf evaluates at its own width: the oracle's value is the constant, and arithmetic over it wraps at 8 / 16 bits.
+#[test]
+fn narrow_integer_leaves_evaluate_and_wrap_at_their_own_width() {
+    let xs = [0.0_f32; 4];
+    let val = |body: Expr, t: ElementKind| run(&int_op("narrow", body, t), 4, t, &xs).bits_at(0);
+    let (i8t, u8t, i16t, u16t) = (
+        ElementKind::I8,
+        ElementKind::U8,
+        ElementKind::I16,
+        ElementKind::U16,
+    );
+    assert_eq!(val(konst_int(-5, i8t), i8t) as u8, 0xFB);
+    assert_eq!(val(konst_int(200, u8t), u8t), 200);
+    assert_eq!(val(konst_int(-300, i16t), i16t) as u16, (-300_i16) as u16);
+    assert_eq!(val(konst_int(65000, u16t), u16t), 65000);
+    // 127 + 1 wraps to -128 at I8 (not 128), 255 + 1 to 0 at U8, 65535 + 1 to 0 at U16.
+    assert_eq!(
+        val(konst_int(127, i8t) + konst_int(1, i8t), i8t) as u8,
+        0x80
+    );
+    assert_eq!(val(konst_int(255, u8t) + konst_int(1, u8t), u8t), 0);
+    assert_eq!(val(konst_int(65535, u16t) + konst_int(1, u16t), u16t), 0);
+    // Control: a sum that does not overflow is the sum.
+    assert_eq!(val(konst_int(100, u8t) + konst_int(55, u8t), u8t), 155);
+    // CoordInt at a narrow type is the coordinate while it fits, and wraps at the type's width past it.
+    assert_eq!(val(coord_int(0, u8t), u8t), 0);
+    let at = |t: ElementKind, n: i64, i: usize| {
+        run(
+            &int_op("coord", coord_int(0, t), t),
+            n,
+            t,
+            &vec![0.0; n as usize],
+        )
+        .bits_at(i)
+    };
+    assert_eq!(at(i8t, 256, 100), 100, "100 fits an I8");
+    assert_eq!(at(i8t, 256, 200) as u8 as i8, -56, "200 wraps to -56 at I8");
+    assert_eq!(at(u8t, 301, 300), 44, "300 wraps to 44 at U8");
+    assert_eq!(at(u8t, 301, 255), 255, "255 is the last U8 coordinate");
+    // I16 and the other operators wrap at their own width too.
+    assert_eq!(
+        val(konst_int(32767, i16t) + konst_int(1, i16t), i16t) as u16,
+        0x8000
+    );
+    assert_eq!(
+        val(konst_int(100, i8t) * konst_int(3, i8t), i8t) as u8 as i8,
+        44
+    );
+    assert_eq!(val(konst_int(0, u8t) - konst_int(1, u8t), u8t), 255);
+    assert_eq!(
+        val(konst_int(-128, i8t) - konst_int(1, i8t), i8t) as u8 as i8,
+        127
+    );
 }
 
 #[test]

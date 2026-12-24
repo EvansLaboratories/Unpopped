@@ -15,6 +15,44 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.162.3` — a narrow `CoordInt` wraps at its type's width, now stated and tested
+
+`CoordInt(axis, T)` at `I8`, `I16`, `U8` or `U16` (0.162.0) is the coordinate while it fits `T` and wraps at `T`'s width past it, the oracle's rule for
+every integer value (coordinate 200 at `I8` is -56; 300 at `U8` is 44). The leaf table and the `Lowering::coord_int` seam doc say so: an emitter spells
+the wrapped value or declines. `unpopped-cpu-c` spells the narrow `ConstInt` and the integer arithmetic; it has no `coord_int` seam, so any `CoordInt`, narrow or
+wide, is declined there by name. Tests: coordinate 100, 200 and 255 at `I8` and `U8`, 300 at `U8`, and the wrap of `I16` addition, `I8` multiplication and
+narrow subtraction. Comments that listed the old four leaf types now say a narrow leaf exists and the cast route in the converter is kept.
+
+---
+
+## `0.162.2` — `CpuC::lower_kernel_with` and `StructAbi`: a struct parameter as a C struct, by value or by address
+
+`unpopped-cpu-c` can now pass a struct-typed parameter (ROADMAP U23) as one C `struct` argument instead of one argument per field:
+`CpuC::lower_kernel_with(kernel, StructAbi::ByValue)`, or `ByAddress` for a `const` pointer to it (a `__grid_constant__` parameter).
+`StructAbi::Flattened`, and `lower_kernel`, keep the old signature. The kernel body is the same function, now `static`, which an exported
+entry point forwards to field by field; the interface carries the `ParamsBlock` of the struct parameter when there is exactly one, with
+`by_address` set for `ByAddress`. A launch of several devices with a struct parameter declines by name. Compiled with gcc and run for
+both forms against `6.25`, with a seeded mutant of the field forwarding showing the check can fail.
+
+---
+
+## `0.162.1` — the C-family walker lifts a surface write with a boundary-mode argument
+
+`surf1Dwrite`, `surf2Dwrite` and `surf3Dwrite` with `cudaBoundaryModeTrap`, `cudaBoundaryModeClamp` or `cudaBoundaryModeZero` lift to
+`Stmt::SurfaceStore` (ROADMAP U21). `x` is written as `i * sizeof(T)`. The reference interpreter refuses the statement and only an
+NVIDIA emitter lowers it. A write with no mode is unchanged.
+
+---
+
+## `0.162.0` — **BREAKING**: `CoordInt` and `ConstInt` leaves at `I8`, `I16`, `U8` and `U16`
+
+`check_int_leaf` now admits the four narrow integer types as a `CoordInt` or `ConstInt` leaf type (ROADMAP U1, small-int leaves), each with its own
+literal range (`ConstInt(128, I8)` and `ConstInt(-1, U8)` stay `IllegalIntLeaf`). Arithmetic over them wraps at the type's width. An emitter's
+`const_int` and `coord_int` seams can now receive these types: spell them or decline. `unpopped-cpu-c` spells them, and its compile-and-run
+differential (`integer_index_arithmetic_wraps_like_the_oracle_in_a_real_compiler`) now covers `I8`, `U8`, `I16` and `U16` against the oracle.
+
+---
+
 ## `0.161.2` — `Backend::strided_scan`, a sliced input of an innermost-axis `Scan`
 
 `Backend::strided_scan` (default `false`) lets a backend say it reads a sliced streamed input of an innermost-axis `Scan` as
