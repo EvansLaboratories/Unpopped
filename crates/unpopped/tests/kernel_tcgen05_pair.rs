@@ -241,6 +241,8 @@ fn a_one_block_product_cannot_share_the_kernel() {
         negate_b: false,
         disable_output_lane: [0; 4],
         block_scale: None,
+        a_tmem: None,
+        collector_a: None,
     };
     // nested one level down, so the search is not only of the top of the body
     let Some(Stmt::If { cond, .. }) = k.body.0.last().cloned() else {

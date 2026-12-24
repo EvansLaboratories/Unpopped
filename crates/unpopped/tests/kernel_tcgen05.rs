@@ -245,6 +245,8 @@ fn mma(o: Opt, scale_d: i64) -> Stmt {
         negate_b: o.neg_b,
         disable_output_lane: [0; 4],
         block_scale: None,
+        a_tmem: None,
+        collector_a: None,
     }
 }
 
