@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.164.2` — cpu-c prints directed-rounding conversions
+
+`Backend::lower_kernel` of `unpopped-cpu-c` now prints a `Cast` with `TowardZero`, `TowardNegInf` or `TowardPosInf` instead of declining it, for `f32` or `f64` to `f16`, `bf16` or `f32`, for `i32`, `u32` or `i64` to `f32`, and for `i32` or `u32` to `f16` or `bf16`. Each is the nearest-even result plus one exact correction step, written with plain C casts, a comparison and `nextafterf`; there is no `fesetround` and no conversion intrinsic. A directed `Cast` from an `i64` or `u64` to `f16`, `bf16` or `f64`, from a `u64`, with `ClampFinite`, or with `NearestAway`, still declines by name. Tests compile the printed C and compare it with the interpreter on and around every rounding boundary at both signs, and a guard fails if the printed C names an intrinsic, assembly or a vendor conversion call.
+
+---
+
 ## `0.164.1` — `read_hints`, idiom recognizers for unroll counts and vector widths (I1)
 
 `unpopped_convert::read_hints(src, &target)` reads the tuning a kernel states, `#pragma unroll N` (N above 1) and C-family vector types (`float4`, `int2`, `uchar3`), and returns each as a `Hint` (`HintKind::Unroll`, `HintKind::VecWidth`) with its byte span. Additive: no existing item changes. Four unit tests, including lookalike names (`float5`, `myfloat4`) that must give nothing.
