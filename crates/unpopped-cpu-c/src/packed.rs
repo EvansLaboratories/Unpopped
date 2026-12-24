@@ -15,7 +15,7 @@
 //!
 //! # Declined by name
 //!
-//! A `BitcastPacked` to a lane type other than the integers, `F32`, `F16`, `Bf16` and `I4`/`U4`, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, a vector access of a laid-out
+//! A `BitcastPacked` to a lane type other than the integers, `F32`, `F32Strict`, `F16`, `Bf16` and `I4`/`U4`, a packed atomic other than the two-lane `F16`/`Bf16` `Add`, a vector access of a laid-out
 //! allocation, and a vector access at a byte offset (`Place::Raw`, `AllocRaw`) or through a pointer (`Place::Ptr`), which
 //! the interpreter runs.
 
@@ -58,7 +58,7 @@ pub(crate) fn lane_of_id(k: &KernelFn, id: u32) -> Option<(u32, u8)> {
 }
 
 /// Lane `j` of a `BitcastPacked` of `x`: the operand's bits as an unsigned word, shifted down (lane 0 least
-/// significant) and truncated to the lane. Integer, `F32`, `F16`, `Bf16` and four-bit lanes of an operand of 8 to 64 bits; anything else is declined.
+/// significant) and truncated to the lane. Integer, `F32`, `F32Strict`, `F16`, `Bf16` and four-bit lanes of an operand of 8 to 64 bits; anything else is declined.
 fn bits_lane(
     k: &KernelFn,
     x: &ScalarExpr,
