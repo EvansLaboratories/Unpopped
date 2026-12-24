@@ -294,7 +294,7 @@ impl<'s, 't> Walker<'s, 't> {
     /// `__hadd2(a, b)`, `__hsub2(a, b)`, `__hmul2(a, b)` on two `half2` or two `__nv_bfloat162` values: two scalar operations, one per
     /// lane, each worked at f32 (widening a 2-byte value is exact) and narrowed back; for `+`, `-`, `*` that equals the 2-byte
     /// operation's own rounding (a 24-bit significand is at least 2 * 11 + 2, and 2 * 8 + 2, so double rounding cannot differ). The
-    /// result is two plain lanes, never a packed instruction. `__hfma2` and the packed comparisons are not here.
+    /// result is two plain lanes, never a packed instruction. `__hfma2` is [`Self::vector_fma`]; the packed comparisons are not here.
     pub(super) fn vector_arith(
         &mut self,
         n: Node<'_>,
@@ -308,6 +308,7 @@ impl<'s, 't> Walker<'s, 't> {
             Some("__hadd2") => "+",
             Some("__hsub2") => "-",
             Some("__hmul2") => "*",
+            Some("__hfma2") => return self.vector_fma(n, elem),
             _ => return Ok(None),
         };
         let args = self.call_args(n);
@@ -328,6 +329,24 @@ impl<'s, 't> Walker<'s, 't> {
             out.push(self.convert(r, E::F32, elem, n)?);
         }
         Ok(Some(out))
+    }
+
+    /// `__hfma2(a, b, c)`: per lane, `a * b + c` with one rounding at the 2-byte type, as two scalar operations.
+    fn vector_fma(&mut self, n: Node<'_>, elem: E) -> R<Option<Vec<ScalarExpr>>> {
+        let args = self.call_args(n);
+        let [a, b, c] = args.as_slice() else {
+            return self.not_yet(n, "`__hfma2` with other than three arguments");
+        };
+        let xs = self.vector_value(*a, (elem, 2))?;
+        let ys = self.vector_value(*b, (elem, 2))?;
+        let zs = self.vector_value(*c, (elem, 2))?;
+        Ok(Some(
+            xs.into_iter()
+                .zip(ys)
+                .zip(zs)
+                .map(|((x, y), z)| ScalarExpr::Fma(Box::new(x), Box::new(y), Box::new(z)))
+                .collect(),
+        ))
     }
 
     /// `__half22float2(h)` and `__float22half2_rn(f)`: each lane converted, the vector shape kept.

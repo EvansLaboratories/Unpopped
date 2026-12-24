@@ -167,7 +167,8 @@ impl<'s, 't> Walker<'s, 't> {
     /// The scalar half intrinsics `__habs`, `__hisnan`, `__hadd`, `__hsub`, `__hmul` and the comparisons `__heq`/`__hne`/`__hlt`/`__hle`/
     /// `__hgt`/`__hge`, on `half` or `__nv_bfloat16` values. Each works at f32 (widening a half is exact) and narrows the result back:
     /// for `+`, `-`, `*` the f32 result rounded to half equals the half operation's (a 24-bit significand is at least 2 * 11 + 2, so
-    /// double rounding cannot differ); `__hfma` is not here, since an f32 fma then a narrowing is not that. `None` when `name` is not one.
+    /// double rounding cannot differ); an f32 fma then a narrowing is not the fused half operation, so `__hfma` is worked at the 16-bit
+    /// type. `None` when `name` is not one.
     pub(super) fn half_intrinsic(
         &mut self,
         call: Node<'_>,
@@ -177,13 +178,39 @@ impl<'s, 't> Walker<'s, 't> {
             "__habs" | "__hisnan" => 1,
             "__hadd" | "__hsub" | "__hmul" | "__heq" | "__hne" | "__hlt" | "__hle" | "__hgt"
             | "__hge" => 2,
+            "__hfma" => 3,
             _ => return None,
         };
         let args = self.call_args(call);
         if args.len() != arity {
             return Some(self.not_yet(call, format!("`{name}` with {} argument(s)", args.len())));
         }
+        if name == "__hfma" {
+            return Some(self.half_fma(call, &args));
+        }
         Some(self.half_intrinsic_value(call, name, &args))
+    }
+
+    /// `__hfma(a, b, c)`: an `Fma` of the 16-bit values themselves, so it rounds once at that type (never an f32 fma narrowed).
+    fn half_fma(&mut self, call: Node<'_>, args: &[Node<'_>]) -> R<(ScalarExpr, E)> {
+        let mut vals = Vec::new();
+        for a in args {
+            let (e, t) = self.expr(*a)?;
+            if !matches!(t, E::F16 | E::Bf16) {
+                return self.not_yet(
+                    *a,
+                    format!("`__hfma` of a {t:?} value (it takes a half or bfloat16)"),
+                );
+            }
+            vals.push((e, t));
+        }
+        let Ok([(a, ta), (b, tb), (c, tc)]) = <[(ScalarExpr, E); 3]>::try_from(vals) else {
+            return self.not_yet(call, "`__hfma` without three arguments");
+        };
+        if ta != tb || ta != tc {
+            return self.not_yet(call, "`__hfma` of two different half types");
+        }
+        Ok((ScalarExpr::Fma(Box::new(a), Box::new(b), Box::new(c)), ta))
     }
 
     /// The `__h*` intrinsic's arguments widened to f32, and their common half type.
@@ -300,10 +327,12 @@ impl<'s, 't> Walker<'s, 't> {
         let callee = n.child_by_field_name("function").map(|f| text(f, self.src));
         match callee {
             Some("__floats2bfloat162_rn" | "__halves2bfloat162") => E::Bf16,
-            Some("__hadd2" | "__hsub2" | "__hmul2") => match self.call_args(n).first() {
-                Some(a) => self.packed_elem(*a),
-                None => E::F16,
-            },
+            Some("__hadd2" | "__hsub2" | "__hmul2" | "__hfma2") => {
+                match self.call_args(n).first() {
+                    Some(a) => self.packed_elem(*a),
+                    None => E::F16,
+                }
+            }
             _ => E::F16,
         }
     }

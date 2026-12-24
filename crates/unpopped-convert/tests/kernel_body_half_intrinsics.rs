@@ -2,7 +2,7 @@
 //! **Census wall: the scalar half intrinsics** (`__habs` 4, `__hisnan` 2 real instantiations; `__hadd`, `__hsub`, `__hmul` and the
 //! comparisons `__heq`... come with them). They work at f32 (widening a half is exact) and narrow the result back; for `+ - *` the f32
 //! result rounded to half is the half operation's (24 >= 2 * 11 + 2: no double-rounding difference), shown below on a tie that
-//! must round to even. `__hfma` is not lifted (an f32 fma then a narrowing is not it). Oracle runs against hand-computed half bit
+//! must round to even. `__hfma` rounds once at the 16-bit type (`kernel_body_half_fma.rs`). Oracle runs against hand-computed half bit
 //! patterns.
 
 use unpopped::exec::LaunchShape;
@@ -85,10 +85,10 @@ fn comparisons_and_what_is_declined() {
         run(&k, &[ONE, TWO], 10),
         vec![1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0]
     );
-    // an f32 argument is not a half; `__hfma` is not lifted
+    // an f32 argument is not a half
     for src in [
         "void k(float* out, const float* in) { out[0] = __habs(in[0]); }",
-        "void k(float* out, const half* in) { half a = in[0]; out[0] = __half2float(__hfma(a, a, a)); }",
+        "void k(float* out, const half* in) { half a = in[0]; out[0] = __half2float(__hfma(a, a, in[0] + 1.0f)); }",
     ] {
         assert!(
             matches!(lift(src), Err(KernelLiftError::NotYetLifted { .. })),
