@@ -5,7 +5,8 @@ A `Qualified` node with `approx` over f64 operands now passes `check_kernel` and
 and `numerics_f64::approx_within_f64` checks a device result (4 ulp; `Log2` also has a `2^-49` floor). An emitter's `qualified`
 seam can now receive such a node at f64: spell a form inside the bound (the exact function is) or decline.
 
-Fixed: `unpopped-cpu-c` printed the `float` form of a math function (`sqrtf`, `fmaf`, `powf`) for a `double` value in a kernel
-whose compute dtype was not F64, narrowing it. It now declines that kernel by name.
+`unpopped-cpu-c` declines, by name, a kernel that applies a narrowing `float` math function to a `double` value when the kernel's
+compute dtype is not F64.
+Earlier versions printed the single-precision function (`sqrtf`, `fmaf`) for a double value in a non-F64 kernel.
 
 `numerics_f64::eval_qualified_f64` now accepts `approx` on those operations instead of panicking.
