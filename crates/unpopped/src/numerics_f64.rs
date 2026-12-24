@@ -353,18 +353,31 @@ fn native(op: QualOp, a: &[f64]) -> f64 {
 }
 
 /// A `Qualified` operation at f64 per [`Numerics`]: `NearestEven` is the host operation (it is correctly rounded), a directed mode is
-/// [`directed_f64`].
+/// [`directed_f64`]. An `approx` node is the host's exact function (`Rsqrt`, `Exp2` and `Log2` within about one ulp of exact);
+/// a device result is judged against it by [`approx_within_f64`].
 ///
 /// # Panics
 ///
-/// On `ftz` or `approx` (f64 has no flush form, and no `approx` bound is defined at f64), on ties-away, and on an operation outside
-/// `Add`, `Sub`, `Mul`, `Div`, `Fma`, `Sqrt`: `check_kernel` rejects each by name.
+/// On `ftz` (f64 has no flush form), on ties-away, on `approx` with a direction or on `Cos`, `Sin` or `Tan`, and without `approx`
+/// on an operation outside `Add`, `Sub`, `Mul`, `Div`, `Fma`, `Sqrt`: `check_kernel` rejects each by name.
 #[must_use]
 pub fn eval_qualified_f64(op: QualOp, n: Numerics, args: &[f64]) -> f64 {
-    assert!(
-        !n.ftz && !n.approx,
-        "numerics: an f64 qualifier is a rounding mode only (the type check rejects ftz and approx at f64)"
-    );
+    assert!(!n.ftz, "numerics: f64 has no ftz form (the type check rejects it)");
+    if n.approx {
+        assert!(
+            n.round == RoundMode::NearestEven && op.takes_f64_approx(),
+            "numerics: no f64 approx form of {op:?} under {:?} (the type check rejects this)",
+            n.round
+        );
+        assert_eq!(args.len(), op.arity(), "qualified operand count");
+        return match op {
+            QualOp::Rsqrt => 1.0 / args[0].sqrt(),
+            QualOp::Recip => 1.0 / args[0],
+            QualOp::Exp2 => args[0].exp2(),
+            QualOp::Log2 => args[0].log2(),
+            _ => native(op, args),
+        };
+    }
     match n.round {
         RoundMode::NearestEven => {
             assert_eq!(args.len(), op.arity(), "qualified operand count");
@@ -377,6 +390,38 @@ pub fn eval_qualified_f64(op: QualOp, n: Numerics, args: &[f64]) -> f64 {
         }
         round => directed_f64(op, round, args),
     }
+}
+
+/// `Log2`'s absolute floor at f64: eight ulps of 1.0, the same count as [`crate::numerics::LOG2_ABS_FLOOR`] is at f32.
+pub const LOG2_ABS_FLOOR_F64: f64 = 8.0 * f64::EPSILON;
+
+/// Is `got` within the f64 `approx` contract of the oracle's `exact`? Within [`crate::numerics::APPROX_ULP`] ulps of `exact`
+/// (`Log2`: or [`LOG2_ABS_FLOOR_F64`], whichever is larger). The count is chosen, not measured: a target whose fast form cannot
+/// meet it spells the exact function or declines. As [`crate::numerics::approx_within`], nothing is promised when `exact` is
+/// zero, subnormal, infinite or NaN, and the caller restricts to finite normal operands.
+///
+/// # Panics
+///
+/// On an operation with no f64 `approx` form ([`QualOp::takes_f64_approx`]).
+#[must_use]
+pub fn approx_within_f64(op: QualOp, got: f64, exact: f64) -> bool {
+    assert!(
+        op.takes_f64_approx(),
+        "numerics: {op:?} has no f64 approx form"
+    );
+    if !exact.is_normal() {
+        return true;
+    }
+    if !got.is_finite() {
+        return false;
+    }
+    // the spacing of the binade `exact` is in
+    let low = f64::from_bits(exact.to_bits() & 0x7ff0_0000_0000_0000);
+    let mut bound = crate::numerics::APPROX_ULP * low * f64::EPSILON;
+    if op == QualOp::Log2 {
+        bound = bound.max(LOG2_ABS_FLOOR_F64);
+    }
+    (got - exact).abs() <= bound
 }
 
 /// A `Qualified` operation at `F16` or `Bf16` (ROADMAP U43b): the exact result of operands that are values of `ty`, rounded

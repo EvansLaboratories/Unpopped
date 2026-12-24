@@ -167,7 +167,7 @@ fn an_f64_directed_kernel_rounds_in_the_stated_direction() {
 }
 
 #[test]
-fn f64_ftz_and_approx_and_ties_away_are_named_refusals_beside_the_directed_control() {
+fn f64_ftz_approx_add_and_ties_away_are_named_refusals_beside_the_directed_control() {
     let ftz = Numerics {
         ftz: true,
         ..Numerics::default()
@@ -182,7 +182,8 @@ fn f64_ftz_and_approx_and_ties_away_are_named_refusals_beside_the_directed_contr
     };
     let why = illegal(&kernel_with(ElementKind::F64, ftz)).expect("ftz at f64 is refused");
     assert!(why.contains("ftz"), "{why}");
-    let why = illegal(&kernel_with(ElementKind::F64, approx)).expect("approx at f64 is refused");
+    // the kernel's operation is an Add, which has no approximate form at f64
+    let why = illegal(&kernel_with(ElementKind::F64, approx)).expect("approx f64 Add is refused");
     assert!(why.contains("approx at f64"), "{why}");
     assert!(illegal(&kernel_with(ElementKind::F64, away)).is_some());
     // the control: the same kernel with a directed mode is not refused

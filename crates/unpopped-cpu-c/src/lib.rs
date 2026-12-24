@@ -73,6 +73,7 @@ mod pointer;
 pub use module::lower_module;
 pub use struct_abi::StructAbi;
 mod qualified;
+mod double_math;
 mod struct_abi;
 mod typed;
 
