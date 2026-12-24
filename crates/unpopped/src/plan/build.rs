@@ -46,7 +46,7 @@ pub fn try_build_plan<'a>(
     op: &'a OpDef,
     key: &'a StructureKey,
 ) -> Result<KernelPlan<'a>, PlanError> {
-    try_build_plan_with(op, key, (false, false))
+    try_build_plan_with(op, key, (false, false, false))
 }
 
 /// [`try_build_plan`] for a caller that has checked its backend indexes K as a role set: a contraction may carry further
@@ -64,7 +64,7 @@ pub fn try_build_plan_multi_k<'a>(
         multi_k: true,
         ..RoleScope::default()
     };
-    try_build_plan_inner(op, key, (false, false), scope)
+    try_build_plan_inner(op, key, (false, false, false), scope)
 }
 
 /// [`try_build_plan`] for a caller that has checked its backend stores a contraction's epilogue in the op's output dtype: a float
@@ -83,7 +83,7 @@ pub fn try_build_plan_wide_out<'a>(
         wide_out: true,
         ..RoleScope::default()
     };
-    try_build_plan_inner(op, key, (false, false), scope)
+    try_build_plan_inner(op, key, (false, false, false), scope)
 }
 
 /// [`try_build_plan`] for a caller that has checked its backend indexes the batch as a role set: a contraction may carry several
@@ -101,7 +101,7 @@ pub fn try_build_plan_multi_batch<'a>(
         multi_batch: true,
         ..RoleScope::default()
     };
-    try_build_plan_inner(op, key, (false, false), scope)
+    try_build_plan_inner(op, key, (false, false, false), scope)
 }
 
 /// [`try_build_plan`] for a backend that declares [`Backend::total_integer_ops`](crate::backend::Backend::total_integer_ops): integer `Div`
@@ -120,6 +120,10 @@ pub trait IntegerOpsGate {
     fn declares_strided_row_reduce(&self) -> bool {
         false
     }
+    /// The backend's `strided_scan` (ROADMAP E20): `false` unless it says it spells a sliced streamed `Scan` input.
+    fn declares_strided_scan(&self) -> bool {
+        false
+    }
 }
 
 /// As [`try_build_plan`].
@@ -134,6 +138,7 @@ pub fn try_build_plan_for<'a, B: IntegerOpsGate + ?Sized>(
         (
             backend.declares_total_integer_ops(),
             backend.declares_strided_row_reduce(),
+            backend.declares_strided_scan(),
         ),
     )
 }
@@ -155,7 +160,7 @@ pub fn build_plan_for<'a, B: IntegerOpsGate + ?Sized>(
 pub(super) fn try_build_plan_with<'a>(
     op: &'a OpDef,
     key: &'a StructureKey,
-    gates: (bool, bool),
+    gates: (bool, bool, bool),
 ) -> Result<KernelPlan<'a>, PlanError> {
     try_build_plan_inner(op, key, gates, RoleScope::default())
 }
@@ -163,7 +168,7 @@ pub(super) fn try_build_plan_with<'a>(
 fn try_build_plan_inner<'a>(
     op: &'a OpDef,
     key: &'a StructureKey,
-    (total_ints, strided_rr): (bool, bool),
+    (total_ints, strided_rr, strided_scan): (bool, bool, bool),
     scope: RoleScope,
 ) -> Result<KernelPlan<'a>, PlanError> {
     check_dtype_is_a_compute_dtype(key.dtype)?;
@@ -189,7 +194,7 @@ fn try_build_plan_inner<'a>(
         ..
     } = op.access
     {
-        validate_scan(op, key, axis, reverse, exclusive)?;
+        validate_scan(op, key, axis, reverse, exclusive, strided_scan)?;
     }
     check_contraction(op, key, scope)?;
     Ok(build_plan_core(op, key, scope.wide_out))
