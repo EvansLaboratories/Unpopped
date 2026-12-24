@@ -251,21 +251,15 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
-    /// `__half2float(h)`, `__bfloat162float(b)` (exact widening) and `__float2half[_rn](f)`, `__float2bfloat16[_rn](f)` (round to
-    /// nearest even): one `Cast`. The widening takes only an argument of the 16-bit type it names (C would not compile any
+    /// `__half2float(h)`, `__bfloat162float(b)` (exact widening) and `__float2half[_rn|_rz|_rd|_ru](f)`,
+    /// `__float2bfloat16[_rn|_rz|_rd|_ru](f)` (the named rounding, nearest even when unnamed): one `Cast`. The widening takes only an argument of the 16-bit type it names (C would not compile any
     /// other); a narrowing overflows to infinity, as the intrinsic does. `None` when `name` is not one.
     pub(super) fn half_conversion(
         &mut self,
         call: Node<'_>,
         name: &str,
     ) -> Option<R<(ScalarExpr, E)>> {
-        let (from, to) = match name {
-            "__half2float" => (Some(E::F16), E::F32),
-            "__bfloat162float" => (Some(E::Bf16), E::F32),
-            "__float2half" | "__float2half_rn" => (None, E::F16),
-            "__float2bfloat16" | "__float2bfloat16_rn" => (None, E::Bf16),
-            _ => return None,
-        };
+        let (from, to, round) = half_cast_shape(name)?;
         let args = self.call_args(call);
         let [x] = args.as_slice() else {
             return Some(self.not_yet(call, format!("`{name}` with {} argument(s)", args.len())));
@@ -284,7 +278,7 @@ impl<'s, 't> Walker<'s, 't> {
             };
             let spec = CastSpec {
                 to,
-                round: RoundMode::NearestEven,
+                round,
                 sat: Saturation::Wrap,
             };
             Ok((ScalarExpr::Cast(Box::new(e), spec), to))
@@ -398,6 +392,28 @@ impl<'s, 't> Walker<'s, 't> {
             }
         })())
     }
+}
+
+/// The source type a `half`/`bfloat16` conversion takes (`None` for a narrowing, which takes a `float`), its destination
+/// and its rounding. The widenings are exact, so their rounding is never read.
+fn half_cast_shape(name: &str) -> Option<(Option<E>, E, RoundMode)> {
+    match name {
+        "__half2float" => return Some((Some(E::F16), E::F32, RoundMode::NearestEven)),
+        "__bfloat162float" => return Some((Some(E::Bf16), E::F32, RoundMode::NearestEven)),
+        _ => {}
+    }
+    let (to, suffix) = match name.strip_prefix("__float2half") {
+        Some(rest) => (E::F16, rest),
+        None => (E::Bf16, name.strip_prefix("__float2bfloat16")?),
+    };
+    let round = match suffix {
+        "" | "_rn" => RoundMode::NearestEven,
+        "_rz" => RoundMode::TowardZero,
+        "_rd" => RoundMode::TowardNegInf,
+        "_ru" => RoundMode::TowardPosInf,
+        _ => return None,
+    };
+    Some((None, to, round))
 }
 
 /// The source type, destination type and rounding of a CUDA conversion intrinsic name.
