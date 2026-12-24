@@ -36,12 +36,20 @@ refused at the plan gate with a typed error naming the child. `Qualified` is not
 
 `approx` and a directed `round` never combine (an approximation has no rounding direction to honour);
 that pair is `PlanError::InadmissibleOpAtDtype` with both named. v1 is **f32 / f32-strict compute**
-(f64, f16 and bf16 take a rounding mode only, below), **`Access::Elementwise` with a single output only**, and **not combined with `Cast`/`Bitcast`
+(f16 and bf16 take a rounding mode only; f64 takes a rounding mode or `approx`, below), **`Access::Elementwise` with a single output only**, and **not combined with `Cast`/`Bitcast`
 in one op** (the combination is unspecified, so it is a typed decline); f64 has no `ftz` form on the
 targets that have the flag (PTX denormal control for f64 does not exist). A **kernel** takes a directed
 rounding at f64 (ROADMAP U43: `Add`, `Sub`, `Mul`, `Div`, `Fma`, `Sqrt` under `rz`/`rd`/`ru`, reference
 `numerics_f64`, exact integer arithmetic in a 256-bit frame), and so does a plan. F16 and BF16 follow the
 same rule, except that a plan has no half `Fma` at all (it cannot be spelled with one rounding).
+
+**`approx` at f64** (ROADMAP U43b): on `Div`, `Sqrt`, `Rsqrt`, `Recip`, `Exp2` and `Log2`, round to nearest, with no `ftz` and no
+`ApproxSpelling` hint (the hints name f32 intrinsics). `Cos`, `Sin` and `Tan` are refused: their absolute bounds are f32 figures.
+The bound is `unpopped::numerics_f64::approx_within_f64`: 4 f64 ulp of the exact result (`Log2`: `max(4 ulp, 2^-49)`), chosen and
+not measured, as in section 5. PTX's `rcp.approx.ftz.f64` requires `ftz`, so it is not a spelling of this node; a backend with no
+form inside the bound spells the exact function or declines. The oracle computes the host's function (`Rsqrt`, `Exp2`, `Log2` are
+within about one ulp of exact, which the bound's margin absorbs). `unpopped-cpu-c` declines a qualified node in an f64 kernel, and
+declines any math function on an f64 value in a kernel of another compute dtype (it would spell the `float` form).
 
 ## 3. Rounding mode
 
@@ -177,13 +185,12 @@ change, since every lane's tests are written against this reference.
    within the bound over a 200-value grid per op; a target that is out of bound is the case the
    checker exists to catch.
 6. **Plan gate**: each illegal cell of the section 2 table is a typed `PlanError` naming it;
-   `ftz` or `approx` at f64/half compute, non-elementwise and `approx`+directed are refused; the legal cells plan.
+   `ftz` at f64/half compute, `approx` at half compute or on an f64 operation with no bound, non-elementwise and `approx`+directed are refused; the legal cells plan.
 7. **Optimizer unchanged / pattern and recipe declines**, as for `Cast`.
 
 ## 8. Not in this slice (and why)
 
-- f64 `ftz` (no target form, a typed refusal); f64 `approx` (no ulp bound is defined at f64, ROADMAP U43b);
-  the emitter spellings of an f64 directed rounding (`__dadd_rn`/`__dmul_rn`/`__ddiv_rn`/`__dsqrt_rn`/`__fma_rn`:
+- f64 `ftz` (no target form, a typed refusal); the emitter spellings of an f64 directed rounding (`__dadd_rn`/`__dmul_rn`/`__ddiv_rn`/`__dsqrt_rn`/`__fma_rn`:
   ROADMAP U43b), and of a half one. An emitter without them declines by name.
 - `Cos`, `Sin` and `Tan` take `approx` with no ulp bound (`ulp_bound` reports unknown); their reference check is
   absolute, on `[-pi, pi]` only (`Tan`: `[-pi/4, pi/4]`).
