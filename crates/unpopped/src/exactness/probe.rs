@@ -27,6 +27,7 @@ pub enum ProbeOp {
     Add,
     /// `a * b + c` as **two operations, each rounded** (three operands): the product is rounded to the dtype, then the sum.
     /// What a compiler that does not contract (`contract(off)`, `-ffp-contract=off`) must give.
+    /// In a kernel the product needs its own statement: the interpreter rounds an `f32` expression left whole only once.
     MulAdd,
     /// `fma(a, b, c)`: **one** rounding of the exact `a * b + c` (three operands). Differs from [`ProbeOp::MulAdd`] where
     /// the rounded product loses what the fused one keeps (`s * 0.5 + s` below), so a harness must run the one it means.

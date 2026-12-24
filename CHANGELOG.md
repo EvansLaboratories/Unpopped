@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.159.1` — Added: the portable-C harness for the subnormal probes (U59)
+
+`crates/unpopped-cpu-c/tests/exactness_probe_harness.rs` lifts each `subnormal_probes` set (`F32`, `F16`, `Bf16`; `Mul`, `Add`, two-rounding `MulAdd`, `Fma`) to a kernel, runs it in the interpreter, lowers it with `CpuC`, compiles it with the host C compiler and records the verdict with `ExactnessRecord::for_kernel` (sampled, so an `Exact` admits nothing). `UNPOPPED_EXACTNESS_OUT` appends the records as JSONL. On x86_64 a second build sets flush-to-zero and denormals-are-zero: `F32` and `Bf16` are recorded `Flushes`, `F16` stays `Exact` (its subnormals are normal `float` values). `ProbeOp::MulAdd` now says that the product needs its own statement, because the interpreter rounds an `f32` expression left whole only once. Verified under GCC 12.2 on x86_64 Linux.
+
+---
+
 ## `0.159.0` — **BREAKING**: `Stmt::CopyTensorMulticast`, the multicast form of the tensor-map copy
 
 A new statement, `Stmt::CopyTensorMulticast`: `Stmt::CopyTensor` with a program-supplied mask over the blocks of a cluster (`cta_mask`, 16-bit or, with `mask32`, 32-bit). The tile lands at the same shared offset in each named block and completes on each receiving block's own barrier at the same offset. The launch must name cluster dimensions. The checker applies the `CopyTensor` rules, a clustered launch and a `U32` mask; the interpreter and `unpopped-cpu-c` refuse it by name, and only an NVIDIA emitter lowers it. Adding a variant to `Stmt` breaks exhaustive matches. Verified by `tests/kernel_tensor_copy_multicast.rs` and `unpopped-cpu-c/tests/kernel_tensor_copy_multicast_declines.rs`; the fixture count is 128.
