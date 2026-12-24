@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.162.1` — the C-family walker lifts a surface write with a boundary-mode argument
+
+`surf1Dwrite`, `surf2Dwrite` and `surf3Dwrite` with `cudaBoundaryModeTrap`, `cudaBoundaryModeClamp` or `cudaBoundaryModeZero` lift to
+`Stmt::SurfaceStore` (ROADMAP U21). `x` is written as `i * sizeof(T)`. The reference interpreter refuses the statement and only an
+NVIDIA emitter lowers it. A write with no mode is unchanged.
+
+---
+
 ## `0.162.0` — **BREAKING**: `CoordInt` and `ConstInt` leaves at `I8`, `I16`, `U8` and `U16`
 
 `check_int_leaf` now admits the four narrow integer types as a `CoordInt` or `ConstInt` leaf type (ROADMAP U1, small-int leaves), each with its own
