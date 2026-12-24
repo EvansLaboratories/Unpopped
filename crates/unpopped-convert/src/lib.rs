@@ -50,6 +50,8 @@ mod bindings;
 mod dispatch_index;
 mod entry_model;
 mod finish;
+mod hints;
+pub use hints::read_hints;
 mod kernel_body;
 mod multi;
 use finish::{finished, reject_markers};

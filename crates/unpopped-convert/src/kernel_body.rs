@@ -140,6 +140,7 @@ mod structs;
 mod surface;
 mod switch;
 mod template_alias;
+mod template_value;
 mod templates;
 mod texture;
 mod tree;
