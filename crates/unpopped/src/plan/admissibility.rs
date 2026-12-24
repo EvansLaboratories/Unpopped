@@ -452,7 +452,7 @@ pub(crate) fn check_qualified_admissibility(
             && qop.takes_f64_approx();
         if rounding_only && !f64_approx && (n.ftz || n.approx || !qop.takes_directed_round()) {
             return ill(format!(
-                "op '{}': at {dtype:?} a qualifier is a rounding mode on Add, Sub, Mul, Div, Fma or Sqrt, or at f64 approx on Div, Sqrt, Rsqrt, Recip, Exp2 or Log2 (got {qop:?}, ftz {}, approx {}; ROADMAP U43b)",
+                "op '{}': at {dtype:?} a qualifier is a rounding mode only, on Add, Sub, Mul, Div, Fma or Sqrt; f64 also takes approx on Div, Sqrt, Rsqrt, Recip, Exp2 or Log2 (got {qop:?}, ftz {}, approx {}; ROADMAP U43b)",
                 op.name, n.ftz, n.approx
             ));
         }

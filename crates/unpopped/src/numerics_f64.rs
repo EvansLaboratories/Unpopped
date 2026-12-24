@@ -362,7 +362,10 @@ fn native(op: QualOp, a: &[f64]) -> f64 {
 /// on an operation outside `Add`, `Sub`, `Mul`, `Div`, `Fma`, `Sqrt`: `check_kernel` rejects each by name.
 #[must_use]
 pub fn eval_qualified_f64(op: QualOp, n: Numerics, args: &[f64]) -> f64 {
-    assert!(!n.ftz, "numerics: f64 has no ftz form (the type check rejects it)");
+    assert!(
+        !n.ftz,
+        "numerics: f64 has no ftz form (the type check rejects it)"
+    );
     if n.approx {
         assert!(
             n.round == RoundMode::NearestEven && op.takes_f64_approx(),

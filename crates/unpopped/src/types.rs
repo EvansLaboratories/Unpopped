@@ -683,7 +683,6 @@ pub fn check_cast(from: ElementKind, spec: CastSpec) -> Result<(), TypeError> {
     }
 }
 
-
 /// An `approx` node at `f64` (ROADMAP U43b): an operation with an ulp bound, no direction, and no `f32` intrinsic hint.
 fn check_f64_approx(e: &ScalarExpr, n: crate::ir::Numerics) -> Result<(), TypeError> {
     let op = match e {
@@ -1312,12 +1311,10 @@ fn node_ty(
                     why: "a half-type qualifier is a rounding mode only: ftz and approx are not modelled at f16 or bf16 (ROADMAP U43b)",
                 });
             }
-            if is_f64 {
-                if n.ftz {
-                    return Err(TypeError::IllegalQualifier {
-                        why: "f64 has no ftz form (PTX denormal control for f64 does not exist)",
-                    });
-                }
+            if is_f64 && n.ftz {
+                return Err(TypeError::IllegalQualifier {
+                    why: "f64 has no ftz form (PTX denormal control for f64 does not exist)",
+                });
             }
             if is_f64 && n.approx {
                 check_f64_approx(e, *n)?;

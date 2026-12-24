@@ -617,14 +617,18 @@ fn each_illegal_cell_is_a_typed_decline_naming_it() {
         "not one of",
     );
     declines(plan(&elementwise(input(0).ftz()), F32), "not one of");
-    // f64 and half compute take a rounding mode only.
+    // f64 and half compute take a rounding mode only, except that f64 also takes `approx` where it has a bound (U43b).
+    let f64_divide = OpDef::elementwise("q", 2, &[F64], (input(0) / input(1)).approx());
+    plan(&f64_divide, F64).expect("approx divide plans at f64");
+    for dtype in [ElementKind::F16, ElementKind::Bf16] {
+        declines(
+            plan(&elementwise((input(0) / input(1)).approx()), dtype),
+            "a rounding mode only",
+        );
+    }
     for dtype in [ElementKind::F64, ElementKind::F16, ElementKind::Bf16] {
         declines(
             plan(&elementwise((input(0) + input(1)).ftz()), dtype),
-            "a rounding mode only",
-        );
-        declines(
-            plan(&elementwise((input(0) / input(1)).approx()), dtype),
             "a rounding mode only",
         );
         declines(

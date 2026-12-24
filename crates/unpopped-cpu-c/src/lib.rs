@@ -72,8 +72,8 @@ mod packed;
 mod pointer;
 pub use module::lower_module;
 pub use struct_abi::StructAbi;
-mod qualified;
 mod double_math;
+mod qualified;
 mod struct_abi;
 mod typed;
 
