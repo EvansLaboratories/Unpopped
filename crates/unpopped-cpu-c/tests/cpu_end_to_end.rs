@@ -2337,7 +2337,7 @@ fn integer_index_arithmetic_wraps_like_the_oracle_in_a_real_compiler() {
     let xs = typed_edges();
     let rz = RoundMode::TowardZero;
     let mut cases = Vec::new();
-    let consts: [(ElementKind, [i64; 6]); 3] = [
+    let consts: [(ElementKind, [i64; 6]); 7] = [
         (
             I32,
             [
@@ -2357,6 +2357,11 @@ fn integer_index_arithmetic_wraps_like_the_oracle_in_a_real_compiler() {
             I64,
             [1, -1, i64::MAX, i64::MIN, 4_294_967_296, 3_037_000_500],
         ),
+        // the narrow leaves (ROADMAP U1, small-int leaves): each at its own width, with its extremes
+        (I8, [1, -1, 127, -128, 100, -100]),
+        (U8, [1, 3, 255, 128, 100, 200]),
+        (I16, [1, -1, 32767, -32768, 300, -300]),
+        (U16, [1, 3, 65535, 32768, 300, 256]),
     ];
     for (t, ks) in consts {
         let c = || input(0).cast(t, rz, Saturation::Clamp);

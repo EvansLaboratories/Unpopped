@@ -144,7 +144,8 @@ pub enum Ty {
     Packed(ElementKind, u8),
 }
 
-/// Integer types a `CoordInt` / `ConstInt` leaf may have.
+/// Integer types a `CoordInt` / `ConstInt` leaf may have: the 32- and 64-bit index types and the
+/// narrow `I8`, `I16`, `U8`, `U16`.
 ///
 /// A `ConstInt` literal's payload is an `i128`, so every value of each of these types is a
 /// literal; [`check_int_leaf`] refuses a value outside the type's range.
@@ -152,7 +153,14 @@ pub enum Ty {
 pub const fn is_index_int(t: ElementKind) -> bool {
     matches!(
         t,
-        ElementKind::I32 | ElementKind::I64 | ElementKind::U32 | ElementKind::U64
+        ElementKind::I8
+            | ElementKind::I16
+            | ElementKind::I32
+            | ElementKind::I64
+            | ElementKind::U8
+            | ElementKind::U16
+            | ElementKind::U32
+            | ElementKind::U64
     )
 }
 
@@ -165,7 +173,7 @@ pub fn check_int_leaf(ty: ElementKind, value: Option<i128>) -> Result<(), TypeEr
     if !is_index_int(ty) {
         return Err(TypeError::IllegalIntLeaf {
             ty,
-            why: "an integer leaf is I32, I64, U32 or U64",
+            why: "an integer leaf is I8, I16, I32, I64, U8, U16, U32 or U64",
         });
     }
     if let (Some(v), Some((lo, hi))) = (value, int_range(ty)) {
