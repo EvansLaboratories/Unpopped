@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.162.4` — `BitcastPacked` to `F32Strict` lanes
+
+`types::bitcast_lane` spells a `BitcastPacked` into `F32Strict` lanes, as it does into `F32` lanes, so `unpopped-cpu-c` and the
+other lowerings that use it no longer decline that lane type (ROADMAP U15). Verified by the packed differential test against the
+interpreter.
+
+---
+
 ## `0.162.3` — a narrow `CoordInt` wraps at its type's width, now stated and tested
 
 `CoordInt(axis, T)` at `I8`, `I16`, `U8` or `U16` (0.162.0) is the coordinate while it fits `T` and wraps at `T`'s width past it, the oracle's rule for
