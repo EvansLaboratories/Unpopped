@@ -2579,7 +2579,7 @@ fn bitcast_moves_bits_exactly() {
 }
 
 #[test]
-fn a_directed_inexact_conversion_is_declined_not_spelled_as_round_to_nearest() {
+fn a_directed_narrowing_is_spelled_by_its_mode_and_nearest_away_is_declined() {
     use ElementKind::*;
     let Some(_cc) = find_compiler() else {
         return;
@@ -2600,8 +2600,16 @@ fn a_directed_inexact_conversion_is_declined_not_spelled_as_round_to_nearest() {
     // Control: round-to-nearest-even generates.
     unpopped::try_generate(&op(RoundMode::NearestEven), &key, &CpuC)
         .expect("RNE f64 -> f32 must generate");
-    let err = unpopped::try_generate(&op(RoundMode::TowardZero), &key, &CpuC)
-        .expect_err("a directed narrowing must decline");
+    // A directed mode is spelled as the nearest-even result plus a correction step, never as the plain cast.
+    let directed = unpopped::try_generate(&op(RoundMode::TowardZero), &key, &CpuC)
+        .expect("a directed f64 -> f32 narrowing generates");
+    assert!(
+        directed.source.contains("nextafterf"),
+        "{}",
+        directed.source
+    );
+    let err = unpopped::try_generate(&op(RoundMode::NearestAway), &key, &CpuC)
+        .expect_err("a mode with no spelling must decline");
     assert!(format!("{err:?}").contains("NearestEven"), "{err:?}");
 }
 

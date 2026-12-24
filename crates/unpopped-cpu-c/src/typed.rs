@@ -6,10 +6,11 @@
 //! has the host's default rounding (to nearest even) and, for float to integer, is
 //! undefined outside the destination range; so:
 //!
-//! - **rounding**: a conversion that cannot be exact is spelled only for
-//!   `RoundMode::NearestEven`. A directed mode declines (`fesetround` is global
-//!   state a kernel must not touch), except float to integer, where `trunc`,
-//!   `floor`, `ceil` and `nearbyint` ARE the four modes.
+//! - **rounding**: a conversion that cannot be exact is spelled for `RoundMode::NearestEven` by the C cast, and for
+//!   `TowardZero`, `TowardNegInf` and `TowardPosInf` as the nearest-even result plus one exact correction step (plain C
+//!   casts, a comparison and `nextafterf`; no `fesetround`, which is global state a kernel must not touch): `f32` or `f64`
+//!   to `f16`, `bf16` or `f32`, and `i32`, `u32` or `i64` to `f32` (`i32` and `u32` to `f16` and `bf16` too). Float to
+//!   integer is `trunc`, `floor`, `ceil` and `nearbyint`. Every other directed conversion declines by name.
 //! - **saturation**: float to integer and integer `Clamp` go through the helpers in
 //!   [`TYPED_HELPERS`], which clamp explicitly (NaN to 0), never by C's undefined
 //!   behaviour.
@@ -96,6 +97,60 @@ pub(crate) fn c_type(t: ElementKind) -> Option<&'static str> {
     })
 }
 
+/// Whether `spec` is a directed mode this lowering prints: the three with a reading of "the neighbour on the right side"
+/// (not `NearestAway`).
+fn directed_allowed(spec: CastSpec) -> bool {
+    matches!(
+        spec.round,
+        RoundMode::TowardZero | RoundMode::TowardNegInf | RoundMode::TowardPosInf
+    )
+}
+
+/// Pick the neighbour a directed `mode` wants from the nearest-even result: `down` and `up` are the expressions that
+/// step it one place toward -inf and +inf when it landed on the wrong side, and `x` is the exact source value.
+fn by_mode(mode: RoundMode, x: &str, down: String, up: String) -> String {
+    match mode {
+        RoundMode::TowardNegInf => down,
+        RoundMode::TowardPosInf => up,
+        _ => format!("((({x}) > 0) ? {down} : {up})"),
+    }
+}
+
+/// A `float` from `x` rounded in a directed mode: the nearest-even `float`, then one `nextafterf` step when it lies on
+/// the wrong side of the exact source. No `fesetround`; the comparison is exact (a `double` holds any `float`, `int`
+/// or `unsigned` source; a `long long` source is compared as an integer, guarding the one `float` above its range).
+fn directed_to_f32(x: &str, from: ElementKind, mode: RoundMode) -> Option<String> {
+    let y = format!("((float)({x}))");
+    let (gt, lt) = match from {
+        ElementKind::I64 => (
+            format!("({y} >= 9223372036854775808.0f || (long long)({y}) > ({x}))"),
+            format!("({y} < 9223372036854775808.0f && (long long)({y}) < ({x}))"),
+        ),
+        ElementKind::U64 => return None,
+        _ => (
+            format!("((double)({y}) > (double)({x}))"),
+            format!("((double)({y}) < (double)({x}))"),
+        ),
+    };
+    let down = format!("(({gt}) ? nextafterf({y}, -HUGE_VALF) : {y})");
+    let up = format!("(({lt}) ? nextafterf({y}, HUGE_VALF) : {y})");
+    Some(by_mode(mode, x, down, up))
+}
+
+/// The 16-bit pattern `enc(src)` (nearest even), stepped one place in magnitude when it lies on the wrong side of
+/// `src`. `dec` reads a pattern back as a `float`; `src` is a `float` or `double` expression.
+fn directed_to_narrow(src: &str, enc: &str, dec: &str, mode: RoundMode) -> String {
+    let r = format!("{enc}({src})");
+    let back = format!("((double){dec}({r}))");
+    let exact = format!("((double)({src}))");
+    let (neg, pos) = (format!("({r} + 1u)"), format!("({r} - 1u)"));
+    let toward_down = format!("(({r} & 0x8000u) ? {neg} : {pos})");
+    let toward_up = format!("(({r} & 0x8000u) ? {pos} : {neg})");
+    let down = format!("(({back} > {exact}) ? {toward_down} : {r})");
+    let up = format!("(({back} < {exact}) ? {toward_up} : {r})");
+    format!("((unsigned short)({}))", by_mode(mode, src, down, up))
+}
+
 fn decline(op: DeclinedOp, why: String) -> Result<Spelling, LowerError> {
     Ok(Spelling::Declined(Decline::UnsupportedOp { op, why }))
 }
@@ -139,6 +194,9 @@ pub(crate) fn cpu_cast(
     if rounding_matters(from, to)
         && !(is_cast_float(from) && !is_cast_float(to))
         && spec.round != RoundMode::NearestEven
+        && !(directed_allowed(spec)
+            && spec.sat != Saturation::ClampFinite
+            && matches!(to, ElementKind::F32 | ElementKind::F32Strict))
     {
         return decline(
             DeclinedOp::Cast,
@@ -161,6 +219,8 @@ pub(crate) fn cpu_cast(
                     "(({to_c})(({x}) != ({x}) ? ({x}) : (({x}) > {m} ? {m} : \
                      (({x}) < -{m} ? -{m} : ({x})))))"
                 )
+            } else if spec.round != RoundMode::NearestEven && rounding_matters(from, to) {
+                directed_to_f32(&x, from, spec.round).expect("the decline above admits only f32")
             } else {
                 format!("(({to_c})({x}))")
             }
@@ -188,7 +248,10 @@ pub(crate) fn cpu_cast(
                 ll(hi)
             )
         }
-        // integer -> float: exact or round-to-nearest-even (checked above)
+        // integer -> float: exact, round-to-nearest-even, or a directed mode (checked above)
+        (false, true) if spec.round != RoundMode::NearestEven && rounding_matters(from, to) => {
+            directed_to_f32(&x, from, spec.round).expect("the decline above admits only f32")
+        }
         (false, true) => format!("(({to_c})({x}))"),
         // integer -> integer
         (false, false) => match spec.sat {
@@ -213,7 +276,7 @@ pub(crate) fn cpu_cast(
 /// A source that reaches `float` exactly (`F32`, a narrow float, an integer of 16 bits or fewer) is encoded from the
 /// `float`; an `F64` or a 32/64-bit integer would round twice through it, so it is encoded from a `double` instead
 /// (`narrow::exact_store_fn`, ROADMAP U26). Overflow goes to infinity
-/// (`Saturation::Wrap`); `ClampFinite` and a directed rounding mode decline.
+/// (`Saturation::Wrap`); `ClampFinite` and a directed mode of a 64-bit integer source decline.
 fn cpu_narrow_cast(x: String, from: ElementKind, spec: CastSpec) -> Result<Spelling, LowerError> {
     use crate::narrow::{is_narrow, load_fn, store_fn};
     let to = spec.to;
@@ -227,7 +290,9 @@ fn cpu_narrow_cast(x: String, from: ElementKind, spec: CastSpec) -> Result<Spell
                 ),
             );
         }
-        if rounding_matters(from, to) && spec.round != RoundMode::NearestEven {
+        let directed = rounding_matters(from, to) && spec.round != RoundMode::NearestEven;
+        let wide_int = matches!(from, ElementKind::I64 | ElementKind::U64);
+        if directed && !(directed_allowed(spec) && !wide_int) {
             return decline(
                 DeclinedOp::Cast,
                 format!(
@@ -252,7 +317,12 @@ fn cpu_narrow_cast(x: String, from: ElementKind, spec: CastSpec) -> Result<Spell
                 | ElementKind::U64,
             ) => {
                 let exact = crate::narrow::exact_store_fn(to).unwrap_or(enc);
-                return Ok(Spelling::Spelled(format!("{exact}((double)({x}))")));
+                let dec = load_fn(to).unwrap_or_default();
+                return Ok(Spelling::Spelled(if directed {
+                    directed_to_narrow(&format!("(double)({x})"), exact, dec, spec.round)
+                } else {
+                    format!("{exact}((double)({x}))")
+                }));
             }
             _ => {
                 return decline(
@@ -261,6 +331,12 @@ fn cpu_narrow_cast(x: String, from: ElementKind, spec: CastSpec) -> Result<Spell
                 );
             }
         };
+        if directed {
+            let dec = load_fn(to).unwrap_or_default();
+            return Ok(Spelling::Spelled(directed_to_narrow(
+                &as_float, enc, dec, spec.round,
+            )));
+        }
         return Ok(Spelling::Spelled(format!("{enc}({as_float})")));
     }
     let Some(dec) = load_fn(from) else {

@@ -110,7 +110,10 @@ fn a_cast_to_a_narrow_float_declines_a_mode_the_codec_cannot_honour() {
         sat,
     };
     for (tag, s) in [
-        ("toward_zero", spec(RoundMode::TowardZero, Saturation::Wrap)),
+        (
+            "nearest_away",
+            spec(RoundMode::NearestAway, Saturation::Wrap),
+        ),
         (
             "clamp_finite",
             spec(RoundMode::NearestEven, Saturation::ClampFinite),
