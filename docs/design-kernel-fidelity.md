@@ -42,4 +42,8 @@ KISS answered (2026-11-26, `kiss`, `origin/main@153c09a5`): `Guarantees.math_fid
 
 `kernel_key`, `ExactnessRecord::for_kernel`, `ExactnessLedger::{find_kernel, lookup_kernel, admit_kernel}` over the shared implementation, with tests beside `a_flushing_device_declines_exact.rs` for a kernel-layer kernel: a flushing device is declined, a preserving exhaustive one admitted, unmeasured declined, and a record for another stamp, hash, kernel, dtype or an op body changes nothing (each with its control); a pin of the key text. The MSL `f32`/`bf16` `Flushes` records are vulkane's harness output, stamped on its device; slice 1 ends where that vulkane-side step begins and is reported as such.
 
+## 7. The portable-C harness (built)
+
+`crates/unpopped-cpu-c/tests/exactness_probe_harness.rs` is the first emitter harness: it runs every probe set through `CpuC` and the host compiler and records the verdicts, with a flush-to-zero build as its control. A harness must keep `ProbeOp::MulAdd` as two statements (the interpreter rounds a whole `f32` expression once). The device records of other emitters are theirs to add.
+
 — lane: unpopped
