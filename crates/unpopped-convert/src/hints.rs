@@ -33,7 +33,7 @@ pub fn read_hints(src: &str, target: &TargetId) -> Vec<Hint> {
                 let start = line_start + lead;
                 let end = line_start + line.trim_end().len();
                 out.push(
-                    Hint::new(HintKind::Unroll(n), target.clone(), Origin::InHouse)
+                    Hint::new(HintKind::Unroll(n), *target, Origin::InHouse)
                         .with_span(start, end),
                 );
             }
@@ -61,7 +61,7 @@ fn vector_types(line: &str, base: usize, target: &TargetId, out: &mut Vec<Hint>)
         let word = &line[start..i];
         if let Some(width) = vector_width(word) {
             out.push(
-                Hint::new(HintKind::VecWidth(width), target.clone(), Origin::InHouse)
+                Hint::new(HintKind::VecWidth(width), *target, Origin::InHouse)
                     .with_span(base + start, base + i),
             );
         }
