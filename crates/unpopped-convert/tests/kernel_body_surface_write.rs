@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Surface writes** (`unpopped_convert`, ROADMAP U21): a `cudaSurfaceObject_t` parameter with `surf1Dwrite(v, s, x)` and
 //! `surf2Dwrite(v, s, x, y)` and `surf3Dwrite(v, s, x, y, z)`, lifted to a plain linear store and run by `unpopped`'s launch oracle. The caller states each
-//! surface's dimension and texel type. A boundary-mode argument, the other forms and a read decline by name.
+//! surface's dimension and texel type. A write with a named boundary mode lifts to
+//! `Stmt::SurfaceStore`, which the oracle refuses; the other forms and a read decline by name.
 
 use unpopped::exec::LaunchShape;
+use unpopped::kernel::{Place, Stmt, SurfaceBoundary};
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
 use unpopped::oracle::kernel_launch::run_launch;
@@ -120,8 +122,7 @@ fn declines(body: &str, shape: &[i64], rank: u8) {
 
 #[test]
 fn every_other_form_declines_by_name() {
-    // a boundary-mode argument, a dimension mismatch, a coordinate not in texel units, another form
-    declines("surf1Dwrite(v, s, 4, cudaBoundaryModeClamp);", &[3], 1);
+    // a dimension mismatch, a coordinate not in texel units, another form
     declines("surf2Dwrite(v, s, 4, 1);", &[3], 1);
     declines("surf2Dwrite(v, s, 5, 1);", &[3, 3], 2);
     declines("surf3Dwrite(v, s, 4, 1, 1);", &[3, 3], 2);
@@ -137,4 +138,86 @@ fn every_other_form_declines_by_name() {
         matches!(r, Err(KernelLiftError::NotYetLifted { .. })),
         "{r:?}"
     );
+}
+
+fn lift(body: &str, rank: u8) -> Result<unpopped::kernel::KernelFn, KernelLiftError> {
+    lift_kernel_in(
+        &C,
+        &format!("void k(float v, cudaSurfaceObject_t s) {{ {body} }}"),
+        "k",
+        &ctx(rank),
+    )
+}
+
+#[test]
+fn a_named_boundary_mode_lifts_to_a_surface_store_at_the_same_coordinates() {
+    let calls = [
+        (1, "surf1Dwrite", "3 * sizeof(float)"),
+        (2, "surf2Dwrite", "1 * sizeof(float), 2"),
+        (3, "surf3Dwrite", "1 * sizeof(float), 2, 1"),
+    ];
+    for (rank, form, at) in calls {
+        for (name, want) in [
+            ("cudaBoundaryModeTrap", SurfaceBoundary::Trap),
+            ("cudaBoundaryModeClamp", SurfaceBoundary::Clamp),
+            ("cudaBoundaryModeZero", SurfaceBoundary::Zero),
+        ] {
+            let k = lift(&format!("{form}(v, s, {at}, {name});"), rank).expect("lifts");
+            let Some(Stmt::SurfaceStore {
+                coords,
+                layer: None,
+                value,
+                boundary,
+                ..
+            }) = k.body.0.last()
+            else {
+                panic!("{form} {name}: {:?}", k.body)
+            };
+            assert_eq!(boundary, &want, "{form}");
+            assert_eq!(value.len(), 1);
+            assert_eq!(coords.len(), usize::from(rank));
+            // the control: the same call with no mode is a linear store; above rank 1 it names the same coordinates
+            let plain = lift(&format!("{form}(v, s, {at});"), rank).expect("lifts");
+            match plain.body.0.last() {
+                Some(Stmt::Store {
+                    place: Place::Logical { coords: c, .. },
+                    ..
+                }) if rank > 1 => assert_eq!(coords, c, "{form}"),
+                Some(Stmt::Store {
+                    place: Place::Raw { .. },
+                    ..
+                }) if rank == 1 => {}
+                other => panic!("{form} with no mode: {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn the_oracle_refuses_a_boundary_mode_write_by_name() {
+    let k = lift("surf1Dwrite(v, s, 0 * 4, cudaBoundaryModeZero);", 1).expect("lifts");
+    let mut args = vec![
+        KernelArg::Float(2.5),
+        KernelArg::Buffer(TypedBuffer::from_f32(&[3], &[0.0; 3])),
+    ];
+    let err = run_launch(&k, &mut args).expect_err("refused");
+    assert!(format!("{err:?}").contains("SurfaceStore"), "{err:?}");
+}
+
+#[test]
+fn a_boundary_mode_that_is_not_named_or_a_byte_offset_declines() {
+    for body in [
+        "surf1Dwrite(v, s, 1 * 4, cudaBoundaryModeWrap);",
+        "int m = 0; surf1Dwrite(v, s, 1 * 4, m);",
+        "int cudaBoundaryModeZero = 0; surf1Dwrite(v, s, 1 * 4, cudaBoundaryModeZero);",
+        // `SurfaceStore` counts elements, so `x` has to say how many
+        "surf1Dwrite(v, s, 4, cudaBoundaryModeClamp);",
+        "surf1Dwrite(v, s, 1 * 4, cudaBoundaryModeClamp, 0);",
+    ] {
+        let r = lift(body, 1);
+        assert!(
+            matches!(r, Err(KernelLiftError::NotYetLifted { .. })),
+            "{body}: {r:?}"
+        );
+    }
 }

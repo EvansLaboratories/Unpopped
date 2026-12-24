@@ -109,9 +109,10 @@ reviewable. fp4/fp6/MX element kinds (`F4E2M1`, `F6E2M3`, `F6E3M2`) became `Elem
 
 ## 8. Integer index expressions (slice 5, landed)
 
-`CoordInt(axis, T)`, `ConstInt(v, T)` and integer arithmetic inside a float op. `T` is `I32`, `I64`,
-`U32` or `U64` for the leaves (`check_int_leaf`; a constant must be in range); the arithmetic also accepts the
-other integer types a `Cast` produces (`I8`, `I16`, `U8`, `U16`).
+`CoordInt(axis, T)`, `ConstInt(v, T)` and integer arithmetic inside a float op. `T` is `I8`, `I16`, `I32`, `I64`,
+`U8`, `U16`, `U32` or `U64` for the leaves (`check_int_leaf`; a constant must be in range for its type, so `ConstInt(128, I8)`
+and `ConstInt(-1, U8)` are `IllegalIntLeaf`); the arithmetic wraps at the type's own width. The narrow four were a
+`Cast` away before; a leaf now states them directly.
 
 **`U64` (0.30.5, PM ruling B 2026-10-28).** `U64` is a leaf type, a `Cast` endpoint and an arithmetic type (wrapping at 64 bits, zero-extended, `Cast`
 float to `U64` saturates at `u64::MAX` with NaN to 0). A `ConstInt` literal's payload is still an `i64`, so a `U64` literal is limited to
