@@ -255,6 +255,7 @@ pub(super) fn validate_scan(
     axis: u8,
     reverse: bool,
     exclusive: bool,
+    strided: bool,
 ) -> Result<(), PlanError> {
     let Access::Scan {
         op: scan_op,
@@ -335,8 +336,11 @@ pub(super) fn validate_scan(
         let o = key.operands[i];
         match rr_role(o, last) {
             RrRole::RowStreamed => {
+                // the sliced form, for a backend that says it spells it (`Backend::strided_scan`, ROADMAP E20); off the
+                // innermost axis every input was already required dense above
+                let sliced = strided && o.contig == Contiguity::InnerContig && rank == 2;
                 require!(
-                    o.contig == Contiguity::Contig,
+                    o.contig == Contiguity::Contig || sliced,
                     "Scan streamed input {i} must be contiguous (base = row*k assumes a dense scanned axis)"
                 );
                 require!(
