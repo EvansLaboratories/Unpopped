@@ -33,8 +33,7 @@ pub fn read_hints(src: &str, target: &TargetId) -> Vec<Hint> {
                 let start = line_start + lead;
                 let end = line_start + line.trim_end().len();
                 out.push(
-                    Hint::new(HintKind::Unroll(n), *target, Origin::InHouse)
-                        .with_span(start, end),
+                    Hint::new(HintKind::Unroll(n), *target, Origin::InHouse).with_span(start, end),
                 );
             }
         } else {
