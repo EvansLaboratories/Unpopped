@@ -683,6 +683,24 @@ pub fn check_cast(from: ElementKind, spec: CastSpec) -> Result<(), TypeError> {
     }
 }
 
+/// An `approx` node at `f64` (ROADMAP U43b): an operation with an ulp bound, no direction, and no `f32` intrinsic hint.
+fn check_f64_approx(e: &ScalarExpr, n: crate::ir::Numerics) -> Result<(), TypeError> {
+    let op = match e {
+        ScalarExpr::Qualified(inner, _) => crate::ir::QualOp::of(inner).map(|(op, _)| op),
+        _ => None,
+    };
+    let why = if !op.is_some_and(crate::ir::QualOp::takes_f64_approx) {
+        "approx at f64 wraps Div, Sqrt, Rsqrt, Recip, Exp2 or Log2 only (the others have no f64 ulp bound)"
+    } else if n.round != RoundMode::NearestEven {
+        "approx at f64 takes no rounding direction"
+    } else if n.spelling.is_some() {
+        "a spelling hint names an f32 intrinsic, not an f64 operation"
+    } else {
+        return Ok(());
+    };
+    Err(TypeError::IllegalQualifier { why })
+}
+
 /// Check that a `Bitcast` `from -> to` is defined: equal bit widths, both in the
 /// typed set.
 ///
@@ -1293,19 +1311,14 @@ fn node_ty(
                     why: "a half-type qualifier is a rounding mode only: ftz and approx are not modelled at f16 or bf16 (ROADMAP U43b)",
                 });
             }
-            if is_f64 {
-                if n.ftz {
-                    return Err(TypeError::IllegalQualifier {
-                        why: "f64 has no ftz form (PTX denormal control for f64 does not exist)",
-                    });
-                }
-                if n.approx {
-                    return Err(TypeError::IllegalQualifier {
-                        why: "approx at f64: no ulp bound is defined at f64 yet (ROADMAP U43b)",
-                    });
-                }
+            if is_f64 && n.ftz {
+                return Err(TypeError::IllegalQualifier {
+                    why: "f64 has no ftz form (PTX denormal control for f64 does not exist)",
+                });
             }
-            if is_f64 || is_half {
+            if is_f64 && n.approx {
+                check_f64_approx(e, *n)?;
+            } else if is_f64 || is_half {
                 let inner_op = match e {
                     ScalarExpr::Qualified(inner, _) => {
                         crate::ir::QualOp::of(inner).map(|(op, _)| op)

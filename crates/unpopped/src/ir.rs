@@ -272,6 +272,13 @@ impl QualOp {
         )
     }
 
+    /// May the operation be marked `approx` on `f64` operands (ROADMAP U43b)? The ones with an ulp bound: not `Cos`, `Sin` or
+    /// `Tan`, whose absolute bounds are `f32` figures.
+    #[must_use]
+    pub fn takes_f64_approx(self) -> bool {
+        self.takes_approx() && !matches!(self, QualOp::Cos | QualOp::Sin | QualOp::Tan)
+    }
+
     /// Whether this operation under `n` is within any stated [`Numerics::max_ulp`] by its own definition: `a + b`, `a - b`,
     /// `a * b`, `a / b`, `fma` and the square root are correctly rounded (under one ULP in every rounding mode) unless `approx`
     /// licenses an approximate form.
