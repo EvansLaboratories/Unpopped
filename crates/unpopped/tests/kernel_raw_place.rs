@@ -24,7 +24,7 @@ fn source() -> TypedBuffer {
     TypedBuffer::from_u32(&[4], &[0x0403_0201, 0x0807_0605, 0x0C0B_0A09, 0x100F_0E0D])
 }
 
-/// `v` as a constant of the narrow integer type `to` (an integer leaf is I32, I64, U32 or U64, so a narrower one is a cast).
+/// `v` as a constant of the narrow integer type `to` (built as a cast of an `I32` leaf; a narrow leaf exists too).
 fn narrow(v: i64, to: ElementKind) -> ScalarExpr {
     ScalarExpr::Cast(
         Box::new(ScalarExpr::ConstInt(i128::from(v), U32)),

@@ -977,8 +977,10 @@ pub struct Lowering<'a> {
     /// `approx` it spells as the exact function is legitimate (the exact result is
     /// inside the bound), and its docs should say so. The default declines.
     pub qualified: &'a dyn Fn(QualOp, Vec<String>, Numerics) -> Result<Spelling, LowerError>,
-    /// Exact integer output coordinate ([`ScalarExpr::CoordInt`]) of the given integer
-    /// type. The default declines: an emitter that materializes per-axis coordinates
+    /// Integer output coordinate ([`ScalarExpr::CoordInt`]) of the given integer
+    /// type: exact while the coordinate fits the type, and at a narrow type (`I8`, `I16`,
+    /// `U8`, `U16`) wrapped at the type's width past it (coordinate 200 at `I8` is -56, as in the
+    /// oracle), so spell the wrapped value or decline. The default declines: an emitter that materializes per-axis coordinates
     /// spells it without the float round-trip `coord` makes.
     pub coord_int: &'a dyn Fn(u8, ElementKind) -> Result<Spelling, LowerError>,
     /// Exact integer constant ([`ScalarExpr::ConstInt`]) of the given integer type.
