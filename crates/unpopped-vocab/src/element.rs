@@ -1314,6 +1314,11 @@ pub enum ElementKind {
     I2,
     /// `u2` (§6.1-0023): unsigned 2-bit in `[0, 3]`, packed as [`I2`](Self::I2). Maps to the [`U2`] wrapper type.
     U2,
+    /// `s1z4m11` (KISS-CLASSIFY-6.1-0024): a 16-bit signed integer whose values lie in `[-2047, 2047]`. The source states the
+    /// range and the 16-bit width and no bit packing, so the element is defined by its value range; this crate's oracle
+    /// stores it as a 16-bit two's-complement word, which is a storage choice and not a statement about any device. It is
+    /// the input type of the `.kind::ti16` form of `Stmt::Tcgen05Mma`; its accumulator is `I32`.
+    S1Z4M11,
 }
 
 impl ElementKind {
@@ -1327,13 +1332,13 @@ impl ElementKind {
     /// checks half the property (a *missing* token and an *extra* one are
     /// different bugs).
     ///
-    /// # This is 39 entries against a 38-token vocabulary
+    /// # This is 40 entries against a 39-token vocabulary
     ///
     /// Not a discrepancy. [`F32Strict`](Self::F32Strict) is a derivation input
     /// on the operand channel, not a key dtype: it folds to
     /// [`F32`](Self::F32) and spells the same `f32` token (sk3 D4 retired
-    /// `f32s`; §6.1-0005 forbids a strict-precision dtype token). So 39 variants
-    /// produce 38 distinct tokens, and **the token image is the thing to compare
+    /// `f32s`; §6.1-0005 forbids a strict-precision dtype token). So 40 variants
+    /// produce 39 distinct tokens, and **the token image is the thing to compare
     /// across implementations** — comparing variant counts manufactures
     /// divergence that isn't on the wire.
     ///
@@ -1344,7 +1349,7 @@ impl ElementKind {
     /// every match site including the token codec. If a new variant carries a
     /// §6.1 token but is missed here, `tests/kiss_dtype_manifest.rs` fails — the
     /// vendored manifest would list a token this list cannot produce.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::F16,
         Self::Bf16,
         Self::F32,
@@ -1384,6 +1389,7 @@ impl ElementKind {
         Self::F8UE5M3,
         Self::I2,
         Self::U2,
+        Self::S1Z4M11,
     ];
 
     /// Whether this dtype is **reserved** by KISS-Classify §6.1-0001: part of
