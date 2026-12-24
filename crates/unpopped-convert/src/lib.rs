@@ -47,6 +47,7 @@
 //! Slang `Frontend` from a dev-dependency.
 
 mod bindings;
+mod dispatch_index;
 mod entry_model;
 mod finish;
 mod kernel_body;
@@ -59,6 +60,7 @@ mod walk;
 use bindings::{
     check_index_binding, find_out_store, first_input_index, local_bindings, subscript_index,
 };
+use dispatch_index::check_dispatch_index;
 pub use entry_model::{
     EntryModel, EntryModelError, EntryModelFn, Resource, ResourceKind, Semantic,
 };
@@ -285,6 +287,8 @@ pub fn lift_elementwise_multi(
     let idx_var = stores[0].0.clone();
     let locals = local_bindings(tree.root_node(), src);
     check_index_binding(&locals, &idx_var, src)?;
+    let first_out = format!("{}0", fe.out_name);
+    check_dispatch_index(tree.root_node(), src, fe.kernel_marker, &first_out, &locals)?;
     let mut w = Walk {
         src,
         idx_var,
@@ -315,6 +319,7 @@ pub fn lift_elementwise_multi(
 struct Names<'a> {
     out: &'a str,
     in_prefix: &'a str,
+    marker: &'a str,
     unary_fn: fn(&str) -> Option<UnaryOp>,
     binary_fn: fn(&str) -> Option<BinaryOp>,
     /// `Some` exactly when a [`ResourceMap`] was supplied: operand `K` is `inputs[K]`.
@@ -328,6 +333,7 @@ impl<'a> Names<'a> {
         let Some(map) = map else {
             return Ok(Names {
                 out: fe.out_name,
+                marker: fe.kernel_marker,
                 in_prefix: fe.in_prefix,
                 unary_fn: fe.unary_fn,
                 binary_fn: fe.binary_fn,
@@ -342,6 +348,7 @@ impl<'a> Names<'a> {
             .ok_or_else(|| LiftError::BadResourceMap("no output buffer".into()))?;
         Ok(Names {
             out,
+            marker: fe.kernel_marker,
             in_prefix: fe.in_prefix,
             unary_fn: fe.unary_fn,
             binary_fn: fe.binary_fn,
@@ -470,6 +477,7 @@ fn lift_store(
         find_out_store(tree.root_node(), src, out_name).ok_or(LiftError::NotElementwise)?;
     let locals = local_bindings(tree.root_node(), src);
     check_index_binding(&locals, &idx_var, src)?;
+    check_dispatch_index(tree.root_node(), src, names.marker, out_name, &locals)?;
     let mut w = Walk {
         src,
         idx_var,
