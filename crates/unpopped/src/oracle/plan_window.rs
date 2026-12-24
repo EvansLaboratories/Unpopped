@@ -55,7 +55,8 @@ pub(super) fn eval_scan(
             let j = if reverse { k - 1 - jj } else { jj };
             let leaf = |i: u8| {
                 let at = if inner == 1 {
-                    role_index(plan, i as usize, last, base, j, row)
+                    let row_base = input_base(plan, operands, i as usize, (base, row));
+                    role_index(plan, i as usize, last, row_base, j, row)
                 } else {
                     base + j * inner // a strided scan: every input is full-width dense
                 };

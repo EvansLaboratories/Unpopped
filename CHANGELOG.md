@@ -15,6 +15,95 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.164.0` — **BREAKING**
+
+non-decimal template arguments are now read in their own base
+
+---
+
+## `0.163.0` — **BREAKING**: `approx` at f64 is admitted on `Div`, `Sqrt`, `Rsqrt`, `Recip`, `Exp2` and `Log2`
+
+A `Qualified` node with `approx` over f64 operands now passes `check_kernel` and the plan gate (ROADMAP U43b) on `Div`, `Sqrt`,
+`Rsqrt`, `Recip`, `Exp2` and `Log2`, round to nearest, with no `ftz` and no spelling hint. The oracle computes the exact function
+and `numerics_f64::approx_within_f64` checks a device result (4 ulp; `Log2` also has a `2^-49` floor). An emitter's `qualified`
+seam can now receive such a node at f64: spell a form inside the bound (the exact function is) or decline.
+
+`unpopped-cpu-c` declines, by name, a kernel that applies a narrowing `float` math function to a `double` value when the kernel's
+compute dtype is not F64.
+Earlier versions printed the single-precision function (`sqrtf`, `fmaf`) for a double value in a non-F64 kernel.
+
+`numerics_f64::eval_qualified_f64` now accepts `approx` on those operations instead of panicking.
+
+---
+
+## `0.162.6` — Added
+
+`unpopped-convert` lifts `__pipeline_memcpy_async(dst, src, 4|8|16)`, `__pipeline_commit()` and `__pipeline_wait_prior(N)` to
+`CopyAsync`, `AsyncCommit` and `AsyncWait`; the zero-fill fourth argument declines by name.
+
+---
+
+## `0.162.5` — Fixed: the cpu-c exactness probe harness no longer fails with "Text file busy"
+
+The test helper `compiler_version` compiled and ran the same `version.exe` from two parallel tests, which raced into ETXTBSY on Linux (seen on the msrv job of #946). It now runs once per process behind a `OnceLock`. Test-only change; no library behaviour moves.
+
+---
+
+## `0.162.4` — `BitcastPacked` to `F32Strict` lanes
+
+`types::bitcast_lane` spells a `BitcastPacked` into `F32Strict` lanes, as it does into `F32` lanes, so `unpopped-cpu-c` and the
+other lowerings that use it no longer decline that lane type (ROADMAP U15). Verified by the packed differential test against the
+interpreter.
+
+---
+
+## `0.162.3` — a narrow `CoordInt` wraps at its type's width, now stated and tested
+
+`CoordInt(axis, T)` at `I8`, `I16`, `U8` or `U16` (0.162.0) is the coordinate while it fits `T` and wraps at `T`'s width past it, the oracle's rule for
+every integer value (coordinate 200 at `I8` is -56; 300 at `U8` is 44). The leaf table and the `Lowering::coord_int` seam doc say so: an emitter spells
+the wrapped value or declines. `unpopped-cpu-c` spells the narrow `ConstInt` and the integer arithmetic; it has no `coord_int` seam, so any `CoordInt`, narrow or
+wide, is declined there by name. Tests: coordinate 100, 200 and 255 at `I8` and `U8`, 300 at `U8`, and the wrap of `I16` addition, `I8` multiplication and
+narrow subtraction. Comments that listed the old four leaf types now say a narrow leaf exists and the cast route in the converter is kept.
+
+---
+
+## `0.162.2` — `CpuC::lower_kernel_with` and `StructAbi`: a struct parameter as a C struct, by value or by address
+
+`unpopped-cpu-c` can now pass a struct-typed parameter (ROADMAP U23) as one C `struct` argument instead of one argument per field:
+`CpuC::lower_kernel_with(kernel, StructAbi::ByValue)`, or `ByAddress` for a `const` pointer to it (a `__grid_constant__` parameter).
+`StructAbi::Flattened`, and `lower_kernel`, keep the old signature. The kernel body is the same function, now `static`, which an exported
+entry point forwards to field by field; the interface carries the `ParamsBlock` of the struct parameter when there is exactly one, with
+`by_address` set for `ByAddress`. A launch of several devices with a struct parameter declines by name. Compiled with gcc and run for
+both forms against `6.25`, with a seeded mutant of the field forwarding showing the check can fail.
+
+---
+
+## `0.162.1` — the C-family walker lifts a surface write with a boundary-mode argument
+
+`surf1Dwrite`, `surf2Dwrite` and `surf3Dwrite` with `cudaBoundaryModeTrap`, `cudaBoundaryModeClamp` or `cudaBoundaryModeZero` lift to
+`Stmt::SurfaceStore` (ROADMAP U21). `x` is written as `i * sizeof(T)`. The reference interpreter refuses the statement and only an
+NVIDIA emitter lowers it. A write with no mode is unchanged.
+
+---
+
+## `0.162.0` — **BREAKING**: `CoordInt` and `ConstInt` leaves at `I8`, `I16`, `U8` and `U16`
+
+`check_int_leaf` now admits the four narrow integer types as a `CoordInt` or `ConstInt` leaf type (ROADMAP U1, small-int leaves), each with its own
+literal range (`ConstInt(128, I8)` and `ConstInt(-1, U8)` stay `IllegalIntLeaf`). Arithmetic over them wraps at the type's width. An emitter's
+`const_int` and `coord_int` seams can now receive these types: spell them or decline. `unpopped-cpu-c` spells them, and its compile-and-run
+differential (`integer_index_arithmetic_wraps_like_the_oracle_in_a_real_compiler`) now covers `I8`, `U8`, `I16` and `U16` against the oracle.
+
+---
+
+## `0.161.2` — `Backend::strided_scan`, a sliced input of an innermost-axis `Scan`
+
+`Backend::strided_scan` (default `false`) lets a backend say it reads a sliced streamed input of an innermost-axis `Scan` as
+`row * ld + j`: a rank-2 view whose last axis has stride 1 and whose row stride is not the row length (ROADMAP E20). The plan gate
+admits that layout only for such a backend, and the oracle reads it that way. `IntegerOpsGate` gains `declares_strided_scan`,
+also defaulting to `false`. The opt-in is separate from `strided_row_reduce`. No emitter in this repository changes.
+
+---
+
 ## `0.161.1` — `Lifted::hints`, `Hint`, `HintKind` and `Origin`
 
 `Lifted` gains `hints: Vec<Hint>`, empty unless a frontend attaches some with `Lifted::with_hints`. A `Hint` is a `HintKind` (`Tile`, `Unroll`, `Block`, `VecWidth`), the `TargetId` the source was tuned for, an `Origin` (`InHouse`, or `ThirdParty` with project, repository, commit, path, licence and notice) and an optional source byte range. Hints are advisory: they do not change `Lifted::op`. The idiom recognizers, the `Frontend` intrinsic and idiom fields, and the move of `unary_fn` and `binary_fn` out of the `unpopped` crate are not built.

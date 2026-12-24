@@ -144,7 +144,8 @@ pub enum Ty {
     Packed(ElementKind, u8),
 }
 
-/// Integer types a `CoordInt` / `ConstInt` leaf may have.
+/// Integer types a `CoordInt` / `ConstInt` leaf may have: the 32- and 64-bit index types and the
+/// narrow `I8`, `I16`, `U8`, `U16`.
 ///
 /// A `ConstInt` literal's payload is an `i128`, so every value of each of these types is a
 /// literal; [`check_int_leaf`] refuses a value outside the type's range.
@@ -152,7 +153,14 @@ pub enum Ty {
 pub const fn is_index_int(t: ElementKind) -> bool {
     matches!(
         t,
-        ElementKind::I32 | ElementKind::I64 | ElementKind::U32 | ElementKind::U64
+        ElementKind::I8
+            | ElementKind::I16
+            | ElementKind::I32
+            | ElementKind::I64
+            | ElementKind::U8
+            | ElementKind::U16
+            | ElementKind::U32
+            | ElementKind::U64
     )
 }
 
@@ -165,7 +173,7 @@ pub fn check_int_leaf(ty: ElementKind, value: Option<i128>) -> Result<(), TypeEr
     if !is_index_int(ty) {
         return Err(TypeError::IllegalIntLeaf {
             ty,
-            why: "an integer leaf is I32, I64, U32 or U64",
+            why: "an integer leaf is I8, I16, I32, I64, U8, U16, U32 or U64",
         });
     }
     if let (Some(v), Some((lo, hi))) = (value, int_range(ty)) {
@@ -396,7 +404,7 @@ pub const fn lane_bits(t: ElementKind) -> Option<u32> {
 
 /// Lane `j` of a `BitcastPacked` of `x` (typed `from`) into `lanes` lanes of `elem`, as scalar code: the operand's bits as
 /// an unsigned word, shifted down (lane 0 least significant) and truncated to the lane. `None` for anything but integer,
-/// `F32`, `F16`, `Bf16` and four-bit lanes of an operand of 8 to 64 bits, and for a lane out of range.
+/// `F32`, `F32Strict`, `F16`, `Bf16` and four-bit lanes of an operand of 8 to 64 bits, and for a lane out of range.
 #[must_use]
 pub fn bitcast_lane(
     x: &ScalarExpr,
@@ -414,7 +422,7 @@ pub fn bitcast_lane(
         || is_subbyte_int(elem)
         || matches!(
             elem,
-            ElementKind::F32 | ElementKind::F16 | ElementKind::Bf16
+            ElementKind::F32 | ElementKind::F32Strict | ElementKind::F16 | ElementKind::Bf16
         );
     if j >= lanes || !spelled {
         return None;
@@ -459,7 +467,7 @@ fn shifted_word(x: &ScalarExpr, from: ElementKind, word: ElementKind, by: u32) -
 fn cut_lane(mut bits: ScalarExpr, word: ElementKind, elem: ElementKind) -> ScalarExpr {
     // a float lane is cut as the unsigned word of its own width, then reinterpreted
     let to = match elem {
-        ElementKind::F32 => ElementKind::U32,
+        ElementKind::F32 | ElementKind::F32Strict => ElementKind::U32,
         ElementKind::F16 | ElementKind::Bf16 => ElementKind::U16,
         _ => elem,
     };
@@ -479,7 +487,7 @@ fn cut_lane(mut bits: ScalarExpr, word: ElementKind, elem: ElementKind) -> Scala
     };
     if matches!(
         elem,
-        ElementKind::F32 | ElementKind::F16 | ElementKind::Bf16
+        ElementKind::F32 | ElementKind::F32Strict | ElementKind::F16 | ElementKind::Bf16
     ) {
         ScalarExpr::Bitcast(Box::new(cut), elem)
     } else {
@@ -673,6 +681,24 @@ pub fn check_cast(from: ElementKind, spec: CastSpec) -> Result<(), TypeError> {
             _ => bad("integer to integer takes Wrap or Clamp"),
         },
     }
+}
+
+/// An `approx` node at `f64` (ROADMAP U43b): an operation with an ulp bound, no direction, and no `f32` intrinsic hint.
+fn check_f64_approx(e: &ScalarExpr, n: crate::ir::Numerics) -> Result<(), TypeError> {
+    let op = match e {
+        ScalarExpr::Qualified(inner, _) => crate::ir::QualOp::of(inner).map(|(op, _)| op),
+        _ => None,
+    };
+    let why = if !op.is_some_and(crate::ir::QualOp::takes_f64_approx) {
+        "approx at f64 wraps Div, Sqrt, Rsqrt, Recip, Exp2 or Log2 only (the others have no f64 ulp bound)"
+    } else if n.round != RoundMode::NearestEven {
+        "approx at f64 takes no rounding direction"
+    } else if n.spelling.is_some() {
+        "a spelling hint names an f32 intrinsic, not an f64 operation"
+    } else {
+        return Ok(());
+    };
+    Err(TypeError::IllegalQualifier { why })
 }
 
 /// Check that a `Bitcast` `from -> to` is defined: equal bit widths, both in the
@@ -1285,19 +1311,14 @@ fn node_ty(
                     why: "a half-type qualifier is a rounding mode only: ftz and approx are not modelled at f16 or bf16 (ROADMAP U43b)",
                 });
             }
-            if is_f64 {
-                if n.ftz {
-                    return Err(TypeError::IllegalQualifier {
-                        why: "f64 has no ftz form (PTX denormal control for f64 does not exist)",
-                    });
-                }
-                if n.approx {
-                    return Err(TypeError::IllegalQualifier {
-                        why: "approx at f64: no ulp bound is defined at f64 yet (ROADMAP U43b)",
-                    });
-                }
+            if is_f64 && n.ftz {
+                return Err(TypeError::IllegalQualifier {
+                    why: "f64 has no ftz form (PTX denormal control for f64 does not exist)",
+                });
             }
-            if is_f64 || is_half {
+            if is_f64 && n.approx {
+                check_f64_approx(e, *n)?;
+            } else if is_f64 || is_half {
                 let inner_op = match e {
                     ScalarExpr::Qualified(inner, _) => {
                         crate::ir::QualOp::of(inner).map(|(op, _)| op)

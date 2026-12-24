@@ -733,6 +733,14 @@ pub trait Backend {
     fn strided_row_reduce(&self) -> bool {
         false
     }
+    /// Whether this backend spells a **sliced** streamed input of an innermost-axis `Scan` (ROADMAP E20): the layout of
+    /// [`Self::strided_row_reduce`], read as `row * ld + j`. It is a separate opt-in because the two are separate lowerings. The default
+    /// is `false`: the plan gate refuses such an input (`InadmissibleOpInCell`). Override to `true` only after the backend's `Scan`
+    /// lowering reads the row stride. A transposed, broadcast or flipped streamed input, and a `Scan` off the innermost axis over a
+    /// non-dense input, stay refused whatever this says.
+    fn strided_scan(&self) -> bool {
+        false
+    }
     /// Lower a kernel plan to source, or say why it cannot.
     ///
     /// # Errors
@@ -969,8 +977,10 @@ pub struct Lowering<'a> {
     /// `approx` it spells as the exact function is legitimate (the exact result is
     /// inside the bound), and its docs should say so. The default declines.
     pub qualified: &'a dyn Fn(QualOp, Vec<String>, Numerics) -> Result<Spelling, LowerError>,
-    /// Exact integer output coordinate ([`ScalarExpr::CoordInt`]) of the given integer
-    /// type. The default declines: an emitter that materializes per-axis coordinates
+    /// Integer output coordinate ([`ScalarExpr::CoordInt`]) of the given integer
+    /// type: exact while the coordinate fits the type, and at a narrow type (`I8`, `I16`,
+    /// `U8`, `U16`) wrapped at the type's width past it (coordinate 200 at `I8` is -56, as in the
+    /// oracle), so spell the wrapped value or decline. The default declines: an emitter that materializes per-axis coordinates
     /// spells it without the float round-trip `coord` makes.
     pub coord_int: &'a dyn Fn(u8, ElementKind) -> Result<Spelling, LowerError>,
     /// Exact integer constant ([`ScalarExpr::ConstInt`]) of the given integer type.
@@ -2401,5 +2411,8 @@ impl<B: Backend + ?Sized> crate::plan::IntegerOpsGate for B {
     }
     fn declares_strided_row_reduce(&self) -> bool {
         self.strided_row_reduce()
+    }
+    fn declares_strided_scan(&self) -> bool {
+        self.strided_scan()
     }
 }

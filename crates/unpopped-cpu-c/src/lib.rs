@@ -71,12 +71,31 @@ mod narrow;
 mod packed;
 mod pointer;
 pub use module::lower_module;
+pub use struct_abi::StructAbi;
+mod double_math;
 mod qualified;
+mod struct_abi;
 mod typed;
 
 /// The portable-C CPU backend. Lowers a [`KernelPlan`] to `.c` source.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct CpuC;
+
+impl CpuC {
+    /// `lower_kernel`, with each struct-typed parameter passed as `abi` says (ROADMAP U23). `Flattened` is `lower_kernel`;
+    /// `ByValue` and `ByAddress` export one C `struct` argument per struct parameter, and the kernel body is unchanged.
+    ///
+    /// # Errors
+    ///
+    /// As [`Backend::lower_kernel`]; also a struct parameter in a launch of several devices.
+    pub fn lower_kernel_with(
+        &self,
+        kernel: &unpopped::kernel::KernelFn,
+        abi: StructAbi,
+    ) -> Result<GeneratedKernel, LowerError> {
+        struct_abi::lower_kernel_abi(kernel, abi)
+    }
+}
 
 impl Backend for CpuC {
     fn name(&self) -> &str {

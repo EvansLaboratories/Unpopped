@@ -4,14 +4,18 @@
 //! A surface parameter is a write-only buffer of the rank and texel type the caller states through `LiftContext::with_surface`
 //! (the host sets both when it builds the object). The write is an ordinary linear store: `surf1Dwrite` stores `v` at byte `x`
 //! of the buffer (a byte offset, as in the source), `surf2Dwrite` stores it at `[y, x / sizeof(texel)]` and `surf3Dwrite` at `[z, y, x / sizeof(texel)]`, which need `x`
-//! written as `i * sizeof(T)` or `i * N` with `N` the texel size. A boundary-mode argument, the other surface forms and every read
-//! decline by name. An index outside the buffer traps, as for any buffer.
+//! written as `i * sizeof(T)` or `i * N` with `N` the texel size. An index outside the buffer traps, as for any buffer.
+//!
+//! A write with a boundary-mode argument (`cudaBoundaryModeTrap`, `Clamp` or `Zero`, named as written) is `Stmt::SurfaceStore`, whose
+//! coordinates count elements, so `surf1Dwrite` needs `x` written the same way. The reference interpreter refuses that statement and
+//! only an NVIDIA emitter lowers it. The other surface forms and every read decline by name.
 
 use super::context::SurfaceSpec;
 use super::pointer::byte_size;
 use super::{PShape, R, Sym, Walker, text};
 use tree_sitter::Node;
-use unpopped::kernel::{Place, Stmt};
+use unpopped::ir::ScalarExpr;
+use unpopped::kernel::{Place, Stmt, SurfaceBoundary};
 use unpopped::types::int_range;
 use unpopped_vocab::ElementKind as E;
 
@@ -105,10 +109,11 @@ impl Walker<'_, '_> {
         out: &mut Vec<Stmt>,
     ) -> R<()> {
         let args = self.call_args(e);
-        if args.len() == dims + 3 {
-            return self.not_yet(e, format!("`{form}` with a boundary-mode argument"));
-        }
-        if args.len() != dims + 2 {
+        let boundary = match args.get(dims + 2) {
+            Some(&m) if args.len() == dims + 3 => Some(self.surface_boundary(form, m)?),
+            _ => None,
+        };
+        if boundary.is_none() && args.len() != dims + 2 {
             return self.not_yet(e, format!("`{form}` with {} argument(s)", args.len()));
         }
         let (buffer, spec) = self.surface_named(args[1])?;
@@ -128,10 +133,40 @@ impl Walker<'_, '_> {
         }
         let (v, vt) = self.expr(args[0])?;
         let value = self.convert_c(v, (vt, spec.texel), false, args[0])?;
-        let place = self.surface_place(&args, buffer, spec)?;
+        let stmt = match boundary {
+            None => Stmt::Store {
+                place: self.surface_place(&args, buffer, spec)?,
+                value,
+            },
+            Some(boundary) => Stmt::SurfaceStore {
+                buffer,
+                coords: self.surface_coords(&args, spec)?,
+                layer: None,
+                value: vec![value],
+                boundary,
+            },
+        };
         self.flush(out);
-        out.push(Stmt::Store { place, value });
+        out.push(stmt);
         Ok(())
+    }
+
+    /// The boundary mode `arg` names: one of CUDA's three enumerators written by name, not a variable or an expression.
+    fn surface_boundary(&self, form: &str, arg: Node<'_>) -> R<SurfaceBoundary> {
+        let name = text(arg, self.src);
+        let mode = match name {
+            "cudaBoundaryModeTrap" => Some(SurfaceBoundary::Trap),
+            "cudaBoundaryModeClamp" => Some(SurfaceBoundary::Clamp),
+            "cudaBoundaryModeZero" => Some(SurfaceBoundary::Zero),
+            _ => None,
+        };
+        match mode {
+            Some(mode) if arg.kind() == "identifier" && self.lookup(name).is_none() => Ok(mode),
+            _ => self.not_yet(
+                arg,
+                format!("`{form}` with a boundary mode that is not one of the three named ones"),
+            ),
+        }
     }
 
     /// The place a write to surface `buffer` with the call arguments `args` stores to.
@@ -148,28 +183,37 @@ impl Walker<'_, '_> {
                 elem: spec.texel,
             }
         } else {
-            let size = byte_size(spec.texel).unwrap_or(1);
-            let Some(index) = self.texel_index(args[2], size) else {
-                return self.not_yet(
-                    args[2],
-                    "a surface x coordinate that is not written as `i * sizeof(T)` of the texel size",
-                );
-            };
-            let (x, xt) = self.expr(index)?;
-            // the later coordinates name the outer dimensions, so the buffer takes them last-written first
-            let mut coords = vec![x];
-            for &a in &args[3..dims + 2] {
-                let (c, ct) = self.expr(a)?;
-                if int_range(ct).is_none() {
-                    return self.not_yet(a, "a floating-point surface coordinate");
-                }
-                coords.insert(0, c);
+            Place::Logical {
+                buffer,
+                coords: self.surface_coords(args, spec)?,
             }
-            if int_range(xt).is_none() {
-                return self.not_yet(args[2], "a floating-point surface coordinate");
-            }
-            Place::Logical { buffer, coords }
         })
+    }
+
+    /// The element coordinates, in the buffer's order, that the call arguments `args` name on a surface of `spec`.
+    fn surface_coords(&mut self, args: &[Node<'_>], spec: SurfaceSpec) -> R<Vec<ScalarExpr>> {
+        let dims = usize::from(spec.rank);
+        let size = byte_size(spec.texel).unwrap_or(1);
+        let Some(index) = self.texel_index(args[2], size) else {
+            return self.not_yet(
+                args[2],
+                "a surface x coordinate that is not written as `i * sizeof(T)` of the texel size",
+            );
+        };
+        let (x, xt) = self.expr(index)?;
+        // the later coordinates name the outer dimensions, so the buffer takes them last-written first
+        let mut coords = vec![x];
+        for &a in &args[3..dims + 2] {
+            let (c, ct) = self.expr(a)?;
+            if int_range(ct).is_none() {
+                return self.not_yet(a, "a floating-point surface coordinate");
+            }
+            coords.insert(0, c);
+        }
+        if int_range(xt).is_none() {
+            return self.not_yet(args[2], "a floating-point surface coordinate");
+        }
+        Ok(coords)
     }
 
     /// `i` of `i * size` (either order, `size` as `sizeof(T)` or a literal, parentheses allowed); `None` for any other shape.

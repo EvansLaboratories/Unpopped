@@ -198,18 +198,23 @@ fn what_is_not_an_int_constant_declines_and_never_takes_the_primary() {
         "-(-2147483647 - 1)", // negating INT_MIN
         "2147483648 - 1",     // an operand that is not an int, though the result is
         "4294967296 - 4294967295",
-        "3 / 0",     // no value
-        "3 % 0",     // no value
-        "(3 + 4",    // unbalanced
-        "3 +",       // dangling
-        "1.5 + 2",   // not an integer literal
-        "0x10 - 12", // not a decimal literal
+        "3 / 0",   // no value
+        "3 % 0",   // no value
+        "(3 + 4",  // unbalanced
+        "3 +",     // dangling
+        "1.5 + 2", // not an integer literal
     ] {
         assert!(
             lift(&format!("out[0] = g<{text}>();")).is_err(),
             "`{text}` was folded or took the primary"
         );
     }
+}
+
+#[test]
+fn a_literal_of_another_base_folds() {
+    let k = lift("out[0] = g<0x10 - 12>(); out[1] = g<010 - 0b11>();");
+    assert_eq!(run(&k.expect("lifts"), 2), vec![4.0, 5.0]);
 }
 
 #[test]

@@ -126,6 +126,7 @@ impl Emitter<'_> {
         // lanes first: the narrow-float rewrite types each lane, not the packed value
         let e = crate::packed::scalarize(self.k, e)?;
         let e = crate::narrow::operand(self.k, &e);
+        self.refuse_narrowed_double(&e)?;
         lower_expr(&e, self.lo)?.spelled().map_err(LowerError::from)
     }
 
@@ -133,7 +134,19 @@ impl Emitter<'_> {
     pub(crate) fn value_expr(&self, e: &ScalarExpr) -> Result<String, LowerError> {
         let e = crate::packed::scalarize(self.k, e)?;
         let e = crate::narrow::moved(self.k, &e);
+        self.refuse_narrowed_double(&e)?;
         lower_expr(&e, self.lo)?.spelled().map_err(LowerError::from)
+    }
+
+    fn refuse_narrowed_double(&self, e: &ScalarExpr) -> Result<(), LowerError> {
+        let tys: Vec<Ty> = self.k.locals.iter().map(|d| d.ty()).collect();
+        if crate::double_math::narrows_a_double(e, self.k.compute, &tys) {
+            return Err(refuse(format!(
+                "a math function on a double value in a {:?} kernel: this emitter would spell the float form and narrow it",
+                self.k.compute
+            )));
+        }
+        Ok(())
     }
 
     pub(crate) fn local_ctype(&self, id: u32) -> Result<&'static str, LowerError> {
