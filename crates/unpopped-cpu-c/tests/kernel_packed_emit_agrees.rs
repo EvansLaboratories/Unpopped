@@ -546,6 +546,13 @@ fn bitcast_cases() -> Vec<(&'static str, ElementKind, u8, ScalarExpr)> {
             4,
             int(0x7F80_FFC0_BF80_3F81, ElementKind::U64),
         ),
+        // strict `f32` lanes: the bits reinterpreted, not the word converted to a float
+        (
+            "bc_u64_f32sx2",
+            ElementKind::F32Strict,
+            2,
+            int(0x4040_0000_BF80_0000, ElementKind::U64),
+        ),
     ]
 }
 
@@ -567,7 +574,7 @@ fn agree_bitcast(tag: &str, elem: ElementKind, lanes: u8, word: ScalarExpr) {
     k.params[1] = Param::buffer("out", elem, BufferRole::ReadWrite, Some(1));
     let width = match elem {
         ElementKind::U16 | ElementKind::F16 | ElementKind::Bf16 => 2,
-        ElementKind::U32 | ElementKind::F32 => 4,
+        ElementKind::U32 | ElementKind::F32 | ElementKind::F32Strict => 4,
         _ => 1,
     };
     let buf = || {

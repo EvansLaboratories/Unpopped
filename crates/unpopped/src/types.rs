@@ -396,7 +396,7 @@ pub const fn lane_bits(t: ElementKind) -> Option<u32> {
 
 /// Lane `j` of a `BitcastPacked` of `x` (typed `from`) into `lanes` lanes of `elem`, as scalar code: the operand's bits as
 /// an unsigned word, shifted down (lane 0 least significant) and truncated to the lane. `None` for anything but integer,
-/// `F32`, `F16`, `Bf16` and four-bit lanes of an operand of 8 to 64 bits, and for a lane out of range.
+/// `F32`, `F32Strict`, `F16`, `Bf16` and four-bit lanes of an operand of 8 to 64 bits, and for a lane out of range.
 #[must_use]
 pub fn bitcast_lane(
     x: &ScalarExpr,
@@ -414,7 +414,7 @@ pub fn bitcast_lane(
         || is_subbyte_int(elem)
         || matches!(
             elem,
-            ElementKind::F32 | ElementKind::F16 | ElementKind::Bf16
+            ElementKind::F32 | ElementKind::F32Strict | ElementKind::F16 | ElementKind::Bf16
         );
     if j >= lanes || !spelled {
         return None;
@@ -459,7 +459,7 @@ fn shifted_word(x: &ScalarExpr, from: ElementKind, word: ElementKind, by: u32) -
 fn cut_lane(mut bits: ScalarExpr, word: ElementKind, elem: ElementKind) -> ScalarExpr {
     // a float lane is cut as the unsigned word of its own width, then reinterpreted
     let to = match elem {
-        ElementKind::F32 => ElementKind::U32,
+        ElementKind::F32 | ElementKind::F32Strict => ElementKind::U32,
         ElementKind::F16 | ElementKind::Bf16 => ElementKind::U16,
         _ => elem,
     };
@@ -479,7 +479,7 @@ fn cut_lane(mut bits: ScalarExpr, word: ElementKind, elem: ElementKind) -> Scala
     };
     if matches!(
         elem,
-        ElementKind::F32 | ElementKind::F16 | ElementKind::Bf16
+        ElementKind::F32 | ElementKind::F32Strict | ElementKind::F16 | ElementKind::Bf16
     ) {
         ScalarExpr::Bitcast(Box::new(cut), elem)
     } else {
