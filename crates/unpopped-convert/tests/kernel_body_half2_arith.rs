@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **`__hadd2`, `__hsub2` and `__hmul2` on `__half2` and `__nv_bfloat162`, lowered to two scalar operations** (never a packed
 //! instruction): each lane is widened to f32, operated on, and narrowed back to the 2-byte type, which equals the 2-byte operation's own
-//! rounding. Every value is worked out by hand from the 2-byte encodings; `__hfma2` stays declined by name.
+//! rounding. Every value is worked out by hand from the 2-byte encodings; `__hfma2` is in `kernel_body_half_fma.rs`.
 
 use unpopped::exec::LaunchShape;
 use unpopped::oracle::TypedBuffer;
@@ -143,8 +143,6 @@ fn a_nested_call_keeps_the_lane_type_and_a_fused_multiply_add_still_declines() {
     ];
     run_launch(&k, &mut args).expect("runs");
     assert_eq!(bytes_of(&args[0]), f32le(&[3.0, 4.0]));
-    let e = lift("void k(float* o, float a) { __half2 v = __floats2half2_rn(a, a); __half2 w = __hfma2(v, v, v); o[0] = __low2float(w); }").expect_err("fma");
-    assert!(e.contains("vector value"), "{e}");
     // a packed add over mixed lane types is declined (a half2 and a bfloat162 are different types)
     let e = lift("void k(float* o, float a) { __half2 v = __floats2half2_rn(a, a); __nv_bfloat162 u = __floats2bfloat162_rn(a, a); __half2 w = __hadd2(v, u); o[0] = __low2float(w); }").expect_err("mixed");
     assert!(e.contains("vector"), "{e}");

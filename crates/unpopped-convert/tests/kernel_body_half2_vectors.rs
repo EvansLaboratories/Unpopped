@@ -145,11 +145,7 @@ fn the_bfloat16_lane_extractions_keep_the_lane_type() {
 }
 
 #[test]
-fn a_fused_packed_operation_and_foreign_arguments_still_decline_by_name() {
-    // `__hfma2` is a fused packed operation, not two scalar operations: not lifted (`__hadd2` and the like lift, see kernel_body_half2_arith.rs)
-    let e = lift("void k(float* o, float a) { __half2 v = __floats2half2_rn(a, a); __half2 w = __hfma2(v, v, v); o[0] = __low2float(w); }")
-        .expect_err("packed add");
-    assert!(e.contains("__hfma2") || e.contains("vector value"), "{e}");
+fn foreign_arguments_still_decline_by_name() {
     // a packing call over a non-float argument names the type it wants
     let e = lift(
         "void k(float* o, int a) { __half2 v = __floats2half2_rn(a, a); o[0] = __low2float(v); }",

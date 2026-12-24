@@ -95,8 +95,8 @@ fn a_call_with_other_than_two_arguments_a_fused_form_and_mixed_lane_types_declin
     assert!(e.contains("other than two arguments"), "{e}");
     let e = l("__half2 r = __hadd2(a, b, a); o[0] = __low2float(r);").expect_err("three");
     assert!(e.contains("other than two arguments"), "{e}");
-    let e = l("__half2 r = __hfma2(a, b, a); o[0] = __low2float(r);").expect_err("fma");
-    assert!(e.contains("__hfma2") || e.contains("vector value"), "{e}");
+    let e = l("__half2 r = __hfma2(a, b); o[0] = __low2float(r);").expect_err("fma");
+    assert!(e.contains("other than three arguments"), "{e}");
     let e =
         l("__half2 r = __hadd2(a, c); o[0] = __low2float(r);").expect_err("half2 and bfloat162");
     assert!(
