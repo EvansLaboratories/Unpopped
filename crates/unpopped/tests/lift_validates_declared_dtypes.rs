@@ -22,8 +22,22 @@
 //! Validating at intake moves the error to the party that can fix it, holding the
 //! information needed to fix it.
 
-use unpopped::lift::{LiftError, lift_elementwise};
+use unpopped::ir::{BinaryOp, UnaryOp};
+use unpopped::lift::{LiftError, Lifted};
 use unpopped_vocab::ElementKind;
+
+/// The one math spelling this test's kernels use. The core names no language's math calls: the caller supplies them.
+fn unary(name: &str) -> Option<UnaryOp> {
+    (name == "expf").then_some(UnaryOp::Exp)
+}
+
+fn binary(_: &str) -> Option<BinaryOp> {
+    None
+}
+
+fn lift_elementwise(src: &str, name: &str, dtypes: &[ElementKind]) -> Result<Lifted, LiftError> {
+    unpopped::lift::lift_elementwise(src, name, dtypes, unary, binary)
+}
 
 /// A grid-stride elementwise kernel whose body is float-only (`expf`).
 const EXP_SRC: &str = r#"
