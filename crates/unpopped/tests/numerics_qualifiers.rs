@@ -20,6 +20,7 @@ use unpopped::plan::{PlanError, try_build_plan};
 use unpopped_vocab::{ArchSku, ElementKind, OpCategory, OperandDesc, structure_key};
 
 const F32: ElementKind = ElementKind::F32;
+const F64: ElementKind = ElementKind::F64;
 const MODES: [RoundMode; 3] = [
     RoundMode::TowardZero,
     RoundMode::TowardNegInf,
