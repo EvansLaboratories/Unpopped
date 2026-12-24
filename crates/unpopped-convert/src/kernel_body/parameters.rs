@@ -374,8 +374,8 @@ fn exact_cast(c: ScalarExpr, ty: E) -> ScalarExpr {
     ScalarExpr::Cast(Box::new(c), spec)
 }
 
-/// The constant `v` as an integer parameter of type `ty`, or `None` if it does not fit. An integer leaf is I32, I64, U32 or U64, so a
-/// narrower parameter takes the value through an exact cast.
+/// The constant `v` as an integer parameter of type `ty`, or `None` if it does not fit. A narrow leaf (`I8`, `I16`, `U8`, `U16`) exists, but a
+/// narrower parameter still takes the value through an exact cast, the route this lift has always used.
 fn bound_int(v: i64, ty: E) -> Option<ScalarExpr> {
     let (lo, hi) = int_range(ty)?;
     if !(lo..=hi).contains(&i128::from(v)) {

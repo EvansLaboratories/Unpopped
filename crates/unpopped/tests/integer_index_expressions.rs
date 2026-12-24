@@ -451,8 +451,35 @@ fn narrow_integer_leaves_evaluate_and_wrap_at_their_own_width() {
     assert_eq!(val(konst_int(65535, u16t) + konst_int(1, u16t), u16t), 0);
     // Control: a sum that does not overflow is the sum.
     assert_eq!(val(konst_int(100, u8t) + konst_int(55, u8t), u8t), 155);
-    // CoordInt at a narrow type is the exact coordinate.
+    // CoordInt at a narrow type is the coordinate while it fits, and wraps at the type's width past it.
     assert_eq!(val(coord_int(0, u8t), u8t), 0);
+    let at = |t: ElementKind, n: i64, i: usize| {
+        run(
+            &int_op("coord", coord_int(0, t), t),
+            n,
+            t,
+            &vec![0.0; n as usize],
+        )
+        .bits_at(i)
+    };
+    assert_eq!(at(i8t, 256, 100), 100, "100 fits an I8");
+    assert_eq!(at(i8t, 256, 200) as u8 as i8, -56, "200 wraps to -56 at I8");
+    assert_eq!(at(u8t, 301, 300), 44, "300 wraps to 44 at U8");
+    assert_eq!(at(u8t, 301, 255), 255, "255 is the last U8 coordinate");
+    // I16 and the other operators wrap at their own width too.
+    assert_eq!(
+        val(konst_int(32767, i16t) + konst_int(1, i16t), i16t) as u16,
+        0x8000
+    );
+    assert_eq!(
+        val(konst_int(100, i8t) * konst_int(3, i8t), i8t) as u8 as i8,
+        44
+    );
+    assert_eq!(val(konst_int(0, u8t) - konst_int(1, u8t), u8t), 255);
+    assert_eq!(
+        val(konst_int(-128, i8t) - konst_int(1, i8t), i8t) as u8 as i8,
+        127
+    );
 }
 
 #[test]
