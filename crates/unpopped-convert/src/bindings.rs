@@ -87,18 +87,16 @@ const GROUP_OR_GLOBAL_SPELLINGS: &[&str] = &[
 
 /// Decline an elementwise index (`idx_var`, the text of the subscript) that is bound, in one declaration, only from a local id.
 ///
-/// Each identifier of the index is looked up in `locals` (names bound once). An initializer that spells a local id and spells no
-/// group or global id names a group-relative position, which an elementwise index is not, so it declines.
+/// Each identifier of the index is looked up in `locals` (names bound once), and so is each identifier its initializer names, and
+/// so on. Initializers that between them spell a local id and no group or global id name a group-relative position, which an
+/// elementwise index is not, so it declines.
 pub(crate) fn check_index_binding(
     locals: &[(String, Node<'_>)],
     idx_var: &str,
     src: &str,
 ) -> Result<(), LiftError> {
     for name in idx_var.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
-        let Some((_, init)) = locals.iter().find(|(n, _)| n == name) else {
-            continue;
-        };
-        let text = init.utf8_text(src.as_bytes()).unwrap_or("");
+        let text = binding_text(locals, name, src);
         let local = LOCAL_ID_SPELLINGS.iter().any(|s| text.contains(s));
         let global = GROUP_OR_GLOBAL_SPELLINGS.iter().any(|s| text.contains(s));
         if local && !global {
@@ -108,6 +106,32 @@ pub(crate) fn check_index_binding(
         }
     }
     Ok(())
+}
+
+/// The initializer of `name` and, through every identifier it names, the initializers behind it, as one text.
+fn binding_text(locals: &[(String, Node<'_>)], name: &str, src: &str) -> String {
+    let mut names = vec![name.to_string()];
+    let mut text = String::new();
+    let mut at = 0;
+    while at < names.len() {
+        if let Some((_, init)) = locals.iter().find(|(n, _)| *n == names[at]) {
+            text.push_str(init.utf8_text(src.as_bytes()).unwrap_or(""));
+            text.push(' ');
+            let mut nodes = vec![*init];
+            while let Some(n) = nodes.pop() {
+                if n.kind() == "identifier"
+                    && let Ok(id) = n.utf8_text(src.as_bytes())
+                    && !names.iter().any(|seen| seen == id)
+                {
+                    names.push(id.to_string());
+                }
+                let mut cursor = n.walk();
+                nodes.extend(n.named_children(&mut cursor));
+            }
+        }
+        at += 1;
+    }
+    text
 }
 
 /// The single index identifier inside a `subscript_expression`'s `indices`, or
