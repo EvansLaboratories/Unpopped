@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.160.2` — Added: the converter lifts the directed `half` and `bfloat16` conversions (`__float2half_rz/_rd/_ru`, `__float2bfloat16_rz/_rd/_ru`)
+
+`unpopped-convert` now reads the six names into a `Cast` with that rounding (`RoundMode::TowardZero`, `TowardNegInf`, `TowardPosInf`); before, only the unnamed and `_rn` forms were read. The interpreter runs them (`tests/kernel_body_half_conversions.rs` pins both signs and overflow). `unpopped-cpu-c` still declines a directed-rounding narrowing by name.
+
+---
+
 ## `0.160.1` — Tests: the portable-C refusal of an early `Return` in a kernel with a barrier or collective (U41)
 
 `unpopped-cpu-c` already refused such a kernel by name; `tests/kernel_return_with_barrier_refused.rs` pins it for a block barrier and a subgroup collective, on kernels `check_kernel` admits, with the same kernel without the `Return` as the control. ROADMAP U41 records it as this emitter's decision.
