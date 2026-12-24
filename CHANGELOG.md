@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.161.2` — `Backend::strided_scan`, a sliced input of an innermost-axis `Scan`
+
+`Backend::strided_scan` (default `false`) lets a backend say it reads a sliced streamed input of an innermost-axis `Scan` as
+`row * ld + j`: a rank-2 view whose last axis has stride 1 and whose row stride is not the row length (ROADMAP E20). The plan gate
+admits that layout only for such a backend, and the oracle reads it that way. `IntegerOpsGate` gains `declares_strided_scan`,
+also defaulting to `false`. The opt-in is separate from `strided_row_reduce`. No emitter in this repository changes.
+
+---
+
 ## `0.161.1` — `Lifted::hints`, `Hint`, `HintKind` and `Origin`
 
 `Lifted` gains `hints: Vec<Hint>`, empty unless a frontend attaches some with `Lifted::with_hints`. A `Hint` is a `HintKind` (`Tile`, `Unroll`, `Block`, `VecWidth`), the `TargetId` the source was tuned for, an `Origin` (`InHouse`, or `ThirdParty` with project, repository, commit, path, licence and notice) and an optional source byte range. Hints are advisory: they do not change `Lifted::op`. The idiom recognizers, the `Frontend` intrinsic and idiom fields, and the move of `unary_fn` and `binary_fn` out of the `unpopped` crate are not built.

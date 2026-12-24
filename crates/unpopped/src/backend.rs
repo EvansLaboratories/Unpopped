@@ -733,6 +733,14 @@ pub trait Backend {
     fn strided_row_reduce(&self) -> bool {
         false
     }
+    /// Whether this backend spells a **sliced** streamed input of an innermost-axis `Scan` (ROADMAP E20): the layout of
+    /// [`Self::strided_row_reduce`], read as `row * ld + j`. It is a separate opt-in because the two are separate lowerings. The default
+    /// is `false`: the plan gate refuses such an input (`InadmissibleOpInCell`). Override to `true` only after the backend's `Scan`
+    /// lowering reads the row stride. A transposed, broadcast or flipped streamed input, and a `Scan` off the innermost axis over a
+    /// non-dense input, stay refused whatever this says.
+    fn strided_scan(&self) -> bool {
+        false
+    }
     /// Lower a kernel plan to source, or say why it cannot.
     ///
     /// # Errors
@@ -2401,5 +2409,8 @@ impl<B: Backend + ?Sized> crate::plan::IntegerOpsGate for B {
     }
     fn declares_strided_row_reduce(&self) -> bool {
         self.strided_row_reduce()
+    }
+    fn declares_strided_scan(&self) -> bool {
+        self.strided_scan()
     }
 }

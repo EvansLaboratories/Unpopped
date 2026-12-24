@@ -20,7 +20,7 @@ Written 2026-11-29 by `unpopped-leaves` at pm-kernels' [TASK] `e20-and-the-rest`
 | **broadcast** (`Broadcast`, stride 0 over rows: every row identical) | already supported as the `ColBroadcast` and `RowScalar` roles for the *other* inputs; for the **streamed input** it means one reduction repeated per row | n/a | **decline by name**: reduce the `[k]` vector once and broadcast the result; admitting it changes no result and costs a role |
 | **flipped** (a negative stride) | the view reads backwards | **changes**: an emitter walking memory forward sums in the reverse order, and a `Scan` of a reversed view is a reverse scan | **stays declined** (a different feature: the reduction order is part of the answer) |
 
-For a `Scan` off the innermost axis the same table holds per scanned axis; it is **not** part of the smallest slice.
+For a `Scan` off the innermost axis the same table holds per scanned axis; it is **not** part of the smallest slice. The sliced form of an innermost-axis `Scan` was built afterwards, behind its own opt-in `Backend::strided_scan`, so a backend that spells only the `RowReduce` form is not handed a `Scan` it never lowered.
 
 ## The smallest slice (red-first, additive)
 
