@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.165.2` — **BREAKING**: `Stmt::Tcgen05Mma` gains `a_tmem` and `collector_a`
+
+`Stmt::Tcgen05Mma` has two new fields. `a_tmem: Option<Tcgen05ATmem>` reads `A` from a `U32` tensor-memory allocation (`[a-tmem]`): the dense one-block `.kind::f16` form with `F16` or `Bf16` operands and an `F32` accumulator at `m` 128. `collector_a: Option<Tcgen05CollectorOp>` is the `.collector::a` usage (`Fill`, `Use`, `LastUse`, `Discard`). The checker admits both and refuses the other shapes by name; the interpreter and `unpopped-cpu-c` refuse a statement that sets either by name, so only an NVIDIA emitter prints them. The `.ws` forms are still not built. Every literal of `Stmt::Tcgen05Mma` needs the two fields (`a_tmem: None, collector_a: None`).
+
+---
+
 ## `0.165.1` — Added
 
 `unpopped-convert` lifts `__hfma` and `__hfma2` on half and bfloat16 values as a fused multiply-add rounded once to nearest even

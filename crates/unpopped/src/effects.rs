@@ -688,9 +688,13 @@ impl<'a> Walk<'a> {
                 b,
                 d,
                 block_scale,
+                a_tmem,
                 ..
             } => {
-                self.read(a);
+                match a_tmem {
+                    Some(t) => self.read_alloc(t.alloc),
+                    None => self.read(a),
+                }
                 self.read(b);
                 if let Some(bs) = block_scale {
                     self.read_alloc(bs.sfa);
