@@ -14,6 +14,13 @@ use unpopped::kernel::{PtrBase, PtrExpr};
 /// The largest alignment the walker tracks: the largest element size.
 const MAX_ALIGN: i64 = 8;
 
+/// The array of pointers a pointer is stored into: which array, its element type, and the slot index.
+struct ArraySlot {
+    array: u32,
+    elem: E,
+    index: ScalarExpr,
+}
+
 impl<'s, 't> Walker<'s, 't> {
     /// The largest power of two, up to [`MAX_ALIGN`], that the `I64` byte offset `e` is known to be a multiple of.
     pub(super) fn divisor(&self, e: &ScalarExpr) -> i64 {
@@ -361,11 +368,11 @@ impl<'s, 't> Walker<'s, 't> {
     fn store_byte_view_pointer(
         &mut self,
         p: PtrVal,
-        (array, elem): (u32, E),
-        index: ScalarExpr,
+        slot: ArraySlot,
         (base_elem, at): (Option<E>, Node<'_>),
         out: &mut Vec<Stmt>,
     ) -> R<()> {
+        let ArraySlot { array, elem, index } = slot;
         // a byte region viewed as `T` is a typed view; a base of any other element type has no such form
         let base = match (p.base, base_elem) {
             (PBase::Buffer(b), Some(E::U8 | E::I8)) => PtrBase::Buffer(b),
@@ -402,7 +409,8 @@ impl<'s, 't> Walker<'s, 't> {
             PBase::Loaded(_) => None,
         };
         if base_elem.is_some_and(|e| e != p.pointee) {
-            return self.store_byte_view_pointer(p, (array, elem), index, (base_elem, at), out);
+            let slot = ArraySlot { array, elem, index };
+            return self.store_byte_view_pointer(p, slot, (base_elem, at), out);
         }
         let Some(by) = self.elements(&p.off, size) else {
             return self.not_yet(
