@@ -43,7 +43,8 @@ use crate::{AutodiffError, Tangents, add_local, check_types, local_ty, variant_n
 /// - for a float scalar, a write-only one-element buffer that receives the gradient.
 ///
 /// In a launched kernel many threads may read one input element or the same scalar, so every gradient is added with a
-/// relaxed atomic add: the order of the additions is unspecified, a float scalar's buffer is read-write and its
+/// relaxed atomic add (as is every addition to the adjoint of a `Shared` or `Global` allocation across a barrier): the
+/// order of the additions is unspecified, a float scalar's buffer is read-write and its
 /// gradient is added to what is there, and a gradient that is `F16` or `Bf16` is refused.
 ///
 /// Each adjoint buffer must be distinct storage from every other argument.

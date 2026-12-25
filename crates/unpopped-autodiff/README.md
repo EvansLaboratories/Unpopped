@@ -45,7 +45,7 @@ buffers and `Private`, `Shared` and `Global` allocations (and reads `Constant` o
 needs integer constants as its bounds, and the loops of one nest may make at most 65536 passes together. A float
 `Private` allocation must have a fixed size and no layout; it gets an adjoint allocation that starts as zeros. A float
 `Shared` or `Global` allocation gets an adjoint allocation in the same memory, which doubles what the kernel uses of
-it; the forward sweep zeroes an element of the adjoint wherever it stores to the original. Barriers, collectives,
+it; the forward sweep zeroes an element of the adjoint wherever it stores to the original. A top-level `Barrier` is admitted in a launch of one block of one dimension when every float `Shared` or `Global` allocation is stored at `threadIdx.x` in phases before every phase that loads it (`src/phases.rs`, `docs/options-u54-reverse-barriers.md`); the sweep then crosses the same barriers backwards and adds to the allocation's adjoint with atomics, so the order of those additions is unspecified. Any other barrier is refused by name, with the allocation that breaks the shape. Collectives,
 atomics, read-write float buffers and a `Bool` local declared in a branch or a loop are refused, so in a kernel with no
 data race one thread uses each element of a `Shared` or `Global` allocation, and its adjoint needs no atomic. `Trap`
 stays where it is.
