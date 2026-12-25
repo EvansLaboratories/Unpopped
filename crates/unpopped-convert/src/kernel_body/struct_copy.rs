@@ -209,47 +209,48 @@ impl<'s, 't> Walker<'s, 't> {
         let mut c = n.walk();
         let decls: Vec<_> = n.children_by_field_name("declarator", &mut c).collect();
         for d in decls {
-            let (id, value) = match d.kind() {
-                "init_declarator" => (
-                    d.child_by_field_name("declarator"),
-                    d.child_by_field_name("value"),
-                ),
-                _ => (Some(d), None),
-            };
-            if let Some(a) = id.filter(|i| i.kind() == "array_declarator" && value.is_none()) {
-                self.struct_array_declaration(sname, a, out)?;
-                continue;
-            }
-            if let Some(pd) = id.filter(|i| i.kind() == "pointer_declarator") {
-                self.struct_pointer_local(sname, pd, value, out)?;
-                continue;
-            }
-            if let Some(r) = id
-                .filter(|i| i.kind() == "reference_declarator")
-                .map(|r| self.struct_reference(r, value))
-            {
-                r?;
-                continue;
-            }
-            let Some(id) = id.filter(|i| i.kind() == "identifier") else {
-                return self.not_yet(d, "a struct declarator that is not a plain name");
-            };
-            let name = text(id, self.src).to_string();
-            let inst = match value {
-                None => self.new_struct(sname, &name, d, out)?,
-                Some(v) if v.kind() == "initializer_list" => {
-                    self.struct_init(sname, &name, v, out)?
-                }
-                Some(v) => {
-                    let from = self.struct_value(v, sname, out)?;
-                    self.clone_struct(&from, &name, v, out)?
-                }
-            };
-            self.scopes
-                .last_mut()
-                .expect("a scope is open")
-                .insert(name, Sym::Struct(inst));
+            self.struct_declarator(sname, d, out)?;
         }
+        Ok(())
+    }
+
+    /// One declarator of a struct declaration: an array, a pointer, a reference, or a plain name with its initialiser.
+    fn struct_declarator(&mut self, sname: &str, d: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
+        let (id, value) = match d.kind() {
+            "init_declarator" => (
+                d.child_by_field_name("declarator"),
+                d.child_by_field_name("value"),
+            ),
+            _ => (Some(d), None),
+        };
+        if let Some(a) = id.filter(|i| i.kind() == "array_declarator" && value.is_none()) {
+            return self.struct_array_declaration(sname, a, out);
+        }
+        if let Some(pd) = id.filter(|i| i.kind() == "pointer_declarator") {
+            return self.struct_pointer_local(sname, pd, value, out);
+        }
+        if let Some(r) = id
+            .filter(|i| i.kind() == "reference_declarator")
+            .map(|r| self.struct_reference(r, value))
+        {
+            return r;
+        }
+        let Some(id) = id.filter(|i| i.kind() == "identifier") else {
+            return self.not_yet(d, "a struct declarator that is not a plain name");
+        };
+        let name = text(id, self.src).to_string();
+        let inst = match value {
+            None => self.new_struct(sname, &name, d, out)?,
+            Some(v) if v.kind() == "initializer_list" => self.struct_init(sname, &name, v, out)?,
+            Some(v) => {
+                let from = self.struct_value(v, sname, out)?;
+                self.clone_struct(&from, &name, v, out)?
+            }
+        };
+        self.scopes
+            .last_mut()
+            .expect("a scope is open")
+            .insert(name, Sym::Struct(inst));
         Ok(())
     }
 

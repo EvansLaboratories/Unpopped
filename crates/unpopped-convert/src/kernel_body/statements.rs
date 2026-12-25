@@ -63,32 +63,38 @@ impl<'s, 't> Walker<'s, 't> {
             "expression_statement" => self.expression_statement(n, out),
             "if_statement" => self.if_statement(n, out),
             "while_statement" | "for_statement" | "do_statement" => {
-                self.loop_depth += 1;
-                let r = match n.kind() {
-                    "while_statement" => self.while_statement(n, out),
-                    "do_statement" => self.do_statement(n, out),
-                    _ => self.for_statement(n, out, unroll),
-                };
-                self.loop_depth -= 1;
-                r?;
-                self.flag_after_loop(n, out);
-                Ok(())
+                self.loop_statement(n, out, unroll)
             }
             "break_statement" => push(out, Stmt::Break),
             "continue_statement" => push(out, Stmt::Continue),
             "return_statement" if self.flag_ret.is_some() => self.flag_return(n, out),
-            "return_statement" => {
-                if let Some(call) = super::returns::returned_call(n) {
-                    self.call_statement(call, out)?;
-                    self.flush(out);
-                } else if n.named_child_count() > 0 {
-                    return self.not_yet(n, "a `return` with a value");
-                }
-                push(out, Stmt::Return)
-            }
+            "return_statement" => self.return_statement(n, out),
             "comment" | ";" => Ok(()),
             other => self.not_yet(n, format!("a `{other}` statement")),
         }
+    }
+
+    fn loop_statement(&mut self, n: Node<'_>, out: &mut Vec<Stmt>, unroll: Unroll) -> R<()> {
+        self.loop_depth += 1;
+        let r = match n.kind() {
+            "while_statement" => self.while_statement(n, out),
+            "do_statement" => self.do_statement(n, out),
+            _ => self.for_statement(n, out, unroll),
+        };
+        self.loop_depth -= 1;
+        r?;
+        self.flag_after_loop(n, out);
+        Ok(())
+    }
+
+    fn return_statement(&mut self, n: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
+        if let Some(call) = super::returns::returned_call(n) {
+            self.call_statement(call, out)?;
+            self.flush(out);
+        } else if n.named_child_count() > 0 {
+            return self.not_yet(n, "a `return` with a value");
+        }
+        push(out, Stmt::Return)
     }
 
     fn is_using_nvcuda(&self, n: Node<'_>) -> bool {

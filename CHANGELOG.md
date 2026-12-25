@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.18` — Changed
+
+Smaller C-family walker functions (U39 slice I): `stmt` hands its loop and `return` arms to `loop_statement` and `return_statement`; `struct_declaration` hands each declarator to `struct_declarator`; `params_of_decl` hands each parameter to `template_param`; `call_edits` reads a call's written arguments through `written_arguments`. A pure move; the lifted IR is unchanged.
+
+---
+
 ## `0.166.17` — test: conformance round 27 (mutation pass over the weak compare-exchange and multicast red checks in kernel_check.rs; U12b)
 
 Conformance round 27: `check_atomic_stmt`'s `AtomicCasWeak` arm (the failure-order set, the `stored` flag's declaration, the shared `check_cas`) and `check_multicast_red`, `multicast_red_ok`, `multicast_int_op` and `check_multicast_load_reduce`. 30 mutants. The existing suites (`kernel_atomic_cas_weak*`, `kernel_multicast*`, `kernel_cluster_multicast`, `kernel_tensor_copy_multicast`) kill 27: each of the three admitted failure orders and the release and acquire-release refusals, every scope and order of the red, the old-value refusal, every element and op of both tables, and the load-reduce order, place and read-role checks. The new `kernel_multicast_red_packed.rs` (3 tests) kills the other 3: a packed pair of `F32` lanes admitted as the operand of a red, a packed operand of any lane count other than two, and the read-and-write role test relaxed to read-or-write (a red into a read-only or write-only buffer). 30 of 30 killed in all. Two of the new tests also pin what was untested: a pair of `F16` or `Bf16` lanes is admitted (U12b), and nothing else packed is.
