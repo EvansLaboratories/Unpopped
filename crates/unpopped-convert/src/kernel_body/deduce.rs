@@ -90,30 +90,17 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(Deduced::default());
         };
         let (formals, args) = (formals_of(func), self.call_args(call));
-        let mut found = Vec::new();
-        let mut constants = Vec::new();
         if explicit.len() > params.len() {
             return self.not_yet(
                 call,
                 format!("`{name}` with more template arguments than parameters"),
             );
         }
-        for (i, t) in params.iter().enumerate() {
-            if let Some(written) = explicit.get(i) {
-                match self.explicit_argument(call, name, (t, written))? {
-                    Explicit::Type(ty) => found.push((t.name.clone(), ty)),
-                    Explicit::Value(v, ty) => constants.push((t.name.clone(), v, ty)),
-                }
-                continue;
-            }
-            if !t.is_type {
-                return Ok(Deduced::default());
-            }
-            match self.deduce_one(call, name, &t.name, &formals, &args)? {
-                Some(s) => found.push((t.name.clone(), s)),
-                None => return Ok(Deduced::default()),
-            }
-        }
+        let Some((found, constants)) =
+            self.deduce_parameters(call, name, &params, &explicit, (&formals, &args))?
+        else {
+            return Ok(Deduced::default());
+        };
         let base = name.split('<').next().unwrap_or(name).trim();
         // written arguments name only some parameters: a specialisation of the name could be the one C++ calls, and its
         // arguments cannot be matched against the deduced types alone
@@ -136,6 +123,37 @@ impl<'s, 't> Walker<'s, 't> {
                 constants,
             }),
         }
+    }
+
+    /// Binds each template parameter: from the written `<...>` where there is one, else deduced from the arguments.
+    /// `None` when a parameter cannot be bound, so the call is not a template call this deduces.
+    fn deduce_parameters(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+        params: &[super::templates::TParam],
+        explicit: &[String],
+        (formals, args): (&[Node<'_>], &[Node<'_>]),
+    ) -> R<Option<(Vec<(String, String)>, Vec<(String, i64, E)>)>> {
+        let mut found = Vec::new();
+        let mut constants = Vec::new();
+        for (i, t) in params.iter().enumerate() {
+            if let Some(written) = explicit.get(i) {
+                match self.explicit_argument(call, name, (t, written))? {
+                    Explicit::Type(ty) => found.push((t.name.clone(), ty)),
+                    Explicit::Value(v, ty) => constants.push((t.name.clone(), v, ty)),
+                }
+                continue;
+            }
+            if !t.is_type {
+                return Ok(None);
+            }
+            match self.deduce_one(call, name, &t.name, formals, args)? {
+                Some(s) => found.push((t.name.clone(), s)),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some((found, constants)))
     }
 
     /// Whether the source has an explicit specialisation (`template <> ... f<..>(..)`) of the function template `base`.

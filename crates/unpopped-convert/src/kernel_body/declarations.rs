@@ -51,21 +51,8 @@ impl<'s, 't> Walker<'s, 't> {
         if declares_pointer(n) && head.contains("__shared__") {
             return self.not_yet(n, "a `__shared__` pointer declaration");
         }
-        let struct_type = match n.child_by_field_name("type").and_then(|t| {
-            self.struct_named(t)
-                .map(str::to_string)
-                .or_else(|| self.struct_through_alias(t))
-        }) {
-            Some(s) => Some(s),
-            None => self.auto_struct_call(n)?,
-        };
-        if let Some(sname) = struct_type.as_deref() {
-            // a struct's scalar fields are scalarized into per-thread locals, which cannot model block-shared storage; its array
-            // fields can (`shared_structs.rs`)
-            if is_shared(n, self.src) && !declares_pointer(n) {
-                return self.shared_struct_declaration(n, sname);
-            }
-            return self.struct_declaration(n, sname, out);
+        if let Some(r) = self.struct_typed_declaration(n, out) {
+            return r;
         }
         let tname = n.child_by_field_name("type").map(|t| {
             text(t, self.src)
@@ -87,30 +74,68 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = self.reference_declaration(n, out) {
             return r;
         }
+        self.deduced_or_typed_declaration(n, tname.as_deref(), out)
+    }
+
+    /// The declarations left once the struct, vector, lambda and reference forms are ruled out: `decltype(e)`, `auto`, a pointer to a
+    /// laid-out struct, and a plain typed one.
+    fn deduced_or_typed_declaration(
+        &mut self,
+        n: Node<'_>,
+        tname: Option<&str>,
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
         if let Some(r) = tname
-            .as_deref()
             .filter(|t| t.starts_with("decltype(") && !declares_pointer(n) && !declares_array(n))
             .and_then(|t| self.decltype_declaration(n, t, out))
         {
             return r;
         }
-        // `auto x = e;`: the type of `e` (a scalar; a pointer, array or aggregate initialiser still declines)
-        if tname.as_deref() == Some("auto") && !declares_pointer(n) && !declares_array(n) {
-            if is_shared(n, self.src) {
-                return self.not_yet(n, "a `__shared__ auto`");
-            }
-            return match self.auto_vector_shape(n) {
-                Some(shape) => self.vector_typed_declaration(n, shape, out),
-                None => self.scalar_declaration_in(n, None, out),
-            };
+        if tname == Some("auto") && !declares_pointer(n) && !declares_array(n) {
+            return self.auto_declaration(n, out);
         }
         if declares_pointer(n)
-            && let Some(sname) = tname.as_deref().and_then(|t| self.layout_name(t))
+            && let Some(sname) = tname.and_then(|t| self.layout_name(t))
         {
             return self.struct_pointer_declaration(n, &sname, out);
         }
         let ty = self.type_of(n.child_by_field_name("type"), n)?;
         self.typed_declaration(n, ty, out)
+    }
+
+    /// A declaration whose type is a struct (named, through an alias, or `auto` initialised by a call that returns one), or `None`
+    /// when it is not.
+    fn struct_typed_declaration(&mut self, n: Node<'_>, out: &mut Vec<Stmt>) -> Option<R<()>> {
+        let by_name = n.child_by_field_name("type").and_then(|t| {
+            self.struct_named(t)
+                .map(str::to_string)
+                .or_else(|| self.struct_through_alias(t))
+        });
+        let struct_type = match by_name {
+            Some(s) => Some(s),
+            None => match self.auto_struct_call(n) {
+                Ok(found) => found,
+                Err(e) => return Some(Err(e)),
+            },
+        };
+        let sname = struct_type.as_deref()?;
+        // a struct's scalar fields are scalarized into per-thread locals, which cannot model block-shared storage; its array
+        // fields can (`shared_structs.rs`)
+        if is_shared(n, self.src) && !declares_pointer(n) {
+            return Some(self.shared_struct_declaration(n, sname));
+        }
+        Some(self.struct_declaration(n, sname, out))
+    }
+
+    /// `auto x = e;`: the type of `e` (a scalar; a pointer, array or aggregate initialiser still declines).
+    fn auto_declaration(&mut self, n: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
+        if is_shared(n, self.src) {
+            return self.not_yet(n, "a `__shared__ auto`");
+        }
+        match self.auto_vector_shape(n) {
+            Some(shape) => self.vector_typed_declaration(n, shape, out),
+            None => self.scalar_declaration_in(n, None, out),
+        }
     }
 
     /// `__shared__ T x;`: one value per block, so a `Shared` allocation of one element that the name loads and stores. CUDA

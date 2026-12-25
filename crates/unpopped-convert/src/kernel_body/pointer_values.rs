@@ -14,6 +14,13 @@ use unpopped::kernel::{PtrBase, PtrExpr};
 /// The largest alignment the walker tracks: the largest element size.
 const MAX_ALIGN: i64 = 8;
 
+/// The array of pointers a pointer is stored into: which array, its element type, and the slot index.
+struct ArraySlot {
+    array: u32,
+    elem: E,
+    index: ScalarExpr,
+}
+
 impl<'s, 't> Walker<'s, 't> {
     /// The largest power of two, up to [`MAX_ALIGN`], that the `I64` byte offset `e` is known to be a multiple of.
     pub(super) fn divisor(&self, e: &ScalarExpr) -> i64 {
@@ -357,6 +364,36 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(true)
     }
 
+    /// A pointer into a base of another element type stored in an array: only a byte region viewed as `T` has a form.
+    fn store_byte_view_pointer(
+        &mut self,
+        p: PtrVal,
+        slot: ArraySlot,
+        (base_elem, at): (Option<E>, Node<'_>),
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let ArraySlot { array, elem, index } = slot;
+        // a byte region viewed as `T` is a typed view; a base of any other element type has no such form
+        let base = match (p.base, base_elem) {
+            (PBase::Buffer(b), Some(E::U8 | E::I8)) => PtrBase::Buffer(b),
+            (PBase::Alloc(a), Some(E::U8 | E::I8)) => PtrBase::Alloc(a),
+            _ => {
+                return self.not_yet(
+                    at,
+                    "a pointer stored in an array whose base has another element type (not a byte region viewed as `T`)",
+                );
+            }
+        };
+        // the byte offset is passed as written: nothing here rounds or masks it, and one that is not a whole `T` traps
+        // when the view is set
+        let value = PtrExpr::ByteView {
+            base,
+            byte_offset: p.off.clone(),
+        };
+        self.set_and_store(elem, value, (array, index), out);
+        Ok(())
+    }
+
     fn store_pointer(
         &mut self,
         p: PtrVal,
@@ -372,25 +409,8 @@ impl<'s, 't> Walker<'s, 't> {
             PBase::Loaded(_) => None,
         };
         if base_elem.is_some_and(|e| e != p.pointee) {
-            // a byte region viewed as `T` is a typed view; a base of any other element type has no such form
-            let base = match (p.base, base_elem) {
-                (PBase::Buffer(b), Some(E::U8 | E::I8)) => PtrBase::Buffer(b),
-                (PBase::Alloc(a), Some(E::U8 | E::I8)) => PtrBase::Alloc(a),
-                _ => {
-                    return self.not_yet(
-                        at,
-                        "a pointer stored in an array whose base has another element type (not a byte region viewed as `T`)",
-                    );
-                }
-            };
-            // the byte offset is passed as written: nothing here rounds or masks it, and one that is not a whole `T` traps
-            // when the view is set
-            let value = PtrExpr::ByteView {
-                base,
-                byte_offset: p.off.clone(),
-            };
-            self.set_and_store(elem, value, (array, index), out);
-            return Ok(());
+            let slot = ArraySlot { array, elem, index };
+            return self.store_byte_view_pointer(p, slot, (base_elem, at), out);
         }
         let Some(by) = self.elements(&p.off, size) else {
             return self.not_yet(

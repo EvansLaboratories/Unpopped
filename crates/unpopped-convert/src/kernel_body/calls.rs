@@ -258,25 +258,8 @@ impl<'s, 't> Walker<'s, 't> {
             return r;
         }
         let args = self.call_args(n);
-        // a C++ functional cast `uint64_t(x)` or `static_cast<uint64_t>(x)`: the same conversion as `(uint64_t)x`
-        let cast_to = name
-            .strip_prefix("static_cast<")
-            .and_then(|r| r.strip_suffix('>'))
-            .map_or(name, str::trim);
-        let cast_to = name
-            .strip_prefix("reinterpret_cast<")
-            .and_then(|r| r.strip_suffix('>'))
-            .map_or(cast_to, str::trim);
-        if let (Ok(to), 1) = (self.ctype(cast_to), args.len()) {
-            if let Some(r) = self.pointer_to_integer(args[0], to, n)? {
-                return Ok(r);
-            }
-            if name.starts_with("reinterpret_cast<") {
-                return self.not_yet(n, "a `reinterpret_cast` of a value to a scalar type");
-            }
-            let (v, from) = self.expr(args[0])?;
-            let boolean = self.is_bool_name(cast_to);
-            return Ok((self.convert_c(v, (from, to), boolean, n)?, to));
+        if let Some(r) = self.functional_cast(n, name, &args)? {
+            return Ok(r);
         }
         if matches!(name, "min" | "max") && args.len() == 2 {
             return self.min_max(n, name == "min", args[0], args[1]);
@@ -300,6 +283,36 @@ impl<'s, 't> Walker<'s, 't> {
                 ),
             ),
         }
+    }
+
+    /// A C++ functional cast `uint64_t(x)` or `static_cast<uint64_t>(x)`: the same conversion as `(uint64_t)x`; `None` when `name` is not
+    /// a scalar type with one argument.
+    fn functional_cast(
+        &mut self,
+        n: Node<'_>,
+        name: &str,
+        args: &[Node<'_>],
+    ) -> R<Option<(ScalarExpr, E)>> {
+        let cast_to = name
+            .strip_prefix("static_cast<")
+            .and_then(|r| r.strip_suffix('>'))
+            .map_or(name, str::trim);
+        let cast_to = name
+            .strip_prefix("reinterpret_cast<")
+            .and_then(|r| r.strip_suffix('>'))
+            .map_or(cast_to, str::trim);
+        let (Ok(to), 1) = (self.ctype(cast_to), args.len()) else {
+            return Ok(None);
+        };
+        if let Some(r) = self.pointer_to_integer(args[0], to, n)? {
+            return Ok(Some(r));
+        }
+        if name.starts_with("reinterpret_cast<") {
+            return self.not_yet(n, "a `reinterpret_cast` of a value to a scalar type");
+        }
+        let (v, from) = self.expr(args[0])?;
+        let boolean = self.is_bool_name(cast_to);
+        Ok(Some((self.convert_c(v, (from, to), boolean, n)?, to)))
     }
 
     /// The element place a raw (byte-offset) place names, when it is an element of the base's own type: an atomic's place is an

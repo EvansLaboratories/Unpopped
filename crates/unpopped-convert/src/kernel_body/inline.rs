@@ -142,27 +142,9 @@ impl<'s, 't> Walker<'s, 't> {
                 ),
             );
         }
-        let mut bound = HashMap::new();
-        // a non-type template parameter the call wrote (`f<256>(..)`) is a constant of the body
-        for (cname, v, ty) in std::mem::take(&mut self.pending_consts) {
-            let local = self.new_local(ty);
-            out.push(Stmt::Let {
-                local,
-                init: ScalarExpr::ConstInt(i128::from(v), ty),
-            });
-            self.known.insert(local, i128::from(v));
-            bound.insert(cname, Sym::Scalar(local, ty, Fixed::No));
-        }
+        let mut bound = self.bind_template_consts(out);
         if let Some(inst) = this {
-            // inside a method the instance's own fields are in scope by name
-            for (n, s) in &inst.fields {
-                bound.insert(n.clone(), s.clone());
-            }
-            // a call of a sibling method (`as_float()`) names no object: it finds this instance here
-            bound.insert(
-                super::methods::THIS.to_string(),
-                Sym::Struct(Rc::clone(inst)),
-            );
+            Self::bind_instance(&mut bound, inst);
         }
         for (p, a) in params.into_iter().zip(args) {
             // an unnamed parameter (`float /*p1*/`) is passed and never read: the argument is still evaluated, as C does
@@ -174,6 +156,32 @@ impl<'s, 't> Walker<'s, 't> {
             bound.insert(pname, sym);
         }
         Ok(bound)
+    }
+
+    /// A non-type template parameter the call wrote (`f<256>(..)`) is a constant of the body.
+    fn bind_template_consts(&mut self, out: &mut Vec<Stmt>) -> HashMap<String, Sym> {
+        let mut bound = HashMap::new();
+        for (cname, v, ty) in std::mem::take(&mut self.pending_consts) {
+            let local = self.new_local(ty);
+            out.push(Stmt::Let {
+                local,
+                init: ScalarExpr::ConstInt(i128::from(v), ty),
+            });
+            self.known.insert(local, i128::from(v));
+            bound.insert(cname, Sym::Scalar(local, ty, Fixed::No));
+        }
+        bound
+    }
+
+    /// Inside a method the instance's own fields are in scope by name, and a sibling method call finds the instance itself.
+    fn bind_instance(bound: &mut HashMap<String, Sym>, inst: &Rc<StructInst>) {
+        for (n, s) in &inst.fields {
+            bound.insert(n.clone(), s.clone());
+        }
+        bound.insert(
+            super::methods::THIS.to_string(),
+            Sym::Struct(Rc::clone(inst)),
+        );
     }
 
     /// Runs the callee's body with its parameters in scope: a lambda sees the caller's scopes, a function only its own.
