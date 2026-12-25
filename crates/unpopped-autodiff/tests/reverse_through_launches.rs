@@ -214,8 +214,11 @@ fn a_narrow_gradient_that_threads_would_share_is_refused() {
 }
 
 #[test]
-fn a_barrier_is_refused() {
+fn a_barrier_of_a_launch_of_many_blocks_is_refused() {
+    // One block is the subset `reverse` admits a barrier in (`tests/reverse_barriers.rs`); two are not.
     let mut with_barrier = body();
     with_barrier.insert(2, Stmt::barrier(Scope::Block));
-    assert!(refusal(&kernel(K::F64, with_barrier)).contains("Barrier"));
+    let mut k = kernel(K::F64, with_barrier);
+    k.launch = Some(LaunchShape::new([THREADS, 1, 1], [2, 1, 1]));
+    assert!(refusal(&k).contains("barrier"));
 }
