@@ -65,27 +65,8 @@ impl Emitter<'_> {
             unreachable!("collective is called for a Collective");
         };
         let info = self.launch.expect("a launched emitter");
-        let tys: Vec<Ty> = self.k.locals.iter().map(|d| d.ty()).collect();
-        let Ok(Ty::Scalar(ty)) = types::infer_ty_in(value, self.k.compute, &tys) else {
-            return Err(refuse("a collective value this emitter cannot type"));
-        };
-        if matches!(ty, ElementKind::F16 | ElementKind::Bf16) {
-            return Err(refuse("a half-precision collective value"));
-        }
-        let n = self.fresh;
-        self.fresh += 1;
-        let spec = Spec {
-            n,
-            val: ctype(ty, "a collective value")?,
-            res: self.local_ctype(*result)?,
-            ty,
-            local: *result,
-        };
-        if matches!(scope, Scope::Warpgroup) {
-            return Err(refuse(
-                "a Warpgroup collective: it is lowered only by an NVIDIA emitter",
-            ));
-        }
+        let spec = self.collective_spec((value, *result), scope)?;
+        let n = spec.n;
         let group = if matches!(scope, Scope::Block) {
             info.threads()
         } else {
@@ -115,6 +96,37 @@ impl Emitter<'_> {
         self.depth -= 1;
         self.line("}");
         Ok(())
+    }
+
+    /// The C types and result local of a collective, with a fresh index for its loop variables; a value the emitter cannot
+    /// type, a half-precision one and a `Warpgroup` scope are refused here.
+    fn collective_spec(
+        &mut self,
+        (value, result): (&unpopped::ir::ScalarExpr, u32),
+        scope: &Scope,
+    ) -> Result<Spec, LowerError> {
+        let tys: Vec<Ty> = self.k.locals.iter().map(|d| d.ty()).collect();
+        let Ok(Ty::Scalar(ty)) = types::infer_ty_in(value, self.k.compute, &tys) else {
+            return Err(refuse("a collective value this emitter cannot type"));
+        };
+        if matches!(ty, ElementKind::F16 | ElementKind::Bf16) {
+            return Err(refuse("a half-precision collective value"));
+        }
+        let n = self.fresh;
+        self.fresh += 1;
+        let spec = Spec {
+            n,
+            val: ctype(ty, "a collective value")?,
+            res: self.local_ctype(result)?,
+            ty,
+            local: result,
+        };
+        if matches!(scope, Scope::Warpgroup) {
+            return Err(refuse(
+                "a Warpgroup collective: it is lowered only by an NVIDIA emitter",
+            ));
+        }
+        Ok(spec)
     }
 
     /// The C function of the combine function `callee` and the id actuals it takes: a combine function runs on the

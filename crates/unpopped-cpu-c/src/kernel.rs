@@ -1008,13 +1008,7 @@ pub(crate) fn function_text(
     };
     let tys: Vec<Ty> = crate::packed::local_types(k);
     let un = |op, x: String| cpu_unary(op, x, dtype);
-    let bin = |op, a: String, b: String| {
-        if typed::is_int_compute(dtype) {
-            typed::cpu_int_binary(op, a, b, dtype)
-        } else {
-            cpu_binary(op, a, b, dtype)
-        }
-    };
+    let bin = |op, a: String, b: String| kernel_binary(op, (a, b), dtype);
     let ar = |op, a: String, b: String| infix(dtype, op, a, b);
     let sel = |c, a, b| kernel_select(c, a, b, dtype);
     let fm = |a, b, c| cpu_fma(a, b, c, dtype);
@@ -1026,13 +1020,7 @@ pub(crate) fn function_text(
     let ci = |v, t| typed::cpu_const_int(v, t);
     let io = |op, t, operands: Vec<String>| typed::cpu_int_op(op, t, &operands, dtype);
     let launch = LaunchInfo::of(k);
-    let local = |i: u32| match crate::packed::lane_of_id(k, i) {
-        Some((p, j)) => crate::launch::local_c(launch, p).map(|s| match s {
-            Spelling::Spelled(s) => Spelling::Spelled(format!("{s}[{j}]")),
-            declined => declined,
-        }),
-        None => crate::launch::local_c(launch, i),
-    };
+    let local = |i: u32| local_spelling(k, launch, i);
     let ids = module.and_then(|m| m.launch).filter(|_| callee);
     let exec = |id| crate::launch::exec_spelling((launch, ids), id);
     let lowering = Lowering::builder(&no_input_leaf, &un, &bin)
@@ -1052,6 +1040,34 @@ pub(crate) fn function_text(
         .local_types(&tys)
         .build();
     emit(k, &lowering, (module, name, callee))
+}
+
+/// A binary operator at the kernel's compute dtype: the integer spelling for an integer dtype, the float one otherwise.
+fn kernel_binary(
+    op: unpopped::ir::BinaryOp,
+    (a, b): (String, String),
+    dtype: ElementKind,
+) -> Result<Spelling, LowerError> {
+    if typed::is_int_compute(dtype) {
+        typed::cpu_int_binary(op, a, b, dtype)
+    } else {
+        cpu_binary(op, a, b, dtype)
+    }
+}
+
+/// How local `i` is written: a lane of a packed local is `name[lane]`, any other local is its own spelling.
+fn local_spelling(
+    k: &KernelFn,
+    launch: Option<LaunchInfo>,
+    i: u32,
+) -> Result<Spelling, LowerError> {
+    match crate::packed::lane_of_id(k, i) {
+        Some((p, j)) => crate::launch::local_c(launch, p).map(|s| match s {
+            Spelling::Spelled(s) => Spelling::Spelled(format!("{s}[{j}]")),
+            declined => declined,
+        }),
+        None => crate::launch::local_c(launch, i),
+    }
 }
 
 /// Spell the whole function with the seams `lo` carries.
