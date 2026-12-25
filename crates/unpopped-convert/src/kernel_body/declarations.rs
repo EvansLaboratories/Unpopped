@@ -39,6 +39,9 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(r) = self.group_declaration(n) {
             return r;
         }
+        if let Some(r) = self.cuda_pipeline_declaration(n) {
+            return r;
+        }
         if let Some(r) = self.tile_declaration(n) {
             return r;
         }

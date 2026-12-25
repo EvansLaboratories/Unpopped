@@ -14,6 +14,9 @@ impl<'s, 't> Walker<'s, 't> {
             if let Some(r) = self.group_statement(e, f, out) {
                 return Some(r);
             }
+            if let Some(r) = self.cuda_pipeline_method(e, f, out) {
+                return Some(r);
+            }
             if let Some(r) = self.tile_statement(e, f, out) {
                 return Some(r);
             }
@@ -48,6 +51,9 @@ impl<'s, 't> Walker<'s, 't> {
             return r;
         }
         if let Some(r) = callee.and_then(|c| self.pipeline_statement(e, c, out)) {
+            return r;
+        }
+        if let Some(r) = callee.and_then(|c| self.cuda_pipeline_call(e, c, out)) {
             return r;
         }
         match (callee, nargs) {
