@@ -97,7 +97,7 @@ what its reference means, and the note says so in the docs of the type.
   past a `sync`.
 - **Not MLIR or front-end metaprogramming.** Mojo's `__mlir_op` and Triton's `ir_override` replace a compiler stage; D3 of the design
   doc keeps metaprogramming out of the IR. They are declined, with this sentence as the reason.
-- **Not link-time constants.** Slang's `extern static const` is a named constant resolved at link. It is a different feature (a `Param`
+- **Link-time constants are not an extern call.** Slang's `extern static const` is a named constant resolved at link: a scalar `Param` fixed when the kernel is built, which is `KernelFn::spec_consts` (built; see "What remains"). It is not part of the extern and inline-asm declaration.
   that is fixed at link) and is not in I11; filed as a follow-up only if a consumer asks. **RE-DISPOSITIONED 2026-11-26 (PM via pm-kernels; CireSnave 2026-10-24, 2026-11-11, 2026-11-19): not a wait; unblocked work, ranked lower.**
 - **Not a way around the numeric contract.** The declared result types are `ElementKind`s, so every value that comes back is typed
   and the existing kernel checker types its uses.
@@ -111,7 +111,7 @@ Built: the declaration, the checker, the oracle and cpu-c running the `reference
 |---|---|
 | Pointer/descriptor operands (section 2) | **built as `Place` operands** (ROADMAP U105): `ExternDecl::mem`, a `Place` per operand at the call, no view value, no reference run. Descriptors (tensor maps) as operands are not built |
 | The PTX device leg (build order 3) | an emitter that spells `Asm`; this repository has none, so **every `Asm` body is unexercised** |
-| Link-time constants (section 5) | unblocked, ranked lower |
+| Link-time constants (section 5) | **built as a specialization constant** (`KernelFn::spec_consts`, `SpecConst`, `tests/kernel_spec_const.rs`): a scalar parameter fixed when the kernel is built, bound by the oracle at its default whatever the launch slot holds. Slang's `extern static const` is that form; taking it from Slang source is the Slang frontend's (D3: specialization is front-end work) |
 | `ScalarExpr::ExternPure` in an index or a mask | **built**: hoisted from the addresses, masks, fills and atomic operands of the memory statements, as from values, conditions and `For` bounds. Elsewhere (a tile or tensor-map coordinate) type inference still refuses it |
 | Triton's `pack` (elements per asm instance) | **no field needed**: a call here is one thread's, so an asm instance over `N` elements is a declaration with `N` times the parameters and results, which the checker already holds it to. A field nothing reads would add nothing |
 
