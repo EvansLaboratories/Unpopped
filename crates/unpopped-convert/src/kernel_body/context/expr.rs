@@ -226,6 +226,17 @@ impl<'a> Expr<'a> {
         Ok(v)
     }
 
+    /// `defined NAME` or `defined(NAME)`, after the `defined` token.
+    fn defined(&mut self) -> Result<i64, String> {
+        let paren = self.eat("(");
+        let name = self.peek().to_string();
+        self.i += 1;
+        if paren && !self.eat(")") {
+            return Err("an unbalanced `defined(`".to_string());
+        }
+        Ok(i64::from(self.defs.contains_key(&name)))
+    }
+
     fn operand(&mut self) -> Result<i64, String> {
         if self.eat("!") {
             return Ok(i64::from(self.unary()? == 0));
@@ -250,13 +261,7 @@ impl<'a> Expr<'a> {
         let tok = self.peek().to_string();
         self.i += 1;
         if tok == "defined" {
-            let paren = self.eat("(");
-            let name = self.peek().to_string();
-            self.i += 1;
-            if paren && !self.eat(")") {
-                return Err("an unbalanced `defined(`".to_string());
-            }
-            return Ok(i64::from(self.defs.contains_key(&name)));
+            return self.defined();
         }
         if let Some(n) = c_integer(tok.trim_end_matches(['u', 'U', 'l', 'L'])) {
             self.unsigned |= tok.contains(['u', 'U']);
