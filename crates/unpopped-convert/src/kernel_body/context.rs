@@ -278,6 +278,19 @@ impl Pass<'_> {
         }
     }
 
+    /// `#pragma once` and a function-like `#define`: the directives a pass resolves itself and leaves no line for.
+    /// Whether `d` was one; the caller blanks its lines.
+    fn pass_through_directive(&mut self, d: &str, file: Option<&str>) -> bool {
+        if let Some(f) = file
+            && d.starts_with("pragma")
+            && d["pragma".len()..].trim() == "once"
+        {
+            self.once.push(f.to_string());
+            return true;
+        }
+        self.function_directive(d)
+    }
+
     /// One preprocessor directive spanning `lines[first..=last]` (`joined` is its text with continuations folded): an include, a
     /// `#pragma once`, a function-like macro, or a conditional/definition. Every physical line is emitted blank unless a plain
     /// kept single line.
@@ -304,16 +317,7 @@ impl Pass<'_> {
             self.include(d["include".len()..].trim(), chain)?;
             return Ok(());
         }
-        if active
-            && file.is_some()
-            && d.starts_with("pragma")
-            && d["pragma".len()..].trim() == "once"
-        {
-            self.once.push(file.unwrap_or_default().to_string());
-            blank_all(self);
-            return Ok(());
-        }
-        if active && self.function_directive(d) {
+        if active && self.pass_through_directive(d, file) {
             blank_all(self);
             return Ok(());
         }
