@@ -29,7 +29,7 @@ use crate::{AutodiffError, Tangents, add_local, check_types, local_ty, variant_n
 ///
 /// The kernel may read and write `Private`, `Shared` and `Global` allocations, and read `Constant` ones. Each float one
 /// gets an adjoint allocation of its own in the same memory; a `Private` one must have a fixed size and no layout.
-/// Atomics are refused, and barriers are admitted only in the shape [`crate::phases`] describes, so in a kernel with no
+/// Atomics are refused, and barriers are admitted only in the shape `phases` describes, so in a kernel with no
 /// data race one thread uses each element of a `Shared` or `Global` allocation, or the barriers order the threads that
 /// use it.
 ///
@@ -128,7 +128,7 @@ fn check_supported(k: &KernelFn, wrt: &[usize]) -> Result<(), AutodiffError> {
     crate::phases::check(k)
 }
 
-/// `top`: the statements of the kernel's own body, where a barrier is admitted (see [`crate::phases`]).
+/// `top`: the statements of the kernel's own body, where a barrier is admitted (see `phases`).
 fn check_block(block: &Block, top: bool) -> Result<(), AutodiffError> {
     for s in &block.0 {
         match s {

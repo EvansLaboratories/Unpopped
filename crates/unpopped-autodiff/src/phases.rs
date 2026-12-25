@@ -54,9 +54,10 @@ pub(crate) fn check(k: &KernelFn) -> Result<(), AutodiffError> {
         }
     }
     for (i, p) in seen.iter().enumerate() {
-        if let (Some(store), Some(load)) = (p.last_store, p.first_load)
-            && load <= store
-        {
+        let (Some(store), Some(load)) = (p.last_store, p.first_load) else {
+            continue;
+        };
+        if load <= store {
             let name = &k.allocs[i].name;
             return Err(unsupported(format!(
                 "reverse mode of the allocation `{name}`, which is loaded in phase {load} and stored in phase {store} \
