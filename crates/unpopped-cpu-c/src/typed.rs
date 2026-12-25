@@ -191,84 +191,204 @@ pub(crate) fn cpu_cast(
             format!("cpu_c has no C type for the Cast {from:?} -> {to:?}"),
         );
     };
-    if rounding_matters(from, to)
-        && !(is_cast_float(from) && !is_cast_float(to))
-        && spec.round != RoundMode::NearestEven
-        && !(directed_allowed(spec)
-            && spec.sat != Saturation::ClampFinite
-            && matches!(to, ElementKind::F32 | ElementKind::F32Strict))
-    {
-        return decline(
-            DeclinedOp::Cast,
-            format!(
-                "cpu_c spells an inexact {from:?} -> {to:?} conversion only for RoundMode::\
-                 NearestEven (the host default; a directed mode would need fesetround, which is \
-                 global state), got {:?}",
-                spec.round
-            ),
-        );
+    if let Some(declined) = inexact_rounding_decline(from, to, spec) {
+        return Ok(declined);
     }
     let spelled = match (is_cast_float(from), is_cast_float(to)) {
         // float -> float
-        (true, true) => {
-            if spec.sat == Saturation::ClampFinite && from == ElementKind::F64 && to != from {
-                // Clamp BEFORE narrowing so an overflowing or infinite input lands on the
-                // largest finite f32; NaN passes through. f32::MAX as a double literal.
-                let m = "3.4028234663852886e+38";
-                format!(
-                    "(({to_c})(({x}) != ({x}) ? ({x}) : (({x}) > {m} ? {m} : \
-                     (({x}) < -{m} ? -{m} : ({x})))))"
-                )
-            } else if spec.round != RoundMode::NearestEven && rounding_matters(from, to) {
-                directed_to_f32(&x, from, spec.round).expect("the decline above admits only f32")
-            } else {
-                format!("(({to_c})({x}))")
-            }
-        }
+        (true, true) => cast_float_to_float(&x, (from, to), to_c, spec),
         // float -> integer: round per mode, then saturate with NaN to 0
-        (true, false) => {
-            let (lo, hi) = int_range(to).expect("table checked");
-            let rnd = match spec.round {
-                RoundMode::TowardZero => "trunc",
-                RoundMode::NearestEven => "nearbyint",
-                RoundMode::TowardNegInf => "floor",
-                RoundMode::TowardPosInf => "ceil",
-                // C `round`: nearest, ties away from zero.
-                RoundMode::NearestAway => "round",
-                other => {
-                    return decline(
-                        DeclinedOp::Cast,
-                        format!("cpu_c has no spelling for the rounding mode {other:?}"),
-                    );
-                }
-            };
-            format!(
-                "(({to_c})unp_sat_f2ll({rnd}((double)({x})), {}, {}))",
-                ll(lo),
-                ll(hi)
-            )
-        }
+        (true, false) => match cast_float_to_int(&x, (to, to_c), spec) {
+            Ok(text) => text,
+            Err(declined) => return Ok(declined),
+        },
         // integer -> float: exact, round-to-nearest-even, or a directed mode (checked above)
         (false, true) if spec.round != RoundMode::NearestEven && rounding_matters(from, to) => {
             directed_to_f32(&x, from, spec.round).expect("the decline above admits only f32")
         }
         (false, true) => format!("(({to_c})({x}))"),
         // integer -> integer
-        (false, false) => match spec.sat {
-            Saturation::Clamp => {
-                let (lo, hi) = int_range(to).expect("table checked");
-                format!(
-                    "(({to_c})unp_clamp_ll((long long)({x}), {}, {}))",
-                    ll(lo),
-                    ll(hi)
-                )
-            }
-            // Two's-complement truncation: every C compiler targeted here wraps an
-            // out-of-range signed conversion (C23 makes it the rule).
-            _ => format!("(({to_c})({x}))"),
-        },
+        (false, false) => cast_int_to_int(&x, (to, to_c), spec),
     };
     Ok(Spelling::Spelled(spelled))
+}
+
+/// The decline of an inexact conversion whose rounding mode cpu_c cannot spell, if it is one.
+fn inexact_rounding_decline(
+    from: ElementKind,
+    to: ElementKind,
+    spec: CastSpec,
+) -> Option<Spelling> {
+    let refused = rounding_matters(from, to)
+        && !(is_cast_float(from) && !is_cast_float(to))
+        && spec.round != RoundMode::NearestEven
+        && !(directed_allowed(spec)
+            && spec.sat != Saturation::ClampFinite
+            && matches!(to, ElementKind::F32 | ElementKind::F32Strict));
+    refused.then(|| {
+        Spelling::Declined(Decline::UnsupportedOp {
+            op: DeclinedOp::Cast,
+            why: format!(
+                "cpu_c spells an inexact {from:?} -> {to:?} conversion only for RoundMode::\
+                 NearestEven (the host default; a directed mode would need fesetround, which is \
+                 global state), got {:?}",
+                spec.round
+            ),
+        })
+    })
+}
+
+/// `Cast(x)` between two float types: a clamp to the finite `f32` range before a narrowing from `f64`, a directed rounding
+/// to `f32`, or a plain C conversion.
+fn cast_float_to_float(
+    x: &str,
+    (from, to): (ElementKind, ElementKind),
+    to_c: &str,
+    spec: CastSpec,
+) -> String {
+    if spec.sat == Saturation::ClampFinite && from == ElementKind::F64 && to != from {
+        // Clamp BEFORE narrowing so an overflowing or infinite input lands on the
+        // largest finite f32; NaN passes through. f32::MAX as a double literal.
+        let m = "3.4028234663852886e+38";
+        format!(
+            "(({to_c})(({x}) != ({x}) ? ({x}) : (({x}) > {m} ? {m} : \
+             (({x}) < -{m} ? -{m} : ({x})))))"
+        )
+    } else if spec.round != RoundMode::NearestEven && rounding_matters(from, to) {
+        directed_to_f32(x, from, spec.round).expect("the decline above admits only f32")
+    } else {
+        format!("(({to_c})({x}))")
+    }
+}
+
+/// `Cast(x)` from a float to the integer type `to` (spelled `to_c`): round per the mode, then saturate with NaN to 0; a rounding
+/// mode with no C function is the decline in the `Err`.
+fn cast_float_to_int(
+    x: &str,
+    (to, to_c): (ElementKind, &str),
+    spec: CastSpec,
+) -> Result<String, Spelling> {
+    let (lo, hi) = int_range(to).expect("table checked");
+    let rnd = match spec.round {
+        RoundMode::TowardZero => "trunc",
+        RoundMode::NearestEven => "nearbyint",
+        RoundMode::TowardNegInf => "floor",
+        RoundMode::TowardPosInf => "ceil",
+        // C `round`: nearest, ties away from zero.
+        RoundMode::NearestAway => "round",
+        other => {
+            return Err(Spelling::Declined(Decline::UnsupportedOp {
+                op: DeclinedOp::Cast,
+                why: format!("cpu_c has no spelling for the rounding mode {other:?}"),
+            }));
+        }
+    };
+    Ok(format!(
+        "(({to_c})unp_sat_f2ll({rnd}((double)({x})), {}, {}))",
+        ll(lo),
+        ll(hi)
+    ))
+}
+
+/// `Cast(x)` between two integer types: a clamp into the destination's range, or two's-complement truncation (every C compiler
+/// targeted here wraps an out-of-range signed conversion; C23 makes it the rule).
+fn cast_int_to_int(x: &str, (to, to_c): (ElementKind, &str), spec: CastSpec) -> String {
+    match spec.sat {
+        Saturation::Clamp => {
+            let (lo, hi) = int_range(to).expect("table checked");
+            format!(
+                "(({to_c})unp_clamp_ll((long long)({x}), {}, {}))",
+                ll(lo),
+                ll(hi)
+            )
+        }
+        _ => format!("(({to_c})({x}))"),
+    }
+}
+
+/// A narrow-cast source that reaches `float` exactly, as a C `float` expression: a narrow float decoded, an `F32`, or an integer of
+/// 16 bits or fewer; `None` for any other source.
+fn float_source(x: &str, from: ElementKind) -> Option<String> {
+    match (crate::narrow::load_fn(from), from) {
+        (Some(dec), _) => Some(format!("{dec}({x})")),
+        (None, ElementKind::F32) => Some(x.to_string()),
+        (None, ElementKind::I8 | ElementKind::I16 | ElementKind::U8 | ElementKind::U16) => {
+            Some(format!("((float)({x}))"))
+        }
+        _ => None,
+    }
+}
+
+/// `Cast(x)` to an `F16` or `Bf16` from a source a `float` cannot hold exactly (`F64`, a 32 or 64-bit integer): round once, from
+/// a `double`. Any other source has no spelling.
+fn cast_wide_to_narrow(
+    x: String,
+    from: ElementKind,
+    (spec, enc): (CastSpec, &str),
+    directed: bool,
+) -> Result<Spelling, LowerError> {
+    let to = spec.to;
+    if !matches!(
+        from,
+        ElementKind::F64
+            | ElementKind::I32
+            | ElementKind::U32
+            | ElementKind::I64
+            | ElementKind::U64
+    ) {
+        return decline(
+            DeclinedOp::Cast,
+            format!("cpu_c has no spelling for the Cast {from:?} -> {to:?}"),
+        );
+    }
+    let exact = crate::narrow::exact_store_fn(to).unwrap_or(enc);
+    let dec = crate::narrow::load_fn(to).unwrap_or_default();
+    Ok(Spelling::Spelled(if directed {
+        directed_to_narrow(&format!("(double)({x})"), exact, dec, spec.round)
+    } else {
+        format!("{exact}((double)({x}))")
+    }))
+}
+
+/// `Cast(x)` to an `F16` or `Bf16` (`enc` is its encoder): refuse what the codec cannot say, then encode from a `float`, or from
+/// a `double` for a source a `float` cannot hold exactly.
+fn cast_to_narrow(
+    x: String,
+    from: ElementKind,
+    (spec, enc): (CastSpec, &str),
+) -> Result<Spelling, LowerError> {
+    use crate::narrow::load_fn;
+    let to = spec.to;
+    if spec.sat != Saturation::Wrap {
+        return decline(
+            DeclinedOp::Cast,
+            format!(
+                "cpu_c spells a Cast to {to:?} only with Saturation::Wrap (overflow to infinity), got {:?}",
+                spec.sat
+            ),
+        );
+    }
+    let directed = rounding_matters(from, to) && spec.round != RoundMode::NearestEven;
+    let wide_int = matches!(from, ElementKind::I64 | ElementKind::U64);
+    if directed && !(directed_allowed(spec) && !wide_int) {
+        return decline(
+            DeclinedOp::Cast,
+            format!(
+                "cpu_c spells {from:?} -> {to:?} only for RoundMode::NearestEven, got {:?}",
+                spec.round
+            ),
+        );
+    }
+    let Some(as_float) = float_source(&x, from) else {
+        return cast_wide_to_narrow(x, from, (spec, enc), directed);
+    };
+    if directed {
+        let dec = load_fn(to).unwrap_or_default();
+        return Ok(Spelling::Spelled(directed_to_narrow(
+            &as_float, enc, dec, spec.round,
+        )));
+    }
+    Ok(Spelling::Spelled(format!("{enc}({as_float})")))
 }
 
 /// Spell a `Cast` with an `F16` or `Bf16` endpoint (ROADMAP U14) through the codec of `cfamily::half_helpers`: a narrow
@@ -281,63 +401,7 @@ fn cpu_narrow_cast(x: String, from: ElementKind, spec: CastSpec) -> Result<Spell
     use crate::narrow::{is_narrow, load_fn, store_fn};
     let to = spec.to;
     if let Some(enc) = store_fn(to).filter(|_| is_narrow(to)) {
-        if spec.sat != Saturation::Wrap {
-            return decline(
-                DeclinedOp::Cast,
-                format!(
-                    "cpu_c spells a Cast to {to:?} only with Saturation::Wrap (overflow to infinity), got {:?}",
-                    spec.sat
-                ),
-            );
-        }
-        let directed = rounding_matters(from, to) && spec.round != RoundMode::NearestEven;
-        let wide_int = matches!(from, ElementKind::I64 | ElementKind::U64);
-        if directed && !(directed_allowed(spec) && !wide_int) {
-            return decline(
-                DeclinedOp::Cast,
-                format!(
-                    "cpu_c spells {from:?} -> {to:?} only for RoundMode::NearestEven, got {:?}",
-                    spec.round
-                ),
-            );
-        }
-        let as_float = match (load_fn(from), from) {
-            (Some(dec), _) => format!("{dec}({x})"),
-            (None, ElementKind::F32) => x,
-            (None, ElementKind::I8 | ElementKind::I16 | ElementKind::U8 | ElementKind::U16) => {
-                format!("((float)({x}))")
-            }
-            // a source `float` cannot hold exactly: round once, from a `double`
-            (
-                None,
-                ElementKind::F64
-                | ElementKind::I32
-                | ElementKind::U32
-                | ElementKind::I64
-                | ElementKind::U64,
-            ) => {
-                let exact = crate::narrow::exact_store_fn(to).unwrap_or(enc);
-                let dec = load_fn(to).unwrap_or_default();
-                return Ok(Spelling::Spelled(if directed {
-                    directed_to_narrow(&format!("(double)({x})"), exact, dec, spec.round)
-                } else {
-                    format!("{exact}((double)({x}))")
-                }));
-            }
-            _ => {
-                return decline(
-                    DeclinedOp::Cast,
-                    format!("cpu_c has no spelling for the Cast {from:?} -> {to:?}"),
-                );
-            }
-        };
-        if directed {
-            let dec = load_fn(to).unwrap_or_default();
-            return Ok(Spelling::Spelled(directed_to_narrow(
-                &as_float, enc, dec, spec.round,
-            )));
-        }
-        return Ok(Spelling::Spelled(format!("{enc}({as_float})")));
+        return cast_to_narrow(x, from, (spec, enc));
     }
     let Some(dec) = load_fn(from) else {
         return decline(
@@ -438,52 +502,17 @@ pub(crate) fn cpu_int_op(
     } else {
         "unsigned int"
     };
-    let (one, zero) = match compute {
-        ElementKind::F64 => ("1.0", "0.0"),
-        // An integer compute dtype's comparison is the integer 1/0.
-        ElementKind::I32 | ElementKind::I64 | ElementKind::U32 | ElementKind::U64 => ("1", "0"),
-        _ => ("1.0f", "0.0f"),
-    };
-    let arith = |sym: &str| {
-        format!(
-            "(({c})(({wide})({}) {sym} ({wide})({})))",
-            operands[0], operands[1]
-        )
-    };
+    let (one, zero) = truth_values(compute);
+    if let Some(spelled) = int_arith(op, (c, wide), operands) {
+        return Ok(Spelling::Spelled(spelled));
+    }
     let spelled = match op {
-        IntOp::Add => arith("+"),
-        IntOp::Sub => arith("-"),
-        IntOp::Mul => arith("*"),
-        IntOp::Min => format!(
-            "(({c})(({a}) < ({b}) ? ({a}) : ({b})))",
-            a = operands[0],
-            b = operands[1]
-        ),
-        IntOp::Max => format!(
-            "(({c})(({a}) > ({b}) ? ({a}) : ({b})))",
-            a = operands[0],
-            b = operands[1]
-        ),
-        // The condition is any scalar, tested against zero in its own type (a float
-        // condition's NaN is true and -0.0 false, as in the float `Select`).
-        IntOp::Select => format!(
-            "(({c})(({}) != 0 ? ({}) : ({})))",
-            operands[0], operands[1], operands[2]
-        ),
         IntOp::Cmp(b) => {
-            let sym = match b {
-                unpopped::ir::BinaryOp::CmpEq => "==",
-                unpopped::ir::BinaryOp::CmpNe => "!=",
-                unpopped::ir::BinaryOp::CmpLt => "<",
-                unpopped::ir::BinaryOp::CmpLe => "<=",
-                unpopped::ir::BinaryOp::CmpGt => ">",
-                unpopped::ir::BinaryOp::CmpGe => ">=",
-                other => {
-                    return decline(
-                        DeclinedOp::Integer,
-                        format!("cpu_c has no integer form of {other:?}"),
-                    );
-                }
+            let Some(sym) = cmp_symbol(b) else {
+                return decline(
+                    DeclinedOp::Integer,
+                    format!("cpu_c has no integer form of {b:?}"),
+                );
             };
             format!(
                 "(({}) {sym} ({}) ? {one} : {zero})",
@@ -507,6 +536,67 @@ pub(crate) fn cpu_int_op(
         }
     };
     Ok(Spelling::Spelled(spelled))
+}
+
+/// The spelling of a comparison's true and false results at the compute dtype (an integer compute dtype's is the integer 1 and 0).
+fn truth_values(compute: ElementKind) -> (&'static str, &'static str) {
+    match compute {
+        ElementKind::F64 => ("1.0", "0.0"),
+        ElementKind::I32 | ElementKind::I64 | ElementKind::U32 | ElementKind::U64 => ("1", "0"),
+        _ => ("1.0f", "0.0f"),
+    }
+}
+
+/// The C operator of a comparison, or `None` for a binary op that is not one.
+fn cmp_symbol(b: unpopped::ir::BinaryOp) -> Option<&'static str> {
+    use unpopped::ir::BinaryOp;
+    match b {
+        BinaryOp::CmpEq => Some("=="),
+        BinaryOp::CmpNe => Some("!="),
+        BinaryOp::CmpLt => Some("<"),
+        BinaryOp::CmpLe => Some("<="),
+        BinaryOp::CmpGt => Some(">"),
+        BinaryOp::CmpGe => Some(">="),
+        _ => None,
+    }
+}
+
+/// The wrapping `Add`, `Sub` and `Mul` (done in the unsigned type `wide`, converted back to `c`), `Min`, `Max` and `Select` of
+/// [`cpu_int_op`]; `None` for any other operation.
+fn int_arith(
+    op: unpopped::backend::IntOp,
+    (c, wide): (&str, &str),
+    operands: &[String],
+) -> Option<String> {
+    use unpopped::backend::IntOp;
+    let arith = |sym: &str| {
+        format!(
+            "(({c})(({wide})({}) {sym} ({wide})({})))",
+            operands[0], operands[1]
+        )
+    };
+    Some(match op {
+        IntOp::Add => arith("+"),
+        IntOp::Sub => arith("-"),
+        IntOp::Mul => arith("*"),
+        IntOp::Min => format!(
+            "(({c})(({a}) < ({b}) ? ({a}) : ({b})))",
+            a = operands[0],
+            b = operands[1]
+        ),
+        IntOp::Max => format!(
+            "(({c})(({a}) > ({b}) ? ({a}) : ({b})))",
+            a = operands[0],
+            b = operands[1]
+        ),
+        // The condition is any scalar, tested against zero in its own type (a float
+        // condition's NaN is true and -0.0 false, as in the float `Select`).
+        IntOp::Select => format!(
+            "(({c})(({}) != 0 ? ({}) : ({})))",
+            operands[0], operands[1], operands[2]
+        ),
+        _ => return None,
+    })
 }
 
 /// Is `t` an integer the kernel emitter computes in (the dtypes `cpu_int_op` wraps at)?
