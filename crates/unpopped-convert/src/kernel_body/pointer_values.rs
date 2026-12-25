@@ -357,6 +357,36 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(true)
     }
 
+    /// A pointer into a base of another element type stored in an array: only a byte region viewed as `T` has a form.
+    fn store_byte_view_pointer(
+        &mut self,
+        p: PtrVal,
+        (array, elem): (u32, E),
+        index: ScalarExpr,
+        (base_elem, at): (Option<E>, Node<'_>),
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        // a byte region viewed as `T` is a typed view; a base of any other element type has no such form
+        let base = match (p.base, base_elem) {
+            (PBase::Buffer(b), Some(E::U8 | E::I8)) => PtrBase::Buffer(b),
+            (PBase::Alloc(a), Some(E::U8 | E::I8)) => PtrBase::Alloc(a),
+            _ => {
+                return self.not_yet(
+                    at,
+                    "a pointer stored in an array whose base has another element type (not a byte region viewed as `T`)",
+                );
+            }
+        };
+        // the byte offset is passed as written: nothing here rounds or masks it, and one that is not a whole `T` traps
+        // when the view is set
+        let value = PtrExpr::ByteView {
+            base,
+            byte_offset: p.off.clone(),
+        };
+        self.set_and_store(elem, value, (array, index), out);
+        Ok(())
+    }
+
     fn store_pointer(
         &mut self,
         p: PtrVal,
@@ -372,25 +402,7 @@ impl<'s, 't> Walker<'s, 't> {
             PBase::Loaded(_) => None,
         };
         if base_elem.is_some_and(|e| e != p.pointee) {
-            // a byte region viewed as `T` is a typed view; a base of any other element type has no such form
-            let base = match (p.base, base_elem) {
-                (PBase::Buffer(b), Some(E::U8 | E::I8)) => PtrBase::Buffer(b),
-                (PBase::Alloc(a), Some(E::U8 | E::I8)) => PtrBase::Alloc(a),
-                _ => {
-                    return self.not_yet(
-                        at,
-                        "a pointer stored in an array whose base has another element type (not a byte region viewed as `T`)",
-                    );
-                }
-            };
-            // the byte offset is passed as written: nothing here rounds or masks it, and one that is not a whole `T` traps
-            // when the view is set
-            let value = PtrExpr::ByteView {
-                base,
-                byte_offset: p.off.clone(),
-            };
-            self.set_and_store(elem, value, (array, index), out);
-            return Ok(());
+            return self.store_byte_view_pointer(p, (array, elem), index, (base_elem, at), out);
         }
         let Some(by) = self.elements(&p.off, size) else {
             return self.not_yet(
