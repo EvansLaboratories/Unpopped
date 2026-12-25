@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.26` — docs
+
+U11: the link-time constant row is recorded as built (a specialization constant, `KernelFn::spec_consts`); what remains is the emitter that spells `Asm`.
+
+---
+
 ## `0.166.25` — refactor
 
 Smaller C-family walker functions (U39 slice K): `counted_for` hands its bound checks to `counted_limit`, and `constant_trips` hands its refusal to `endless_loop`. No behaviour change.
