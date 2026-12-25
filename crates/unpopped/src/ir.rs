@@ -2822,6 +2822,14 @@ pub enum AccumSpec {
         /// Contracted elements per accumulator clamp (the atom's K; at least 1).
         k_step: u32,
     },
+    /// A packed weight with a shared scale per block of `block` contracted elements (I5, `docs/design-packed-weight-contraction.md`):
+    /// `out[m,n] = sum over k of a[m,k] * (w[k,n] as f32) * scale[k / block, n]`, `Input(2)` being the `F32` scale sibling
+    /// `[ceil(K / block), N]`. The product is formed in `f64` and the accumulator is rounded to `f32` after every element, in `K`
+    /// order. `F32` activations, `I8` or `U8` weights, an identity epilogue, one `K` axis.
+    BlockScaled {
+        /// Contracted elements sharing one scale (at least 1).
+        block: u32,
+    },
 }
 
 /// Accumulator policy for a **non-contraction reduction** ([`Access::Reduction`])
@@ -4993,7 +5001,8 @@ mod reduction_axes_tests {
                 | AccumSpec::F16Accum { .. }
                 | AccumSpec::Fp8FastAccum { .. }
                 | AccumSpec::Int32
-                | AccumSpec::Int32Sat { .. } => true,
+                | AccumSpec::Int32Sat { .. }
+                | AccumSpec::BlockScaled { .. } => true,
             }
         }
 

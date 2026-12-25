@@ -104,6 +104,8 @@ pub(super) fn contract(
         | AccumSpec::Bf16x3 { k_step }
         | AccumSpec::Bf16x6 { k_step } => (k_step, to_f32),
         AccumSpec::F16Accum { k_step } => (k_step, to_f16),
+        // one rounding per element: the scale is already in the pair
+        AccumSpec::BlockScaled { .. } => (1, to_f32),
         _ => return None,
     };
     let step = i64::from(step.max(1));

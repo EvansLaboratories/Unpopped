@@ -199,6 +199,11 @@ pub(super) fn check_contraction(
             return decline(ContractionDecline::IntegerPolicyMismatch { detail });
         }
     }
+    if let AccumSpec::BlockScaled { block } = *accum {
+        if let Some(detail) = block_scale_decline(op, key, &c, block) {
+            return decline(ContractionDecline::BlockScaleMismatch { detail });
+        }
+    }
     if !contraction_epilogue_admissible(epilogue, op.n_inputs) {
         return decline(ContractionDecline::EpilogueInadmissible);
     }
@@ -292,6 +297,50 @@ fn integer_policy_decline(
         Some("k_step must be at least 1".to_string())
     } else {
         int_epilogue_decline(epilogue, op.n_inputs, key)
+    }
+}
+
+/// Why a block-scaled weight policy does not fit the op and key, if it does not.
+fn block_scale_decline(
+    op: &OpDef,
+    key: &StructureKey,
+    c: &unpopped_vocab::ContractionKey,
+    block: u32,
+) -> Option<String> {
+    use crate::ir::AxisRole;
+    let Access::Contraction {
+        ref axes,
+        ref epilogue,
+        ..
+    } = op.access
+    else {
+        return None;
+    };
+    let k_axes = axes
+        .lhs
+        .iter()
+        .filter(|r| **r == AxisRole::ContractedK)
+        .count();
+    if block == 0 {
+        Some("the block must be at least 1".to_string())
+    } else if key.dtype != ElementKind::F32 || !matches!(c.wdt, ElementKind::I8 | ElementKind::U8) {
+        Some(format!(
+            "the activation must be F32 and the weight I8 or U8, got {:?} and {:?}",
+            key.dtype, c.wdt
+        ))
+    } else if c.acc != ElementKind::F32 || c.out != ElementKind::F32 {
+        Some(format!(
+            "the key must carry an F32 accumulator and output, got {:?} and {:?}",
+            c.acc, c.out
+        ))
+    } else if op.n_inputs != 3 || key.operands.get(2).map(|o| o.dtype) != Some(ElementKind::F32) {
+        Some("Input(2) must be the F32 scale operand and the op must have 3 inputs".to_string())
+    } else if !matches!(epilogue, crate::ir::ScalarExpr::Reduced(0)) {
+        Some("the epilogue must be Reduced(0)".to_string())
+    } else if k_axes != 1 {
+        Some(format!("exactly one K axis is supported, got {k_axes}"))
+    } else {
+        None
     }
 }
 
