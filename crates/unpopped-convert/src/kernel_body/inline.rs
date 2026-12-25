@@ -184,6 +184,27 @@ impl<'s, 't> Walker<'s, 't> {
         );
     }
 
+    /// A callee this walker can inline: a body, a parameter list (a lambda `[&] { ... }` has none), a lambda's environment in
+    /// reach, and nothing `volatile`.
+    fn check_inlinable(&mut self, call: Node<'_>, func: Node<'t>, name: &str) -> R<()> {
+        let lambda = func.kind() == "lambda_expression";
+        let plist = callee_params(func);
+        if func.child_by_field_name("body").is_none() {
+            return self.not_yet(call, format!("`{name}` without a parameter list or body"));
+        }
+        // `[&] { ... }` has no parameter list; a function always does
+        if plist.is_none() && !lambda {
+            return self.not_yet(call, format!("`{name}` without a parameter list or body"));
+        }
+        if lambda {
+            self.check_lambda_env(call, name)?;
+        }
+        if find_volatile(func, self.src, |_| false).is_some() {
+            return self.not_yet(call, VOLATILE.to_string());
+        }
+        Ok(())
+    }
+
     /// Runs the callee's body with its parameters in scope: a lambda sees the caller's scopes, a function only its own.
     fn run_inlined(
         &mut self,
@@ -250,21 +271,7 @@ impl<'s, 't> Walker<'s, 't> {
             self.half_cas_call(call, op, out)?;
             return Ok(None);
         }
-        let lambda = func.kind() == "lambda_expression";
-        let plist = callee_params(func);
-        if func.child_by_field_name("body").is_none() {
-            return self.not_yet(call, format!("`{name}` without a parameter list or body"));
-        }
-        // `[&] { ... }` has no parameter list; a function always does
-        if plist.is_none() && !lambda {
-            return self.not_yet(call, format!("`{name}` without a parameter list or body"));
-        }
-        if lambda {
-            self.check_lambda_env(call, name)?;
-        }
-        if find_volatile(func, self.src, |_| false).is_some() {
-            return self.not_yet(call, VOLATILE.to_string());
-        }
+        self.check_inlinable(call, func, name)?;
         let bindings = deduced.bindings;
         self.pending_consts = deduced.constants;
         let saved_aliases = (!bindings.is_empty()).then(|| self.type_aliases.clone());

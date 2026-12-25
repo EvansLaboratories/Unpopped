@@ -108,6 +108,16 @@ impl<'s, 't> Walker<'s, 't> {
         }))
     }
 
+    /// Each argument evaluated and converted to `f32`, in order.
+    fn f32_arguments(&mut self, args: &[Node<'_>]) -> R<Vec<ScalarExpr>> {
+        let mut v = Vec::new();
+        for a in args {
+            let (e, t) = self.expr(*a)?;
+            v.push(self.convert(e, t, E::F32, *a)?);
+        }
+        Ok(v)
+    }
+
     /// One fast-math intrinsic over its f32 arguments: the oracle's `approx` node, within a few ulp of exact.
     pub(super) fn fast_math_value(
         &mut self,
@@ -116,11 +126,7 @@ impl<'s, 't> Walker<'s, 't> {
         args: &[Node<'_>],
     ) -> R<(ScalarExpr, E)> {
         use std::f32::consts as k;
-        let mut v = Vec::new();
-        for a in args {
-            let (e, t) = self.expr(*a)?;
-            v.push(self.convert(e, t, E::F32, *a)?);
-        }
+        let v = self.f32_arguments(args)?;
         // the node names the intrinsic it came from (ROADMAP U37)
         // `__powf` is two approximate nodes and no one of them is the intrinsic, so neither records a spelling
         let spelling = (name != "__powf").then(|| approx_spelling(name));

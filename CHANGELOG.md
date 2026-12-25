@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.11` — refactor: smaller C-family walker functions (U39 slice G)
+
+`unpopped-convert`: `texture_read` (87 code lines) hands its texel-type check, the `tex1Dfetch` load and the sampled read to `check_texel_type`, `fetch_stmt` and `sample_stmt`; `inline_function` hands its callee checks to `check_inlinable`; `function` hands the kernel's assembly to `finish_kernel`; `identifier` hands a name with no symbol to `unbound_name` (the `Sym` match stays exhaustive); `fast_math_value` hands its argument conversion to `f32_arguments`. No behaviour change: the 1003 `unpopped-convert` tests pass and clippy is clean.
+
+---
+
 ## `0.166.10` — add `RECOGNIZERS`, the list of idiom rules `read_hints` applies (I4 census)
 
 `unpopped-convert` now exports `RECOGNIZERS` and `Recognizer`: each rule `read_hints` applies (`#pragma unroll N`, vector type width), with a source fixture and the hint kinds it must give. A test reads every fixture twice and requires the same hints and spans, and that the list covers every kind the reader emits. This is a census of what the reader recognizes, not a round trip: no emitter in this tree prints hints. Additive. Verified by the new `hints` tests.

@@ -143,29 +143,38 @@ impl<'s, 't> Walker<'s, 't> {
                 n,
                 format!("the vector `{name}` used as a scalar (read a member, or assign it whole)"),
             ),
-            None => match self.global_const(name, n)? {
-                Some(v) => Ok(v),
-                None if self.macros.contains_key(name) => {
-                    let v = self.macros[name];
-                    let t = if i32::try_from(v).is_ok() { E::I32 } else { E::I64 };
-                    Ok((ScalarExpr::ConstInt(i128::from(v), t), t))
-                }
-                None if self.limit_constant(name).is_some() => {
-                    Ok(self.limit_constant(name).expect("checked above"))
-                }
-                None if self.unscoped_enumerator(name).is_some() => {
-                    Ok(self.unscoped_enumerator(name).expect("checked above"))
-                }
-                None => self.not_yet(
-                    n,
-                    self.unexpanded_or(
-                        name,
-                        format!(
-                            "the name `{name}`, which is not a parameter, local or file-scope constant"
-                        ),
+            None => self.unbound_name(name, n),
+        }
+    }
+
+    /// A name with no symbol in scope: a file-scope constant, a macro, a limit constant, an unscoped enumerator, or nothing.
+    fn unbound_name(&mut self, name: &str, n: Node<'_>) -> R<(ScalarExpr, E)> {
+        match self.global_const(name, n)? {
+            Some(v) => Ok(v),
+            None if self.macros.contains_key(name) => {
+                let v = self.macros[name];
+                let t = if i32::try_from(v).is_ok() {
+                    E::I32
+                } else {
+                    E::I64
+                };
+                Ok((ScalarExpr::ConstInt(i128::from(v), t), t))
+            }
+            None if self.limit_constant(name).is_some() => {
+                Ok(self.limit_constant(name).expect("checked above"))
+            }
+            None if self.unscoped_enumerator(name).is_some() => {
+                Ok(self.unscoped_enumerator(name).expect("checked above"))
+            }
+            None => self.not_yet(
+                n,
+                self.unexpanded_or(
+                    name,
+                    format!(
+                        "the name `{name}`, which is not a parameter, local or file-scope constant"
                     ),
                 ),
-            },
+            ),
         }
     }
 
