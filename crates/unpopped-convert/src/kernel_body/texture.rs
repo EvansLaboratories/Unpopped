@@ -157,8 +157,38 @@ impl Walker<'_, '_> {
                 ),
             );
         }
-        // an integer read (`tex1Dfetch<int>`) is the texel itself, so it needs a fetch of an integer texture of that type; a
-        // `float` read of an integer texture is a normalised float in the source, which is not a widening
+        self.check_texel_type(n, (form, elem), int_elem, &spec)?;
+        let local = self.new_local(if form == "tex1Dfetch" {
+            spec.texel
+        } else {
+            E::F32
+        });
+        let stmt = if form == "tex1Dfetch" {
+            self.fetch_stmt(local, buffer, args[1])?
+        } else {
+            self.sample_stmt(local, (buffer, &spec), &args[1..], layered)?
+        };
+        self.hoisted.push(stmt);
+        // a `Sample` result is always `F32`; a fetch loads the texel type and widens it
+        if let Some(e) = int_elem {
+            return Ok((ScalarExpr::Local(local), e));
+        }
+        if form == "tex1Dfetch" && spec.texel != E::F32 {
+            let wide = self.convert_c(ScalarExpr::Local(local), (spec.texel, E::F32), false, n)?;
+            return Ok((wide, E::F32));
+        }
+        Ok((ScalarExpr::Local(local), E::F32))
+    }
+
+    /// A read of an integer type is the texel itself, so it must be `tex1Dfetch` of a texture of that type; a `float` read of an
+    /// integer texture is a normalised float in the source, which is not a widening.
+    fn check_texel_type(
+        &self,
+        n: Node<'_>,
+        (form, elem): (&str, &str),
+        int_elem: Option<E>,
+        spec: &TextureSpec,
+    ) -> R<()> {
         if let Some(e) = int_elem
             && (form != "tex1Dfetch" || spec.texel != e)
         {
@@ -173,50 +203,50 @@ impl Walker<'_, '_> {
                 format!("`{form}<float>` on a texture of {:?} texels (the source reads a normalised float, which is not a widening)", spec.texel),
             );
         }
-        let local = self.new_local(if form == "tex1Dfetch" {
-            spec.texel
-        } else {
-            E::F32
-        });
-        let stmt = if form == "tex1Dfetch" {
-            let (index, it) = self.expr(args[1])?;
-            if int_range(it).is_none() {
-                return self.not_yet(args[1], "a floating-point `tex1Dfetch` index");
-            }
-            let place = Place::Logical {
-                buffer,
-                coords: vec![index],
-            };
-            Stmt::Load { local, place }
-        } else {
-            let (coords, layer) = if layered {
-                let (index, it) = self.expr(args[dims + 1])?;
-                if int_range(it).is_none() {
-                    return self.not_yet(args[dims + 1], "a floating-point texture layer");
-                }
-                (self.sample_coords(&args[1..=dims])?, Some(index))
-            } else {
-                (self.sample_coords(&args[1..])?, None)
-            };
-            Stmt::Sample {
-                local,
-                buffer,
-                coords,
-                filter: spec.filter,
-                address: spec.address,
-                layer,
-            }
+        Ok(())
+    }
+
+    /// `tex1Dfetch(t, i)`: a load of the texel at an integer index.
+    fn fetch_stmt(&mut self, local: u32, buffer: u32, index: Node<'_>) -> R<Stmt> {
+        let (index_expr, it) = self.expr(index)?;
+        if int_range(it).is_none() {
+            return self.not_yet(index, "a floating-point `tex1Dfetch` index");
+        }
+        let place = Place::Logical {
+            buffer,
+            coords: vec![index_expr],
         };
-        self.hoisted.push(stmt);
-        // a `Sample` result is always `F32`; a fetch loads the texel type and widens it
-        if let Some(e) = int_elem {
-            return Ok((ScalarExpr::Local(local), e));
-        }
-        if form == "tex1Dfetch" && spec.texel != E::F32 {
-            let wide = self.convert_c(ScalarExpr::Local(local), (spec.texel, E::F32), false, n)?;
-            return Ok((wide, E::F32));
-        }
-        Ok((ScalarExpr::Local(local), E::F32))
+        Ok(Stmt::Load { local, place })
+    }
+
+    /// `tex2D(t, x, y)` and the other sampled forms: `rest` is the coordinates, then the layer of a layered texture.
+    fn sample_stmt(
+        &mut self,
+        local: u32,
+        (buffer, spec): (u32, &TextureSpec),
+        rest: &[Node<'_>],
+        layered: bool,
+    ) -> R<Stmt> {
+        let (coords, layer) = if layered {
+            let (last, coord_args) = rest
+                .split_last()
+                .expect("a layered read has a layer argument");
+            let (index, it) = self.expr(*last)?;
+            if int_range(it).is_none() {
+                return self.not_yet(*last, "a floating-point texture layer");
+            }
+            (self.sample_coords(coord_args)?, Some(index))
+        } else {
+            (self.sample_coords(rest)?, None)
+        };
+        Ok(Stmt::Sample {
+            local,
+            buffer,
+            coords,
+            filter: spec.filter,
+            address: spec.address,
+            layer,
+        })
     }
 
     /// The `F32` coordinates `args` name, in the order of a row-major buffer: `tex2D(t, x, y)` names the column first, and the
