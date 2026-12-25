@@ -11,6 +11,7 @@ mod floats;
 mod inline;
 mod loops;
 mod memory;
+mod phases;
 mod reverse;
 
 pub use calls::{forward_module, forward_module_with};

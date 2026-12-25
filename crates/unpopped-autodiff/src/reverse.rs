@@ -29,8 +29,9 @@ use crate::{AutodiffError, Tangents, add_local, check_types, local_ty, variant_n
 ///
 /// The kernel may read and write `Private`, `Shared` and `Global` allocations, and read `Constant` ones. Each float one
 /// gets an adjoint allocation of its own in the same memory; a `Private` one must have a fixed size and no layout.
-/// Barriers and atomics are refused, so in a kernel with no data race one thread uses each element of a `Shared` or
-/// `Global` allocation.
+/// Atomics are refused, and barriers are admitted only in the shape [`crate::phases`] describes, so in a kernel with no
+/// data race one thread uses each element of a `Shared` or `Global` allocation, or the barriers order the threads that
+/// use it.
 ///
 /// A kernel with a loop gets `Private` allocations that hold what each pass keeps. The oracle runs a kernel with
 /// allocations only under `run_launch`, so it needs a one-thread launch there.
@@ -122,12 +123,15 @@ fn check_supported(k: &KernelFn, wrt: &[usize]) -> Result<(), AutodiffError> {
         return Err(unsupported("a function with a result"));
     }
     check_types(k, wrt)?;
-    check_block(&k.body)
+    check_block(&k.body, true)?;
+    crate::phases::check(k)
 }
 
-fn check_block(block: &Block) -> Result<(), AutodiffError> {
+/// `top`: the statements of the kernel's own body, where a barrier is admitted (see [`crate::phases`]).
+fn check_block(block: &Block, top: bool) -> Result<(), AutodiffError> {
     for s in &block.0 {
         match s {
+            Stmt::Barrier { .. } if top => {}
             Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Call { .. } | Stmt::Trap => {}
             Stmt::Load {
                 place: Place::Logical { .. } | Place::Alloc { .. },
@@ -138,10 +142,10 @@ fn check_block(block: &Block) -> Result<(), AutodiffError> {
                 ..
             } => {}
             Stmt::If { then, els, .. } => {
-                check_block(then)?;
-                check_block(els)?;
+                check_block(then, false)?;
+                check_block(els, false)?;
             }
-            Stmt::For { body, .. } | Stmt::While { body, .. } => check_block(body)?,
+            Stmt::For { body, .. } | Stmt::While { body, .. } => check_block(body, false)?,
             other => {
                 let what = format!("reverse mode of this {} statement", variant_name(other));
                 return Err(unsupported(what));
@@ -184,6 +188,9 @@ struct Reverse {
     ones: Vec<(ElementKind, u32)>,
     /// Whether several threads may add to one gradient element.
     shared: bool,
+    /// Whether the kernel has barriers, so that several threads may add to one element of a `Shared` or `Global`
+    /// allocation's adjoint too.
+    phased: bool,
 }
 
 impl Reverse {
@@ -204,6 +211,7 @@ impl Reverse {
             scalars: Vec::new(),
             ones: Vec::new(),
             shared: k.launch.is_some(),
+            phased: k.body.0.iter().any(|s| matches!(s, Stmt::Barrier { .. })),
         };
         for (i, &p) in wrt.iter().enumerate() {
             if wrt[..i].contains(&p) {
@@ -349,6 +357,11 @@ impl Reverse {
         if let Stmt::Store { place, value } = s {
             return self.store(place, value, out, body);
         }
+        // The reverse sweep crosses the same barrier between the adjoints of the phases it separates.
+        if let Stmt::Barrier { .. } = s {
+            body.push(s.clone());
+            return Ok(());
+        }
         let Some(v) = defined(s) else {
             return Ok(());
         };
@@ -410,8 +423,9 @@ impl Reverse {
         let Some(place) = self.adjoint_place(place) else {
             return;
         };
-        // An element of an allocation is used by one thread: barriers and atomics are refused, so nothing orders two.
-        if self.shared && matches!(place, Place::Logical { .. }) {
+        // Without barriers an element of an allocation is used by one thread, so nothing orders two. Across a barrier a
+        // thread reads what another stored, and several add to its adjoint.
+        if self.shared && (self.phased || matches!(place, Place::Logical { .. })) {
             body.push(Stmt::atomic_rmw(AtomicOp::Add, place, E::Local(taken)));
             return;
         }
