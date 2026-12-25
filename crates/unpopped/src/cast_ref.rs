@@ -577,85 +577,100 @@ pub(crate) fn cast_bits(x: Num, from: ElementKind, spec: CastSpec) -> u128 {
     );
     let float_source = is_cast_float_endpoint(from) || from == ElementKind::F8E8M0;
     match (float_source, is_cast_float_endpoint(to)) {
-        (true, true) => {
-            let Num::F(f) = x else {
-                panic!("cast_ref: float source with integer value")
-            };
-            match to {
-                ElementKind::F64 => u128::from(f.to_bits()),
-                t if is_half(t) => {
-                    let (e, m) = float_format(t).expect("a half has a format");
-                    encode_ieee(f, e, m, spec.round, spec.sat == Saturation::ClampFinite)
-                }
-                t if is_mx_element(t) => {
-                    let (e, m) = float_format(t).expect("an MX element has a format");
-                    encode_mx(f, e, m, spec.round)
-                }
-                ElementKind::F8UE4M3 => encode_ue4m3(f, spec.round),
-                ElementKind::F8UE5M3 => encode_ue5m3(f, spec.round),
-                ElementKind::Fp8E4M3FN => {
-                    encode_e4m3fn(f, spec.round, spec.sat == Saturation::ClampFinite)
-                }
-                _ => {
-                    let max = f64::from(f32::MAX);
-                    let r = if spec.sat == Saturation::ClampFinite && !f.is_nan() {
-                        // Clamp BEFORE rounding so a value that would round up to
-                        // infinity (or is infinite) lands on the largest finite f32.
-                        f64_to_f32(f.clamp(-max, max), spec.round)
-                    } else {
-                        f64_to_f32(f, spec.round)
-                    };
-                    u128::from(r.to_bits())
-                }
-            }
+        (true, true) => float_to_float_bits(x, spec),
+        (true, false) => float_to_int_bits(x, spec),
+        (false, true) => int_to_float_bits(x, spec),
+        (false, false) => int_to_int_bits(x, spec),
+    }
+}
+
+/// [`cast_bits`] from a float to a float type: the destination's raw bits.
+fn float_to_float_bits(x: Num, spec: CastSpec) -> u128 {
+    let to = spec.to;
+    let Num::F(f) = x else {
+        panic!("cast_ref: float source with integer value")
+    };
+    match to {
+        ElementKind::F64 => u128::from(f.to_bits()),
+        t if is_half(t) => {
+            let (e, m) = float_format(t).expect("a half has a format");
+            encode_ieee(f, e, m, spec.round, spec.sat == Saturation::ClampFinite)
         }
-        (true, false) => {
-            let Num::F(f) = x else {
-                panic!("cast_ref: float source with integer value")
-            };
-            let (lo, hi) = int_range(to).expect("table checked");
-            let y = round_to_integral(f, spec.round);
-            let i = if y.is_nan() {
-                0
+        t if is_mx_element(t) => {
+            let (e, m) = float_format(t).expect("an MX element has a format");
+            encode_mx(f, e, m, spec.round)
+        }
+        ElementKind::F8UE4M3 => encode_ue4m3(f, spec.round),
+        ElementKind::F8UE5M3 => encode_ue5m3(f, spec.round),
+        ElementKind::Fp8E4M3FN => encode_e4m3fn(f, spec.round, spec.sat == Saturation::ClampFinite),
+        _ => {
+            let max = f64::from(f32::MAX);
+            let r = if spec.sat == Saturation::ClampFinite && !f.is_nan() {
+                // Clamp BEFORE rounding so a value that would round up to
+                // infinity (or is infinite) lands on the largest finite f32.
+                f64_to_f32(f.clamp(-max, max), spec.round)
             } else {
-                // `as i128` saturates at the i128 range, far outside every
-                // destination, so the clamp below does the real work.
-                (y as i128).clamp(lo, hi)
+                f64_to_f32(f, spec.round)
             };
-            bits_of(Num::I(i), to)
-        }
-        (false, true) => {
-            let Num::I(i) = x else {
-                panic!("cast_ref: integer source with float value")
-            };
-            match to {
-                ElementKind::F64 => u128::from(int_to_f64(i, spec.round).to_bits()),
-                t if is_half(t) => {
-                    let (e, m) = float_format(t).expect("a half has a format");
-                    encode_ieee(int_to_f64_sticky(i), e, m, spec.round, false)
-                }
-                t if is_mx_element(t) => {
-                    let (e, m) = float_format(t).expect("an MX element has a format");
-                    encode_mx(int_to_f64_sticky(i), e, m, spec.round)
-                }
-                ElementKind::F8UE4M3 => encode_ue4m3(int_to_f64_sticky(i), spec.round),
-                ElementKind::F8UE5M3 => encode_ue5m3(int_to_f64_sticky(i), spec.round),
-                ElementKind::Fp8E4M3FN => encode_e4m3fn(int_to_f64_sticky(i), spec.round, false),
-                _ => u128::from(int_to_f32(i, spec.round).to_bits()),
-            }
-        }
-        (false, false) => {
-            let Num::I(i) = x else {
-                panic!("cast_ref: integer source with float value")
-            };
-            let (lo, hi) = int_range(to).expect("table checked");
-            let v = match spec.sat {
-                Saturation::Clamp => i.clamp(lo, hi),
-                _ => i,
-            };
-            bits_of(Num::I(v), to)
+            u128::from(r.to_bits())
         }
     }
+}
+
+/// [`cast_bits`] from a float to an integer type: round to integral, NaN to 0, clamp into the destination's range.
+fn float_to_int_bits(x: Num, spec: CastSpec) -> u128 {
+    let to = spec.to;
+    let Num::F(f) = x else {
+        panic!("cast_ref: float source with integer value")
+    };
+    let (lo, hi) = int_range(to).expect("table checked");
+    let y = round_to_integral(f, spec.round);
+    let i = if y.is_nan() {
+        0
+    } else {
+        // `as i128` saturates at the i128 range, far outside every
+        // destination, so the clamp below does the real work.
+        (y as i128).clamp(lo, hi)
+    };
+    bits_of(Num::I(i), to)
+}
+
+/// [`cast_bits`] from an integer to a float type, rounded once.
+fn int_to_float_bits(x: Num, spec: CastSpec) -> u128 {
+    let to = spec.to;
+    let Num::I(i) = x else {
+        panic!("cast_ref: integer source with float value")
+    };
+    match to {
+        ElementKind::F64 => u128::from(int_to_f64(i, spec.round).to_bits()),
+        t if is_half(t) => {
+            let (e, m) = float_format(t).expect("a half has a format");
+            encode_ieee(int_to_f64_sticky(i), e, m, spec.round, false)
+        }
+        t if is_mx_element(t) => {
+            let (e, m) = float_format(t).expect("an MX element has a format");
+            encode_mx(int_to_f64_sticky(i), e, m, spec.round)
+        }
+        ElementKind::F8UE4M3 => encode_ue4m3(int_to_f64_sticky(i), spec.round),
+        ElementKind::F8UE5M3 => encode_ue5m3(int_to_f64_sticky(i), spec.round),
+        ElementKind::Fp8E4M3FN => encode_e4m3fn(int_to_f64_sticky(i), spec.round, false),
+        _ => u128::from(int_to_f32(i, spec.round).to_bits()),
+    }
+}
+
+/// [`cast_bits`] between two integer types: clamped into the destination's range under `Saturation::Clamp`, else kept (the
+/// destination's width then wraps it).
+fn int_to_int_bits(x: Num, spec: CastSpec) -> u128 {
+    let to = spec.to;
+    let Num::I(i) = x else {
+        panic!("cast_ref: integer source with float value")
+    };
+    let (lo, hi) = int_range(to).expect("table checked");
+    let v = match spec.sat {
+        Saturation::Clamp => i.clamp(lo, hi),
+        _ => i,
+    };
+    bits_of(Num::I(v), to)
 }
 
 #[cfg(test)]
