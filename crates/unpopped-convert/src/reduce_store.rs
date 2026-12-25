@@ -21,17 +21,7 @@ pub(crate) fn lift_reduce_store(
     let (op, body_node) = find_accumulation(tree.root_node(), src, &acc).ok_or_else(|| {
         LiftError::Unrecognized(format!("no recognizable reduce update of `{acc}`"))
     })?;
-    let op = match divisor {
-        None => op,
-        Some(d) if op == ReduceOp::Sum && divides_by_loop_bound(d, body_node, src) => {
-            ReduceOp::Mean
-        }
-        Some(_) => {
-            return Err(LiftError::Unrecognized(format!(
-                "`{out_name}[..] = {acc} / d` is a Mean only when `{acc}` is a Sum and `d` is the loop bound"
-            )));
-        }
-    };
+    let op = op_with_divisor(op, divisor, body_node, src, (out_name, &acc))?;
     let idx_var = first_input_index(body_node, src, names)
         .ok_or_else(|| LiftError::Unrecognized("reduction body reads no inK[idx]".into()))?;
     let consecutive = enclosing_for(body_node).is_some_and(|f| {
@@ -62,6 +52,25 @@ pub(crate) fn lift_reduce_store(
         OpDef::reduction(name, n_inputs, dtypes, Expr(body), op),
         n_inputs,
     ))
+}
+
+/// The reduction `op` once the stored value's divisor is read: none keeps it, and a loop-bound divisor of a Sum is a Mean.
+fn op_with_divisor(
+    op: ReduceOp,
+    divisor: Option<Node<'_>>,
+    body_node: Node<'_>,
+    src: &str,
+    (out_name, acc): (&str, &str),
+) -> Result<ReduceOp, LiftError> {
+    match divisor {
+        None => Ok(op),
+        Some(d) if op == ReduceOp::Sum && divides_by_loop_bound(d, body_node, src) => {
+            Ok(ReduceOp::Mean)
+        }
+        Some(_) => Err(LiftError::Unrecognized(format!(
+            "`{out_name}[..] = {acc} / d` is a Mean only when `{acc}` is a Sum and `d` is the loop bound"
+        ))),
+    }
 }
 
 /// Whether the loop `for_node` may start at `1` because `acc` was seeded with element 0 of the operand the body reads:
