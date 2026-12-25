@@ -252,6 +252,9 @@ impl<'s, 't> Walker<'s, 't> {
         out: &mut Vec<Stmt>,
     ) -> R<()> {
         if !op.is_empty() {
+            if self.vector_compound((ls, shape.0, shape.1), op, rhs, out)? {
+                return Ok(());
+            }
             return self.not_yet(
                 rhs,
                 "a compound assignment to a whole vector (operators on vector types are not C)",
