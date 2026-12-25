@@ -99,48 +99,52 @@ pub(super) fn params_of_decl<'t>(
     let mut out = Vec::new();
     let mut c = list.walk();
     for p in list.named_children(&mut c) {
-        let field = |f: &str| p.child_by_field_name(f).map(|n| text(n, src).to_string());
-        let value_type = || resolve_alias(decl, &field("type").unwrap_or_default(), src);
-        let one = match p.kind() {
-            "type_parameter_declaration" => {
-                let mut k = p.walk();
-                let name = p
-                    .named_children(&mut k)
-                    .find(|n| n.kind() == "type_identifier")
-                    .map(|n| text(n, src).to_string());
-                name.map(|name| TParam {
-                    name,
-                    is_type: true,
-                    ty: String::new(),
-                    default: None,
-                })
-            }
-            "optional_type_parameter_declaration" => field("name").map(|name| TParam {
-                name,
-                is_type: true,
-                ty: String::new(),
-                default: field("default_type"),
-            }),
-            "parameter_declaration" => field("declarator").map(|name| TParam {
-                name,
-                is_type: false,
-                ty: value_type(),
-                default: None,
-            }),
-            "optional_parameter_declaration" => field("declarator").map(|name| TParam {
-                name,
-                is_type: false,
-                ty: value_type(),
-                default: field("default_value"),
-            }),
-            other => return decline(format!("the template parameter form `{other}`")),
-        };
-        match one {
+        match template_param(decl, p, src)? {
             Some(t) => out.push(t),
             None => return decline("an unnamed template parameter".to_string()),
         }
     }
     Ok(Some((decl, out)))
+}
+
+/// One template parameter of `decl`'s parameter list; `None` when it has no name.
+fn template_param(decl: Node<'_>, p: Node<'_>, src: &str) -> Res<Option<TParam>> {
+    let field = |f: &str| p.child_by_field_name(f).map(|n| text(n, src).to_string());
+    let value_type = || resolve_alias(decl, &field("type").unwrap_or_default(), src);
+    Ok(match p.kind() {
+        "type_parameter_declaration" => {
+            let mut k = p.walk();
+            let name = p
+                .named_children(&mut k)
+                .find(|n| n.kind() == "type_identifier")
+                .map(|n| text(n, src).to_string());
+            name.map(|name| TParam {
+                name,
+                is_type: true,
+                ty: String::new(),
+                default: None,
+            })
+        }
+        "optional_type_parameter_declaration" => field("name").map(|name| TParam {
+            name,
+            is_type: true,
+            ty: String::new(),
+            default: field("default_type"),
+        }),
+        "parameter_declaration" => field("declarator").map(|name| TParam {
+            name,
+            is_type: false,
+            ty: value_type(),
+            default: None,
+        }),
+        "optional_parameter_declaration" => field("declarator").map(|name| TParam {
+            name,
+            is_type: false,
+            ty: value_type(),
+            default: field("default_value"),
+        }),
+        other => return decline(format!("the template parameter form `{other}`")),
+    })
 }
 
 /// The text for each parameter, from the caller's arguments, then the defaults.
@@ -419,6 +423,29 @@ fn collect_class_templates<'t>(
     (class_primary, class_specs)
 }
 
+/// The type arguments written at a template call, each resolved through the aliases visible there.
+fn written_arguments(
+    call: Node<'_>,
+    args: Node<'_>,
+    src: &str,
+    class: (
+        &HashMap<String, ClassTemplate<'_>>,
+        &HashMap<String, Vec<ClassTemplate<'_>>>,
+    ),
+) -> Vec<String> {
+    let mut c = args.walk();
+    // an argument that names a `using Acc = ...;` of the enclosing function is that type (`welford_sqrt<Acc>`)
+    let given: Vec<String> = args
+        .named_children(&mut c)
+        .map(|a| {
+            let written = text(a, src).trim().to_string();
+            local_alias_arg(call, &written, src, class).unwrap_or(written)
+        })
+        .collect();
+    // an argument written through an alias is the type it names, to a specialisation and to a dependent parameter type
+    given.iter().map(|g| resolve_alias(call, g, src)).collect()
+}
+
 /// The call sites to rewrite this round, as `(start, end, instance name)`, in source order.
 fn call_edits(tree: &Tree, src: &str, inst: &mut Instances) -> Vec<(usize, usize, String)> {
     let (templates, specs, calls) = collect_template_defs(tree, src);
@@ -439,18 +466,7 @@ fn call_edits(tree: &Tree, src: &str, inst: &mut Instances) -> Vec<(usize, usize
             continue;
         };
         let helper = text(name, src);
-        let mut c = args.walk();
-        // an argument that names a `using Acc = ...;` of the enclosing function is that type (`welford_sqrt<Acc>`)
-        let given: Vec<String> = args
-            .named_children(&mut c)
-            .map(|a| {
-                let written = text(a, src).trim().to_string();
-                local_alias_arg(call, &written, src, (&class_primary, &class_specs))
-                    .unwrap_or(written)
-            })
-            .collect();
-        // an argument written through an alias is the type it names, to a specialisation and to a dependent parameter type
-        let given: Vec<String> = given.iter().map(|g| resolve_alias(call, g, src)).collect();
+        let given = written_arguments(call, args, src, (&class_primary, &class_specs));
         // an explicit specialisation with exactly these arguments wins over the primary template
         let values: Vec<String> = given.iter().map(|g| canonical_arg(g)).collect();
         let key = format!("{helper}<{}>", values.join(","));
