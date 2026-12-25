@@ -142,16 +142,25 @@ pub struct Frontend {
     pub parse: fn(&str) -> Option<Tree>,
     /// A one-argument math call's name in this language to the IR op it computes, or
     /// `None` (the lift then refuses `name(_)` as unrecognized). [`Frontend::new`]
-    /// defaults it to CUDA's spellings (`expf`, `sqrtf`, ...); a language that spells
-    /// them otherwise (OpenCL C overloads `exp`/`sqrt`) supplies its own through
-    /// [`Frontend::with_intrinsics`]. Map a fast-math variant (`__expf`) to `None`, not to
+    /// defaults it to naming nothing, so a frontend that lifts math calls supplies its own
+    /// spellings through [`Frontend::with_intrinsics`] (CUDA's `expf`, `sqrtf`, ...; OpenCL C overloads `exp`/`sqrt`). Map a fast-math variant (`__expf`) to `None`, not to
     /// the accurate op: lifting it would strip a numerics-changing choice silently.
     pub unary_fn: fn(&str) -> Option<UnaryOp>,
-    /// The two-argument counterpart of [`Frontend::unary_fn`]; same default and override.
+    /// The two-argument counterpart of [`Frontend::unary_fn`]; same default (none) and override.
     pub binary_fn: fn(&str) -> Option<BinaryOp>,
     /// How this language's entry point differs from "a function whose parameters are the buffers" (Slang: file-scope resources and
     /// semantic parameters), or `None` (the default, and CUDA's). [`Frontend::with_entry_model`] sets it.
     pub entry_model: Option<EntryModelFn>,
+}
+
+/// [`Frontend::new`]'s default one-argument math table: no call is a known math op.
+const fn no_unary(_: &str) -> Option<UnaryOp> {
+    None
+}
+
+/// [`Frontend::new`]'s default two-argument math table: no call is a known math op.
+const fn no_binary(_: &str) -> Option<BinaryOp> {
+    None
 }
 
 impl Frontend {
@@ -174,8 +183,8 @@ impl Frontend {
             out_name,
             in_prefix,
             parse,
-            unary_fn: unpopped::lift::unary_fn,
-            binary_fn: unpopped::lift::binary_fn,
+            unary_fn: no_unary,
+            binary_fn: no_binary,
             entry_model: None,
         }
     }
