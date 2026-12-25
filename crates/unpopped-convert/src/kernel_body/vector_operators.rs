@@ -98,11 +98,14 @@ impl<'s, 't> Walker<'s, 't> {
     /// `false` when the source has none that fits. The value the operator returns is not used.
     pub(super) fn vector_compound(
         &mut self,
-        (ls, elem, lanes): ([u32; 4], E, u8),
+        target: Sym,
         op: &str,
         rhs: Node<'_>,
         out: &mut Vec<Stmt>,
     ) -> R<bool> {
+        let Sym::Vector(_, elem, lanes) = target else {
+            return Ok(false);
+        };
         let name = format!("operator{}=", op.trim_end_matches('='));
         let operands = [Operand::Vector(elem, lanes), self.operand(rhs, 0)];
         let fits: Vec<_> = self
@@ -114,11 +117,11 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(false);
         };
         let params = parameters(func);
-        let Some(target) = self.target_name(func) else {
+        let Some(written) = self.target_name(func) else {
             return Ok(false);
         };
         let (pname, sym) = self.bind_argument(params[1], rhs, out)?;
-        let bound = HashMap::from([(target, Sym::Vector(ls, elem, lanes)), (pname, sym)]);
+        let bound = HashMap::from([(written, target), (pname, sym)]);
         let returns_nothing = func
             .child_by_field_name("type")
             .is_some_and(|t| text(t, self.src) == "void");
