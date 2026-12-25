@@ -309,6 +309,36 @@ fn refuse_namespace_clash(fe: &Frontend, name: &str, src: &str) -> Result<(), Ke
     }
 }
 
+/// The walker's tables from the caller's context, the file's declarations and the preprocessor's record, and the frontend's math
+/// tables.
+fn seed_walker<'s, 't>(
+    w: &mut Walker<'s, 't>,
+    (fe, ctx, pre): (&Frontend, &LiftContext, &context::Preprocessed),
+    root: Node<'t>,
+    src: &'s str,
+) {
+    w.dyn_shared = ctx.dynamic_shared_bytes;
+    w.source_constants_only = ctx.const_args.is_empty()
+        && ctx.type_args.is_empty()
+        && ctx.defines.is_empty()
+        && ctx.struct_layouts.is_empty();
+    w.struct_layouts = ctx.struct_layouts.iter().cloned().collect();
+    w.null_buffers = ctx.null_buffers.iter().cloned().collect();
+    w.param_values = ctx.param_values.iter().cloned().collect();
+    w.buffer_alignments = ctx.buffer_alignments.iter().cloned().collect();
+    w.textures = ctx.textures.iter().cloned().collect();
+    w.surfaces = ctx.surfaces.iter().cloned().collect();
+    w.consts = collect_consts(root, src);
+    w.type_aliases = aliases::collect_aliases(root, src);
+    w.seed_complex_aliases();
+    w.traits = aliases::collect_traits(root, src);
+    aliases::collect_enums(root, src, &mut w.traits);
+    w.unexpanded = pre.unexpanded.clone();
+    w.macros = pre.macros.clone();
+    w.unary_fn = fe.unary_fn;
+    w.binary_fn = fe.binary_fn;
+}
+
 fn lift_preprocessed(
     fe: &Frontend,
     name: &str,
@@ -317,7 +347,6 @@ fn lift_preprocessed(
 ) -> Result<KernelFn, KernelLiftError> {
     let text = context::blank_pointer_shared(&pre.text);
     let src = text.as_str();
-    let unexpanded = pre.unexpanded.clone();
     refuse_namespace_clash(fe, name, src)?;
     let expanded = expand_kernel_source(fe, name, ctx, src)?;
     let src = expanded.as_str();
@@ -348,26 +377,7 @@ fn lift_preprocessed(
     if let Some(read) = fe.entry_model {
         apply_entry_model(&mut w, read, &tree, src, name)?;
     }
-    w.dyn_shared = ctx.dynamic_shared_bytes;
-    w.source_constants_only = ctx.const_args.is_empty()
-        && ctx.type_args.is_empty()
-        && ctx.defines.is_empty()
-        && ctx.struct_layouts.is_empty();
-    w.struct_layouts = ctx.struct_layouts.iter().cloned().collect();
-    w.null_buffers = ctx.null_buffers.iter().cloned().collect();
-    w.param_values = ctx.param_values.iter().cloned().collect();
-    w.buffer_alignments = ctx.buffer_alignments.iter().cloned().collect();
-    w.textures = ctx.textures.iter().cloned().collect();
-    w.surfaces = ctx.surfaces.iter().cloned().collect();
-    w.consts = collect_consts(root, src);
-    w.type_aliases = aliases::collect_aliases(root, src);
-    w.seed_complex_aliases();
-    w.traits = aliases::collect_traits(root, src);
-    aliases::collect_enums(root, src, &mut w.traits);
-    w.unexpanded = unexpanded;
-    w.macros = pre.macros.clone();
-    w.unary_fn = fe.unary_fn;
-    w.binary_fn = fe.binary_fn;
+    seed_walker(&mut w, (fe, ctx, pre), root, src);
     let k = w.function(func, name)?;
     roles::refuse_layout_writes(&k, &w.layout_read, &w.layout_stores)
         .map_err(|construct| KernelLiftError::NotYetLifted { construct, line: 0 })?;

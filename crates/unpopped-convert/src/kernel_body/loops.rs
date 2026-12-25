@@ -4,6 +4,15 @@
 use super::loops_support::{exclusive_limit, has_continue};
 use super::*;
 
+/// A counted loop's counter and the direction its condition implies (`ne`: a `!=` condition, which names none).
+#[derive(Clone, Copy)]
+struct Counter<'a> {
+    name: &'a str,
+    ty: E,
+    down: bool,
+    ne: bool,
+}
+
 impl<'s, 't> Walker<'s, 't> {
     /// `do { body } while (c);` as `while (1) { body; if (!c) break; }`: the body runs once before the first test. A `continue` in
     /// the body (outside a nested loop) must still reach the test, so there the test leads every pass after the first.
@@ -370,6 +379,23 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(slo < tlo || shi > thi)
     }
 
+    /// The update's step and the direction it counts. A `!=` condition names no direction, so the update's decides: up
+    /// is tried first, then down (an unsigned counter never counts down).
+    fn counted_step(
+        &mut self,
+        upd: Node<'_>,
+        counter: &Counter<'_>,
+        assigned: &HashSet<String>,
+    ) -> R<Option<(ScalarExpr, bool)>> {
+        let Counter { name, ty, down, ne } = *counter;
+        let step = self.for_step(upd, name, ty, down, assigned)?;
+        if ne && step.is_none() && int_range(ty).is_none_or(|(lo, _)| lo != 0) {
+            let step = self.for_step(upd, name, ty, true, assigned)?;
+            return Ok(step.map(|s| (s, true)));
+        }
+        Ok(step.map(|s| (s, down)))
+    }
+
     /// The pieces of `for (T i = a; i < b; i += s) body`, or `None` for any other shape.
     #[allow(
         clippy::type_complexity,
@@ -406,14 +432,18 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(None);
         }
         let assigned = self.loop_assigned(n);
-        let mut down = down;
         let after_start = self.hoisted.len();
-        let mut step = self.for_step(upd, &name, ty, down, &assigned)?;
-        if ne && step.is_none() && int_range(ty).is_none_or(|(lo, _)| lo != 0) {
-            down = true;
-            step = self.for_step(upd, &name, ty, down, &assigned)?;
-        }
-        let Some(step) = step else {
+        let Some((step, down)) = self.counted_step(
+            upd,
+            &Counter {
+                name: &name,
+                ty,
+                down,
+                ne,
+            },
+            &assigned,
+        )?
+        else {
             return Ok(None);
         };
         self.require_invariant(b, &assigned)?;
