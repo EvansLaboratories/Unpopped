@@ -1,3 +1,3 @@
 kind: refactor
 ---
-Smaller C emitter functions (U39 slice L): `function_text` hands its binary-operator and local spellings to `kernel_binary` and `local_spelling`, and `collective` hands its type and scope checks to `collective_spec`. No behaviour change.
+Smaller C emitter functions (U39 slices L and M): `function_text`, `collective`, `admit` and `launched_body` each hand a block to a named helper (`kernel_binary`, `local_spelling`, `collective_spec`, `admit_types`, `declare_thread_state`). No behaviour change.

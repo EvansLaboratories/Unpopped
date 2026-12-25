@@ -87,6 +87,11 @@ fn admit(k: &KernelFn, in_module: bool) -> Result<(), LowerError> {
             k.compute
         )));
     }
+    admit_types(k)
+}
+
+/// The C type of every parameter, field and local of `k`, or the refusal of the first one with none.
+fn admit_types(k: &KernelFn) -> Result<(), LowerError> {
     for p in &k.params {
         match &p.kind {
             ParamKind::Buffer { elem, .. } => {

@@ -397,28 +397,7 @@ impl Emitter<'_> {
             return self.device_body(info, &segments);
         }
         let nt = info.threads();
-        for (i, d) in self.k.locals.iter().enumerate() {
-            let t = crate::pointer::decl_ctype(d, i)?;
-            match crate::pointer::inner_len(d) {
-                None => self.line(&format!("{t} l{i}[{nt}];")),
-                Some(n) => self.line(&format!("{t} l{i}[{nt}][{n}] = {{{{0}}}};")),
-            }
-        }
-        for (i, p) in self.k.params.iter().enumerate() {
-            for (n, ty, local) in scalar_args(i, p) {
-                let t = ctype(ty, "a scalar")?;
-                self.line(&format!(
-                    "for (int t = 0; t < {nt}; ++t) l{local}[t] = ({t}){n};"
-                ));
-            }
-        }
-        for (i, a) in self.k.allocs.iter().enumerate() {
-            if let Some(d) = &a.dyn_layout {
-                for l in crate::dyn_layout::launch_check(self.k, i, a, d)? {
-                    self.line(&l);
-                }
-            }
-        }
+        self.declare_thread_state(nt)?;
         let bound = |a: usize| {
             if info.grid_dims.is_some() {
                 format!("gd{a}")
@@ -451,6 +430,34 @@ impl Emitter<'_> {
         for _ in 0..3 {
             self.depth -= 1;
             self.line("}");
+        }
+        Ok(())
+    }
+
+    /// The per-thread local arrays, the scalar parameters copied into their locals, and the checks of a dynamic layout, for a
+    /// block of `nt` threads.
+    fn declare_thread_state(&mut self, nt: u32) -> Result<(), LowerError> {
+        for (i, d) in self.k.locals.iter().enumerate() {
+            let t = crate::pointer::decl_ctype(d, i)?;
+            match crate::pointer::inner_len(d) {
+                None => self.line(&format!("{t} l{i}[{nt}];")),
+                Some(n) => self.line(&format!("{t} l{i}[{nt}][{n}] = {{{{0}}}};")),
+            }
+        }
+        for (i, p) in self.k.params.iter().enumerate() {
+            for (n, ty, local) in scalar_args(i, p) {
+                let t = ctype(ty, "a scalar")?;
+                self.line(&format!(
+                    "for (int t = 0; t < {nt}; ++t) l{local}[t] = ({t}){n};"
+                ));
+            }
+        }
+        for (i, a) in self.k.allocs.iter().enumerate() {
+            if let Some(d) = &a.dyn_layout {
+                for l in crate::dyn_layout::launch_check(self.k, i, a, d)? {
+                    self.line(&l);
+                }
+            }
         }
         Ok(())
     }
