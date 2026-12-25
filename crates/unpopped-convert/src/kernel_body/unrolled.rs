@@ -10,6 +10,14 @@ use tree_sitter::Node;
 use unpopped::kernel::Stmt;
 use unpopped_vocab::ElementKind;
 
+/// What a constant `for` loop steps through: where the counter starts, the bound and its type, and the update with its operand's type.
+struct Trip {
+    start: i128,
+    bound: (i128, ElementKind),
+    update: Update,
+    operand_ty: ElementKind,
+}
+
 use super::globals::{fold, fold_with};
 use unpopped::ir::ScalarExpr;
 
@@ -175,7 +183,14 @@ impl<'s, 't> Walker<'s, 't> {
         else {
             return Ok(false);
         };
-        let Some(values) = self.constant_trips(n, op, ty, (start, bound), update)? else {
+        let (update, operand_ty) = update;
+        let trip = Trip {
+            start,
+            bound,
+            update,
+            operand_ty,
+        };
+        let Some(values) = self.constant_trips(n, op, ty, trip)? else {
             return Ok(false);
         };
         self.unroll_values(n, (&name, ty), body, values, out)?;
@@ -188,9 +203,14 @@ impl<'s, 't> Walker<'s, 't> {
         n: Node<'_>,
         op: Node<'_>,
         ty: ElementKind,
-        (start, (bound, bound_ty)): (i128, (i128, ElementKind)),
-        (update, operand_ty): (Update, ElementKind),
+        trip: Trip,
     ) -> R<Option<Vec<i128>>> {
+        let Trip {
+            start,
+            bound: (bound, bound_ty),
+            update,
+            operand_ty,
+        } = trip;
         // the counter has its type's range: an unsigned counter that steps below zero wraps (C), so `for (unsigned i = 3; i >= 0;
         // --i)` never ends and is refused by the trip limit below, not run as four trips; a bound outside the type's range
         // declines. The condition and a compound update work in C's common type of the two operands (a shift in the promoted
