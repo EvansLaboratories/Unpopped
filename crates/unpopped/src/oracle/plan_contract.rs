@@ -123,6 +123,15 @@ pub(super) fn eval_contraction(
                     let (lc, rc) = (at(&axes.lhs), at(&axes.rhs));
                     let a = read_strided(inputs, operands, 0, &lc, ViewRead::Direct).f64();
                     let b = read_strided(inputs, operands, 1, &rc, ViewRead::Direct).f64();
+                    // a block-scaled weight is widened and scaled on read: one scale per `block` contracted elements and column
+                    let b = match accum {
+                        AccumSpec::BlockScaled { block } => {
+                            let at = [kk / i64::from((*block).max(1)), ni];
+                            let s = read_strided(inputs, operands, 2, &at, ViewRead::Direct).f64();
+                            b * s
+                        }
+                        _ => b,
+                    };
                     (a, b)
                 };
                 // an integer policy stores its i32 accumulator directly (the epilogue is the identity, checked by the gate)

@@ -452,6 +452,13 @@ pub enum ContractionDecline {
         /// What is wrong, verbatim.
         detail: String,
     },
+    /// A block-scaled weight policy (`BlockScaled`) does not fit the cell: it needs `F32` activations, `I8` or `U8` weights, an `F32`
+    /// accumulator and output, a scale operand at `Input(2)` (rank 2, `F32`), the identity epilogue, one `K` axis and a block of
+    /// at least 1 (`docs/design-packed-weight-contraction.md`).
+    BlockScaleMismatch {
+        /// What is wrong, verbatim.
+        detail: String,
+    },
     /// A wide output (`out_dtype` of `F32` or `F64` on a float contraction) does not fit the cell: it needs `F16`, `Bf16` or
     /// `F32` operands, an output no narrower than the operand, no accumulation policy, and the same output dtype in the key
     /// (`CellFacts::accumulator`). Reached only through [`try_build_plan_wide_out`](super::try_build_plan_wide_out).
@@ -498,6 +505,12 @@ impl std::fmt::Display for ContractionDecline {
                 write!(
                     f,
                     "contraction: the integer accumulation policy does not fit: {detail}"
+                )
+            }
+            Self::BlockScaleMismatch { detail } => {
+                write!(
+                    f,
+                    "contraction: the block-scaled weight policy does not fit: {detail}"
                 )
             }
             Self::WideOutMismatch { detail } => {
