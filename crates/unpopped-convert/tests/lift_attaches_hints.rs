@@ -28,7 +28,7 @@ const UNTUNED: &str = "__global__ void k(const float* in0, float* out, long long
 fn a_frontend_with_a_target_reports_the_unroll_its_source_states() {
     let fe = PLAIN.with_hint_target(target());
     let lifted = lift_elementwise(&fe, TUNED, "k", &[ElementKind::F32]).expect("lifts");
-    let kinds: Vec<_> = lifted.hints.iter().map(|h| h.kind.clone()).collect();
+    let kinds: Vec<_> = lifted.hints.iter().map(|h| h.kind).collect();
     assert_eq!(kinds, vec![HintKind::Unroll(4)]);
     assert_eq!(lifted.hints[0].observed_for, target());
     assert!(matches!(lifted.hints[0].origin, Origin::InHouse));

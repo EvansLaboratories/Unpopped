@@ -71,6 +71,7 @@ fn a_caller_defined_frontend_lifts_through_the_shared_walkers() {
         unary_fn: toy_unary,
         binary_fn: toy_binary,
         entry_model: None,
+        hint_target: None,
     };
     let src = "TOY_KERNEL void k(float* dst, const float* src0, const float* src1) {\
                    int i = 0; dst[i] = src0[i] + src1[i]; }";
