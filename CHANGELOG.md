@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.4` — Added
+
+`unpopped-convert`: compound assignment to a CUDA vector in memory (`out[i] += in[i]`) now lifts through the operator the source defines.
+
+---
+
 ## `0.166.3` — Added
 
 `unpopped-convert`: unary `-` and compound assignment on CUDA vector locals now lift through the operators the source defines.
