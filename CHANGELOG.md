@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.2` — tcgen05.mma with A in tensor memory: the checker bounds the column and the place
+
+The checker now refuses a tensor-memory `A` whose constant `col` is negative or leaves fewer than 8 columns inside the allocation, and one whose `a` place is not index 0 of the same allocation; a `col` that is not a constant is the emitter's bound. The interpreter treats `collector_a: Some(Discard)` as `None` (the instruction's default), so spelling the default no longer makes a runnable product NVIDIA-only. The tests now pin the block-scaled, f16-accumulator and `d_lane` refusals. The earlier entry for `a_tmem` and `collector_a` said `unpopped-cpu-c` refuses the statement by naming the new fields; it refuses every `Tcgen05Mma` with its existing tcgen05 message, and no emitter in the tree prints either field yet. The checker applies no shape restriction to `collector_a`. Verified by `cargo test -p unpopped -p unpopped-conformance`, clippy `-D warnings` and rustfmt.
+
+---
+
 ## `0.166.1` — test: the multimem forms that refuse are pinned over every ElementKind (U24)
 
 `tests/kernel_multicast_refused_forms.rs` writes out the admitted list of `multimem.ld_reduce` and `multimem.red` (element and op) and compares it with the checker over every `ElementKind` and six ops, so admitting a new element or op, the 8-bit floating-point elements included, fails the test until a person edits the table. A mutation that admits `Fp8E5M2` for `ld_reduce` fails two of its tests. The statements carry no accumulation-precision or vector-width field, and the test destructures both without `..` so adding one fails to compile there. No library code changes.
