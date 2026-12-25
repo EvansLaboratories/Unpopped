@@ -205,3 +205,29 @@ fn a_compound_assignment_with_no_operator_still_declines() {
     );
     assert!(e.contains("a compound assignment to a whole vector"), "{e}");
 }
+
+#[test]
+fn a_compound_assignment_to_a_vector_in_memory_runs_the_operator() {
+    let k = compound(
+        "out[0] = in[0]; out[0] += in[1]; out[1] = in[2]; out[1] -= in[3]; out[2] = in[3]; out[2] *= 3.0f; \
+         float2* q = out + 3; *q = in[0]; *q += in[0];",
+    )
+    .expect("lifts");
+    let (a, b, c, d) = (input(0), input(1), input(2), input(3));
+    let want = [
+        (a.0 + b.0, a.1 + b.1),
+        (c.0 - d.0, c.1 - d.1),
+        (3.0 * d.0, 3.0 * d.1),
+        (2.0 * a.0, 2.0 * a.1),
+    ];
+    assert_eq!(run(&k, 8), pairs(&want));
+}
+
+#[test]
+fn a_vector_in_memory_with_no_compound_operator_declines() {
+    let e = declined("void k(float2* out, const float2* in) { out[0] = in[0]; out[0] += in[1]; }");
+    assert!(
+        e.contains("a compound assignment to a vector in memory"),
+        "{e}"
+    );
+}
