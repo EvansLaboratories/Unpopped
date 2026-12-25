@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.17` — test: conformance round 27 (mutation pass over the weak compare-exchange and multicast red checks in kernel_check.rs; U12b)
+
+Conformance round 27: `check_atomic_stmt`'s `AtomicCasWeak` arm (the failure-order set, the `stored` flag's declaration, the shared `check_cas`) and `check_multicast_red`, `multicast_red_ok`, `multicast_int_op` and `check_multicast_load_reduce`. 30 mutants. The existing suites (`kernel_atomic_cas_weak*`, `kernel_multicast*`, `kernel_cluster_multicast`, `kernel_tensor_copy_multicast`) kill 27: each of the three admitted failure orders and the release and acquire-release refusals, every scope and order of the red, the old-value refusal, every element and op of both tables, and the load-reduce order, place and read-role checks. The new `kernel_multicast_red_packed.rs` (3 tests) kills the other 3: a packed pair of `F32` lanes admitted as the operand of a red, a packed operand of any lane count other than two, and the read-and-write role test relaxed to read-or-write (a red into a read-only or write-only buffer). 30 of 30 killed in all. Two of the new tests also pin what was untested: a pair of `F16` or `Bf16` lanes is admitted (U12b), and nothing else packed is.
+
+Method: own sequential mutation script (not cargo-mutants), jobs=1, default per-worktree target dir.
+
+---
+
 ## `0.166.16` — feat: the experimental Tuple (0x0D) and Select (0x0E) shape expressions
 
 `unpopped_vocab::shape_expr_ext` holds `ExtShape` (a core `ShapeExpr`, a `Tuple` of shapes, or a `Select` of two shapes on `value op constant`), its canonical codec (`encode_ext_shape`, `decode_ext_shape`: tag `0x0D` with a `u8` count and `u16`-length-prefixed children, tag `0x0E` with an op byte, a length-prefixed `DimExpr`, an inline `i64` constant and two length-prefixed branches; at most eight `Tuple` and `Select` levels, an op byte outside `0..=5` and any malformed blob a typed `ExtDecline`) and `eval_ext_shape` (only the chosen branch is evaluated; a gap anywhere in a tuple, or in a `Select`'s compared value, is a surfaced gap). The result is a `ShapeValue`, so a tuple cannot be taken for a flat shape. The core `ShapeExpr`, `encode_shape` and `decode_shape` are unchanged and still decline both tags. Additive. KISS-OPS-6.20-0013 and -0014 (KISS#907), registry owner Unpopped.
