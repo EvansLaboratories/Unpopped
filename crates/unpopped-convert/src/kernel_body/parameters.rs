@@ -176,68 +176,13 @@ impl<'s, 't> Walker<'s, 't> {
         prologue: &mut Vec<Stmt>,
     ) -> R<()> {
         let sym = match shape {
-            PShape::Buffer(elem, is_const) => {
-                let role = if is_const {
-                    BufferRole::Read
-                } else {
-                    BufferRole::ReadWrite
-                };
-                self.params
-                    .push(Param::buffer(name.clone(), elem, role, Some(1)));
-                Sym::Buffer(u32::try_from(index).unwrap_or(u32::MAX), elem)
-            }
+            PShape::Buffer(elem, is_const) => self.bind_buffer_param(index, &name, elem, is_const),
             PShape::VecBuffer(elem, lanes, is_const) => {
-                let role = if is_const {
-                    BufferRole::Read
-                } else {
-                    BufferRole::ReadWrite
-                };
-                self.params
-                    .push(Param::buffer(name.clone(), elem, role, Some(1)));
-                // the buffer holds the lanes; the parameter is a pointer that reads `lanes` of them at a time
-                Sym::Pointer(pointer::PtrVal {
-                    base: pointer::PBase::Buffer(u32::try_from(index).unwrap_or(u32::MAX)),
-                    pointee: elem,
-                    boolean: false,
-                    lanes,
-                    off: ScalarExpr::ConstInt(0, E::I64),
-                    strukt: None,
-                })
+                self.bind_vec_buffer_param(index, &name, (elem, lanes), is_const)
             }
-            PShape::Scalar(ty) => {
-                let local = self.new_local(ty);
-                let position = u32::try_from(index).unwrap_or(u32::MAX);
-                if self.bools.buffers.contains(&position) {
-                    self.bools.locals.insert(local);
-                }
-                self.params.push(Param::scalar(name.clone(), ty, local));
-                match self.param_values.remove(&name) {
-                    Some(value) => self.bound_scalar(&name, ty, value, at, prologue)?,
-                    None => Sym::Scalar(local, ty, Fixed::Param),
-                }
-            }
-            PShape::Texture(spec) => {
-                let buffer = u32::try_from(index).unwrap_or(u32::MAX);
-                self.params.push(Param::buffer(
-                    name.clone(),
-                    spec.texel,
-                    BufferRole::Read,
-                    Some(spec.rank + u8::from(spec.layered)),
-                ));
-                self.texture_buffers.insert(buffer, spec);
-                Sym::Buffer(buffer, spec.texel)
-            }
-            PShape::Surface(spec) => {
-                let buffer = u32::try_from(index).unwrap_or(u32::MAX);
-                self.params.push(Param::buffer(
-                    name.clone(),
-                    spec.texel,
-                    BufferRole::Write,
-                    Some(spec.rank),
-                ));
-                self.surface_buffers.insert(buffer, spec);
-                Sym::Buffer(buffer, spec.texel)
-            }
+            PShape::Scalar(ty) => self.bind_scalar_param(index, &name, ty, at, prologue)?,
+            PShape::Texture(spec) => self.bind_texture_param(index, &name, spec),
+            PShape::Surface(spec) => self.bind_surface_param(index, &name, spec),
             PShape::Struct(sname) => self.bind_struct_param(&name, &sname, at)?,
             PShape::Laid(sname, is_const, _) => self.bind_laid_param(index, &name, sname, is_const),
             PShape::Vector(..) => {
@@ -246,6 +191,90 @@ impl<'s, 't> Walker<'s, 't> {
         };
         self.scopes[0].insert(name, sym);
         Ok(())
+    }
+
+    /// A pointer parameter: a buffer of `elem`, read-only when `const`.
+    fn bind_buffer_param(&mut self, index: usize, name: &str, elem: E, is_const: bool) -> Sym {
+        let role = if is_const {
+            BufferRole::Read
+        } else {
+            BufferRole::ReadWrite
+        };
+        self.params
+            .push(Param::buffer(name.to_string(), elem, role, Some(1)));
+        Sym::Buffer(u32::try_from(index).unwrap_or(u32::MAX), elem)
+    }
+
+    /// A pointer to a vector type: the buffer holds the lanes; the parameter is a pointer that reads `lanes` of them at a time.
+    fn bind_vec_buffer_param(
+        &mut self,
+        index: usize,
+        name: &str,
+        (elem, lanes): (E, u8),
+        is_const: bool,
+    ) -> Sym {
+        let role = if is_const {
+            BufferRole::Read
+        } else {
+            BufferRole::ReadWrite
+        };
+        self.params
+            .push(Param::buffer(name.to_string(), elem, role, Some(1)));
+        Sym::Pointer(pointer::PtrVal {
+            base: pointer::PBase::Buffer(u32::try_from(index).unwrap_or(u32::MAX)),
+            pointee: elem,
+            boolean: false,
+            lanes,
+            off: ScalarExpr::ConstInt(0, E::I64),
+            strukt: None,
+        })
+    }
+
+    /// A scalar parameter, or the constant the caller bound it to.
+    fn bind_scalar_param(
+        &mut self,
+        index: usize,
+        name: &str,
+        ty: E,
+        at: Node<'_>,
+        prologue: &mut Vec<Stmt>,
+    ) -> R<Sym> {
+        let local = self.new_local(ty);
+        let position = u32::try_from(index).unwrap_or(u32::MAX);
+        if self.bools.buffers.contains(&position) {
+            self.bools.locals.insert(local);
+        }
+        self.params.push(Param::scalar(name.to_string(), ty, local));
+        Ok(match self.param_values.remove(name) {
+            Some(value) => self.bound_scalar(name, ty, value, at, prologue)?,
+            None => Sym::Scalar(local, ty, Fixed::Param),
+        })
+    }
+
+    /// A texture parameter: a read-only buffer of its texels.
+    fn bind_texture_param(&mut self, index: usize, name: &str, spec: TextureSpec) -> Sym {
+        let buffer = u32::try_from(index).unwrap_or(u32::MAX);
+        self.params.push(Param::buffer(
+            name.to_string(),
+            spec.texel,
+            BufferRole::Read,
+            Some(spec.rank + u8::from(spec.layered)),
+        ));
+        self.texture_buffers.insert(buffer, spec);
+        Sym::Buffer(buffer, spec.texel)
+    }
+
+    /// A surface parameter: a write-only buffer of its texels.
+    fn bind_surface_param(&mut self, index: usize, name: &str, spec: SurfaceSpec) -> Sym {
+        let buffer = u32::try_from(index).unwrap_or(u32::MAX);
+        self.params.push(Param::buffer(
+            name.to_string(),
+            spec.texel,
+            BufferRole::Write,
+            Some(spec.rank),
+        ));
+        self.surface_buffers.insert(buffer, spec);
+        Sym::Buffer(buffer, spec.texel)
     }
 
     /// A scalar parameter the caller bound to `value`: the parameter stays (so positions hold), and the body reads a fresh local set
