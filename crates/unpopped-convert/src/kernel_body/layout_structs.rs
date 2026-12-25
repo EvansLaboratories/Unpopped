@@ -22,19 +22,6 @@ struct Site {
     places: Vec<(Place, E)>,
 }
 
-/// Whether `n` sits inside the body of a loop (`for`, `while`, `do`, range `for`) of its function.
-fn in_loop_body(n: Node<'_>) -> bool {
-    let mut up = n.parent();
-    while let Some(p) = up {
-        match p.kind() {
-            "for_statement" | "while_statement" | "do_statement" | "for_range_loop" => return true,
-            "function_definition" | "lambda_expression" => return false,
-            _ => up = p.parent(),
-        }
-    }
-    false
-}
-
 impl<'s, 't> Walker<'s, 't> {
     /// `y[i]` or `*y` where `y` points at a laid-out struct: the pointer and the element index, if any.
     fn layout_element<'n>(&mut self, n: Node<'n>) -> R<Option<(PtrVal, Option<Node<'n>>)>> {
@@ -97,14 +84,9 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(sites)
     }
 
-    /// A pointer-to-struct local that moves is not lifted: one declared inside a loop body, or re-pointed after its declaration.
+    /// A pointer-to-struct local that moves is not lifted: one re-pointed after its declaration. One declared inside a loop body is fixed
+    /// at its declaration each iteration (its offset is pinned there, as for any pointer local), so it lifts.
     fn refuse_moving_pointer_local(&mut self, pd: Node<'_>, (name, sname): (&str, &str)) -> R<()> {
-        if in_loop_body(pd) {
-            return self.not_yet(
-                pd,
-                format!("the pointer `{name}` to `{sname}` declared inside a loop body"),
-            );
-        }
         if self.assigned.contains(name) {
             return self.not_yet(
                 pd,
