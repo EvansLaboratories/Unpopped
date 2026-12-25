@@ -104,8 +104,20 @@ fn what_is_not_the_plain_form_declines_by_name() {
             "4, 8 or 16",
         ),
         (
-            "__shared__ float s[4]; __pipeline_memcpy_async(s, a, 16, 4);",
-            "with 4 arguments",
+            "__shared__ float s[4]; __pipeline_memcpy_async(s, a, 16, 2);",
+            "zero-fill count",
+        ),
+        (
+            "__shared__ float s[4]; __pipeline_memcpy_async(s, a, 16, 20);",
+            "zero-fill count",
+        ),
+        (
+            "__shared__ float s[4]; int z = (int)a[0]; __pipeline_memcpy_async(s, a, 16, z);",
+            "zero-fill count",
+        ),
+        (
+            "__shared__ float s[4]; __pipeline_memcpy_async(s, a, 16, 4, 4);",
+            "with 5 arguments",
         ),
         (
             "__shared__ float s[4]; __pipeline_memcpy_async(out, a, 16);",
@@ -119,5 +131,28 @@ fn what_is_not_the_plain_form_declines_by_name() {
     ] {
         let e = lift(body).expect_err(body).to_string();
         assert!(e.contains(needle), "{body}: {e}");
+    }
+}
+
+/// The kernel with four floats, all 7.0 first, staged by one 16-byte copy whose trailing `zfill` bytes are zeroed.
+fn zero_filled(zfill: &str) -> String {
+    format!(
+        "__shared__ float s[4]; for (int i = 0; i < 4; ++i) s[i] = 7.0f; \
+         __pipeline_memcpy_async(&s[0], &a[4], 16, {zfill}); __pipeline_commit(); __pipeline_wait_prior(0); \
+         for (int i = 0; i < 4; ++i) out[i] = s[i];"
+    )
+}
+
+#[test]
+fn a_constant_zero_fill_reads_the_rest_and_zeroes_the_tail() {
+    for (zfill, want) in [
+        ("0", [5.0, 6.0, 7.0, 8.0]),
+        ("4", [5.0, 6.0, 7.0, 0.0]),
+        ("8", [5.0, 6.0, 0.0, 0.0]),
+        ("16", [0.0, 0.0, 0.0, 0.0]),
+        ("2 * sizeof(float)", [5.0, 6.0, 0.0, 0.0]),
+    ] {
+        let k = lift(&zero_filled(zfill)).unwrap_or_else(|e| panic!("{zfill}: {e}"));
+        assert_eq!(run(&k), want, "{zfill}");
     }
 }

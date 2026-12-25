@@ -159,10 +159,8 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(false);
         };
         if !op.is_empty() {
-            return self.not_yet(
-                lhs,
-                "a compound assignment to a vector in memory (operators on vector types are not C)",
-            );
+            self.vector_memory_compound((&p, index), op, (lhs, rhs), out)?;
+            return Ok(true);
         }
         let values = self.vector_value(rhs, (p.pointee, p.lanes))?;
         let places = self.lane_places(&p, index, lhs)?;
@@ -171,6 +169,45 @@ impl<'s, 't> Walker<'s, 't> {
             out.push(Stmt::Store { place, value });
         }
         Ok(true)
+    }
+
+    /// `p[i] op= rhs` of a vector in memory through the source's own `operator op=`: the lanes are loaded into locals, the operator runs
+    /// on them, and each lane is stored back. A decline by name when the source has no operator that fits.
+    fn vector_memory_compound(
+        &mut self,
+        (p, index): (&PtrVal, Option<Node<'_>>),
+        op: &str,
+        (lhs, rhs): (Node<'_>, Node<'_>),
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
+        let places = self.lane_places(p, index, lhs)?;
+        self.flush(out);
+        let mut ls = [0u32; 4];
+        for (l, place) in ls.iter_mut().zip(places.iter()) {
+            let loaded = self.new_local(p.pointee);
+            out.push(Stmt::Load {
+                local: loaded,
+                place: place.clone(),
+            });
+            *l = self.new_local(p.pointee);
+            out.push(Stmt::Let {
+                local: *l,
+                init: ScalarExpr::Local(loaded),
+            });
+        }
+        if !self.vector_compound(Sym::Vector(ls, p.pointee, p.lanes), op, rhs, out)? {
+            return self.not_yet(
+                lhs,
+                "a compound assignment to a vector in memory (operators on vector types are not C)",
+            );
+        }
+        for (place, l) in places.into_iter().zip(ls) {
+            out.push(Stmt::Store {
+                place,
+                value: ScalarExpr::Local(l),
+            });
+        }
+        Ok(())
     }
 
     /// Whether the source takes the address of `name` anywhere (`&name`, not followed by more identifier characters).
