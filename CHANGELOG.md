@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.1` — test: the multimem forms that refuse are pinned over every ElementKind (U24)
+
+`tests/kernel_multicast_refused_forms.rs` writes out the admitted list of `multimem.ld_reduce` and `multimem.red` (element and op) and compares it with the checker over every `ElementKind` and six ops, so admitting a new element or op, the 8-bit floating-point elements included, fails the test until a person edits the table. A mutation that admits `Fp8E5M2` for `ld_reduce` fails two of its tests. The statements carry no accumulation-precision or vector-width field, and the test destructures both without `..` so adding one fails to compile there. No library code changes.
+
+---
+
 ## `0.166.0` — **BREAKING**: `Frontend::new` names no math calls; `unpopped::lift::{unary_fn, binary_fn}` removed; `lift_elementwise` takes the tables (I1)
 
 The three `kiss-*` dev-dependencies (`kiss-ref-core`, `kiss-ops-vocab`, `kiss-classify-vocab`) move from 0.7.1 to 0.10.0 and the lock takes `tree-sitter` 0.27.3 (CireSnave 2026-12-24, "latest always"). Dev-dependencies only: nothing shipped changes. `cargo check --all-targets` on unpopped, unpopped-cpu-c and unpopped-convert compiles; tests are run in the PR.
