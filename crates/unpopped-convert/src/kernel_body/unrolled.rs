@@ -244,18 +244,23 @@ impl<'s, 't> Walker<'s, 't> {
                 .map(|x| wrap_to(ty, wrap_to(update_ty, x)));
             match next {
                 Some(x) if values.len() < MAX_TRIPS && x != v => v = x,
-                _ => {
-                    return self.not_yet(
-                        n,
-                        format!("a constant loop of more than {MAX_TRIPS} trips (or one that does not advance)"),
-                    );
-                }
+                _ => return self.endless_loop(n),
             }
         }
         if holds(v).is_none() {
             return Ok(None);
         }
         Ok(Some(values))
+    }
+
+    /// The refusal of a constant loop that runs past the trip limit or whose counter does not advance.
+    fn endless_loop<T>(&self, n: Node<'_>) -> R<T> {
+        self.not_yet(
+            n,
+            format!(
+                "a constant loop of more than {MAX_TRIPS} trips (or one that does not advance)"
+            ),
+        )
     }
 
     /// One copy of the body per counter value, the counter bound as a constant.
