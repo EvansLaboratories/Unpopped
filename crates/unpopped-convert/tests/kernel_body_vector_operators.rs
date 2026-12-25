@@ -149,3 +149,59 @@ fn an_operator_that_calls_itself_declines() {
     );
     assert!(e.contains("a recursive call to `operator+`"), "{e}");
 }
+
+const COMPOUND: &str = "\
+__device__ float2 operator-(float2 a) { return make_float2(-a.y, -a.x); }
+__device__ float2 operator*(float s, float2 a) { return make_float2(s * a.x, s * a.y); }
+__device__ float2 operator+(float2 a, float2 b) { return make_float2(a.x + b.x, a.y + b.y); }
+__device__ float2& operator+=(float2& a, const float2& b) { a.x += b.x; a.y += b.y; return a; }
+__device__ void operator-=(float2& a, float2 b) { a.x -= b.x; a.y -= b.y; }
+__device__ float2& operator*=(float2& a, float s) { a.x *= s; a.y *= s; return a; }
+";
+
+fn compound(body: &str) -> Result<KernelFn, KernelLiftError> {
+    lift(&format!(
+        "{COMPOUND}void k(float2* out, const float2* in) {{ {body} }}"
+    ))
+}
+
+#[test]
+fn compound_assignments_write_the_target() {
+    let k = compound(
+        "float2 s = make_float2(0.0f, 0.0f); for (int i = 0; i < 4; ++i) { s += in[i]; } out[0] = s; \
+         float2 t = in[3]; t -= in[0]; out[1] = t; t *= 2.0f; out[2] = t; t += t; out[3] = t;",
+    )
+    .expect("lifts");
+    let sum = (0..4).fold((0.0, 0.0), |a, i| (a.0 + input(i).0, a.1 + input(i).1));
+    let d = (input(3).0 - input(0).0, input(3).1 - input(0).1);
+    let want = [sum, d, (2.0 * d.0, 2.0 * d.1), (4.0 * d.0, 4.0 * d.1)];
+    assert_eq!(run(&k, 8), pairs(&want));
+}
+
+#[test]
+fn a_negated_vector_and_a_negated_scalar() {
+    // this `-a` swaps the lanes too, so a plain lane-wise negation would not pass
+    let k = compound("out[0] = -in[0]; out[1] = -1.0f * in[1] + -in[2];").expect("lifts");
+    let (a, b, c) = (input(0), input(1), input(2));
+    let want = [
+        (-a.1, -a.0),
+        (-b.0 - c.1, -b.1 - c.0),
+        (0.0, 0.0),
+        (0.0, 0.0),
+    ];
+    assert_eq!(run(&k, 8), pairs(&want));
+}
+
+#[test]
+fn a_compound_assignment_with_no_operator_still_declines() {
+    let e = declined(
+        "void k(float2* out, const float2* in) { float2 s = in[0]; s += in[1]; out[0] = s; }",
+    );
+    assert!(e.contains("a compound assignment to a whole vector"), "{e}");
+    // a by-value first parameter would not write `s`, so it is not taken as the compound operator
+    let e = declined(
+        "__device__ float2 operator+=(float2 a, float2 b) { return a; }\n\
+         void k(float2* out, const float2* in) { float2 s = in[0]; s += in[1]; out[0] = s; }",
+    );
+    assert!(e.contains("a compound assignment to a whole vector"), "{e}");
+}
