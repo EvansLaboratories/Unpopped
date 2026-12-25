@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.8` — refactor: smaller C-family walker functions (U39 slice F)
+
+`unpopped-convert`: `bind_param` becomes one method per parameter shape (buffer, vector buffer, scalar, texture, surface), the match on `PShape` kept exhaustive. `declaration` (71 code lines) hands the struct, `auto` and deduced or plain typed forms to three methods and is 38. `store_pointer` (62) moves its byte-region view into a method (47), `lift_preprocessed` (61) moves the walker's table setup into `seed_walker` (41), and `named_call` (61) moves the functional cast into `functional_cast` (45). `bind_call_params` hands its template constants and instance scope to two methods, `deduce_template` hands the per-parameter binding to `deduce_parameters`, `directive` hands `#pragma once` and function-like `#define` to `pass_through_directive`, and `counted_for` hands the step and direction choice to `counted_step`. No behaviour change: the 990 `unpopped-convert` tests pass and clippy is clean.
+
+---
+
 ## `0.166.7` — Added
 
 `unpopped-convert`: `__pipeline_memcpy_async` with a constant fourth (zero-fill) argument lifts to a `CopyAsync` that reads the rest and zero-fills the tail; a count that is not a constant or leaves part of an element declines by name.
