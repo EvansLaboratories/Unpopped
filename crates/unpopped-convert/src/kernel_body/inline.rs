@@ -432,7 +432,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// One parameter bound to one argument, in the caller's scope; the initialising `Let` goes to `out`.
-    fn bind_argument(
+    pub(super) fn bind_argument(
         &mut self,
         p: Node<'_>,
         arg: Node<'_>,
@@ -634,7 +634,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// The vector shape a parameter declaration is typed with (through the aliases in scope).
-    fn vector_parameter(&self, p: Node<'_>) -> Option<(E, u8)> {
+    pub(super) fn vector_parameter(&self, p: Node<'_>) -> Option<(E, u8)> {
         let written = text(p.child_by_field_name("type")?, self.src)
             .split_whitespace()
             .collect::<Vec<_>>()
