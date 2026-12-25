@@ -1,0 +1,3 @@
+kind: test: the multimem forms that refuse are pinned over every ElementKind (U24)
+---
+`tests/kernel_multicast_refused_forms.rs` writes out the admitted list of `multimem.ld_reduce` and `multimem.red` (element and op) and compares it with the checker over every `ElementKind` and six ops, so admitting a new element or op, the 8-bit floating-point elements included, fails the test until a person edits the table. A mutation that admits `Fp8E5M2` for `ld_reduce` fails two of its tests. The statements carry no accumulation-precision or vector-width field, and the test destructures both without `..` so adding one fails to compile there. No library code changes.
