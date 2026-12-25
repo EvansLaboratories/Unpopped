@@ -148,6 +148,7 @@ mod type_traits;
 mod union_pun;
 mod unrolled;
 mod vecmem;
+mod vector_operators;
 mod vector_values;
 mod vectors;
 mod wmma;

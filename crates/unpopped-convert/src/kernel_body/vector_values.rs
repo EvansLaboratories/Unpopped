@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Vector values that are built from other vector values (ROADMAP U19): `(x)`, a cast to the type the value already has,
-//! `c ? a : b`, and a call to a helper that returns a vector (one `return` is read in place; any other body is inlined).
+//! `c ? a : b`, `a + b` through the source's own
+//! operator (`vector_operators.rs`), and a call to a helper that returns a vector (one `return` is read in place; any other body is inlined).
 
 use super::inline::MAX_DEPTH;
 use super::returns::Returned;
@@ -22,6 +23,7 @@ impl<'s, 't> Walker<'s, 't> {
             "cast_expression" => self.same_vector_cast(n, shape),
             "conditional_expression" => self.vector_conditional(n, shape),
             "call_expression" => self.vector_helper_call(n, shape),
+            "binary_expression" => self.vector_operator(n, shape),
             _ => Ok(None),
         }
     }
