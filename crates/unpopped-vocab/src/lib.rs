@@ -68,6 +68,7 @@ pub mod layout_algebra;
 pub mod ops;
 pub mod plan;
 pub mod shape_expr;
+pub mod shape_expr_ext;
 pub mod sku;
 pub mod structure_key;
 pub mod target;
