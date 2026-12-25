@@ -179,19 +179,7 @@ impl<'s, 't> Walker<'s, 't> {
         n: Node<'_>,
         (elem, lanes): (E, u8),
     ) -> R<Vec<ScalarExpr>> {
-        if n.kind() == "identifier"
-            && let Some(Sym::VecAlloc(i, e, k)) = self.lookup(text(n, self.src))
-            && (e, k) == (elem, lanes)
-        {
-            return Ok(self.vecalloc_lanes(i, (e, k)));
-        }
-        if let Some(v) = self.vector_convert(n, (elem, lanes))? {
-            return Ok(v);
-        }
-        if let Some(v) = self.vector_pack(n, (elem, lanes))? {
-            return Ok(v);
-        }
-        if let Some(v) = self.vector_arith(n, (elem, lanes))? {
+        if let Some(v) = self.vector_value_derived(n, (elem, lanes))? {
             return Ok(v);
         }
         if n.kind() == "identifier" {
@@ -206,6 +194,35 @@ impl<'s, 't> Walker<'s, 't> {
         if n.kind() == "initializer_list" {
             return self.vector_brace_list(n, (elem, lanes));
         }
+        self.vector_value_composed(n, (elem, lanes))
+    }
+
+    /// A vector value read off a vector local, a conversion, a pack or an arithmetic form, if `n` is one.
+    fn vector_value_derived(
+        &mut self,
+        n: Node<'_>,
+        (elem, lanes): (E, u8),
+    ) -> R<Option<Vec<ScalarExpr>>> {
+        if n.kind() == "identifier"
+            && let Some(Sym::VecAlloc(i, e, k)) = self.lookup(text(n, self.src))
+            && (e, k) == (elem, lanes)
+        {
+            return Ok(Some(self.vecalloc_lanes(i, (e, k))));
+        }
+        if let Some(v) = self.vector_convert(n, (elem, lanes))? {
+            return Ok(Some(v));
+        }
+        if let Some(v) = self.vector_pack(n, (elem, lanes))? {
+            return Ok(Some(v));
+        }
+        if let Some(v) = self.vector_arith(n, (elem, lanes))? {
+            return Ok(Some(v));
+        }
+        Ok(None)
+    }
+
+    /// A vector value spelled as complex lanes, a composition or `make_<type>(...)`.
+    fn vector_value_composed(&mut self, n: Node<'_>, (elem, lanes): (E, u8)) -> R<Vec<ScalarExpr>> {
         if let Some(v) = self.complex_lanes(n, (elem, lanes))? {
             return Ok(v);
         }

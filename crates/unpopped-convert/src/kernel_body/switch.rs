@@ -114,22 +114,7 @@ fn collect_groups(body: Node<'_>) -> Option<Vec<Group<'_>>> {
             Some(v) => pending.push(v),
             None => pending_default = true,
         }
-        let mut k = case.walk();
-        let mut stmts: Vec<Node<'_>> = case
-            .named_children(&mut k)
-            .filter(|s| Some(*s) != value && s.kind() != "comment")
-            .collect();
-        // `case K: { ...; break; }` is the block's own statements
-        let braced = matches!(stmts.as_slice(), [only] if only.kind() == "compound_statement");
-        if let [only] = stmts.as_slice()
-            && braced
-        {
-            let mut b = only.walk();
-            stmts = only
-                .named_children(&mut b)
-                .filter(|s| s.kind() != "comment")
-                .collect();
-        }
+        let (stmts, braced) = case_statements(case, value);
         if stmts.is_empty() {
             continue;
         }
@@ -148,6 +133,27 @@ fn collect_groups(body: Node<'_>) -> Option<Vec<Group<'_>>> {
         return None;
     }
     Some(groups)
+}
+
+/// The statements of one `case`, comments aside, and whether they were a single braced block (`case K: { ...; break; }` is the
+/// block's own statements).
+fn case_statements<'t>(case: Node<'t>, value: Option<Node<'t>>) -> (Vec<Node<'t>>, bool) {
+    let mut k = case.walk();
+    let mut stmts: Vec<Node<'t>> = case
+        .named_children(&mut k)
+        .filter(|s| Some(*s) != value && s.kind() != "comment")
+        .collect();
+    let braced = matches!(stmts.as_slice(), [only] if only.kind() == "compound_statement");
+    if let [only] = stmts.as_slice()
+        && braced
+    {
+        let mut b = only.walk();
+        stmts = only
+            .named_children(&mut b)
+            .filter(|s| s.kind() != "comment")
+            .collect();
+    }
+    (stmts, braced)
 }
 
 /// Whether the group's last statement leaves the switch, so nothing falls through it.
