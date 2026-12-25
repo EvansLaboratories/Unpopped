@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.10` — add `RECOGNIZERS`, the list of idiom rules `read_hints` applies (I4 census)
+
+`unpopped-convert` now exports `RECOGNIZERS` and `Recognizer`: each rule `read_hints` applies (`#pragma unroll N`, vector type width), with a source fixture and the hint kinds it must give. A test reads every fixture twice and requires the same hints and spans, and that the list covers every kind the reader emits. This is a census of what the reader recognizes, not a round trip: no emitter in this tree prints hints. Additive. Verified by the new `hints` tests.
+
+---
+
 ## `0.166.9` — Added
 
 `unpopped-convert`: a thread-scope `cuda::pipeline` object (`make_pipeline`, `memcpy_async` of 4, 8 or 16 bytes, `producer_commit`, `consumer_wait`, `pipeline_consumer_wait_prior<N>`) lifts to the `CopyAsync`, `AsyncCommit` and `AsyncWait` statements the `__pipeline_*` calls already give; other scopes, shared state and roles decline by name.
