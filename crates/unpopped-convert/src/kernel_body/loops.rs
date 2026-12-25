@@ -370,6 +370,23 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(slo < tlo || shi > thi)
     }
 
+    /// The update's step and the direction it counts. A `!=` condition names no direction, so the update's decides: up
+    /// is tried first, then down (an unsigned counter never counts down).
+    fn counted_step(
+        &mut self,
+        upd: Node<'_>,
+        (name, ty): (&str, E),
+        (down, ne): (bool, bool),
+        assigned: &HashSet<String>,
+    ) -> R<Option<(ScalarExpr, bool)>> {
+        let step = self.for_step(upd, name, ty, down, assigned)?;
+        if ne && step.is_none() && int_range(ty).is_none_or(|(lo, _)| lo != 0) {
+            let step = self.for_step(upd, name, ty, true, assigned)?;
+            return Ok(step.map(|s| (s, true)));
+        }
+        Ok(step.map(|s| (s, down)))
+    }
+
     /// The pieces of `for (T i = a; i < b; i += s) body`, or `None` for any other shape.
     #[allow(
         clippy::type_complexity,
@@ -406,14 +423,8 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(None);
         }
         let assigned = self.loop_assigned(n);
-        let mut down = down;
         let after_start = self.hoisted.len();
-        let mut step = self.for_step(upd, &name, ty, down, &assigned)?;
-        if ne && step.is_none() && int_range(ty).is_none_or(|(lo, _)| lo != 0) {
-            down = true;
-            step = self.for_step(upd, &name, ty, down, &assigned)?;
-        }
-        let Some(step) = step else {
+        let Some((step, down)) = self.counted_step(upd, (&name, ty), (down, ne), &assigned)? else {
             return Ok(None);
         };
         self.require_invariant(b, &assigned)?;
