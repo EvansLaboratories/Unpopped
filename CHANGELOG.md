@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.28` — refactor
+
+Smaller key-derivation functions in `unpopped-vocab` (U39 slice N): `contraction_from_axes` and `derive_contraction` hand their checks to named helpers (`distinct_role_axes`, `role_extent`, `contracted_extent`, `designated_operands`, `spellable_orders`, `reject_reserved_dtypes`, `weight_block`, `derive_plain_contraction`, `derive_batched_contraction`). No behaviour change; every token is byte-identical.
+
+---
+
 ## `0.166.27` — refactor
 
 Smaller C emitter functions (U39 slices L and M): `function_text`, `collective`, `admit` and `launched_body` each hand a block to a named helper (`kernel_binary`, `local_spelling`, `collective_spec`, `admit_types`, `declare_thread_state`). No behaviour change.
