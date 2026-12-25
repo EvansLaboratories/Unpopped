@@ -15,6 +15,22 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.13` — test: conformance round 26 (mutation pass over struct copy, clone and brace initialisation in struct_copy.rs; U19)
+
+Conformance round 26: `kernel_body/struct_copy.rs` (`clone_struct`, `clone_array_field`, `copy_struct`, `copy_array`, `struct_value`/`struct_local_value`, `struct_reference`, `struct_declaration`, `init_field`, `init_array_field`). 23 mutants, all of which ran. The existing struct, bool-conversion, array-extent and vector-array suites leave 13 alive, and the new `kernel_body_struct_copy_edges.rs` (12 tests) kills all 13: the bool marking and the dimensions of a copied array field (two mutants), a struct-parameter array field copied into a local, the shape guard on a struct value, the by-kind refusal of a copy between same-named fields, a reference to a member struct, an initialised struct array declining, a pointer field's pointee check and its pinned offset, the length limit of an array brace list and the index each element is stored at, a two-dimensional array brace list declining, and the bool marking of a brace-initialised field and array field. 23 of 23 killed in all.
+
+Method: own sequential mutation script (not cargo-mutants), jobs=1, default per-worktree target dir.
+
+---
+
+## `0.166.12` — test: conformance round 25 (mutation pass over the member-call lifts in methods.rs; U19)
+
+Conformance round 25: `kernel_body/methods.rs` (the unqualified call inside a method, the functor call, `method_key`, `static_members`, `object_of`, `collect_methods`). 19 mutants; one did not compile, 18 ran. The existing suites (`kernel_body_methods`, `_functor_calls`, `_member_specialisations`, `_struct_operators`) leave 11 of the 18 alive, and the new `kernel_body_methods_implicit_this.rs` (8 tests) kills 7 of those: the unqualified sibling call at all (three mutants: disabled, no `this` lookup, any name taken for a method), a function of the same name winning over a sibling method, an `operator ()` spelled with a space or returning a reference (two mutants), and a struct inside a namespace. 14 of 18 killed in all. 4 survive: the two `flush` removals in the sibling and functor calls (equivalent, as far as I can tell: the statements they would flush are appended back in the same order by the caller, and two tests with effects in both operands of one expression still pass), `static_members` counting any storage class as `static`, and `collect_methods` keeping non-function members (neither observed by any lift I tried; not shown equivalent).
+
+Method: own sequential mutation script (not cargo-mutants), jobs=1, default per-worktree target dir.
+
+---
+
 ## `0.166.11` — refactor: smaller C-family walker functions (U39 slice G)
 
 `unpopped-convert`: `texture_read` (87 code lines) hands its texel-type check, the `tex1Dfetch` load and the sampled read to `check_texel_type`, `fetch_stmt` and `sample_stmt`; `inline_function` hands its callee checks to `check_inlinable`; `function` hands the kernel's assembly to `finish_kernel`; `identifier` hands a name with no symbol to `unbound_name` (the `Sym` match stays exhaustive); `fast_math_value` hands its argument conversion to `f32_arguments`. No behaviour change: the 1003 `unpopped-convert` tests pass and clippy is clean.
