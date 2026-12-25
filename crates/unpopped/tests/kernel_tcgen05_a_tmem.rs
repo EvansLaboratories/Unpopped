@@ -7,7 +7,7 @@ use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace};
 use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::{
     Block, KernelError, KernelFn, Major, OperandLayout, Place, Stmt, Swizzle, Tcgen05ATmem,
-    Tcgen05CollectorOp, check_kernel,
+    Tcgen05BlockScale, Tcgen05CollectorOp, Tcgen05ScaleKind, check_kernel,
 };
 use unpopped::oracle::kernel_eval::KernelTrap;
 use unpopped::oracle::kernel_launch::run_launch;
@@ -191,5 +191,140 @@ fn the_interpreter_refuses_both_by_name() {
             }
             other => panic!("{tag}: want a refusal by name, got {other:?}"),
         }
+    }
+}
+
+fn set_col(k: &mut KernelFn, col: i128) {
+    let Stmt::Tcgen05Mma { a_tmem, .. } = statement(k) else {
+        panic!("the product");
+    };
+    a_tmem.as_mut().expect("A from tensor memory").col = u(col);
+}
+
+/// The allocation must hold `col + 8` columns: a constant `col` outside that is refused, one that fits is admitted.
+#[test]
+fn a_constant_column_must_leave_eight_columns_inside_the_allocation() {
+    let mut low = product(Bf16);
+    set_col(&mut low, 1);
+    assert!(
+        refusal(&low).contains("inside the allocation"),
+        "col 1 of 8"
+    );
+
+    let mut far = product(Bf16);
+    set_col(&mut far, 1000);
+    assert!(refusal(&far).contains("inside the allocation"), "col 1000");
+
+    let mut negative = product(Bf16);
+    let Stmt::Tcgen05Mma { a_tmem, .. } = statement(&mut negative) else {
+        panic!("the product");
+    };
+    a_tmem.as_mut().expect("tmem A").col = ScalarExpr::ConstInt(-8, ElementKind::I32);
+    assert!(
+        refusal(&negative).contains("inside the allocation"),
+        "col -8"
+    );
+
+    let mut wide = product(Bf16);
+    wide.allocs[0] = decl("a", MemorySpace::Tensor, U32, 128 * 16);
+    set_col(&mut wide, 8);
+    check_kernel(&wide).expect("col 8 of 16");
+    set_col(&mut wide, 9);
+    assert!(
+        refusal(&wide).contains("inside the allocation"),
+        "col 9 of 16"
+    );
+
+    let mut runtime = product(Bf16);
+    let Stmt::Tcgen05Mma { a_tmem, .. } = statement(&mut runtime) else {
+        panic!("the product");
+    };
+    a_tmem.as_mut().expect("tmem A").col = ScalarExpr::Exec(ExecId::ThreadIdx(0));
+    check_kernel(&runtime).expect("a column that is not a constant is the emitter's bound");
+}
+
+#[test]
+fn the_a_place_must_be_index_zero_of_the_same_allocation() {
+    let mut other = product(Bf16);
+    let Stmt::Tcgen05Mma { a, .. } = statement(&mut other) else {
+        panic!("the product");
+    };
+    *a = Place::Alloc {
+        alloc: 0,
+        index: u(4),
+    };
+    assert!(
+        refusal(&other).contains("index 0 of its own allocation"),
+        "index 4"
+    );
+
+    let mut elsewhere = product(Bf16);
+    let Stmt::Tcgen05Mma { a, .. } = statement(&mut elsewhere) else {
+        panic!("the product");
+    };
+    *a = at(1);
+    assert!(
+        refusal(&elsewhere).contains("index 0 of its own allocation"),
+        "another allocation"
+    );
+}
+
+/// The three refusals no other test reached: a block-scaled product, an f16 accumulator, a `d_lane` other than 0.
+#[test]
+fn block_scaled_f16_accumulator_and_lane_offset_forms_are_refused() {
+    let mut scaled = product(Bf16);
+    let Stmt::Tcgen05Mma { block_scale, .. } = statement(&mut scaled) else {
+        panic!("the product");
+    };
+    *block_scale = Some(Tcgen05BlockScale {
+        kind: Tcgen05ScaleKind::Mxf8f6f4,
+        vec: 1,
+        scale_ty: ElementKind::F8E8M0,
+        sfa: 0,
+        sfa_col: u(0),
+        sfa_id: 0,
+        sfb: 0,
+        sfb_col: u(0),
+        sfb_id: 0,
+        k: 32,
+        sfa_128_lane: false,
+    });
+    assert!(refusal(&scaled).contains("block-scaled"), "block-scaled");
+
+    let mut f16_acc = product(Bf16);
+    f16_acc.allocs[2] = decl("d", MemorySpace::Tensor, U32, 128 * 8);
+    let Stmt::Tcgen05Mma { acc, .. } = statement(&mut f16_acc) else {
+        panic!("the product");
+    };
+    *acc = F16;
+    assert!(
+        refusal(&f16_acc).contains("f32 accumulator"),
+        "f16 accumulator"
+    );
+
+    let mut lane = product(Bf16);
+    let Stmt::Tcgen05Mma { d_lane, .. } = statement(&mut lane) else {
+        panic!("the product");
+    };
+    *d_lane = 16;
+    assert!(refusal(&lane).contains("m other than 128"), "d_lane 16");
+}
+
+/// `Discard` is the instruction's default: spelling it does not turn a runnable product into an NVIDIA-only one.
+#[test]
+fn an_explicit_default_usage_is_not_refused_by_the_interpreter() {
+    let mut k = product(Bf16);
+    k.allocs[0] = decl("a", MemorySpace::Shared, Bf16, 128 * 16);
+    let Stmt::Tcgen05Mma {
+        a_tmem,
+        collector_a,
+        ..
+    } = statement(&mut k)
+    else {
+        panic!("the product");
+    };
+    (*a_tmem, *collector_a) = (None, Some(Tcgen05CollectorOp::Discard));
+    if let Err(KernelTrap::Unsupported(why)) = run_launch(&k, &mut []) {
+        assert!(!why.contains(".collector"), "refused as a usage: {why}");
     }
 }
