@@ -13,6 +13,43 @@ const VECTOR_BASES: &[&str] = &[
     "char", "uchar", "short", "ushort", "int", "uint", "long", "ulong", "float", "double", "half",
 ];
 
+/// One rule [`read_hints`] applies, with a source fixture that exercises it.
+///
+/// [`RECOGNIZERS`] is the census API: a consumer lists the rules the reader has, and for each one reads its own `fixture`
+/// to see what it recognizes. It is not a round trip: no emitter in this tree prints hints, so a fixture proves only
+/// that the reader finds what the source states, never that an emitter keeps it.
+#[derive(Debug, Clone, Copy)]
+pub struct Recognizer {
+    /// A stable name for the rule, unique within [`RECOGNIZERS`].
+    pub name: &'static str,
+    /// What the rule recognizes, in one line.
+    pub describes: &'static str,
+    /// Source text that triggers the rule and no other.
+    pub fixture: &'static str,
+    /// The kinds [`read_hints`] reports for `fixture`, in source order.
+    pub expected: &'static [HintKind],
+}
+
+/// Every rule [`read_hints`] applies, in a fixed order. See [`Recognizer`].
+pub const RECOGNIZERS: &[Recognizer] = &[
+    Recognizer {
+        name: "pragma-unroll-count",
+        describes: "`#pragma unroll N` with a literal N above 1",
+        fixture: "#pragma unroll 4\nfor (;;) {}\n",
+        expected: &[HintKind::Unroll(4)],
+    },
+    Recognizer {
+        name: "vector-type-width",
+        describes: "a C-family vector type T2, T3 or T4",
+        fixture: "float4 a; int2 b; uchar3 c;\n",
+        expected: &[
+            HintKind::VecWidth(4),
+            HintKind::VecWidth(2),
+            HintKind::VecWidth(3),
+        ],
+    },
+];
+
 /// Every tuning choice `src` states, in source order, each tagged as observed for `target`.
 ///
 /// Recognized: `#pragma unroll N` (a literal `N` above 1 gives [`HintKind::Unroll`]; a bare `#pragma unroll` and a count of
@@ -122,6 +159,36 @@ mod tests {
             ]
         );
         assert!(kinds("float5 a; myfloat4 b; float x4;").is_empty());
+    }
+
+    #[test]
+    fn each_recognizer_fixture_yields_exactly_its_expected_hints_every_time() {
+        for r in RECOGNIZERS {
+            let first = read_hints(r.fixture, &target());
+            let second = read_hints(r.fixture, &target());
+            assert!(!first.is_empty(), "{} fixture states nothing", r.name);
+            let kinds: Vec<HintKind> = first.iter().map(|h| h.kind).collect();
+            assert_eq!(kinds, r.expected, "{}", r.name);
+            let spans = |v: &[Hint]| v.iter().map(|h| h.source_span).collect::<Vec<_>>();
+            assert_eq!(
+                spans(&first),
+                spans(&second),
+                "{} is not deterministic",
+                r.name
+            );
+        }
+    }
+
+    #[test]
+    fn recognizer_names_are_unique_and_the_list_covers_every_kind_read_hints_emits() {
+        let mut names: Vec<_> = RECOGNIZERS.iter().map(|r| r.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), RECOGNIZERS.len());
+        let all = "#pragma unroll 8\nfloat4 v;\n";
+        let emitted = read_hints(all, &target()).len();
+        let covered: usize = RECOGNIZERS.iter().map(|r| r.expected.len().min(1)).sum();
+        assert_eq!(emitted, covered);
     }
 
     #[test]

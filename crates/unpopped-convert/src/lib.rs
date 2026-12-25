@@ -51,7 +51,7 @@ mod dispatch_index;
 mod entry_model;
 mod finish;
 mod hints;
-pub use hints::read_hints;
+pub use hints::{RECOGNIZERS, Recognizer, read_hints};
 mod kernel_body;
 mod multi;
 use finish::{finished, reject_markers};
