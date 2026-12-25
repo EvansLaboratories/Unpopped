@@ -361,34 +361,43 @@ impl<'s, 't> Walker<'s, 't> {
                 });
                 Ok(Sym::Scalar(local, e, Fixed::No))
             }
-            Some(sz) => {
-                let dims = self.field_dims(&sz, &f.more, at)?;
-                let n = self.array_count(&dims, path, at)?;
-                if self.launch.is_none() {
-                    return self.not_yet(
-                        at,
-                        format!(
-                            "the array field `{path}` without a launch (use `lift_kernel_launched`)"
-                        ),
-                    );
-                }
-                self.allocs.push(AllocDecl::new(
-                    path,
-                    MemorySpace::Private,
-                    e,
-                    Extent::Static(n),
-                ));
-                let alloc = u32::try_from(self.allocs.len() - 1).unwrap_or(u32::MAX);
-                if boolean {
-                    self.bools.allocs.insert(alloc);
-                }
-                if dims.len() > 1 {
-                    self.alloc_dims.insert(alloc, dims);
-                }
-                self.zero_fill(alloc, e, n, at, out)?;
-                Ok(Sym::Alloc(alloc, e))
-            }
+            Some(sz) => self.new_array_field(f, (&sz, e), path, at, out),
         }
+    }
+
+    /// An array field: one `Private` allocation of the whole extent, zero-filled, with the dimensions kept for a multi-index read.
+    fn new_array_field(
+        &mut self,
+        f: &FieldDef,
+        (sz, e): (&ArrSize, E),
+        path: &str,
+        at: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<Sym> {
+        let boolean = self.is_bool_name(&f.ty);
+        let dims = self.field_dims(sz, &f.more, at)?;
+        let n = self.array_count(&dims, path, at)?;
+        if self.launch.is_none() {
+            return self.not_yet(
+                at,
+                format!("the array field `{path}` without a launch (use `lift_kernel_launched`)"),
+            );
+        }
+        self.allocs.push(AllocDecl::new(
+            path,
+            MemorySpace::Private,
+            e,
+            Extent::Static(n),
+        ));
+        let alloc = u32::try_from(self.allocs.len() - 1).unwrap_or(u32::MAX);
+        if boolean {
+            self.bools.allocs.insert(alloc);
+        }
+        if dims.len() > 1 {
+            self.alloc_dims.insert(alloc, dims);
+        }
+        self.zero_fill(alloc, e, n, at, out)?;
+        Ok(Sym::Alloc(alloc, e))
     }
 
     /// The extent of every dimension of an array field.
