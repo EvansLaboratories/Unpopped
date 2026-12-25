@@ -261,10 +261,17 @@ pub enum LiftProvenance {
 
 /// Lift a grid-stride elementwise CUDA kernel's body into an [`OpDef`] named
 /// `name`, accepting `dtypes`. See the module docs for the recognized idiom.
+///
+/// `unary_fn` and `binary_fn` map a call's name in the source language to the IR op it computes, or `None` (the lift then
+/// refuses the call as unrecognized). The core names no language's math spellings: the caller supplies them, as a
+/// `unpopped_convert::Frontend` does through `with_intrinsics`. Map a fast-math variant (`__expf`) to `None`, not to the
+/// accurate op: lifting it would strip a numerics-changing choice silently.
 pub fn lift_elementwise(
     src: &str,
     name: &str,
     dtypes: &[ElementKind],
+    unary_fn: fn(&str) -> Option<UnaryOp>,
+    binary_fn: fn(&str) -> Option<BinaryOp>,
 ) -> Result<Lifted, LiftError> {
     if !src.contains("__global__") {
         return Err(LiftError::NotAKernel);
@@ -288,7 +295,7 @@ pub fn lift_elementwise(
         }
     }
     let (rhs, idx_var) = extract_store(src).ok_or(LiftError::NotElementwise)?;
-    let mut p = Parser::new(&rhs, &idx_var)?;
+    let mut p = Parser::new(&rhs, &idx_var, unary_fn, binary_fn)?;
     let body = p.parse_expr()?;
     p.expect_end()?;
     let n_inputs = p.max_input.map_or(0, |m| m + 1);
@@ -423,15 +430,24 @@ struct Parser {
     pos: usize,
     idx_var: String,
     max_input: Option<u8>,
+    unary_fn: fn(&str) -> Option<UnaryOp>,
+    binary_fn: fn(&str) -> Option<BinaryOp>,
 }
 
 impl Parser {
-    fn new(rhs: &str, idx_var: &str) -> Result<Self, LiftError> {
+    fn new(
+        rhs: &str,
+        idx_var: &str,
+        unary_fn: fn(&str) -> Option<UnaryOp>,
+        binary_fn: fn(&str) -> Option<BinaryOp>,
+    ) -> Result<Self, LiftError> {
         Ok(Self {
             toks: tokenize(rhs)?,
             pos: 0,
             idx_var: idx_var.to_string(),
             max_input: None,
+            unary_fn,
+            binary_fn,
         })
     }
 
@@ -570,62 +586,71 @@ impl Parser {
             if !self.eat(&Tok::RParen) {
                 return Err(LiftError::Unrecognized("unmatched '(' in call".into()));
             }
-            let op = binary_fn(name)
+            let op = (self.binary_fn)(name)
                 .ok_or_else(|| LiftError::Unrecognized(format!("call '{name}(_,_)'")))?;
             Ok(ScalarExpr::Binary(op, Box::new(a), Box::new(b)))
         } else {
             if !self.eat(&Tok::RParen) {
                 return Err(LiftError::Unrecognized("unmatched '(' in call".into()));
             }
-            let op = unary_fn(name)
+            let op = (self.unary_fn)(name)
                 .ok_or_else(|| LiftError::Unrecognized(format!("call '{name}(_)'")))?;
             Ok(ScalarExpr::Unary(op, Box::new(a)))
         }
     }
 }
 
-/// CUDA unary math intrinsic → [`UnaryOp`], or `None` (unrecognized → residue).
-///
-/// `__expf` / `__logf` are deliberately absent: they are CUDA's fast-math
-/// approximations, and the shared lowering spells `Exp`/`Log` as the accurate
-/// `expf`/`logf`. Lifting them to `Exp`/`Log` would strip a numerics-changing
-/// optimization silently (`docs/idiom-lifting-design.md` §2, rule 2), so they
-/// refuse until an `Approx` qualifier can carry the source's choice.
-pub fn unary_fn(name: &str) -> Option<UnaryOp> {
-    Some(match name {
-        "expf" => UnaryOp::Exp,
-        "logf" => UnaryOp::Log,
-        "sqrtf" | "__fsqrt_rn" => UnaryOp::Sqrt,
-        "rsqrtf" => UnaryOp::Rsqrt,
-        "fabsf" | "fabs" | "abs" => UnaryOp::Abs,
-        "tanhf" => UnaryOp::Tanh,
-        "sinf" => UnaryOp::Sin,
-        "cosf" => UnaryOp::Cos,
-        "floorf" => UnaryOp::Floor,
-        "ceilf" => UnaryOp::Ceil,
-        "truncf" => UnaryOp::Trunc,
-        "exp2f" => UnaryOp::Exp2,
-        _ => return None,
-    })
-}
-
-/// CUDA binary math intrinsic → [`BinaryOp`], or `None`. Note `fmaxf`/`fminf`
-/// are IEEE NaN-**suppressing** ([`BinaryOp::FmaxIeee`]/`FminIeee`), distinct
-/// from the NaN-propagating `Max`/`Min`.
-pub fn binary_fn(name: &str) -> Option<BinaryOp> {
-    Some(match name {
-        "fmaxf" | "fmax" => BinaryOp::FmaxIeee,
-        "fminf" | "fmin" => BinaryOp::FminIeee,
-        "pow" | "powf" => BinaryOp::Pow,
-        "atan2f" => BinaryOp::Atan2,
-        "copysignf" => BinaryOp::Copysign,
-        _ => return None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tests' stand-in for a CUDA frontend's tables: the core ships none.
+    fn lift_elementwise(
+        src: &str,
+        name: &str,
+        dtypes: &[ElementKind],
+    ) -> Result<Lifted, LiftError> {
+        super::lift_elementwise(src, name, dtypes, cuda_unary, cuda_binary)
+    }
+
+    /// CUDA unary math intrinsic → [`UnaryOp`], or `None` (unrecognized → residue).
+    ///
+    /// `__expf` / `__logf` are deliberately absent: they are CUDA's fast-math
+    /// approximations, and the shared lowering spells `Exp`/`Log` as the accurate
+    /// `expf`/`logf`. Lifting them to `Exp`/`Log` would strip a numerics-changing
+    /// optimization silently (`docs/idiom-lifting-design.md` §2, rule 2), so they
+    /// refuse until an `Approx` qualifier can carry the source's choice.
+    fn cuda_unary(name: &str) -> Option<UnaryOp> {
+        Some(match name {
+            "expf" => UnaryOp::Exp,
+            "logf" => UnaryOp::Log,
+            "sqrtf" | "__fsqrt_rn" => UnaryOp::Sqrt,
+            "rsqrtf" => UnaryOp::Rsqrt,
+            "fabsf" | "fabs" | "abs" => UnaryOp::Abs,
+            "tanhf" => UnaryOp::Tanh,
+            "sinf" => UnaryOp::Sin,
+            "cosf" => UnaryOp::Cos,
+            "floorf" => UnaryOp::Floor,
+            "ceilf" => UnaryOp::Ceil,
+            "truncf" => UnaryOp::Trunc,
+            "exp2f" => UnaryOp::Exp2,
+            _ => return None,
+        })
+    }
+
+    /// CUDA binary math intrinsic → [`BinaryOp`], or `None`. Note `fmaxf`/`fminf`
+    /// are IEEE NaN-**suppressing** ([`BinaryOp::FmaxIeee`]/`FminIeee`), distinct
+    /// from the NaN-propagating `Max`/`Min`.
+    fn cuda_binary(name: &str) -> Option<BinaryOp> {
+        Some(match name {
+            "fmaxf" | "fmax" => BinaryOp::FmaxIeee,
+            "fminf" | "fmin" => BinaryOp::FminIeee,
+            "pow" | "powf" => BinaryOp::Pow,
+            "atan2f" => BinaryOp::Atan2,
+            "copysignf" => BinaryOp::Copysign,
+            _ => return None,
+        })
+    }
 
     const F32: &[ElementKind] = &[ElementKind::F32];
 

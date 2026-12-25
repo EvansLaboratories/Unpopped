@@ -24,6 +24,10 @@ fn parse_slang(src: &str) -> Option<tree_sitter::Tree> {
 }
 
 /// Slang: `numthreads` compute kernels, `output`/`input{K}` buffers (`out` and `in` are HLSL keywords).
+#[path = "../tests/support/cuda_math.rs"]
+mod cuda_math;
+
+/// Carries CUDA's math spellings (the control for the test that a frontend's own tables are read): `Frontend::new` names none.
 const SLANG: Frontend = Frontend::new(
     "slang",
     "numthreads",
@@ -31,7 +35,8 @@ const SLANG: Frontend = Frontend::new(
     "output",
     "input",
     parse_slang,
-);
+)
+.with_intrinsics(cuda_math::cuda_unary, cuda_math::cuda_binary);
 
 const F32: &[ElementKind] = &[ElementKind::F32];
 

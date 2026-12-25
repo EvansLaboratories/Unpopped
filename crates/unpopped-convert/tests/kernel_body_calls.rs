@@ -18,7 +18,11 @@ fn parse(src: &str) -> Option<tree_sitter::Tree> {
     p.parse(src, None)
 }
 
-const C: Frontend = Frontend::new("c", "void", &[], "out", "in", parse);
+#[path = "support/cuda_math.rs"]
+mod cuda_math;
+
+const C: Frontend = Frontend::new("c", "void", &[], "out", "in", parse)
+    .with_intrinsics(cuda_math::cuda_unary, cuda_math::cuda_binary);
 
 fn one_thread(src: &str) -> Result<KernelFn, KernelLiftError> {
     lift_kernel_launched(&C, src, "k", LaunchShape::new([1, 1, 1], [1, 1, 1]))
