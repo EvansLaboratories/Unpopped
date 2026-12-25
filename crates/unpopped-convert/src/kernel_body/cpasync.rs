@@ -233,14 +233,14 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// A constant integer argument of a pipeline call.
-    fn pipeline_constant(&mut self, n: Node<'_>) -> R<Option<i128>> {
+    pub(super) fn pipeline_constant(&mut self, n: Node<'_>) -> R<Option<i128>> {
         let mark = self.hoisted.len();
         let e = self.expr(n)?.0;
         self.hoisted.truncate(mark);
         Ok(self.launch_fold(&e))
     }
 
-    fn pipeline_wait(&mut self, call: Node<'_>, n: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
+    pub(super) fn pipeline_wait(&mut self, call: Node<'_>, n: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
         let Some(pending) = self
             .pipeline_constant(n)?
             .and_then(|v| u32::try_from(v).ok())
@@ -254,7 +254,7 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(())
     }
 
-    fn pipeline_copy(
+    pub(super) fn pipeline_copy(
         &mut self,
         call: Node<'_>,
         [dst, src, size]: [Node<'_>; 3],

@@ -98,6 +98,7 @@ mod calls_math;
 mod class_templates;
 mod complex;
 mod cpasync;
+mod cuda_pipeline;
 mod declarations;
 mod deduce;
 mod deduce_vector;
@@ -496,6 +497,8 @@ struct Walker<'s, 't> {
     layout_stores: std::collections::BTreeMap<u32, usize>,
     /// Names of block groups in scope (`cg::thread_block b = cg::this_thread_block();`): handles with no IR of their own.
     groups: HashSet<String>,
+    /// Names of thread-scope `cuda::pipeline` objects in scope (`cuda::pipeline<cuda::thread_scope_thread> p = cuda::make_pipeline();`): handles with no IR of their own.
+    pipelines: HashSet<String>,
     /// Warp tiles in scope (`cg::thread_block_tile<32> w = cg::tiled_partition<32>(block);`) with their width.
     tiles: HashMap<String, u32>,
     /// Matrix fragments in scope (`wmma::fragment<...> a;`), by name (`wmma.rs`).
@@ -550,6 +553,7 @@ impl<'s, 't> Walker<'s, 't> {
             compute: E::I32,
             assigned: HashSet::new(),
             groups: HashSet::new(),
+            pipelines: HashSet::new(),
             tiles: HashMap::new(),
             frags: HashMap::new(),
             alloc_dims: HashMap::new(),
