@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.20` — Added
+
+`docs/return-before-barrier.md` states per target what a `Return` before a `Block` barrier means (the checker admits it, the oracle traps `BarrierMismatch`, the serial C declines by name, and the CUDA and SPIR-V/GLSL choices belong to their emitter lanes). One new test runs a single divergent-`Return` kernel through the checker, the oracle and the serial C. No checker change.
+
+---
+
 ## `0.166.19` — Added
 
 A row reduction with a per-column weight (RMS norm's gamma, `input(1)` broadcast over rows) is pinned: the op oracle and the lifted kernel agree within the documented tolerance, and reading every input from the first buffer turns the test red. ROADMAP I5 now names the three gaps still open (block-dequant read-through `View`, mixed-dtype `Contraction`, `Access::Attention`) and no longer says it waits on the groupshared ruling, which X4 recorded as answered; the stale "Groupshared / cooperative scope call" decision row is removed.
