@@ -80,7 +80,7 @@ use tree_sitter::{Node, Tree};
 use unpopped::ir::{BinaryOp, Expr, OpDef, ReduceOp, ScalarExpr, UnaryOp};
 use unpopped::lift::{LiftError, LiftProvenance, Lifted};
 use unpopped::resource_map::ResourceMap;
-use unpopped_vocab::ElementKind;
+use unpopped_vocab::{ElementKind, TargetId};
 
 /// What a source language contributes to lifting — everything that is NOT the
 /// CST walk.
@@ -151,6 +151,11 @@ pub struct Frontend {
     /// How this language's entry point differs from "a function whose parameters are the buffers" (Slang: file-scope resources and
     /// semantic parameters), or `None` (the default, and CUDA's). [`Frontend::with_entry_model`] sets it.
     pub entry_model: Option<EntryModelFn>,
+    /// The target this frontend's sources are tuned for, or `None` (the default). With one, every lift reads the tuning the
+    /// source states (`#pragma unroll N`, a vector width: [`read_hints`]) into [`Lifted::hints`], each tagged as observed for
+    /// this target. Advisory only: the op, and what any emitter prints for it, is the same with or without one.
+    /// [`Frontend::with_hint_target`] sets it.
+    pub hint_target: Option<TargetId>,
 }
 
 /// [`Frontend::new`]'s default one-argument math table: no call is a known math op.
@@ -186,6 +191,7 @@ impl Frontend {
             unary_fn: no_unary,
             binary_fn: no_binary,
             entry_model: None,
+            hint_target: None,
         }
     }
 
@@ -194,6 +200,15 @@ impl Frontend {
     pub const fn with_entry_model(self, entry_model: EntryModelFn) -> Self {
         Self {
             entry_model: Some(entry_model),
+            ..self
+        }
+    }
+
+    /// This frontend with the target its sources are tuned for, so a lift reports the tuning it reads ([`Frontend::hint_target`]).
+    #[must_use]
+    pub const fn with_hint_target(self, target: TargetId) -> Self {
+        Self {
+            hint_target: Some(target),
             ..self
         }
     }
@@ -261,7 +276,7 @@ pub fn lift_elementwise_with(
 ) -> Result<Lifted, LiftError> {
     let tree = prepared(fe, src)?;
     let names = Names::resolve(fe, resources)?;
-    lift_store(&tree, src, name, dtypes, &names).map(|l| finished(l, resources))
+    lift_store(&tree, src, name, dtypes, &names).map(|l| finished(l, resources, (fe, src)))
 }
 
 /// Lift a grid-stride / dispatch elementwise kernel that **stores several outputs** (ROADMAP U67).
@@ -319,9 +334,13 @@ pub fn lift_elementwise_multi(
         bodies.push((Expr(if mask { predicate_of(e) } else { e }), *dt));
     }
     let n_inputs = w.max_input.map_or(0, |m| m + 1);
-    Ok(Lifted::inferred(
-        OpDef::elementwise_multi_hetero(name, n_inputs, dtypes, bodies),
-        n_inputs,
+    Ok(finish::hinted(
+        Lifted::inferred(
+            OpDef::elementwise_multi_hetero(name, n_inputs, dtypes, bodies),
+            n_inputs,
+        ),
+        fe,
+        src,
     ))
 }
 
@@ -412,7 +431,7 @@ pub fn lift_reduction_with(
 ) -> Result<Lifted, LiftError> {
     let tree = prepared(fe, src)?;
     let names = Names::resolve(fe, resources)?;
-    lift_reduce_store(&tree, src, name, dtypes, &names).map(|l| finished(l, resources))
+    lift_reduce_store(&tree, src, name, dtypes, &names).map(|l| finished(l, resources, (fe, src)))
 }
 
 /// Lift a **scan** (prefix cumulative) into an [`OpDef`]: the naive inclusive-forward loop, an
@@ -447,7 +466,7 @@ pub fn lift_scan_with(
 ) -> Result<Lifted, LiftError> {
     let tree = prepared(fe, src)?;
     let names = Names::resolve(fe, resources)?;
-    lift_scan_store(&tree, src, name, dtypes, &names).map(|l| finished(l, resources))
+    lift_scan_store(&tree, src, name, dtypes, &names).map(|l| finished(l, resources, (fe, src)))
 }
 
 /// Lift a kernel of unknown op-class: elementwise, then reduction, then scan
