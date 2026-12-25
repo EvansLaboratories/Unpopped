@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.14` — refactor: smaller C-family walker functions (U39 slice H)
+
+`unpopped-convert`: `new_field` hands the array-field form to `new_array_field`, `lift_reduce_store` hands the Sum-or-Mean decision to `op_with_divisor`, and `constant_trips` takes one `Trip` value instead of five loose ones. No behaviour change: the `unpopped-convert` tests pass and clippy is clean.
+
+`docs/options-u54-reverse-barriers.md` states why reverse mode refuses barriers (adjoint accumulation, reversed phase order, the forward values a phase needs) and three options, with a recommendation. No code change.
+
+---
+
 ## `0.166.13` — test: conformance round 26 (mutation pass over struct copy, clone and brace initialisation in struct_copy.rs; U19)
 
 Conformance round 26: `kernel_body/struct_copy.rs` (`clone_struct`, `clone_array_field`, `copy_struct`, `copy_array`, `struct_value`/`struct_local_value`, `struct_reference`, `struct_declaration`, `init_field`, `init_array_field`). 23 mutants, all of which ran. The existing struct, bool-conversion, array-extent and vector-array suites leave 13 alive, and the new `kernel_body_struct_copy_edges.rs` (12 tests) kills all 13: the bool marking and the dimensions of a copied array field (two mutants), a struct-parameter array field copied into a local, the shape guard on a struct value, the by-kind refusal of a copy between same-named fields, a reference to a member struct, an initialised struct array declining, a pointer field's pointee check and its pinned offset, the length limit of an array brace list and the index each element is stored at, a two-dimensional array brace list declining, and the bool marking of a brace-initialised field and array field. 23 of 23 killed in all.
