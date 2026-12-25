@@ -240,7 +240,12 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(self.launch_fold(&e))
     }
 
-    pub(super) fn pipeline_wait(&mut self, call: Node<'_>, n: Node<'_>, out: &mut Vec<Stmt>) -> R<()> {
+    pub(super) fn pipeline_wait(
+        &mut self,
+        call: Node<'_>,
+        n: Node<'_>,
+        out: &mut Vec<Stmt>,
+    ) -> R<()> {
         let Some(pending) = self
             .pipeline_constant(n)?
             .and_then(|v| u32::try_from(v).ok())
