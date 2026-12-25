@@ -1,0 +1,3 @@
+kind: refactor: smaller C-family walker functions (U39 slice G)
+---
+`unpopped-convert`: `texture_read` (87 code lines) hands its texel-type check, the `tex1Dfetch` load and the sampled read to `check_texel_type`, `fetch_stmt` and `sample_stmt`; `inline_function` hands its callee checks to `check_inlinable`; `function` hands the kernel's assembly to `finish_kernel`; `identifier` hands a name with no symbol to `unbound_name` (the `Sym` match stays exhaustive); `fast_math_value` hands its argument conversion to `f32_arguments`. No behaviour change: the 1003 `unpopped-convert` tests pass and clippy is clean.
