@@ -7,6 +7,7 @@
 use super::wgmma::{MAX_DESCRIPTOR_OFFSET, check_layout, check_tile, is_mn_major};
 use super::{Scope, check_expr};
 use crate::exec::{Extent, MemorySpace};
+use crate::ir::ScalarExpr;
 use crate::kernel::{
     KernelError, KernelFn, OperandLayout, Place, Stmt, Tcgen05BlockScale, Tcgen05ScaleKind,
     TmemShape,
@@ -160,7 +161,7 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
             k,
             t,
             (*ab, *acc, *m, *d_lane),
-            (a_layout, block_scale.is_some()),
+            (a, a_layout, block_scale.is_some()),
             sc,
         )?;
     } else {
@@ -200,7 +201,7 @@ fn check_a_tmem(
     k: &KernelFn,
     t: &crate::kernel::Tcgen05ATmem,
     (ab, acc, m, d_lane): (ElementKind, ElementKind, u32, u32),
-    (a_layout, scaled): (&OperandLayout, bool),
+    (a, a_layout, scaled): (&Place, &OperandLayout, bool),
     sc: &Scope,
 ) -> Result<(), KernelError> {
     if !matches!(ab, ElementKind::F16 | ElementKind::Bf16) || acc != ElementKind::F32 {
@@ -222,12 +223,37 @@ fn check_a_tmem(
             "a tensor-memory A in an allocation that is not U32 words",
         ));
     }
-    check_int(k, &t.col, sc)
+    if !matches!(a, Place::Alloc { alloc, index: ScalarExpr::ConstInt(0, _) } if *alloc == t.alloc)
+    {
+        return Err(refuse(
+            "a tensor-memory A whose place is not index 0 of its own allocation",
+        ));
+    }
+    check_int(k, &t.col, sc)?;
+    check_a_columns(k, t)
 }
 
 /// The two-block form (`.cta_group::2`, ROADMAP U85): the shapes of PTX ISA 9.5 Tables 50 and 65, a launch whose
 /// clusters hold an even number of blocks, no one-block product in the same kernel, and then every operand rule of
 /// the one-block form applied to **one block's share** (`m / 2` rows of `A`, `n / 2` columns of `B`).
+/// A constant column must leave the 8 columns of a 16-element row inside the allocation; any other expression is the
+/// emitter's bound, see [`crate::kernel::Tcgen05ATmem`].
+fn check_a_columns(k: &KernelFn, t: &crate::kernel::Tcgen05ATmem) -> Result<(), KernelError> {
+    let ScalarExpr::ConstInt(col, _) = &t.col else {
+        return Ok(());
+    };
+    let columns = match k.allocs[t.alloc as usize].extent {
+        Extent::Static(n) => i128::from(n / 128),
+        _ => return Ok(()),
+    };
+    if *col < 0 || *col + 8 > columns {
+        return Err(refuse(
+            "a tensor-memory A whose columns (column to column + 8) are not inside the allocation",
+        ));
+    }
+    Ok(())
+}
+
 fn check_mma_pair(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     let Stmt::Tcgen05MmaPair {
         n,
