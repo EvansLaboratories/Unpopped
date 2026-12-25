@@ -178,10 +178,6 @@ fn a_moving_valueless_or_foreign_local_is_declined_by_name_over_two_byte_members
     assert!(e.contains("declared without a value"), "{e}");
     let e = t("void k(T3* y, T3* o, int s) { T3 a; T3* p = &a; o[0] = p[0]; }");
     assert!(e.contains("the address of something"), "{e}");
-    let e = t(
-        "void k(T3* y, T3* o, int s) { for (int i = 0; i < s; ++i) { T3* p = y + i; o[0] = p[0]; } }",
-    );
-    assert!(e.contains("declared inside a loop body"), "{e}");
     // the control lifts
     let src = format!("{T3}void k(T3* y, T3* o, int s) {{ T3* p = y + 1; o[0] = p[0]; }}");
     let mut args = [buf(&[0; 24]), buf(&[0; 24]), KernelArg::Int(1)];

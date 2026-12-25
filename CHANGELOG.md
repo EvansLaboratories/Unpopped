@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.6` — Changed
+
+`unpopped-convert`: a pointer-to-struct local declared inside a loop body now lifts (it is fixed at its declaration each iteration); one re-pointed after its declaration still declines.
+
+---
+
 ## `0.166.5` — test: conformance round 24 (mutation pass over the __hfma and __hfma2 lifts; U19)
 
 Conformance round 24: the `__hfma` and `__hfma2` lifts (`half_fma` in `calls_half.rs`, `vector_fma` in `vecmem.rs`, and the `__hfma2` arm of `packed_elem`). 20 seeded mutants; the existing `kernel_body_half_fma.rs` alone leaves 6 of them alive, and the new `kernel_body_half_fma_edges.rs` (5 tests) kills those 6: a float argument accepted by `__hfma`, the two-different-16-bit-types refusal wherever the odd one sits (three mutants), the argument count of `__hfma2`, and the lane type of an `__hfma2` read straight through `__low2float`/`__high2float`. 17 of 20 killed in all. 2 are equivalent in the oracle: an `a * b + c` in place of the `Fma` (the oracle works at f64 and rounds once per statement, so 11-bit-significand products and their sum are exact there; the fused-versus-unfused difference is the emitter's, and the existing tie cases pin the single rounding at 16 bits), once for the scalar and once for the packed form. 1 is not killed: giving `__hfma` the result type `F16` whatever its arguments are; no consumer I tried (`__bfloat162float`, `__hadd` with a bfloat16 operand) observes the tag.
