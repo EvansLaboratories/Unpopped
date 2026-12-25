@@ -66,6 +66,11 @@ impl<'s, 't> Walker<'s, 't> {
             prologue.append(&mut block.0);
             block.0 = prologue;
         }
+        Ok(self.finish_kernel(name, block))
+    }
+
+    /// The kernel the walk built: its parameters, locals and allocations taken from the walker, the roles refined from use.
+    fn finish_kernel(&mut self, name: &str, block: Block) -> KernelFn {
         let (params, locals, compute) = (
             std::mem::take(&mut self.params),
             std::mem::take(&mut self.locals),
@@ -76,7 +81,7 @@ impl<'s, 't> Walker<'s, 't> {
         if let Some(l) = self.launch.take() {
             k = k.with_launch(l);
         }
-        Ok(k.with_allocs(std::mem::take(&mut self.allocs)))
+        k.with_allocs(std::mem::take(&mut self.allocs))
     }
 
     /// The element of a parameter's type: whether it is `void` (an untyped byte buffer), its vector type through the aliases in
