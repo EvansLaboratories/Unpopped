@@ -15,7 +15,7 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
-## `0.166.15` — feat: the experimental Tuple (0x0D) and Select (0x0E) shape expressions (board 740)
+## `0.166.15` — feat: the experimental Tuple (0x0D) and Select (0x0E) shape expressions
 
 `unpopped_vocab::shape_expr_ext` holds `ExtShape` (a core `ShapeExpr`, a `Tuple` of shapes, or a `Select` of two shapes on `value op constant`), its canonical codec (`encode_ext_shape`, `decode_ext_shape`: tag `0x0D` with a `u8` count and `u16`-length-prefixed children, tag `0x0E` with an op byte, a length-prefixed `DimExpr`, an inline `i64` constant and two length-prefixed branches; at most eight `Tuple` and `Select` levels, an op byte outside `0..=5` and any malformed blob a typed `ExtDecline`) and `eval_ext_shape` (only the chosen branch is evaluated; a gap anywhere in a tuple, or in a `Select`'s compared value, is a surfaced gap). The result is a `ShapeValue`, so a tuple cannot be taken for a flat shape. The core `ShapeExpr`, `encode_shape` and `decode_shape` are unchanged and still decline both tags. Additive. KISS-OPS-6.20-0013 and -0014 (KISS#907), registry owner Unpopped.
 

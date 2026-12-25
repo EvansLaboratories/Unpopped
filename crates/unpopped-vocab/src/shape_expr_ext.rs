@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The experimental shape-expression constructors `Tuple` (`0x0D`) and `Select` (`0x0E`) of KISS-Ops §6.20-0013 and
-//! §6.20-0014, entered through the umbrella extension registry with Unpopped as owner (board 740).
+//! §6.20-0014, entered through the umbrella extension registry with Unpopped as owner.
 //!
 //! They are **not core**. [`crate::shape_expr::ShapeExpr`], [`crate::shape_expr::encode_shape`] and
 //! [`crate::shape_expr::decode_shape`] are unchanged: a core encoder never emits `0x0D` or `0x0E`, and the core decoder

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The experimental `Tuple` (`0x0D`) and `Select` (`0x0E`) shape expressions (KISS-OPS-6.20-0013, -0014, board 740).
+//! The experimental `Tuple` (`0x0D`) and `Select` (`0x0E`) shape expressions (KISS-OPS-6.20-0013, -0014).
 
 use unpopped_vocab::shape_expr::{
     Axis, CodecDecline, DimExpr, DimValue, Extent, ShapeDecline, ShapeExpr, decode_shape,
