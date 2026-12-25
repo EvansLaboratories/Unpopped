@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.7` — Added
+
+`unpopped-convert`: `__pipeline_memcpy_async` with a constant fourth (zero-fill) argument lifts to a `CopyAsync` that reads the rest and zero-fills the tail; a count that is not a constant or leaves part of an element declines by name.
+
+---
+
 ## `0.166.6` — Changed
 
 `unpopped-convert`: a pointer-to-struct local declared inside a loop body now lifts (it is fixed at its declaration each iteration); one re-pointed after its declaration still declines.

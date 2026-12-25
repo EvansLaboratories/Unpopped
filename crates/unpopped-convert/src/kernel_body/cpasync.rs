@@ -6,7 +6,9 @@
 //! - `cp.async.cg.shared.global.L2::128B [%d], [%s], N, %n` (the **fill-zero** form): `valid` = `%n` bytes / element size, so
 //!   a zero count reads nothing and zero-fills.
 //! - `__pipeline_memcpy_async(dst, src, 4|8|16)`, `__pipeline_commit()` and `__pipeline_wait_prior(N)` are the same three
-//!   statements (the plain `cp.async.ca` copy); the zero-fill fourth argument declines.
+//!   statements (the plain `cp.async.ca` copy); a constant fourth argument (`zfill`, the trailing bytes of the destination to zero) reads
+//!   `size - zfill` bytes and zero-fills the rest, as `valid` does; one that is not a constant, exceeds the size, or leaves a part of an
+//!   element declines.
 //! - `{ .reg .pred p; setp.ne.b32 p, %k, 0; @p cp.async... [%d], [%s], N; }` (the **no-fill** form): `If(%k != 0)` around the
 //!   copy, so a false predicate leaves the destination untouched.
 
@@ -194,10 +196,40 @@ impl<'s, 't> Walker<'s, 't> {
             }
             ("__pipeline_wait_prior", [n]) => self.pipeline_wait(call, *n, out),
             ("__pipeline_memcpy_async", [dst, src, size]) => {
-                self.pipeline_copy(call, [*dst, *src, *size], out)
+                self.pipeline_copy(call, [*dst, *src, *size], None, out)
+            }
+            ("__pipeline_memcpy_async", [dst, src, size, zfill]) => {
+                self.pipeline_copy(call, [*dst, *src, *size], Some(*zfill), out)
             }
             _ => self.not_yet(call, format!("a `{callee}` with {} arguments", args.len())),
         })
+    }
+
+    /// The `valid` element count of a copy of `bytes` whose last `zfill` bytes are zeroed: `None` for zero (a plain copy). A count that is
+    /// not a constant, is above `bytes`, or does not leave a whole number of `esize` elements declines by name.
+    fn pipeline_valid(
+        &mut self,
+        call: Node<'_>,
+        zfill: Node<'_>,
+        (bytes, esize): (i64, i64),
+    ) -> R<Option<ScalarExpr>> {
+        let z = self
+            .pipeline_constant(zfill)?
+            .and_then(|v| i64::try_from(v).ok())
+            .filter(|z| (0..=bytes).contains(z) && (bytes - z) % esize == 0);
+        match z {
+            Some(0) => Ok(None),
+            Some(z) => Ok(Some(ScalarExpr::ConstInt(
+                i128::from((bytes - z) / esize),
+                E::I32,
+            ))),
+            None => self.not_yet(
+                call,
+                format!(
+                    "a `__pipeline_memcpy_async` whose zero-fill count is not a constant from 0 to {bytes} that leaves whole {esize}-byte elements"
+                ),
+            ),
+        }
     }
 
     /// A constant integer argument of a pipeline call.
@@ -226,6 +258,7 @@ impl<'s, 't> Walker<'s, 't> {
         &mut self,
         call: Node<'_>,
         [dst, src, size]: [Node<'_>; 3],
+        zfill: Option<Node<'_>>,
         out: &mut Vec<Stmt>,
     ) -> R<()> {
         let Some(bytes @ (4 | 8 | 16)) = self
@@ -239,6 +272,10 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let (alloc, dp, buffer, sp) = self.cp_async_endpoints(call, dst, src)?;
         let (elem, esize) = self.cp_async_elem(call, alloc, bytes)?;
+        let valid = match zfill {
+            None => None,
+            Some(z) => self.pipeline_valid(call, z, (bytes, esize))?,
+        };
         out.append(&mut self.hoisted);
         out.push(Stmt::CopyAsync {
             dst: Place::Alloc {
@@ -251,7 +288,7 @@ impl<'s, 't> Walker<'s, 't> {
                 elem,
             },
             elems: u32::try_from(bytes / esize).unwrap_or(0),
-            valid: None,
+            valid,
             cache: CacheHint::All,
             l2_prefetch: None,
         });
