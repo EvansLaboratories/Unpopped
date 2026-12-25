@@ -10,6 +10,9 @@ use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use unpopped::kernel::{
     Block, BufferRole, CollectiveKind, KernelFn, LocalDecl, Param, Place, Stmt, check_kernel,
 };
+use unpopped::oracle::TypedBuffer;
+use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap};
+use unpopped::oracle::kernel_launch::run_launch;
 use unpopped_cpu_c::CpuC;
 use unpopped_vocab::ElementKind;
 
@@ -85,4 +88,67 @@ fn a_return_before_a_subgroup_collective_is_refused() {
         result: 1,
         scope: Scope::Subgroup,
     });
+}
+
+/// One kernel, three answers (ROADMAP U41): threads below 3 `Return`, then every thread meets a block barrier and stores.
+fn divergent_return_then_barrier(returning: bool) -> KernelFn {
+    let mut body = Vec::new();
+    if returning {
+        body.push(Stmt::If {
+            cond: ScalarExpr::Binary(
+                BinaryOp::CmpLt,
+                Box::new(tid()),
+                Box::new(ScalarExpr::ConstInt(3, ElementKind::U32)),
+            ),
+            then: Block(vec![Stmt::Return]),
+            els: Block(vec![]),
+        });
+    }
+    body.push(Stmt::barrier(Scope::Block));
+    body.push(Stmt::Store {
+        place: Place::Logical {
+            buffer: 0,
+            coords: vec![tid()],
+        },
+        value: ScalarExpr::ConstInt(1, I32),
+    });
+    KernelFn::new(
+        "divergent_return",
+        I32,
+        vec![Param::buffer("out", I32, BufferRole::ReadWrite, Some(1))],
+        vec![],
+        Block(body),
+    )
+    .with_launch(LaunchShape::new([4, 1, 1], [1, 1, 1]))
+}
+
+fn out_args() -> Vec<KernelArg> {
+    vec![KernelArg::Buffer(TypedBuffer::new(
+        I32,
+        vec![4],
+        vec![1],
+        vec![0; 16],
+    ))]
+}
+
+#[test]
+fn the_checker_admits_the_oracle_traps_and_the_serial_c_refuses_one_divergent_return() {
+    let with = divergent_return_then_barrier(true);
+    let without = divergent_return_then_barrier(false);
+    // the checker admits both
+    assert_eq!(check_kernel(&with), Ok(()));
+    assert_eq!(check_kernel(&without), Ok(()));
+    // the oracle: the control runs; the returned threads strand their peers at the barrier
+    run_launch(&without, &mut out_args()).expect("control: every thread arrives");
+    assert_eq!(
+        run_launch(&with, &mut out_args()),
+        Err(KernelTrap::BarrierMismatch)
+    );
+    // the serial C: the control lowers; the return is refused by name
+    assert!(CpuC.lower_kernel(&without).is_ok());
+    let err = CpuC.lower_kernel(&with).expect_err("refused");
+    assert!(
+        format!("{err:?}").contains("a Return in a kernel that has a Barrier"),
+        "{err:?}"
+    );
 }
