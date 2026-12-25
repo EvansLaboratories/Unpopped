@@ -18,8 +18,8 @@ use super::{Val, store_val};
 use crate::exec::{ExecId, MemorySpace};
 use crate::ir::ScalarExpr;
 use crate::kernel::{
-    Place, Stmt, Tcgen05BlockScale, Tcgen05Compress, Tcgen05CpShape, Tcgen05CpUnpack,
-    Tcgen05Reduce, Tcgen05ScaleKind, TmemShape,
+    Place, Stmt, Tcgen05BlockScale, Tcgen05CollectorOp, Tcgen05Compress, Tcgen05CpShape,
+    Tcgen05CpUnpack, Tcgen05Reduce, Tcgen05ScaleKind, TmemShape,
 };
 use unpopped_vocab::ElementKind;
 
@@ -331,7 +331,9 @@ impl Machine<'_> {
         else {
             unreachable!("tcgen05_mma is called for a Tcgen05Mma");
         };
-        if a_tmem.is_some() || collector_a.is_some() {
+        // `Some(Discard)` spells the instruction's default, so it runs as `None` does.
+        let usage = collector_a.is_some_and(|op| op != Tcgen05CollectorOp::Discard);
+        if a_tmem.is_some() || usage {
             return Err(KernelTrap::Unsupported(
                 "tcgen05.mma with A in tensor memory or a .collector::a usage (NVIDIA only; the interpreter does not run it)",
             ));

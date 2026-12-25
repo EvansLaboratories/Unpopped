@@ -1137,7 +1137,9 @@ pub enum Tcgen05ScaleKind {
 /// of `.kind::f16` (`F16` or `Bf16` operands, an `F32` accumulator), row-major, not block-scaled and not negated through
 /// a layout. Each lane holds one row of `A`, its 16 elements packed two to a 32-bit column, K ascending, the even element
 /// in the low half (one source: CUTLASS `mma_traits_sm100_frag.hpp`, `tmem_frg` with a 16-bit value in a 16-bit
-/// storage; the PTX ISA text states no packing for a 16-bit `A`). The allocation must be at least `col + 8` columns.
+/// storage; the PTX ISA text states no packing for a 16-bit `A`). The allocation must be at least `col + 8` columns: the
+/// checker refuses a constant `col` outside that, and takes any other expression as the emitter's bound. The statement's
+/// `a` place must be index 0 of the same allocation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tcgen05ATmem {
     /// The `Tensor` allocation (index into [`KernelFn::allocs`]) holding `A`.
@@ -1149,7 +1151,9 @@ pub struct Tcgen05ATmem {
 /// The collector-buffer usage of `A` in a [`Stmt::Tcgen05Mma`] (`.collector::a::fill`, `::use`, `::lastuse`, `::discard`,
 /// PTX ISA 9.5 9.7.18.10.10.1). It is a hint about a buffer that caches `A`: `Fill` reads `A` into it, `Use` reads it from
 /// there (a previous `Fill` must still be valid), `LastUse` reads it and then lets it go, `Discard` lets it go. No form of
-/// `Tcgen05Mma` here is `.ws`; the `.ws` collector forms are not built (ROADMAP U117).
+/// `Tcgen05Mma` here is `.ws`; the `.ws` collector forms are not built (ROADMAP U117). The checker applies no shape
+/// restriction to the usage: it is admitted on every non-`.ws` shape the statement admits, and `Discard` is the default,
+/// so `Some(Discard)` and `None` are one instruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tcgen05CollectorOp {
     /// `.collector::a::fill`.
