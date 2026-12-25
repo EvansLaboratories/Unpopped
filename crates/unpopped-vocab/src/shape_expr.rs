@@ -332,7 +332,7 @@ pub fn encode_dim(e: &DimExpr) -> Vec<u8> {
     out
 }
 
-fn push_dim(e: &DimExpr, out: &mut Vec<u8>) {
+pub(crate) fn push_dim(e: &DimExpr, out: &mut Vec<u8>) {
     match e {
         DimExpr::Extent(operand, axis) => {
             out.push(TAG_EXTENT);
@@ -441,7 +441,7 @@ fn take_dim(bytes: &[u8]) -> Result<(DimExpr, &[u8]), CodecDecline> {
 }
 
 /// Read a `u16` LE definite-length-prefixed child expression.
-fn take_child(bytes: &[u8]) -> Result<(DimExpr, &[u8]), CodecDecline> {
+pub(crate) fn take_child(bytes: &[u8]) -> Result<(DimExpr, &[u8]), CodecDecline> {
     if bytes.len() < 2 {
         return Err(CodecDecline::Truncated);
     }
