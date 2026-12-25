@@ -1,3 +1,0 @@
-kind: feat: reverse mode through barriers in the barrier-uniform subset (U54)
----
-`unpopped_autodiff::reverse` admits a top-level `Barrier` in a launch of one block of one dimension when each float `Shared` or `Global` allocation is stored at `threadIdx.x` in phases before every phase that loads it. The sweep crosses the same barriers backwards and adds to those adjoints with atomics, so the order of the additions is unspecified. Any other barrier is refused by name with the allocation that breaks the shape. Additive: no public type changes. `tests/reverse_barriers.rs` compares the gradient of a tiled neighbour product and a tiled dot with finite differences on four threads; dropping the reversed barrier or making the adjoint add non-atomic turns both red.
