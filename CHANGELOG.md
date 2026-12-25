@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.25` — refactor
+
+Smaller C-family walker functions (U39 slice K): `counted_for` hands its bound checks to `counted_limit`, and `constant_trips` hands its refusal to `endless_loop`. No behaviour change.
+
+---
+
+## `0.166.24` — feat
+
+A block-scaled weight accumulation policy for contractions (I5): an F32 activation times an I8 or U8 weight with a shared F32 scale per block of K, in the oracle and the plan gate. The kernel lift still declines it by name. Additive.
+
+---
+
 ## `0.166.23` — docs
 
 A design note for float activations times packed weights (I5): the oracle meaning, the read-through View, and the first test and mutant.

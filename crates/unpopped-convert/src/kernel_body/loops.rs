@@ -405,12 +405,7 @@ impl<'s, 't> Walker<'s, 't> {
         &mut self,
         n: Node<'n>,
     ) -> R<Option<(String, E, ScalarExpr, ScalarExpr, ScalarExpr, Node<'n>)>> {
-        let (Some(init), Some(cond), Some(upd), Some(body)) = (
-            n.child_by_field_name("initializer"),
-            n.child_by_field_name("condition"),
-            n.child_by_field_name("update"),
-            n.child_by_field_name("body"),
-        ) else {
+        let Some((init, cond, upd, body)) = for_parts(n) else {
             return Ok(None);
         };
         let Some((name, ty, a)) = self.for_init(init)? else {
@@ -446,13 +441,36 @@ impl<'s, 't> Walker<'s, 't> {
         else {
             return Ok(None);
         };
-        self.require_invariant(b, &assigned)?;
+        let counter = Counter {
+            name: &name,
+            ty,
+            down,
+            ne,
+        };
+        let Some(be) = self.counted_limit((b, op), &counter, (&a, &assigned), after_start)? else {
+            return Ok(None);
+        };
+        Ok(Some((name, ty, a, be, step, body)))
+    }
+
+    /// The exclusive upper (lower) limit of a counted loop's bound `b`, or `None` where the general path must run the loop: a bound
+    /// that reads memory, an unsigned comparison that is not the counter's, a bound that may wrap, or a `!=` loop both of whose ends
+    /// are known now. `start` is the counter's first value, `assigned` what the loop body assigns.
+    fn counted_limit(
+        &mut self,
+        (b, op): (Node<'_>, &str),
+        counter: &Counter<'_>,
+        (start, assigned): (&ScalarExpr, &HashSet<String>),
+        after_start: usize,
+    ) -> R<Option<ScalarExpr>> {
+        let (ty, down, ne) = (counter.ty, counter.down, counter.ne);
+        self.require_invariant(b, assigned)?;
         let (be, bt) = self.expr(b)?;
         // a bound or step that reads memory is read again on every iteration, which a `For` does not do: the general path does
         if self.hoisted.len() > after_start {
             return Ok(None);
         }
-        if self.compares_unsigned(ty, bt, b, down, &a)? {
+        if self.compares_unsigned(ty, bt, b, down, start)? {
             return Ok(None);
         }
         if self.bound_may_wrap(ty, bt, &be, b)? {
@@ -461,10 +479,19 @@ impl<'s, 't> Walker<'s, 't> {
         let be = self.convert(be, bt, ty, b)?;
         // a `!=` loop whose start and bound are both known now is left to the constant-loop path, which runs it as C does and
         // declines one that never ends; the IR's stop-when-past refinement is only for bounds known at run time
-        if ne && self.launch_fold(&a).is_some() && self.launch_fold(&be).is_some() {
+        if ne && self.launch_fold(start).is_some() && self.launch_fold(&be).is_some() {
             return Ok(None);
         }
-        let be = exclusive_limit(op, be, ty);
-        Ok(Some((name, ty, a, be, step, body)))
+        Ok(Some(exclusive_limit(op, be, ty)))
     }
+}
+
+/// A `for` statement's initializer, condition, update and body, or `None` when any of the four is absent.
+fn for_parts(n: Node<'_>) -> Option<(Node<'_>, Node<'_>, Node<'_>, Node<'_>)> {
+    Some((
+        n.child_by_field_name("initializer")?,
+        n.child_by_field_name("condition")?,
+        n.child_by_field_name("update")?,
+        n.child_by_field_name("body")?,
+    ))
 }
