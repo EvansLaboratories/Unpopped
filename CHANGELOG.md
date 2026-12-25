@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.22` — Added
+
+`Frontend::with_hint_target(target)` makes every lift of that frontend report the tuning its source states (`#pragma unroll N`, a vector width) in `Lifted::hints`, each tagged as observed for the target. The default is no target, so every existing lift is unchanged; hints are advisory and the op is identical with and without one. ROADMAP I1 is marked built.
+
+---
+
 ## `0.166.21` — Changed
 
 Smaller C-family walker functions (U39 slice J): `collect_groups` reads each case through `case_statements`; `vector_value` hands its derived and composed forms to `vector_value_derived` and `vector_value_composed`; the preprocessor `operand` reads `defined` through `defined`. A pure move; the lifted IR is unchanged.
