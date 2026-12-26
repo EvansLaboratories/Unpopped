@@ -319,7 +319,36 @@ pub fn contract_with_exactness(
     // Skip a cell whose dtype has no FKC §5 base-dtype spelling — an unbindable
     // contract would corrupt the planner's honest miss signal (§4.3).
     let dtype = fkc_dtype(key.dtype)?;
+    if withheld_by_shape(op, key) {
+        return None;
+    }
+    let adv = advertise(op, key, dtype)?;
+    let mut s = emit_head(&adv, kernel, backend);
+    emit_accept(&adv, &mut s);
+    emit_caps_cost(&adv, &mut s, backend);
+    emit_precision(&adv, &mut s, measured);
+    s.push_str("```\n");
+    Some(s)
+}
 
+/// What a cell advertises: the op and its structure key, the FKC dtype spelling, the `op_kind` / `fused_op` line, and the
+/// facts the sections of the contract read.
+struct Advert<'a> {
+    op: &'a OpDef,
+    key: &'a StructureKey,
+    dtype: &'static str,
+    op_line: String,
+    is_fusion: bool,
+    recipe_carrying: bool,
+    out_u8: bool,
+    gather: Option<GatherAdvert>,
+    pattern: Option<PatternNode>,
+    recipe: Option<String>,
+}
+
+/// Whether the cell is one the contract withholds for what its shape cannot say honestly: multi-output, an address-affecting view,
+/// a base offset, a scatter, or a flipped or baked-broadcast operand.
+fn withheld_by_shape(op: &OpDef, key: &StructureKey) -> bool {
     // Increment-1 MULTI-OUTPUT honest miss (typed, no contract; the kernel still
     // generates + works AOT — the cmp/bitwise/Coord precedent). Read against
     // Fuel's actual sources, a multi-output elementwise op has no advertisable
@@ -343,7 +372,7 @@ pub fn contract_with_exactness(
     // (a forest pattern, or a per-output split). Guarded up front so the wrong
     // single-output pattern is never emitted.
     if op.n_outputs() > 1 {
-        return None;
+        return true;
     }
 
     // Item-01 LAYOUT-VIEW honest miss (typed, no contract; the kernel still
@@ -376,7 +405,7 @@ pub fn contract_with_exactness(
     // is NOT address-affecting (identity linear map) and still advertises
     // normally — the derived `body`-over-inputs pattern is exactly correct there.
     if crate::plan::op_has_addressing_view(op) {
-        return None;
+        return true;
     }
 
     // BASE_OFFSET honest miss (typed, no contract; the kernel still generates +
@@ -394,9 +423,181 @@ pub fn contract_with_exactness(
     // that guard — this up-front check is the contract-level gate for EVERY
     // offsetted op (dual-gated with the pattern miss, like the other classes).
     if crate::plan::op_has_offset(op) {
-        return None;
+        return true;
     }
 
+    // Increment-6 SCATTER: STILL an unconditional honest miss (the WRITE-side
+    // guard is NOT lifted, unlike the read-side gather guard above). Re-verified
+    // against Fuel's ACTUAL sources this round; the u32 keying is resolved but
+    // insufficient — three independent, source-grounded blockers remain, EACH
+    // fatal on its own:
+    //   1. **scatter (pure Assign) / bincount / AtomicMax/Min → NO Fuel op_kind.**
+    //      `fuel-ir/dispatch.rs` names ONLY `OpKind::{IndexSelect, Gather, IndexAdd,
+    //      ScatterAdd}` — there is NO bare `Scatter`, NO `Bincount`/`Histogram`, and
+    //      NO scatter-reduce (amax/amin/prod) kind. Net-new vocabulary, a separate
+    //      future negotiation.
+    //   2. **scatter_add / index_add → OPERAND-ARITY mismatch (the decisive new
+    //      finding).** Fuel's `ScatterAdd`/`IndexAdd` key is a FOUR-operand tuple
+    //      `[T, U32, T, T]` — (`base`, U32 `indices`, `src`, `passthrough(base)`
+    //      out); `fuel-ir/dispatch.rs:375` "Inputs (base, indices, src)",
+    //      `fkc/cpu_link.rs` key `[T, U32, T, T]`. Baracuda's scatter_add is
+    //      IN-PLACE accumulation (`out += updates`): 2 inputs (updates=src, index)
+    //      + an in-place output that DOUBLES as `base` — its honest per-operand
+    //      accept tuple is `[T, U32, T]` (3 slots). Fabricating a separate `base`
+    //      INPUT to reach 4 slots would misdescribe the kernel ABI (a dishonest
+    //      accept block). The assembled key can NOT equal Fuel's — a structural
+    //      mismatch, not a spelling gap.
+    //   3. **Determinism (unchanged, still an independent blocker for the FP path).**
+    //      Fuel wires `ScatterAdd`/`IndexAdd` for FLOAT dtypes only (`cpu_link.rs`:
+    //      f32/f64/bf16/f16); a float atomic-add scatter is run-to-run
+    //      nondeterministic, and an honest advert would set `determinism:
+    //      nondeterministic`, which by `fkc/validate.rs` Rule 9 obligates a coupled
+    //      `precision.bit_stable_on_same_hardware: false` + `audited: true` block
+    //      Baracuda does not yet author. (Baracuda's deterministic base for the FP
+    //      cell is the gather-sum reformulation, whose entry_point does compute
+    //      scatter_add semantics — but reasons 2's arity mismatch blocks it anyway.)
+    // So NO contract for ANY scatter/scatter_add/index_add/bincount — the honest
+    // miss the ramp-#5 conclusion reached, now on firmer (arity + op_kind) ground.
+    if crate::plan::op_has_scatter(op) {
+        return true;
+    }
+
+    // Item-01 / Item-03 LAYOUT-HONESTY honest miss (typed, no contract; the
+    // kernel still generates + runs AOT — the multi-output / view / gather
+    // precedent). Two per-operand memory-layout facts the emitted five-flag
+    // `LayoutSpec` (Fuel `fkc/schema.rs`) CANNOT state truthfully, so the cell is
+    // WITHHELD rather than advertised with a layout LIE (the one-directional
+    // safety rule: understating is safe, overstating is not):
+    //
+    //   1. FLIPPED (reverse-stride) operand. The Elementwise schedule has NO
+    //      flipped gate (`crate::plan`, unlike the RowReduce/Scan/Window/RowSort
+    //      emitters which assert `!flipped`), so the generated kernel reads the
+    //      axis FORWARD (`in{k}[i]`) — it does NOT implement the reversed cell its
+    //      structure key names. `reverse_strides` is a single accepted|rejected
+    //      flag with no "reads-reversed" spelling, and the kernel does not read
+    //      reversed anyway, so the only honest posture is to withhold. (Every
+    //      EMITTED contract therefore truthfully carries `reverse_strides:
+    //      rejected`, and the `accept.structure_key` token no longer contradicts
+    //      the layout block.)
+    //
+    //   2. BAKED-BROADCAST operand. A `Contiguity::Broadcast` operand's stride-0
+    //      mask is BAKED into the kernel (fully-broadcast → hoisted `in{k}[0]`,
+    //      cuda.rs; partial → its bcast-axis stride terms are compile-time dropped
+    //      by `offset_expr`), so the kernel CANNOT walk a contiguous/strided
+    //      tensor in that slot. Fuel's tri-state has no `broadcast_stride0:
+    //      required` spelling, so the baked-broadcast fact is UNSPEAKABLE — an
+    //      honest miss (e.g. a broadcast bias-add cell yields `None`). EXCEPTION:
+    //      the ONE Broadcast-class operand we DO advertise (Model-A's deliverable)
+    //      is the U32 gather / index_select INDEX operand — its layout is emitted
+    //      truthfully by `layout_spec` (`contiguous: required`), not withheld,
+    //      because the "broadcast" over the non-gathered axes is the DEFINITION of
+    //      index_select, not a caller-varying tensor layout.
+    //
+    // Verified against the real emitter (cuda.rs `offset_expr` / the fully-
+    // broadcast hoist) + `classify_contiguity` (structure_key.rs), 2026-07-08.
+    {
+        // The gather's index operand is exempt from the broadcast-withhold rule (a
+        // 1-D index's stride-0 broadcast over the non-gathered axes is the DEFINITION
+        // of index_select/embedding, not a caller-varying layout). Read the operand
+        // off the read-index roles — NOT `gather_advert` — so it exempts BOTH a u32
+        // op_kind gather AND a non-u32 recipe-carrying index_select.
+        let gather_index = crate::plan::gather_of(&op.read_index)
+            .map(|(_, index_operand, ..)| index_operand as usize);
+        for i in 0..key.n_operands as usize {
+            let o = key.operands[i];
+            if o.flipped {
+                return true;
+            }
+            if o.contig == Contiguity::Broadcast && Some(i) != gather_index {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The `op_kind:` or `fused_op:` line for a cell: a gather's primitive, a single op's primitive spelling (or a comparison's), a fusion's
+/// name, or the recipe-carrying name; `None` when the cell has no honest spelling. `kind` is the op count, whether the result is a
+/// byte, and whether the recipe path applies.
+fn op_line_of(
+    op: &OpDef,
+    gather: &Option<GatherAdvert>,
+    pattern: &Option<PatternNode>,
+    kind: (usize, bool, bool),
+) -> Option<String> {
+    let (n_ops, out_u8, recipe_path) = kind;
+    Some(if let Some(g) = gather {
+        // A u32-index gather advertises the verified Fuel primitive OpKind
+        // (`Gather` / `IndexSelect`) — `derive_pattern` intentionally rejects a
+        // gather (its `Op`+`Bind` grammar can't carry the axis), so the gather
+        // op_kind is derived structurally, not from a pattern. A primitive advert
+        // carries NO `pattern:` block (the axis rides Fuel's graph node), so the
+        // pattern-grammar gap is moot here.
+        format!("op_kind: {}", g.op_kind)
+    } else {
+        match pattern {
+            // exactly one graph op → a primitive identity. BOTH the comparison
+            // predicates (via `cmp_dispatch_op_kind`) and the arithmetic
+            // primitives (via `fuel_primitive_op_kind`) emit the DISPATCH OpKind
+            // spellings Fuel's importer accepts (`AddElementwise`,
+            // `LessElementwise`, …) — NOT the internal pattern spellings
+            // (`Add`, `Lt`, …) `root_op_name` yields. This is load-bearing for
+            // the WHOLE bundle: Fuel's FKC importer (fuel-dispatch
+            // `fkc/lower.rs` `lower_op_kind`) is an exhaustive string table that
+            // typed-rejects unknown names with `UnknownOpKind`; `fkc/validate.rs`
+            // `validate_file` propagates it with `?`; and `fkc/register.rs`
+            // `import_bundle_str` runs `validate_file(&file)?` over the whole
+            // bundle — so ONE unknown op_kind fails the ENTIRE import, poisoning
+            // every correctly-spelled contract beside it. An unmapped primitive
+            // is therefore WITHHELD (honest miss), never emitted with a raw
+            // internal spelling (see `fuel_primitive_op_kind`).
+            Some(_) if n_ops == 1 && out_u8 => {
+                format!("op_kind: {}", cmp_dispatch_op_kind(&op.body))
+            }
+            Some(p) if n_ops == 1 => {
+                // A single-op root with no importable Fuel `OpKind` — e.g.
+                // `AddScalar`/`MulScalar`: Fuel has no scalar-param OpKind (it
+                // maps `Op::AddScalar`/`MulScalar` onto the `Affine` kernel
+                // `y = a*x + b`, whose op_params + `extract:` scalar routing
+                // live only inside a `pattern:`/`fused_op` block, not a bare
+                // primitive contract). Withheld (`?` → `None`) rather than emit
+                // an unimportable name that would poison the bundle; the kernel
+                // still generates + lowers AOT.
+                let spelling = fuel_primitive_op_kind(&root_op_name(p))?;
+                format!("op_kind: {spelling}")
+            }
+            // ≥2 graph ops (or a bare n_ops==0 copy) → a fused identity. A fusion
+            // that genuinely maps to a Fuel FusedOp emits the exact SCREAMING_SNAKE
+            // constant (so it imports through `bundle()`); otherwise it carries the
+            // op's free-form stable name, which `bundle()` WITHHOLDS from an
+            // importable bundle (an unknown `fused_op:` is bundle-fatal) while the
+            // JIT seam still ships it as a bare, unparsed block. See `bundle` /
+            // `fuel_fused_op_name`.
+            Some(_) => match fuel_fused_op_name(&op.name) {
+                Some(fuel_const) => format!("fused_op: {fuel_const}"),
+                None => format!("fused_op: {}", op.name),
+            },
+            // body not expressible as a pattern (Const / non-elementwise / bind
+            // mismatch, or an elementwise NoFkcName/CoordUnsupported miss). If the op
+            // carries a neutral KISS-Ops recipe — a NON-elementwise op / non-u32 gather
+            // (`recipe_carrying`) OR a plain elementwise pattern-miss
+            // (`elementwise_recipe_miss`, Brief 4) — advertise it as a recipe-carrying
+            // fused op: bundle() still WITHHOLDS it (recipe_import=false ⇒
+            // contract_admissible false), and bundle_kisc admits it ONLY to a
+            // recipe-import peer via the `semantics:` line below (contract_carries_recipe).
+            // Otherwise skip — an honest miss rather than a faked op_kind from the
+            // free-form name.
+            None if recipe_path => {
+                format!("fused_op: {}", op.name)
+            }
+            None => return None,
+        }
+    })
+}
+
+/// The cell's advertisement, or `None` when no honest `op_kind` / `fused_op` line exists for it (a comparison, a select, a multi-op
+/// byte result, or an unmapped primitive).
+fn advertise<'a>(op: &'a OpDef, key: &'a StructureKey, dtype: &'static str) -> Option<Advert<'a>> {
     // Increment-4 GATHER honest miss (typed, no contract; the kernel still
     // generates + runs AOT — the Contraction-node precedent). A data-dependent
     // `ReadIndex::Indexed` read cannot be advertised honestly against Fuel's
@@ -465,94 +666,6 @@ pub fn contract_with_exactness(
     } else {
         None
     };
-
-    // Increment-6 SCATTER: STILL an unconditional honest miss (the WRITE-side
-    // guard is NOT lifted, unlike the read-side gather guard above). Re-verified
-    // against Fuel's ACTUAL sources this round; the u32 keying is resolved but
-    // insufficient — three independent, source-grounded blockers remain, EACH
-    // fatal on its own:
-    //   1. **scatter (pure Assign) / bincount / AtomicMax/Min → NO Fuel op_kind.**
-    //      `fuel-ir/dispatch.rs` names ONLY `OpKind::{IndexSelect, Gather, IndexAdd,
-    //      ScatterAdd}` — there is NO bare `Scatter`, NO `Bincount`/`Histogram`, and
-    //      NO scatter-reduce (amax/amin/prod) kind. Net-new vocabulary, a separate
-    //      future negotiation.
-    //   2. **scatter_add / index_add → OPERAND-ARITY mismatch (the decisive new
-    //      finding).** Fuel's `ScatterAdd`/`IndexAdd` key is a FOUR-operand tuple
-    //      `[T, U32, T, T]` — (`base`, U32 `indices`, `src`, `passthrough(base)`
-    //      out); `fuel-ir/dispatch.rs:375` "Inputs (base, indices, src)",
-    //      `fkc/cpu_link.rs` key `[T, U32, T, T]`. Baracuda's scatter_add is
-    //      IN-PLACE accumulation (`out += updates`): 2 inputs (updates=src, index)
-    //      + an in-place output that DOUBLES as `base` — its honest per-operand
-    //      accept tuple is `[T, U32, T]` (3 slots). Fabricating a separate `base`
-    //      INPUT to reach 4 slots would misdescribe the kernel ABI (a dishonest
-    //      accept block). The assembled key can NOT equal Fuel's — a structural
-    //      mismatch, not a spelling gap.
-    //   3. **Determinism (unchanged, still an independent blocker for the FP path).**
-    //      Fuel wires `ScatterAdd`/`IndexAdd` for FLOAT dtypes only (`cpu_link.rs`:
-    //      f32/f64/bf16/f16); a float atomic-add scatter is run-to-run
-    //      nondeterministic, and an honest advert would set `determinism:
-    //      nondeterministic`, which by `fkc/validate.rs` Rule 9 obligates a coupled
-    //      `precision.bit_stable_on_same_hardware: false` + `audited: true` block
-    //      Baracuda does not yet author. (Baracuda's deterministic base for the FP
-    //      cell is the gather-sum reformulation, whose entry_point does compute
-    //      scatter_add semantics — but reasons 2's arity mismatch blocks it anyway.)
-    // So NO contract for ANY scatter/scatter_add/index_add/bincount — the honest
-    // miss the ramp-#5 conclusion reached, now on firmer (arity + op_kind) ground.
-    if crate::plan::op_has_scatter(op) {
-        return None;
-    }
-
-    // Item-01 / Item-03 LAYOUT-HONESTY honest miss (typed, no contract; the
-    // kernel still generates + runs AOT — the multi-output / view / gather
-    // precedent). Two per-operand memory-layout facts the emitted five-flag
-    // `LayoutSpec` (Fuel `fkc/schema.rs`) CANNOT state truthfully, so the cell is
-    // WITHHELD rather than advertised with a layout LIE (the one-directional
-    // safety rule: understating is safe, overstating is not):
-    //
-    //   1. FLIPPED (reverse-stride) operand. The Elementwise schedule has NO
-    //      flipped gate (`crate::plan`, unlike the RowReduce/Scan/Window/RowSort
-    //      emitters which assert `!flipped`), so the generated kernel reads the
-    //      axis FORWARD (`in{k}[i]`) — it does NOT implement the reversed cell its
-    //      structure key names. `reverse_strides` is a single accepted|rejected
-    //      flag with no "reads-reversed" spelling, and the kernel does not read
-    //      reversed anyway, so the only honest posture is to withhold. (Every
-    //      EMITTED contract therefore truthfully carries `reverse_strides:
-    //      rejected`, and the `accept.structure_key` token no longer contradicts
-    //      the layout block.)
-    //
-    //   2. BAKED-BROADCAST operand. A `Contiguity::Broadcast` operand's stride-0
-    //      mask is BAKED into the kernel (fully-broadcast → hoisted `in{k}[0]`,
-    //      cuda.rs; partial → its bcast-axis stride terms are compile-time dropped
-    //      by `offset_expr`), so the kernel CANNOT walk a contiguous/strided
-    //      tensor in that slot. Fuel's tri-state has no `broadcast_stride0:
-    //      required` spelling, so the baked-broadcast fact is UNSPEAKABLE — an
-    //      honest miss (e.g. a broadcast bias-add cell yields `None`). EXCEPTION:
-    //      the ONE Broadcast-class operand we DO advertise (Model-A's deliverable)
-    //      is the U32 gather / index_select INDEX operand — its layout is emitted
-    //      truthfully by `layout_spec` (`contiguous: required`), not withheld,
-    //      because the "broadcast" over the non-gathered axes is the DEFINITION of
-    //      index_select, not a caller-varying tensor layout.
-    //
-    // Verified against the real emitter (cuda.rs `offset_expr` / the fully-
-    // broadcast hoist) + `classify_contiguity` (structure_key.rs), 2026-07-08.
-    {
-        // The gather's index operand is exempt from the broadcast-withhold rule (a
-        // 1-D index's stride-0 broadcast over the non-gathered axes is the DEFINITION
-        // of index_select/embedding, not a caller-varying layout). Read the operand
-        // off the read-index roles — NOT `gather_advert` — so it exempts BOTH a u32
-        // op_kind gather AND a non-u32 recipe-carrying index_select.
-        let gather_index = crate::plan::gather_of(&op.read_index)
-            .map(|(_, index_operand, ..)| index_operand as usize);
-        for i in 0..key.n_operands as usize {
-            let o = key.operands[i];
-            if o.flipped {
-                return None;
-            }
-            if o.contig == Contiguity::Broadcast && Some(i) != gather_index {
-                return None;
-            }
-        }
-    }
 
     // The derived fusion pattern and the neutral KISS-Ops recipe, computed up front
     // so the honesty gates below can consult them.
@@ -654,85 +767,41 @@ pub fn contract_with_exactness(
         return None;
     }
     let is_fusion = n_ops > 1;
-    let op_line = if let Some(g) = &gather_advert {
-        // A u32-index gather advertises the verified Fuel primitive OpKind
-        // (`Gather` / `IndexSelect`) — `derive_pattern` intentionally rejects a
-        // gather (its `Op`+`Bind` grammar can't carry the axis), so the gather
-        // op_kind is derived structurally, not from a pattern. A primitive advert
-        // carries NO `pattern:` block (the axis rides Fuel's graph node), so the
-        // pattern-grammar gap is moot here.
-        format!("op_kind: {}", g.op_kind)
-    } else {
-        match &pattern {
-            // exactly one graph op → a primitive identity. BOTH the comparison
-            // predicates (via `cmp_dispatch_op_kind`) and the arithmetic
-            // primitives (via `fuel_primitive_op_kind`) emit the DISPATCH OpKind
-            // spellings Fuel's importer accepts (`AddElementwise`,
-            // `LessElementwise`, …) — NOT the internal pattern spellings
-            // (`Add`, `Lt`, …) `root_op_name` yields. This is load-bearing for
-            // the WHOLE bundle: Fuel's FKC importer (fuel-dispatch
-            // `fkc/lower.rs` `lower_op_kind`) is an exhaustive string table that
-            // typed-rejects unknown names with `UnknownOpKind`; `fkc/validate.rs`
-            // `validate_file` propagates it with `?`; and `fkc/register.rs`
-            // `import_bundle_str` runs `validate_file(&file)?` over the whole
-            // bundle — so ONE unknown op_kind fails the ENTIRE import, poisoning
-            // every correctly-spelled contract beside it. An unmapped primitive
-            // is therefore WITHHELD (honest miss), never emitted with a raw
-            // internal spelling (see `fuel_primitive_op_kind`).
-            Some(_) if n_ops == 1 && out_u8 => {
-                format!("op_kind: {}", cmp_dispatch_op_kind(&op.body))
-            }
-            Some(p) if n_ops == 1 => {
-                // A single-op root with no importable Fuel `OpKind` — e.g.
-                // `AddScalar`/`MulScalar`: Fuel has no scalar-param OpKind (it
-                // maps `Op::AddScalar`/`MulScalar` onto the `Affine` kernel
-                // `y = a*x + b`, whose op_params + `extract:` scalar routing
-                // live only inside a `pattern:`/`fused_op` block, not a bare
-                // primitive contract). Withheld (`?` → `None`) rather than emit
-                // an unimportable name that would poison the bundle; the kernel
-                // still generates + lowers AOT.
-                let spelling = fuel_primitive_op_kind(&root_op_name(p))?;
-                format!("op_kind: {spelling}")
-            }
-            // ≥2 graph ops (or a bare n_ops==0 copy) → a fused identity. A fusion
-            // that genuinely maps to a Fuel FusedOp emits the exact SCREAMING_SNAKE
-            // constant (so it imports through `bundle()`); otherwise it carries the
-            // op's free-form stable name, which `bundle()` WITHHOLDS from an
-            // importable bundle (an unknown `fused_op:` is bundle-fatal) while the
-            // JIT seam still ships it as a bare, unparsed block. See `bundle` /
-            // `fuel_fused_op_name`.
-            Some(_) => match fuel_fused_op_name(&op.name) {
-                Some(fuel_const) => format!("fused_op: {fuel_const}"),
-                None => format!("fused_op: {}", op.name),
-            },
-            // body not expressible as a pattern (Const / non-elementwise / bind
-            // mismatch, or an elementwise NoFkcName/CoordUnsupported miss). If the op
-            // carries a neutral KISS-Ops recipe — a NON-elementwise op / non-u32 gather
-            // (`recipe_carrying`) OR a plain elementwise pattern-miss
-            // (`elementwise_recipe_miss`, Brief 4) — advertise it as a recipe-carrying
-            // fused op: bundle() still WITHHOLDS it (recipe_import=false ⇒
-            // contract_admissible false), and bundle_kisc admits it ONLY to a
-            // recipe-import peer via the `semantics:` line below (contract_carries_recipe).
-            // Otherwise skip — an honest miss rather than a faked op_kind from the
-            // free-form name.
-            None if recipe_carrying || elementwise_recipe_miss => {
-                format!("fused_op: {}", op.name)
-            }
-            None => return None,
-        }
-    };
+    let recipe_path = recipe_carrying || elementwise_recipe_miss;
+    let op_line = op_line_of(op, &gather_advert, &pattern, (n_ops, out_u8, recipe_path))?;
+    Some(Advert {
+        op,
+        key,
+        dtype,
+        op_line,
+        is_fusion,
+        recipe_carrying,
+        out_u8,
+        gather: gather_advert,
+        pattern,
+        recipe,
+    })
+}
 
-    let out_idx = key.n_operands.saturating_sub(1) as usize;
-    let params = params_used(&op.body);
-    let (prec_mode, prec_ulp) = precision_of_measured(
-        &op.body,
-        &AccuracyKey::for_target(key.target),
-        MeasuredOn::for_target(measured, key.target, key.dtype).as_ref(),
-    );
-
+/// The head of the contract: the kernel's name, op line, blurb, backend, entry point and revision hash.
+fn emit_head(
+    adv: &Advert<'_>,
+    kernel: &GeneratedKernel,
+    backend: &dyn crate::backend::Backend,
+) -> String {
+    let Advert {
+        op,
+        key,
+        dtype,
+        op_line,
+        is_fusion,
+        ..
+    } = adv;
+    let (dtype, is_fusion) = (*dtype, *is_fusion);
+    let gather_advert = &adv.gather;
     let mut s = String::from("```fkc\n");
     s.push_str(&format!("kernel: {}_{}\n", op.name, cell_suffix(key)));
-    s.push_str(&op_line);
+    s.push_str(op_line);
     s.push('\n');
     s.push_str(&format!(
         "blurb: \"{}\"\n",
@@ -764,6 +833,13 @@ pub fn contract_with_exactness(
 
     // accept — the admissibility predicate IS the structure key (the honesty
     // invariant); the per-input dtype/layout lines are a human-readable gloss.
+    s
+}
+
+/// The `accept` block, the op's parameters and the `return` block.
+fn emit_accept(adv: &Advert<'_>, s: &mut String) {
+    let Advert { op, key, dtype, .. } = *adv;
+    let params = params_used(&op.body);
     s.push_str("accept:\n");
     s.push_str(&format!("  structure_key: \"{}\"\n", key.to_token()));
     s.push_str("  inputs:\n");
@@ -825,6 +901,20 @@ pub fn contract_with_exactness(
         }
     }
 
+    emit_return(adv, s);
+}
+
+/// The `return` block: the output's dtype rule, shape rule, layout guarantee and aliasing.
+fn emit_return(adv: &Advert<'_>, s: &mut String) {
+    let Advert {
+        key,
+        op,
+        recipe_carrying,
+        out_u8,
+        ..
+    } = *adv;
+    let gather_advert = &adv.gather;
+    let out_idx = key.n_operands.saturating_sub(1) as usize;
     s.push_str("return:\n  outputs:\n");
     // layout_guarantee (§5.3): a contiguous output cell guarantees a packed
     // contiguous buffer, else the always-true `preallocated` (the executor
@@ -891,7 +981,11 @@ pub fn contract_with_exactness(
              aliasing: none\n"
         ));
     }
+}
 
+/// The `caps` and `cost` blocks.
+fn emit_caps_cost(adv: &Advert<'_>, s: &mut String, backend: &dyn crate::backend::Backend) {
+    let Advert { op, key, .. } = *adv;
     s.push_str("caps:\n");
     // in_place: ALWAYS `false`. Two Fuel-side facts, both verified 2026-07-08:
     //   (1) SCHEMA. `CapsBlock.in_place` is `Option<bool>` (fuel-dispatch
@@ -973,6 +1067,20 @@ pub fn contract_with_exactness(
     //   - notes: carries the old `mode:` semantics (and, for the unbounded case,
     //     the reason the bound is absent — Fuel lowers audited+bit_stable+no-bound
     //     to a populated guarantee, not the fatal placeholder).
+}
+
+/// The `precision` block, the determinism line, the fusion pattern and the recipe.
+fn emit_precision(adv: &Advert<'_>, s: &mut String, measured: Option<Measured<'_>>) {
+    let Advert {
+        op, key, is_fusion, ..
+    } = *adv;
+    let (pattern, recipe) = (&adv.pattern, &adv.recipe);
+    let plan = crate::plan::build_plan(op, key);
+    let (prec_mode, prec_ulp) = precision_of_measured(
+        &op.body,
+        &AccuracyKey::for_target(key.target),
+        MeasuredOn::for_target(measured, key.target, key.dtype).as_ref(),
+    );
     s.push_str("precision:\n");
     s.push_str("  bit_stable_on_same_hardware: true\n");
     if let Some(u) = prec_ulp {
@@ -1028,9 +1136,6 @@ pub fn contract_with_exactness(
     if let Some(r) = &recipe {
         s.push_str(&format!("semantics: {r}\n"));
     }
-
-    s.push_str("```\n");
-    Some(s)
 }
 
 // ---------------------------------------------------------------------------
