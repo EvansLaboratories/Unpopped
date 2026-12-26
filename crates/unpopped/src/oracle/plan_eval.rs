@@ -632,42 +632,22 @@ pub(super) fn eval_elementwise(
 // B. Reduction (fold over the reduced axes; post epilogue).
 // ===========================================================================
 
-pub(super) fn eval_reduction(
-    plan: &KernelPlan<'_>,
-    operands: &[OperandDesc],
-    inputs: &[TypedBuffer],
-    params: &[f64],
-) -> TypedBuffer {
-    let (rop, axes, keepdim, post) = match plan.access {
-        Access::Reduction {
-            op,
-            axes,
-            keepdim,
-            post,
-            accum: _,
-        } => (*op, *axes, *keepdim, post),
-        _ => unreachable!(),
+/// The reduced and kept axes of a reduction plan: an EMPTY mask means the legacy last-axis default.
+fn reduction_axes(plan: &KernelPlan<'_>, rank: usize) -> (Vec<usize>, Vec<usize>) {
+    let Access::Reduction { axes, .. } = plan.access else {
+        unreachable!()
     };
-    let n_in = plan.n_inputs as usize;
-    let rank = plan.key.rank as usize;
-    let in0 = &operands[0];
-
-    // Reduced set: EMPTY mask ⇒ the legacy last-axis default.
     let reduced: Vec<usize> = if axes.is_empty() {
         vec![rank - 1]
     } else {
         (0..rank).filter(|&d| axes.is_set(d as u8)).collect()
     };
     let kept: Vec<usize> = (0..rank).filter(|&d| !reduced.contains(&d)).collect();
-    let kept_ext: Vec<i64> = kept.iter().map(|&a| in0.shape[a]).collect();
-    let red_ext: Vec<i64> = reduced.iter().map(|&a| in0.shape[a]).collect();
-    let divisor = prod(&red_ext) as f64;
-    let n_kept = prod(&kept_ext).max(0);
-    let n_red = prod(&red_ext).max(0);
+    (reduced, kept)
+}
 
-    let mut out = alloc_output(plan, operands, n_in, 0);
-    let out_dt = plan.out_dtype_of(0);
-    let int_acc = is_int(plan.dtype);
+/// The scope rules of an integer reduction `rop` over `plan.dtype`.
+fn check_int_reduction(plan: &KernelPlan<'_>, rop: ReduceOp) {
     // Integer reductions: `I32`/`I64` (the emitter's scope) and, from 0.40.13, the narrow `I8`/`U8`/
     // `I16`/`U16` (ROADMAP E19), which fold at the dtype's width like the elementwise `Add`/`Mul`: the
     // accumulator is exact `i128` and the store wraps it to the dtype, which for `Sum` and `Prod`
@@ -675,7 +655,7 @@ pub(super) fn eval_reduction(
     // emitter asserts `!(int_acc && Mean)`); keep the oracle's out-of-scope-PANIC convention
     // (cf. eval_scan/eval_window/eval_row_reduce) rather than returning the un-divided sum for a
     // buildable integer Mean plan. Every integer dtype is now in scope for `Sum`/`Prod`/`Max`/`Min`.
-    if int_acc {
+    {
         assert!(
             matches!(
                 plan.dtype,
@@ -696,31 +676,39 @@ pub(super) fn eval_reduction(
             "oracle: integer Mean reduction out of scope (emitter rejects int_acc && Mean)"
         );
     }
+}
 
-    for klin in 0..n_kept {
-        let kc = unravel(klin, &kept_ext);
+/// What a reduction reads: the plan and its buffers, the reduced and kept axes and their extents.
+struct ReduceRun<'a, 'p> {
+    plan: &'a KernelPlan<'p>,
+    operands: &'a [OperandDesc],
+    inputs: &'a [TypedBuffer],
+    params: &'a [f64],
+    rop: ReduceOp,
+    reduced: Vec<usize>,
+    kept: Vec<usize>,
+    red_ext: Vec<i64>,
+}
+
+impl ReduceRun<'_, '_> {
+    /// The reduction of the kept position `kc` (the finalized fold; `Mean` divides by the reduced-extent product, and an empty
+    /// reduction is 0/0 = NaN).
+    fn fold_cell(&self, kc: &[i64]) -> Val {
+        let (plan, rop) = (self.plan, self.rop);
+        let int_acc = is_int(plan.dtype);
+        let n_red = prod(&self.red_ext).max(0);
         // Fold over the reduced-axis cartesian product.
-        let mut acc_f = if matches!(rop, ReduceOp::Prod) {
-            1.0
-        } else {
-            0.0
-        };
-        let mut acc_i: i128 = if matches!(rop, ReduceOp::Prod) { 1 } else { 0 };
+        let one = matches!(rop, ReduceOp::Prod);
+        let mut acc_f = if one { 1.0 } else { 0.0 };
+        let mut acc_i: i128 = i128::from(one);
         let mut have = false;
         let mut best_idx = 0i64;
         for rlin in 0..n_red {
-            let rc = unravel(rlin, &red_ext);
-            let mut coords = vec![0i64; rank];
-            for (j, &a) in kept.iter().enumerate() {
-                coords[a] = kc[j];
-            }
-            for (j, &a) in reduced.iter().enumerate() {
-                coords[a] = rc[j];
-            }
+            let coords = self.coords(kc, &unravel(rlin, &self.red_ext));
             let leaf = |i: u8| {
                 read_strided(
-                    inputs,
-                    operands,
+                    self.inputs,
+                    self.operands,
                     i as usize,
                     &coords,
                     input_read(plan, i as usize),
@@ -728,7 +716,7 @@ pub(super) fn eval_reduction(
             };
             let ev = Eval {
                 dtype: plan.dtype,
-                params,
+                params: self.params,
                 leaf: &leaf,
                 reduced: &panic_reduced,
                 coord: &panic_coord,
@@ -741,41 +729,95 @@ pub(super) fn eval_reduction(
                 fold_step(rop, e, int_acc, &mut acc_f, &mut acc_i, &mut have);
             }
         }
-        // Finalize (Mean divides by the reduced-extent product; k==0 ⇒ 0/0 = NaN).
-        let finalized: Val = if matches!(rop, ReduceOp::ArgMax | ReduceOp::ArgMin) {
+        if matches!(rop, ReduceOp::ArgMax | ReduceOp::ArgMin) {
             Val::Int(i128::from(best_idx))
         } else if int_acc {
             Val::Int(acc_i)
         } else if matches!(rop, ReduceOp::Mean) {
-            Val::Float(acc_f / divisor)
+            Val::Float(acc_f / prod(&self.red_ext) as f64)
         } else {
             Val::Float(acc_f)
-        };
-        // Apply the post epilogue (default identity Reduced(0)).
+        }
+    }
+
+    /// The input coordinates of kept position `kc` and reduced position `rc`.
+    fn coords(&self, kc: &[i64], rc: &[i64]) -> Vec<i64> {
+        let mut coords = vec![0i64; self.plan.key.rank as usize];
+        for (j, &a) in self.kept.iter().enumerate() {
+            coords[a] = kc[j];
+        }
+        for (j, &a) in self.reduced.iter().enumerate() {
+            coords[a] = rc[j];
+        }
+        coords
+    }
+
+    /// The output offset of kept position `kc`: `keepdim` ⇒ per-input-axis; collapse ⇒ per-kept-position.
+    fn out_offset(&self, kc: &[i64], strides: &[i64], keepdim: bool) -> i64 {
+        self.kept
+            .iter()
+            .enumerate()
+            .map(|(j, &a)| kc[j] * strides[if keepdim { a } else { j }])
+            .sum()
+    }
+
+    /// The `post` epilogue over `Reduced(0)` = `finalized` (default identity).
+    fn post(&self, post: &ScalarExpr, finalized: Val) -> Val {
         let reduced_leaf = |s: u8| {
             assert_eq!(s, 0, "reduction post reads only Reduced(0)");
             finalized
         };
         let ev = Eval {
-            dtype: plan.dtype,
-            params,
+            dtype: self.plan.dtype,
+            params: self.params,
             leaf: &(|i: u8| panic!("reduction post reads no Input({i})")),
             reduced: &reduced_leaf,
             coord: &panic_coord,
         };
-        let posted = eval(post, &ev);
-        // Output offset: keepdim ⇒ per-input-axis; collapse ⇒ per-kept-position.
-        let off: i64 = if keepdim {
-            kept.iter()
-                .enumerate()
-                .map(|(j, &a)| kc[j] * out.strides[a])
-                .sum()
-        } else {
-            kept.iter()
-                .enumerate()
-                .map(|(j, _)| kc[j] * out.strides[j])
-                .sum()
-        };
+        eval(post, &ev)
+    }
+}
+
+pub(super) fn eval_reduction(
+    plan: &KernelPlan<'_>,
+    operands: &[OperandDesc],
+    inputs: &[TypedBuffer],
+    params: &[f64],
+) -> TypedBuffer {
+    let (rop, keepdim, post) = match plan.access {
+        Access::Reduction {
+            op, keepdim, post, ..
+        } => (*op, *keepdim, post),
+        _ => unreachable!(),
+    };
+    let n_in = plan.n_inputs as usize;
+    let rank = plan.key.rank as usize;
+    let in0 = &operands[0];
+    let (reduced, kept) = reduction_axes(plan, rank);
+    let kept_ext: Vec<i64> = kept.iter().map(|&a| in0.shape[a]).collect();
+    let red_ext: Vec<i64> = reduced.iter().map(|&a| in0.shape[a]).collect();
+    let n_kept = prod(&kept_ext).max(0);
+
+    let mut out = alloc_output(plan, operands, n_in, 0);
+    let out_dt = plan.out_dtype_of(0);
+    if is_int(plan.dtype) {
+        check_int_reduction(plan, rop);
+    }
+    let run = ReduceRun {
+        plan,
+        operands,
+        inputs,
+        params,
+        rop,
+        reduced,
+        kept,
+        red_ext,
+    };
+
+    for klin in 0..n_kept {
+        let kc = unravel(klin, &kept_ext);
+        let posted = run.post(post, run.fold_cell(&kc));
+        let off = run.out_offset(&kc, &out.strides, keepdim);
         store_val(posted, out_dt, &mut out.bytes, off as usize);
     }
     out
