@@ -1727,6 +1727,26 @@ fn weight_block(weight: &OperandDesc) -> Result<BlockLength, DeriveDecline> {
     BlockLength::from_elements(len).ok_or(DeriveDecline::BlockLengthUnsupported { len })
 }
 
+/// The per-operand keys of the first `MAX_OPERANDS` operands, and the index width the furthest offset any of them touches needs.
+fn derive_operand_keys(
+    operands: &[OperandDesc],
+    (frame, reduced_innermost): (&Frame, bool),
+    vec_cap: u32,
+) -> ([OperandKey; MAX_OPERANDS], IdxWidth) {
+    let mut keys = [OperandKey::default(); MAX_OPERANDS];
+    let mut max_off: i64 = 0;
+    for (slot, od) in keys.iter_mut().zip(operands.iter()).take(MAX_OPERANDS) {
+        *slot = derive_operand_key(od, frame, reduced_innermost, vec_cap);
+        max_off = max_off.max(max_touched_offset(od));
+    }
+    let idx = if max_off >= (1i64 << 31) {
+        IdxWidth::Idx64
+    } else {
+        IdxWidth::Idx32
+    };
+    (keys, idx)
+}
+
 fn derive_unchecked(operands: &[OperandDesc], facts: &CellFacts, target: TargetId) -> StructureKey {
     let canon = canonical_operands(operands);
     let operands: &[OperandDesc] = &canon;
@@ -1756,18 +1776,7 @@ fn derive_unchecked(operands: &[OperandDesc], facts: &CellFacts, target: TargetI
     let reduced_innermost = frame.rank > 0 && reduce_axes.is_set((frame.rank - 1) as u8);
 
     let vec_cap = facts.vec_cap_bytes.unwrap_or(DEFAULT_VEC_CAP_BYTES);
-    let mut keys = [OperandKey::default(); MAX_OPERANDS];
-    let mut max_off: i64 = 0;
-    for (slot, od) in keys.iter_mut().zip(operands.iter()).take(n) {
-        *slot = derive_operand_key(od, &frame, reduced_innermost, vec_cap);
-        max_off = max_off.max(max_touched_offset(od));
-    }
-
-    let idx = if max_off >= (1i64 << 31) {
-        IdxWidth::Idx64
-    } else {
-        IdxWidth::Idx32
-    };
+    let (keys, idx) = derive_operand_keys(operands, (&frame, reduced_innermost), vec_cap);
 
     // The primary DTYPE is operand-0's (the §6.6-0005 primary-dtype path — the
     // STRUCT keeps the raw dtype, `F32Strict` included, as the in-process
@@ -4791,6 +4800,48 @@ fn parse_reduce_field(field: &str, rank: u8) -> Result<AxisMask, TokenDecline> {
     }
 }
 
+/// The sk6 scale coordinate (§6.6-0022) is a dtype position like the others: removes a trailing `q<dtype>` from `comps` and
+/// returns its dtype code.
+fn take_scale_coordinate<'a>(comps: &mut Vec<&'a str>) -> Result<Option<&'a str>, TokenDecline> {
+    let Some(s) = comps.last().and_then(|c| c.strip_prefix('q')) else {
+        return Ok(None);
+    };
+    match dtype_from_code(s) {
+        None => return Err(TokenDecline::UnknownDtype),
+        Some(dt) if dt.is_reserved() => {
+            return Err(TokenDecline::ReservedDtype {
+                spelling: s.to_string(),
+            });
+        }
+        Some(_) => {}
+    }
+    comps.pop();
+    Ok(Some(s))
+}
+
+/// The four precision coordinates `<weight>/<acc>/<out>/<mp>`: three dtype codes that name no reserved dtype, a known `<mp>`, and
+/// no MX element as the accumulator (§6.1-0016).
+fn check_precision_codes(prec: &[&str]) -> Result<(), TokenDecline> {
+    for code in &prec[..3] {
+        match dtype_from_code(code) {
+            None => return Err(TokenDecline::BadContractionField),
+            Some(dt) if dt.is_reserved() => {
+                return Err(TokenDecline::ReservedDtype {
+                    spelling: (*code).to_string(),
+                });
+            }
+            Some(_) => {}
+        }
+    }
+    if mp_from_code(prec[3]).is_none() {
+        return Err(TokenDecline::BadContractionField);
+    }
+    if dtype_from_code(prec[1]).is_some_and(ElementKind::is_mx_element) {
+        return Err(TokenDecline::ElementDtypeAsAccumulator);
+    }
+    Ok(())
+}
+
 /// Report a *definitely* malformed `gem` contraction group.
 ///
 /// A **sufficient** condition for badness, never a claim of goodness: everything
@@ -4829,43 +4880,12 @@ fn attribute_bad_contraction(field: &str, operands: &str) -> Result<(), TokenDec
         (Some("16" | "32"), true) | (None, false) => {}
         _ => return Err(TokenDecline::BadBlockLength),
     }
-    // The sk6 scale coordinate (§6.6-0022) is a dtype position like the others.
-    let mut comps_scale: Option<&str> = None;
-    if let Some(s) = comps.last().and_then(|c| c.strip_prefix('q')) {
-        match dtype_from_code(s) {
-            None => return Err(TokenDecline::UnknownDtype),
-            Some(dt) if dt.is_reserved() => {
-                return Err(TokenDecline::ReservedDtype {
-                    spelling: s.to_string(),
-                });
-            }
-            Some(_) => {}
-        }
-        comps_scale = Some(s);
-        comps.pop();
-    }
+    let comps_scale = take_scale_coordinate(&mut comps)?;
     if comps.len() < 6 {
         return Err(TokenDecline::BadContractionField);
     }
     let prec = &comps[comps.len() - 4..];
-    for code in &prec[..3] {
-        match dtype_from_code(code) {
-            None => return Err(TokenDecline::BadContractionField),
-            Some(dt) if dt.is_reserved() => {
-                return Err(TokenDecline::ReservedDtype {
-                    spelling: (*code).to_string(),
-                });
-            }
-            Some(_) => {}
-        }
-    }
-    if mp_from_code(prec[3]).is_none() {
-        return Err(TokenDecline::BadContractionField);
-    }
-    // §6.1-0016: an MX element is never an accumulator (`prec[1]` is `<acc>`).
-    if dtype_from_code(prec[1]).is_some_and(ElementKind::is_mx_element) {
-        return Err(TokenDecline::ElementDtypeAsAccumulator);
-    }
+    check_precision_codes(prec)?;
     // sk8: the weight, the output and the scale dtypes must each be one some operand sub-key carries.
     let carried = carried_dtypes(operands);
     let named = [dtype_from_code(prec[0]), dtype_from_code(prec[2])]
