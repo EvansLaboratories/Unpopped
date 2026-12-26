@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.37` — refactor
+
+Smaller kernel oracle (U39 slice W): `raw_span` hands its buffer-argument checks to `raw_root`; `tcgen05_ld` takes the statement (it had 9 parameters) and hands the compressed store to `store_compressed`. No behaviour change.
+
+---
+
 ## `0.166.36` — refactor
 
 Smaller kernel checks and lifts (U39 slice V): `check_mma_pair` hands its single-block statement to `pair_share` and its alignment rule to `check_pair_n_alignment`; the window lift `taps` hands its loads to `tap_loads`. No behaviour change.

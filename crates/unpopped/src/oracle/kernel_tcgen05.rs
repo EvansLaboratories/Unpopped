@@ -596,17 +596,22 @@ impl Machine<'_> {
     }
 
     /// Run a `Tcgen05Ld`: this thread's cells of `src` into its registers `dst`.
-    pub(super) fn tcgen05_ld(
-        &mut self,
-        src: u32,
-        col: &ScalarExpr,
-        count: u32,
-        dst: u32,
-        shape: TmemShape,
-        pack: bool,
-        red: Option<&Tcgen05Reduce>,
-        compress: Option<&Tcgen05Compress>,
-    ) -> Result<(), KernelTrap> {
+    pub(super) fn tcgen05_ld(&mut self, st: &Stmt) -> Result<(), KernelTrap> {
+        let Stmt::Tcgen05Ld {
+            src,
+            col,
+            count,
+            dst,
+            shape,
+            pack,
+            red,
+            compress,
+        } = st
+        else {
+            unreachable!("tcgen05_ld is called for a Tcgen05Ld");
+        };
+        let (src, dst, count, shape, pack) = (*src, *dst, *count, *shape, *pack);
+        let (red, compress) = (red.as_ref(), compress.as_ref());
         let mut seen = Vec::new();
         for (r, at) in self.tmem_cells(src, col, count, shape, pack)? {
             let mut v = self.alloc_load(src, &cell(at))?;
@@ -625,20 +630,31 @@ impl Machine<'_> {
                 .mark_tmem_load(src, at);
         }
         if let Some(c) = compress {
-            let (kept, words) = spcompress_bits(&seen, c);
-            for (i, bits) in kept.into_iter().enumerate() {
-                let v = Val::Raw(u128::from(bits), ElementKind::F32);
-                self.alloc_store(dst, &cell(i), v)?;
-            }
-            for (i, w) in words.into_iter().enumerate() {
-                let v = Val::Raw(u128::from(w), ElementKind::U32);
-                self.alloc_store(c.mdata, &cell(i), v)?;
-            }
+            self.store_compressed(&seen, c, dst)?;
         }
         if let Some(red) = red {
             let dt = self.alloc_k.allocs[src as usize].elem;
             let out = reduce_bits(&seen, dt, red);
             self.alloc_store(red.dst, &cell(0), Val::Raw(u128::from(out), dt))?;
+        }
+        Ok(())
+    }
+
+    /// The compressed form of the words a `tcgen05.ld` read: the kept values go to `dst`, the metadata words to `c.mdata`.
+    fn store_compressed(
+        &mut self,
+        seen: &[u32],
+        c: &Tcgen05Compress,
+        dst: u32,
+    ) -> Result<(), KernelTrap> {
+        let (kept, words) = spcompress_bits(seen, c);
+        for (i, bits) in kept.into_iter().enumerate() {
+            let v = Val::Raw(u128::from(bits), ElementKind::F32);
+            self.alloc_store(dst, &cell(i), v)?;
+        }
+        for (i, w) in words.into_iter().enumerate() {
+            let v = Val::Raw(u128::from(w), ElementKind::U32);
+            self.alloc_store(c.mdata, &cell(i), v)?;
         }
         Ok(())
     }
