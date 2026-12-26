@@ -1237,20 +1237,29 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// An `AtomicCasWeak` at `site`: it may fail spuriously once per site, and the `stored` flag local records whether it stored.
-    fn exec_cas_weak(
-        &mut self,
-        site: usize,
-        (place, expected, desired): (&Place, &ScalarExpr, &ScalarExpr),
-        (stored, failure): (u32, crate::kernel::MemoryOrder),
-        (order, scope): (crate::kernel::MemoryOrder, crate::exec::Scope),
-    ) -> Result<Val, KernelTrap> {
+    /// An `AtomicCasWeak` statement: it may fail spuriously once per site, and the `stored` flag local records whether it stored.
+    /// Returns the previous value.
+    fn exec_cas_weak(&mut self, st: &Stmt) -> Result<Val, KernelTrap> {
+        let Stmt::AtomicCasWeak {
+            place,
+            expected,
+            desired,
+            stored,
+            order,
+            failure,
+            scope,
+            ..
+        } = st
+        else {
+            unreachable!("exec_cas_weak is called for an AtomicCasWeak");
+        };
+        let site = std::ptr::from_ref(st) as usize;
         let e = atomic_operand(self.eval_expr(expected)?);
         let d = atomic_operand(self.eval_expr(desired)?);
-        self.set_site(order, scope);
+        self.set_site(*order, *scope);
         let may_fail = !self.weak_failed.contains(&site);
-        let (prev, outcome) = self.atomic_cas(place, e, d, may_fail, Some(failure))?;
-        self.finish_weak_cas(site, stored, outcome);
+        let (prev, outcome) = self.atomic_cas(place, e, d, may_fail, Some(*failure))?;
+        self.finish_weak_cas(site, *stored, outcome);
         Ok(prev)
     }
 
@@ -1288,23 +1297,7 @@ impl<'a> Machine<'a> {
                 self.set_site(*order, *scope);
                 (self.atomic_cas(place, e, d, false, None)?.0, old)
             }
-            Stmt::AtomicCasWeak {
-                place,
-                expected,
-                desired,
-                old,
-                stored,
-                order,
-                failure,
-                scope,
-            } => {
-                let site = std::ptr::from_ref(st) as usize;
-                let cas = (place, expected, desired);
-                (
-                    self.exec_cas_weak(site, cas, (*stored, *failure), (*order, *scope))?,
-                    old,
-                )
-            }
+            Stmt::AtomicCasWeak { old, .. } => (self.exec_cas_weak(st)?, old),
             _ => unreachable!("exec_atomic is called for atomic statements only"),
         };
         if let Some(local) = old {
