@@ -252,6 +252,73 @@ pub(super) fn validate_window(
     check(post, op.n_inputs, true, "post-epilogue", name);
 }
 
+/// G2 and G3 — the input is a rank-4 forward-dense NCHW operand and the output a rank-3 forward-dense one, of an `Im2Col` op
+/// named `name`.
+fn assert_im2col_operands(name: &str, key: &StructureKey) {
+    // G2 — input rank-4 forward-dense NCHW. The shared `key.rank` is the widest
+    // operand rank; the rank-4 NCHW input is the widest (output is rank-3), so
+    // `key.rank == 4` pins the input rank. A rank-3 (or other) input drives the max
+    // below 4 and rejects here (the miss is honest, not silently wrong).
+    assert!(
+        key.rank == 4,
+        "Im2Col '{name}': v1 pins a rank-4 NCHW input [N,C,H_in,W_in] (key.rank {} \
+         != 4) — 1-D/3-D im2col are deferred rank variants",
+        key.rank
+    );
+    let in0 = key.operands[0];
+    assert!(
+        in0.contig == Contiguity::Contig,
+        "Im2Col '{name}': input 0 must be dense contiguous NCHW (the \
+         (((n*C+c)*H_in+in_h)*W_in+in_w) address math assumes row-major)"
+    );
+    assert!(
+        !in0.flipped,
+        "Im2Col '{name}': input 0 must not be reversed along an axis (a flipped view \
+         reads mirrored/OOB source coords)"
+    );
+
+    // G3 — output rank-3 forward-dense. Only LAYOUT is keyed (the expanded extent
+    // [N, C*kh*kw, oH*oW] is a runtime precondition), so the gate admits the
+    // expansion so long as the output is forward-dense contiguous.
+    //
+    // The key's `bcast` mask is NOT consulted. It is over the iteration frame
+    // (KISS-CLASSIFY §6.5-0014 as amended by KISS#519, §6.6-0008), so it also records
+    // "absent from this frame axis" (the rank-3 output never spans frame axis 0) and
+    // "own axis of extent 1 beside a wider frame" (N = 1 beside C > 1, or a 1x1 output
+    // beside a wider input). Neither is a broadcast, and a mask test rejected both.
+    // A genuine own-axis broadcast (extent > 1, stride 0) makes `contig` read
+    // `Broadcast`, and a strided output reads `Strided`/`InnerContig`, so the
+    // `contig == Contig` clause alone rejects every output that is not dense.
+    let out = key.operands[1];
+    assert!(
+        out.contig == Contiguity::Contig && !out.flipped,
+        "Im2Col '{name}': output must be forward-dense contiguous (empty broadcast, \
+         not flipped) — the [N, C*kh*kw, oH*oW] column matrix is written densely"
+    );
+}
+
+/// G4 — geometry legality of an `Im2Col` op named `name` (a zero kernel/stride/dilation is degenerate).
+fn assert_im2col_geometry(name: &str, kernel: (u8, u8), stride: (u8, u8), dilation: (u8, u8)) {
+    assert!(
+        kernel.0 >= 1 && kernel.1 >= 1,
+        "Im2Col '{name}': kernel (kh,kw) = ({},{}) must be >= 1 on each axis",
+        kernel.0,
+        kernel.1
+    );
+    assert!(
+        stride.0 >= 1 && stride.1 >= 1,
+        "Im2Col '{name}': stride (sh,sw) = ({},{}) must be >= 1 on each axis",
+        stride.0,
+        stride.1
+    );
+    assert!(
+        dilation.0 >= 1 && dilation.1 >= 1,
+        "Im2Col '{name}': dilation (dh,dw) = ({},{}) must be >= 1 on each axis",
+        dilation.0,
+        dilation.1
+    );
+}
+
 /// Validate an [`Access::Im2Col`] op at build time (increment 11; AOT — an im2col
 /// never crosses the JIT trust boundary, so a panic here is an author-error
 /// backstop). Unlike the rank-agnostic-innermost emitters (Scan/Window/RowSort
@@ -308,66 +375,9 @@ pub(super) fn validate_im2col(
         key.n_operands
     );
 
-    // G2 — input rank-4 forward-dense NCHW. The shared `key.rank` is the widest
-    // operand rank; the rank-4 NCHW input is the widest (output is rank-3), so
-    // `key.rank == 4` pins the input rank. A rank-3 (or other) input drives the max
-    // below 4 and rejects here (the miss is honest, not silently wrong).
-    assert!(
-        key.rank == 4,
-        "Im2Col '{name}': v1 pins a rank-4 NCHW input [N,C,H_in,W_in] (key.rank {} \
-         != 4) — 1-D/3-D im2col are deferred rank variants",
-        key.rank
-    );
-    let in0 = key.operands[0];
-    assert!(
-        in0.contig == Contiguity::Contig,
-        "Im2Col '{name}': input 0 must be dense contiguous NCHW (the \
-         (((n*C+c)*H_in+in_h)*W_in+in_w) address math assumes row-major)"
-    );
-    assert!(
-        !in0.flipped,
-        "Im2Col '{name}': input 0 must not be reversed along an axis (a flipped view \
-         reads mirrored/OOB source coords)"
-    );
+    assert_im2col_operands(name, key);
 
-    // G3 — output rank-3 forward-dense. Only LAYOUT is keyed (the expanded extent
-    // [N, C*kh*kw, oH*oW] is a runtime precondition), so the gate admits the
-    // expansion so long as the output is forward-dense contiguous.
-    //
-    // The key's `bcast` mask is NOT consulted. It is over the iteration frame
-    // (KISS-CLASSIFY §6.5-0014 as amended by KISS#519, §6.6-0008), so it also records
-    // "absent from this frame axis" (the rank-3 output never spans frame axis 0) and
-    // "own axis of extent 1 beside a wider frame" (N = 1 beside C > 1, or a 1x1 output
-    // beside a wider input). Neither is a broadcast, and a mask test rejected both.
-    // A genuine own-axis broadcast (extent > 1, stride 0) makes `contig` read
-    // `Broadcast`, and a strided output reads `Strided`/`InnerContig`, so the
-    // `contig == Contig` clause alone rejects every output that is not dense.
-    let out = key.operands[1];
-    assert!(
-        out.contig == Contiguity::Contig && !out.flipped,
-        "Im2Col '{name}': output must be forward-dense contiguous (empty broadcast, \
-         not flipped) — the [N, C*kh*kw, oH*oW] column matrix is written densely"
-    );
-
-    // G4 — geometry legality (a zero kernel/stride/dilation is degenerate).
-    assert!(
-        kernel.0 >= 1 && kernel.1 >= 1,
-        "Im2Col '{name}': kernel (kh,kw) = ({},{}) must be >= 1 on each axis",
-        kernel.0,
-        kernel.1
-    );
-    assert!(
-        stride.0 >= 1 && stride.1 >= 1,
-        "Im2Col '{name}': stride (sh,sw) = ({},{}) must be >= 1 on each axis",
-        stride.0,
-        stride.1
-    );
-    assert!(
-        dilation.0 >= 1 && dilation.1 >= 1,
-        "Im2Col '{name}': dilation (dh,dw) = ({},{}) must be >= 1 on each axis",
-        dilation.0,
-        dilation.1
-    );
+    assert_im2col_geometry(name, kernel, stride, dilation);
 
     // G5 — dtype-preserving pure gather: out_dtype None (double-gated in
     // assert_valid_out_dtype) and body pinned to a raw Input(0) (no pre/post — a

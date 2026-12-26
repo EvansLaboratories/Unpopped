@@ -481,61 +481,90 @@ pub(super) fn eval_window(
 // G. Im2Col (2-D expanding gather — BIT-EXACT raw copy).
 // ===========================================================================
 
-pub(super) fn eval_im2col(
-    plan: &KernelPlan<'_>,
-    operands: &[OperandDesc],
-    inputs: &[TypedBuffer],
-) -> TypedBuffer {
-    let (kernel, stride, pad_lo, pad_hi, dilation) = match plan.schedule {
-        Schedule::Im2Col {
+/// The sliding-window geometry of an `Im2Col` plan over its first operand, with the output extents derived (the key carries none).
+struct Im2ColDims {
+    c_in: i64,
+    kernel: (i64, i64),
+    stride: (i64, i64),
+    pad_lo: (i64, i64),
+    dilation: (i64, i64),
+    input: (i64, i64),
+    out: (i64, i64),
+}
+
+impl Im2ColDims {
+    fn of(plan: &KernelPlan<'_>, in0: &OperandDesc) -> Self {
+        let Schedule::Im2Col {
             kernel,
             stride,
             pad_lo,
             pad_hi,
             dilation,
-        } => (kernel, stride, pad_lo, pad_hi, dilation),
-        _ => unreachable!(),
-    };
+        } = plan.schedule
+        else {
+            unreachable!();
+        };
+        let pair = |p: (u8, u8)| (i64::from(p.0), i64::from(p.1));
+        let (kernel, stride, pad_lo) = (pair(kernel), pair(stride), pair(pad_lo));
+        let (pad_hi, dilation) = (pair(pad_hi), pair(dilation));
+        let input = (in0.shape[2], in0.shape[3]);
+        let o_h = (input.0 + pad_lo.0 + pad_hi.0 - dilation.0 * (kernel.0 - 1) - 1) / stride.0 + 1;
+        let o_w = (input.1 + pad_lo.1 + pad_hi.1 - dilation.1 * (kernel.1 - 1) - 1) / stride.1 + 1;
+        Self {
+            c_in: in0.shape[1],
+            kernel,
+            stride,
+            pad_lo,
+            dilation,
+            input,
+            out: (o_h, o_w),
+        }
+    }
+
+    /// The element of the input that output element `t` of the unrolled matrix reads, given the batch size is folded into `t`;
+    /// `None` where the window is in the padding.
+    fn source(&self, t: i64) -> Option<i64> {
+        let ((kh, kw), (o_h, o_w)) = (self.kernel, self.out);
+        let (h_in, w_in) = self.input;
+        let col = t % (o_h * o_w);
+        let row_full = t / (o_h * o_w);
+        let oh = col / o_w;
+        let ow = col - oh * o_w;
+        let patch = row_full % (self.c_in * kh * kw);
+        let nn = row_full / (self.c_in * kh * kw);
+        let cc = patch / (kh * kw);
+        let kij = patch - cc * (kh * kw);
+        let ki = kij / kw;
+        let kj = kij - ki * kw;
+        let in_h = oh * self.stride.0 - self.pad_lo.0 + ki * self.dilation.0;
+        let in_w = ow * self.stride.1 - self.pad_lo.1 + kj * self.dilation.1;
+        let inside = in_h >= 0 && in_h < h_in && in_w >= 0 && in_w < w_in;
+        inside.then(|| ((nn * self.c_in + cc) * h_in + in_h) * w_in + in_w)
+    }
+}
+
+pub(super) fn eval_im2col(
+    plan: &KernelPlan<'_>,
+    operands: &[OperandDesc],
+    inputs: &[TypedBuffer],
+) -> TypedBuffer {
     let n_in = plan.n_inputs as usize;
     let in0 = &operands[0];
-    let (n, c_in, h_in, w_in) = (in0.shape[0], in0.shape[1], in0.shape[2], in0.shape[3]);
-    let (kh, kw) = (i64::from(kernel.0), i64::from(kernel.1));
-    let (sh, sw) = (i64::from(stride.0), i64::from(stride.1));
-    let (ph, pw) = (i64::from(pad_lo.0), i64::from(pad_lo.1));
-    let (ph_hi, pw_hi) = (i64::from(pad_hi.0), i64::from(pad_hi.1));
-    let (dh, dw) = (i64::from(dilation.0), i64::from(dilation.1));
-    // Conv output spatial extents (the key carries no extents — derive here).
-    let o_h = (h_in + ph + ph_hi - dh * (kh - 1) - 1) / sh + 1;
-    let o_w = (w_in + pw + pw_hi - dw * (kw - 1) - 1) / sw + 1;
-
-    let dt = in0.dtype;
-    let sz = elem_size(dt);
-    let total = n * c_in * kh * kw * o_h * o_w;
+    let dims = Im2ColDims::of(plan, in0);
+    let sz = elem_size(in0.dtype);
+    let total = in0.shape[0] * dims.c_in * dims.kernel.0 * dims.kernel.1 * dims.out.0 * dims.out.1;
 
     let mut out = alloc_output(plan, operands, n_in, 0);
     let in_bytes = &inputs[0].bytes;
     let in_base = inputs[0].base_offset;
 
     for t in 0..total {
-        let col = t % (o_h * o_w);
-        let row_full = t / (o_h * o_w);
-        let oh = col / o_w;
-        let ow = col - oh * o_w;
-        let patch = row_full % (c_in * kh * kw);
-        let nn = row_full / (c_in * kh * kw);
-        let cc = patch / (kh * kw);
-        let kij = patch - cc * (kh * kw);
-        let ki = kij / kw;
-        let kj = kij - ki * kw;
-        let in_h = oh * sh - ph + ki * dh;
-        let in_w = ow * sw - pw + kj * dw;
-        let dst = t as usize * sz;
-        if in_h >= 0 && in_h < h_in && in_w >= 0 && in_w < w_in {
-            let src = (((nn * c_in + cc) * h_in + in_h) * w_in + in_w) + in_base;
-            let src_b = src as usize * sz;
+        // else: typed zero == zeroed bytes (already zero-initialized).
+        if let Some(src) = dims.source(t) {
+            let dst = t as usize * sz;
+            let src_b = (src + in_base) as usize * sz;
             out.bytes[dst..dst + sz].copy_from_slice(&in_bytes[src_b..src_b + sz]);
         }
-        // else: typed zero == zeroed bytes (already zero-initialized).
     }
     out
 }
