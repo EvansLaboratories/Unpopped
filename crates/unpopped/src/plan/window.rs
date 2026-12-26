@@ -211,8 +211,9 @@ fn check_window_roles(key: &StructureKey, n: usize, rank: usize) {
     // f32-only (emitter). Input indices must be in range.
 }
 
-/// A window expression's leaves: inputs in range, `Reduced` only in the post-epilogue and only slot 0, constants finite.
-fn check_window_expr(e: &ScalarExpr, n_inputs: u8, allow_reduced: bool, ctx: &str, name: &str) {
+/// The checked leaves of a window expression: an input in range, a `Reduced` only in the post-epilogue and only slot 0, a finite
+/// constant.
+fn check_window_leaf(e: &ScalarExpr, n_inputs: u8, allow_reduced: bool, (ctx, name): (&str, &str)) {
     match e {
         ScalarExpr::Input(i) => assert!(
             *i < n_inputs,
@@ -232,6 +233,16 @@ fn check_window_expr(e: &ScalarExpr, n_inputs: u8, allow_reduced: bool, ctx: &st
             v.is_finite(),
             "Window '{name}' {ctx} Const must be finite, got {v}"
         ),
+        _ => {}
+    }
+}
+
+/// A window expression's leaves: inputs in range, `Reduced` only in the post-epilogue and only slot 0, constants finite.
+fn check_window_expr(e: &ScalarExpr, n_inputs: u8, allow_reduced: bool, ctx: &str, name: &str) {
+    match e {
+        ScalarExpr::Input(_) | ScalarExpr::Reduced(_) | ScalarExpr::Const(_) => {
+            check_window_leaf(e, n_inputs, allow_reduced, (ctx, name));
+        }
         ScalarExpr::Param(_)
         | ScalarExpr::Coord(_)
         | ScalarExpr::CoordInt(..)
