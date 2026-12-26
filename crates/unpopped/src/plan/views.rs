@@ -396,6 +396,48 @@ pub fn combine_legal_for_dtype(combine: WriteCombine, out_dtype: ElementKind) ->
     }
 }
 
+/// A scatter is `Elementwise`-only in v1 and is not fused with a gather.
+fn assert_scatter_composition(op: &OpDef) {
+    let name = &op.name;
+    assert!(
+        matches!(op.access, Access::Elementwise),
+        "OpDef '{name}': a scatter (ScatterIndexed write) is Access::Elementwise-only \
+         in v1 — a {}-class op has its own axis machinery a scattered write would \
+         double-count",
+        access_tag(&op.access)
+    );
+    assert!(
+        !op_has_gather(op),
+        "OpDef '{name}': a fused gather+scatter (data-dependent read AND write) is a \
+         deferred composition in v1 — each ships separately"
+    );
+}
+
+/// The body of a scatter op is the identity value read or a constant, with `index_operand` the operand that holds the indices.
+fn assert_scatter_body(op: &OpDef, index_operand: u8) {
+    let name = &op.name;
+    // Body must be a bare identity value read or a Const (review #5 CRITICAL): the
+    // deterministic gather-sum base (`emit_scatter_gathersum`) sums `in{val_op}`
+    // DIRECTLY rather than lowering `op.body`, so a composed body (e.g.
+    // `Input(0)*Param(0)`) would silently compute `Sum(updates)` instead of
+    // `Sum(f(updates))` — diverging from both the op and its own atomic variant
+    // (which DOES lower the body). Bespoke scatter/scatter_add copy the value
+    // verbatim and bincount stores a constant, so v1 pins the body accordingly; a
+    // fused scatter body is a deferred v1 composition. `val_op` matches the
+    // emitter's derivation exactly.
+    let val_op = (0..op.n_inputs as usize)
+        .find(|&k| k != index_operand as usize)
+        .unwrap_or(0);
+    assert!(
+        matches!(&op.body, ScalarExpr::Input(v) if *v as usize == val_op)
+            || matches!(&op.body, ScalarExpr::Const(_)),
+        "OpDef '{name}': a v1 scatter body must be the identity value read Input({val_op}) \
+         or a constant (bincount), got a composed body — a fused scatter transform is a \
+         deferred v1 composition (the deterministic gather-sum base sums the value operand \
+         directly and would silently drop it)"
+    );
+}
+
 /// Increment-5 **SCATTER** admissibility gate — runs at the TOP of [`build_plan`]
 /// (the house pattern), with an independent emitter backstop in
 /// the backend. A write-Direct op (every
@@ -434,18 +476,7 @@ pub(super) fn assert_valid_scatter(op: &OpDef, key: &StructureKey) {
         return; // write-Direct — every pre-increment-5 op, unchanged.
     };
     let name = &op.name;
-    assert!(
-        matches!(op.access, Access::Elementwise),
-        "OpDef '{name}': a scatter (ScatterIndexed write) is Access::Elementwise-only \
-         in v1 — a {}-class op has its own axis machinery a scattered write would \
-         double-count",
-        access_tag(&op.access)
-    );
-    assert!(
-        !op_has_gather(op),
-        "OpDef '{name}': a fused gather+scatter (data-dependent read AND write) is a \
-         deferred composition in v1 — each ships separately"
-    );
+    assert_scatter_composition(op);
     assert!(
         (index_operand as usize) < op.n_inputs as usize,
         "OpDef '{name}': scatter index_operand ({index_operand}) >= n_inputs ({})",
@@ -488,26 +519,7 @@ pub(super) fn assert_valid_scatter(op: &OpDef, key: &StructureKey) {
     // read); that composes cleanly (input views are handled by `offset_expr`),
     // so it is deliberately NOT rejected.
 
-    // Body must be a bare identity value read or a Const (review #5 CRITICAL): the
-    // deterministic gather-sum base (`emit_scatter_gathersum`) sums `in{val_op}`
-    // DIRECTLY rather than lowering `op.body`, so a composed body (e.g.
-    // `Input(0)*Param(0)`) would silently compute `Sum(updates)` instead of
-    // `Sum(f(updates))` — diverging from both the op and its own atomic variant
-    // (which DOES lower the body). Bespoke scatter/scatter_add copy the value
-    // verbatim and bincount stores a constant, so v1 pins the body accordingly; a
-    // fused scatter body is a deferred v1 composition. `val_op` matches the
-    // emitter's derivation exactly.
-    let val_op = (0..op.n_inputs as usize)
-        .find(|&k| k != index_operand as usize)
-        .unwrap_or(0);
-    assert!(
-        matches!(&op.body, ScalarExpr::Input(v) if *v as usize == val_op)
-            || matches!(&op.body, ScalarExpr::Const(_)),
-        "OpDef '{name}': a v1 scatter body must be the identity value read Input({val_op}) \
-         or a constant (bincount), got a composed body — a fused scatter transform is a \
-         deferred v1 composition (the deterministic gather-sum base sums the value operand \
-         directly and would silently drop it)"
-    );
+    assert_scatter_body(op, index_operand);
 }
 
 /// BASE_OFFSET SLICE admissibility gate — runs at the TOP of [`build_plan`] (the
