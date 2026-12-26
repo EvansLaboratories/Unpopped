@@ -1,3 +1,0 @@
-kind: test
----
-Conformance round 28: a mutation pass over the lift of a source's own operators on CUDA vector types (`vector_operators.rs`). 39 mutants; the existing suites left 30 alive. The new `kernel_body_vector_operators_edges` test file covers which definitions are free operators (member and template ones are not), operators written with a space or a comment in the parameters, a different return vector type, a `const` first parameter and a by-value overload of a compound operator, a vector sum on the right of `+=`, a `volatile` operator, `/` and unary against binary `-`, and how a literal, a lane, a helper call, a scalar product and a negation each pick the overload.
