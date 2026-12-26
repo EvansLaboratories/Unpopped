@@ -61,6 +61,19 @@ pub(super) fn check_copy_bulk(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(),
     if (elem_bits(de) * *elems as usize) % 128 != 0 || *elems == 0 {
         return Err(refuse_bulk("a size that is not a multiple of 16 bytes"));
     }
+    check_bulk_alignment((dst, de), (src, se))?;
+    let (be, _) = check_place(k, bar, sc)?;
+    if elem_bits(be) != 64 {
+        return Err(refuse_bulk("a barrier whose elements are not 64 bits"));
+    }
+    Ok(())
+}
+
+/// A sub-byte destination or source of a `CopyBulk` starts on a whole byte.
+fn check_bulk_alignment(
+    (dst, de): (&Place, ElementKind),
+    (src, se): (&Place, ElementKind),
+) -> Result<(), KernelError> {
     super::async_copy::check_subbyte_dst_aligned(
         dst,
         de,
@@ -70,12 +83,7 @@ pub(super) fn check_copy_bulk(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(),
         src,
         se,
         "a CopyBulk from a sub-byte global buffer at an index that is not a whole byte",
-    )?;
-    let (be, _) = check_place(k, bar, sc)?;
-    if elem_bits(be) != 64 {
-        return Err(refuse_bulk("a barrier whose elements are not 64 bits"));
-    }
-    Ok(())
+    )
 }
 
 /// Check a `Stmt::PrefetchBulk`: a readable global buffer place and a size that is a multiple of 16 bytes.
