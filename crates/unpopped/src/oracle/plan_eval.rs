@@ -279,6 +279,79 @@ pub(super) fn sort_key_cmp(a: f64, b: f64) -> core::cmp::Ordering {
     }
 }
 
+/// Where one output row of a row sort goes: the output buffer's base element `obase`, and whether it holds indices or values of
+/// `out_dtype`.
+struct SortSink {
+    writes_indices: bool,
+    out_dtype: ElementKind,
+    obase: usize,
+}
+
+impl SortSink {
+    /// Writes the first `perm.len()` sorted positions of the input row starting at `base` into `ob`.
+    fn write(
+        &self,
+        ob: &mut TypedBuffer,
+        (inputs, in_dtype): (&[TypedBuffer], ElementKind),
+        (base, perm): (i64, &[usize]),
+    ) {
+        for (t, &src) in perm.iter().enumerate() {
+            if self.writes_indices {
+                store_val(
+                    Val::Int(src as i128),
+                    ElementKind::I32,
+                    &mut ob.bytes,
+                    self.obase + t,
+                );
+            } else {
+                let at = (inputs[0].base_offset + base + src as i64) as usize;
+                let bits = read_elem(&inputs[0].bytes, at, in_dtype);
+                write_elem(&mut ob.bytes, self.obase + t, self.out_dtype, bits);
+            }
+        }
+    }
+}
+
+/// Whether output `j` of a row sort of kind `out_kind` carries the source indices (not the sorted values).
+fn is_index_output(out_kind: SortOut, j: usize) -> bool {
+    matches!((out_kind, j), (SortOut::Indices, 0) | (SortOut::Both, 1))
+}
+
+/// The output buffers of a row sort: one, or two for `Both`.
+fn sort_outputs(
+    plan: &KernelPlan<'_>,
+    operands: &[OperandDesc],
+    out_kind: SortOut,
+) -> Vec<TypedBuffer> {
+    let n_outputs = usize::from(matches!(out_kind, SortOut::Both)) + 1;
+    (0..n_outputs)
+        .map(|j| {
+            let mut ob = alloc_output(plan, operands, 1, j);
+            // `Both`'s index output is not carried by the plan's per-output
+            // dtypes (`validate_row_sort`), so size and tag it here.
+            if is_index_output(out_kind, j) {
+                ob.dtype = ElementKind::I32;
+                ob.bytes = vec![0u8; packed_bytes(ob.dtype, prod(&ob.shape).max(0) as usize)];
+            }
+            ob
+        })
+        .collect()
+}
+
+/// The positions of `keys` in sorted `order`. `sort_by` is stable, and reversing the comparator does not change which pairs
+/// compare Equal, so ties keep ascending original index in BOTH orders, which is what the emitter's (key, index) pair-sort does.
+fn sorted_permutation(keys: &[f64], order: SortOrder) -> Vec<usize> {
+    let mut perm: Vec<usize> = (0..keys.len()).collect();
+    perm.sort_by(|&a, &b| {
+        let c = sort_key_cmp(keys[a], keys[b]);
+        match order {
+            SortOrder::Asc => c,
+            SortOrder::Desc => c.reverse(),
+        }
+    });
+    perm
+}
+
 /// Per-row stable sort of the last axis.
 ///
 /// The body is pinned to exactly `Input(0)` by `validate_row_sort`, so there is
@@ -292,7 +365,7 @@ pub(super) fn eval_row_sort(
     inputs: &[TypedBuffer],
 ) -> Vec<TypedBuffer> {
     let (order, out_kind) = match plan.access {
-        Access::RowSort { order, out, .. } => (order, out),
+        Access::RowSort { order, out, .. } => (*order, *out),
         _ => unreachable!(),
     };
     let n_in = 1usize;
@@ -305,37 +378,14 @@ pub(super) fn eval_row_sort(
         0
     };
 
-    let n_outputs = usize::from(matches!(out_kind, SortOut::Both)) + 1;
-    let is_index = |j| matches!((out_kind, j), (SortOut::Indices, 0) | (SortOut::Both, 1));
-    let mut outs: Vec<TypedBuffer> = (0..n_outputs)
-        .map(|j| {
-            let mut ob = alloc_output(plan, operands, n_in, j);
-            // `Both`'s index output is not carried by the plan's per-output
-            // dtypes (`validate_row_sort`), so size and tag it here.
-            if is_index(j) {
-                ob.dtype = ElementKind::I32;
-                ob.bytes = vec![0u8; packed_bytes(ob.dtype, prod(&ob.shape).max(0) as usize)];
-            }
-            ob
-        })
-        .collect();
+    let mut outs = sort_outputs(plan, operands, out_kind);
 
     for row in 0..n_rows {
         let base = row * k_in;
         let keys: Vec<f64> = (0..k_in)
             .map(|j| read_flat(inputs, operands, 0, base + j).f64())
             .collect();
-        // `sort_by` is stable, and reversing the comparator does not change
-        // which pairs compare Equal — so ties keep ascending original index in
-        // BOTH orders, which is what the emitter's (key, index) pair-sort does.
-        let mut perm: Vec<usize> = (0..k_in as usize).collect();
-        perm.sort_by(|&a, &b| {
-            let c = sort_key_cmp(keys[a], keys[b]);
-            match order {
-                SortOrder::Asc => c,
-                SortOrder::Desc => c.reverse(),
-            }
-        });
+        let perm = sorted_permutation(&keys, order);
 
         for (j, ob) in outs.iter_mut().enumerate() {
             // The output width may be SHORTER than the input for a TopK cap;
@@ -344,25 +394,13 @@ pub(super) fn eval_row_sort(
             let k_out = operands[n_in + j].shape[rank - 1];
             let take = k_out.min(k_in).max(0) as usize;
             let obase = (row * k_out) as usize;
-            let writes_indices = is_index(j);
-            for (t, &src) in perm.iter().take(take).enumerate() {
-                if writes_indices {
-                    store_val(
-                        Val::Int(src as i128),
-                        ElementKind::I32,
-                        &mut ob.bytes,
-                        obase + t,
-                    );
-                } else {
-                    let bits = read_elem(
-                        &inputs[0].bytes,
-                        (inputs[0].base_offset + base + src as i64) as usize,
-                        in_od.dtype,
-                    );
-                    let odt = plan.out_dtype_of(j);
-                    write_elem(&mut ob.bytes, obase + t, odt, bits);
-                }
-            }
+            let writes_indices = is_index_output(out_kind, j);
+            let sink = SortSink {
+                writes_indices,
+                out_dtype: plan.out_dtype_of(j),
+                obase,
+            };
+            sink.write(ob, (inputs, in_od.dtype), (base, &perm[..take]));
         }
     }
     outs

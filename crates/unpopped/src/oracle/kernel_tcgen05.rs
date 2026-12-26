@@ -295,17 +295,10 @@ impl Machine<'_> {
                     continue;
                 }
                 let at = col + group * stride;
-                let used_mask = used.clone().fold(0u32, |m, p| m | (0xFF << (8 * (p % 4))));
                 let w = self.tmem_word(alloc, cols, lane, at)?;
                 if !is_a {
-                    let word = ScaleWord {
-                        alloc,
-                        cols,
-                        lane,
-                        at,
-                        w,
-                        used_mask,
-                    };
+                    let used_mask = scale_used_mask(&used);
+                    let word = ScaleWord::new((alloc, cols), (lane, at), (w, used_mask));
                     self.check_b_duplicated(word)?;
                 }
                 row.extend(used.map(|p| decode((w >> (8 * (p % 4))) & 0xFF)));
@@ -861,6 +854,28 @@ struct ScaleWord {
     at: usize,
     w: u32,
     used_mask: u32,
+}
+
+impl ScaleWord {
+    fn new(
+        (alloc, cols): (u32, usize),
+        (lane, at): (usize, usize),
+        (w, used_mask): (u32, u32),
+    ) -> Self {
+        Self {
+            alloc,
+            cols,
+            lane,
+            at,
+            w,
+            used_mask,
+        }
+    }
+}
+
+/// The bytes of a 32-bit tensor-memory word that the scale positions `used` select.
+fn scale_used_mask(used: &std::ops::Range<usize>) -> u32 {
+    used.clone().fold(0u32, |m, p| m | (0xFF << (8 * (p % 4))))
 }
 
 /// How many tensor-memory columns the next group of four scale bytes is on: 1 for the 128-lane form of A, 4 otherwise, and 8
