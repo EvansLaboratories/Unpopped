@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.39` — refactor
+
+Smaller kernel checks (U39 slice Y): `check_async` hands its size, hint and destination checks to `check_async_size` and `check_shared_dst`; `check_matrix` hands its per-lane element count and fragment checks to `elements_per_lane` and `check_fragment`. No behaviour change.
+
+---
+
 ## `0.166.38` — refactor
 
 Smaller kernel oracle and checks (U39 slice X): `tcgen05_scales` hands its stride, byte decode and B-duplication check to `scale_stride`, `decode_scale` and `check_b_duplicated`; `check_ld` hands its register, `.red` and `.compress` checks to `check_ld_side`. No behaviour change.
