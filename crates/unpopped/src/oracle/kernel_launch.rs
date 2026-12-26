@@ -1118,8 +1118,14 @@ fn advance<'a>(
                 before: &mut *peers.before,
                 after: &mut *peers.after,
             };
-            let wide = (&mut *global, &mut *scratch);
-            run_phase(b, t, ((&mut *own, peers), wide, &mut *edges), args)?;
+            let against = PhaseMem {
+                mem: &mut *own,
+                peers,
+                global: &mut *global,
+                scratch: &mut *scratch,
+                edges: &mut *edges,
+            };
+            run_phase(b, t, against, args)?;
         }
         // a yielded thread goes back to the scheduler before any barrier of the block is judged
         if requeue_yielded(&mut st.threads, own) {
@@ -1252,17 +1258,32 @@ fn save_ctx(t: &mut ThreadRun<'_>, c: ThreadCtx<'_>) {
     t.tc_reads = c.tc_reads;
 }
 
+/// What a phase runs against: the block's shared memory and peers, the global log, the scratch allocations and the edges.
+struct PhaseMem<'x> {
+    mem: &'x mut BlockMem,
+    peers: Peers<'x>,
+    global: &'x mut Log,
+    scratch: &'x mut [Option<AllocMem>],
+    edges: &'x mut Edges,
+}
+
 /// The phase context of thread `t` of block `b`: its place in the launch, its per-thread state moved out of `t`, and the shared
 /// memory, global log, scratch allocations and edges it runs against.
-fn thread_ctx<'x>(
+fn thread_ctx<'y>(
     b: &BlockRun<'_>,
     t: &mut ThreadRun<'_>,
-    ((mem, peers), (global, scratch), edges): (
-        (&'x mut BlockMem, Peers<'x>),
-        (&'x mut Log, &'x mut [Option<AllocMem>]),
-        &'x mut Edges,
-    ),
-) -> ThreadCtx<'x> {
+    against: &'y mut PhaseMem<'_>,
+) -> ThreadCtx<'y> {
+    let mem = &mut *against.mem;
+    let peers = Peers {
+        before: &mut *against.peers.before,
+        after: &mut *against.peers.after,
+    };
+    let (global, scratch, edges) = (
+        &mut *against.global,
+        &mut *against.scratch,
+        &mut *against.edges,
+    );
     ThreadCtx {
         launch: b.launch,
         block_idx: b.idx,
@@ -1298,14 +1319,10 @@ fn thread_ctx<'x>(
 fn run_phase<'a>(
     b: &BlockRun<'a>,
     t: &mut ThreadRun<'a>,
-    ((mem, peers), (global, scratch), edges): (
-        (&mut BlockMem, Peers<'_>),
-        (&mut Log, &mut [Option<AllocMem>]),
-        &mut Edges,
-    ),
+    mut against: PhaseMem<'_>,
     args: &mut [KernelArg],
 ) -> Result<(), KernelTrap> {
-    let ctx = thread_ctx(b, t, ((mem, peers), (global, scratch), edges));
+    let ctx = thread_ctx(b, t, &mut against);
     let mut m = Machine::new(b.k, args, Some(ctx));
     let module = b.module.map(|(m, _)| m);
     if let Some((module, _)) = b.module {
@@ -1335,8 +1352,8 @@ fn run_phase<'a>(
     if let Some(c) = m.ctx.take() {
         save_ctx(t, c);
     }
-    edges.launched.extend(launched);
-    if edges.launched.len() > MAX_LAUNCHES {
+    against.edges.launched.extend(launched);
+    if against.edges.launched.len() > MAX_LAUNCHES {
         return Err(KernelTrap::Unsupported("more than 2048 launched grids"));
     }
     t.status = status_after(stop?, t);
