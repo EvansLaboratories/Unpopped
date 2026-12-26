@@ -1560,14 +1560,11 @@ fn group_of(b: &BlockRun<'_>, scope: Scope, lin: u32, total: u32) -> Range<u32> 
     }
 }
 
-/// Release every group whose threads are all waiting at one barrier, and count the release so
-/// the accesses before it are ordered against the ones after. Traps when a group can never be
-/// released (a member finished) or when nothing at all can be.
-fn release(
+/// The groups whose threads are all waiting at one barrier, each once. Traps when a waiting group has a finished member.
+fn ready_groups(
     b: &BlockRun<'_>,
-    threads: &mut [ThreadRun<'_>],
-    mem: &mut BlockMem,
-) -> Result<(), KernelTrap> {
+    threads: &[ThreadRun<'_>],
+) -> Result<Vec<(Scope, Range<u32>)>, KernelTrap> {
     let total = threads.len() as u32;
     let mut groups: Vec<(Scope, Range<u32>)> = Vec::new();
     for t in threads.iter() {
@@ -1590,6 +1587,18 @@ fn release(
             groups.push((scope, group));
         }
     }
+    Ok(groups)
+}
+
+/// Release every group whose threads are all waiting at one barrier, and count the release so
+/// the accesses before it are ordered against the ones after. Traps when a group can never be
+/// released (a member finished) or when nothing at all can be.
+fn release(
+    b: &BlockRun<'_>,
+    threads: &mut [ThreadRun<'_>],
+    mem: &mut BlockMem,
+) -> Result<(), KernelTrap> {
+    let groups = ready_groups(b, threads)?;
     if groups.is_empty() {
         return Err(KernelTrap::BarrierMismatch);
     }
