@@ -64,6 +64,25 @@ impl Machine<'_> {
         self.raw_span(place, kind, 1, new)
     }
 
+    /// The argument slot a `Raw` access through `buffer` reads: a whole-byte buffer argument, not one bound to an allocation.
+    fn raw_root(&self, buffer: u32) -> Result<usize, KernelTrap> {
+        let root = self.root(buffer);
+        if root >= ALLOC_BIND {
+            return Err(KernelTrap::Unsupported(
+                "this Raw access through a buffer parameter bound to an allocation",
+            ));
+        }
+        let KernelArg::Buffer(tb) = &self.args[root] else {
+            return Err(KernelTrap::ArgMismatch(
+                "a Place names a non-buffer argument",
+            ));
+        };
+        if types::elem_bits(tb.dtype) % 8 != 0 {
+            return Err(KernelTrap::Unsupported("a Raw access to a sub-byte buffer"));
+        }
+        Ok(root)
+    }
+
     /// [`Self::raw_at`] for `count` consecutive values (the source of an async copy): aligned to one value, bounds-checked
     /// and logged over all `count`.
     pub(super) fn raw_span(
@@ -82,20 +101,10 @@ impl Machine<'_> {
             unreachable!("raw_at is called on a Raw place");
         };
         let (off, size) = self.raw_offset((*buffer, byte_offset, *elem))?;
-        let root = self.root(*buffer);
-        if root >= ALLOC_BIND {
-            return Err(KernelTrap::Unsupported(
-                "this Raw access through a buffer parameter bound to an allocation",
-            ));
-        }
+        let root = self.raw_root(*buffer)?;
         let KernelArg::Buffer(tb) = &self.args[root] else {
-            return Err(KernelTrap::ArgMismatch(
-                "a Place names a non-buffer argument",
-            ));
+            unreachable!("raw_root returned a buffer argument");
         };
-        if types::elem_bits(tb.dtype) % 8 != 0 {
-            return Err(KernelTrap::Unsupported("a Raw access to a sub-byte buffer"));
-        }
         let esz = types::elem_size(tb.dtype);
         let oob = KernelTrap::OutOfBounds { buffer: *buffer };
         let at = usize::try_from(off)

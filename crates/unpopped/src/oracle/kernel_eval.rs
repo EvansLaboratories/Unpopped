@@ -1056,25 +1056,7 @@ impl<'a> Machine<'a> {
                 }
                 self.tcgen05_shift(*d, lane, col)?;
             }
-            Stmt::Tcgen05Ld {
-                src,
-                col,
-                count,
-                dst,
-                shape,
-                pack,
-                red,
-                compress,
-            } => self.tcgen05_ld(
-                *src,
-                col,
-                *count,
-                *dst,
-                *shape,
-                *pack,
-                red.as_ref(),
-                compress.as_ref(),
-            )?,
+            Stmt::Tcgen05Ld { .. } => self.tcgen05_ld(st)?,
             Stmt::Tcgen05St {
                 dst,
                 col,
