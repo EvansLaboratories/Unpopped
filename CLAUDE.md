@@ -10,5 +10,6 @@
 - Do not edit `CHANGELOG.md`, crate versions or `Cargo.lock` in a lane PR; add a `changelog.d/` fragment, unless pm-assist asks for the edit.
 - Do not put patent numbers or analysis in public text (code, comments, error strings, PRs, commits), unless the PM rules the text private.
 - Do not compute the block field or the group-of-blocks field of a tiled surface address anywhere, the oracle included: `Stmt::SurfaceStore` stays NVIDIA-only and the oracle keeps refusing it (CireSnave ruling 2026-12-26, ROADMAP U21). A change needs a fresh review through the private records process first.
+- Do not add any of these without a fresh review through the private records process first (ROADMAP U112): a named `CollectiveKind` or IR statement that carries a 64-bit select as per-lane control bits; an emitter or pass that recognises the composed cross-lane form and writes a lane-permute instruction or a named intrinsic; any form that sorts.
 - Do not run, launch or spawn anything on an Opus model, unless CireSnave changes that rule.
 - Do not switch the GitHub account (`gh auth switch`), unless you are the PM session and the PM rules allow it.

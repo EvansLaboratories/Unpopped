@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.55` — refactor: smaller oracle reduction evaluator (U39 slice AO); U112 re-review triggers
+
+The oracle reduction evaluator is split into the axis split, the integer scope check, and a run struct (the per-position fold, the coordinates, the epilogue, the output offset). Behaviour is unchanged. ROADMAP U112 and CLAUDE.md now state the lane counts each permute row needs and three cases that need a fresh review before they are built.
+
+---
+
 ## `0.166.54` — refactor: smaller oracle elementwise evaluator (U39 slice AN)
 
 The oracle elementwise evaluator is split into a run struct (the gather coordinates, the output values, the scatter target and the combining store) and a combine function. Behaviour is unchanged.
