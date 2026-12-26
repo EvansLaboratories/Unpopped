@@ -1118,8 +1118,14 @@ fn advance<'a>(
                 before: &mut *peers.before,
                 after: &mut *peers.after,
             };
-            let wide = (&mut *global, &mut *scratch);
-            run_phase(b, t, ((&mut *own, peers), wide, &mut *edges), args)?;
+            let against = PhaseMem {
+                mem: &mut *own,
+                peers,
+                global: &mut *global,
+                scratch: &mut *scratch,
+                edges: &mut *edges,
+            };
+            run_phase(b, t, against, args)?;
         }
         // a yielded thread goes back to the scheduler before any barrier of the block is judged
         if requeue_yielded(&mut st.threads, own) {
@@ -1227,18 +1233,58 @@ fn at_grid_barrier(threads: &[ThreadRun<'_>]) -> Option<(Scope, usize)> {
         .then_some((scope, at))
 }
 
-/// Run one thread until it finishes or reaches a barrier.
-fn run_phase<'a>(
-    b: &BlockRun<'a>,
-    t: &mut ThreadRun<'a>,
-    ((mem, peers), (global, scratch), edges): (
-        (&mut BlockMem, Peers<'_>),
-        (&mut Log, &mut [Option<AllocMem>]),
-        &mut Edges,
-    ),
-    args: &mut [KernelArg],
-) -> Result<(), KernelTrap> {
-    let ctx = ThreadCtx {
+/// Puts the thread's saved locals, pointer arrays, step count, the launch limits and a named barrier it was waiting on into the
+/// machine.
+fn load_state(m: &mut Machine<'_>, b: &BlockRun<'_>, t: &mut ThreadRun<'_>) {
+    m.locals = std::mem::take(&mut t.locals);
+    m.ptr_arrays = std::mem::take(&mut t.ptr_arrays);
+    m.steps = t.steps;
+    m.weak_failed = std::mem::take(&mut t.weak_failed);
+    m.limit = b.limit;
+    m.yields = b.yields;
+    if let Some((id, phase)) = t.named_acq.take() {
+        m.named_acquire(id, phase);
+    }
+}
+
+/// Takes the thread's per-thread state back out of the finished phase's context.
+fn save_ctx(t: &mut ThreadRun<'_>, c: ThreadCtx<'_>) {
+    t.private = c.private;
+    t.asyncq = c.asyncq;
+    t.unfenced_global = c.unfenced_global;
+    t.wg_reads_open = c.wg_reads_open;
+    t.wg_reads = c.wg_reads;
+    t.wg_fence = c.wg_fence;
+    t.tc_reads = c.tc_reads;
+}
+
+/// What a phase runs against: the block's shared memory and peers, the global log, the scratch allocations and the edges.
+struct PhaseMem<'x> {
+    mem: &'x mut BlockMem,
+    peers: Peers<'x>,
+    global: &'x mut Log,
+    scratch: &'x mut [Option<AllocMem>],
+    edges: &'x mut Edges,
+}
+
+/// The phase context of thread `t` of block `b`: its place in the launch, its per-thread state moved out of `t`, and the shared
+/// memory, global log, scratch allocations and edges it runs against.
+fn thread_ctx<'y>(
+    b: &BlockRun<'_>,
+    t: &mut ThreadRun<'_>,
+    against: &'y mut PhaseMem<'_>,
+) -> ThreadCtx<'y> {
+    let mem = &mut *against.mem;
+    let peers = Peers {
+        before: &mut *against.peers.before,
+        after: &mut *against.peers.after,
+    };
+    let (global, scratch, edges) = (
+        &mut *against.global,
+        &mut *against.scratch,
+        &mut *against.edges,
+    );
+    ThreadCtx {
         launch: b.launch,
         block_idx: b.idx,
         thread_idx: t.idx,
@@ -1266,7 +1312,17 @@ fn run_phase<'a>(
         sync: edges,
         site: (MemoryOrder::Relaxed, Scope::Device),
         deferred: None,
-    };
+    }
+}
+
+/// Run one thread until it finishes or reaches a barrier.
+fn run_phase<'a>(
+    b: &BlockRun<'a>,
+    t: &mut ThreadRun<'a>,
+    mut against: PhaseMem<'_>,
+    args: &mut [KernelArg],
+) -> Result<(), KernelTrap> {
+    let ctx = thread_ctx(b, t, &mut against);
     let mut m = Machine::new(b.k, args, Some(ctx));
     let module = b.module.map(|(m, _)| m);
     if let Some((module, _)) = b.module {
@@ -1276,16 +1332,8 @@ fn run_phase<'a>(
         m.local_tys = m.k.locals.iter().map(|d| d.ty()).collect();
         m.bufmap = std::mem::take(&mut t.bufmap);
     }
-    m.locals = std::mem::take(&mut t.locals);
-    m.ptr_arrays = std::mem::take(&mut t.ptr_arrays);
-    m.steps = t.steps;
-    m.weak_failed = std::mem::take(&mut t.weak_failed);
-    m.limit = b.limit;
-    m.yields = b.yields;
+    load_state(&mut m, b, t);
     let pending = std::mem::take(&mut t.pending);
-    if let Some((id, phase)) = t.named_acq.take() {
-        m.named_acquire(id, phase);
-    }
     let stop = if t.started {
         m.perform_pending(pending)
             .and_then(|()| m.resume(&mut t.stack, module))
@@ -1302,16 +1350,10 @@ fn run_phase<'a>(
     t.bufmap = std::mem::take(&mut m.bufmap);
     let launched = std::mem::take(&mut m.launched);
     if let Some(c) = m.ctx.take() {
-        t.private = c.private;
-        t.asyncq = c.asyncq;
-        t.unfenced_global = c.unfenced_global;
-        t.wg_reads_open = c.wg_reads_open;
-        t.wg_reads = c.wg_reads;
-        t.wg_fence = c.wg_fence;
-        t.tc_reads = c.tc_reads;
+        save_ctx(t, c);
     }
-    edges.launched.extend(launched);
-    if edges.launched.len() > MAX_LAUNCHES {
+    against.edges.launched.extend(launched);
+    if against.edges.launched.len() > MAX_LAUNCHES {
         return Err(KernelTrap::Unsupported("more than 2048 launched grids"));
     }
     t.status = status_after(stop?, t);
