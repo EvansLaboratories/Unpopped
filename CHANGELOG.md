@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.62` — test
+
+Conformance round 29: a mutation pass over the pipeline lifts, `cuda_pipeline.rs` (the thread-scope `cuda::pipeline` object) and the `__pipeline_*` calls in `cpasync.rs`. 31 mutants; the existing suites killed 13. The new `kernel_body_pipeline_edges` test file kills 13 more, with checks for two pipelines in one declaration, a method or a call with the wrong arguments, qualified names written with spaces, a size that is some other call, a source's own `__pipeline_commit`, negative and non-whole counts, shared-to-shared copies, the element type of the destination (float, double, 2-byte short, byte) and a copy whose operands need a helper.
+
+---
+
 ## `0.166.61` — refactor: smaller view and gather plan checks (U39 slice AT)
 
 The view and gather plan checks are split by what they check (one view, a layout view, a nested view, the gather index). Every refusal and its text are unchanged.
