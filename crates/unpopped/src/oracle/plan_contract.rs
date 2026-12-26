@@ -4,7 +4,7 @@
 //! A section of the oracle (ROADMAP U30): `oracle.rs` glob-imports it, so every path it had is unchanged.
 
 use super::*;
-use crate::ir::{AccumSpec, AxisRole, ContractionAxes};
+use crate::ir::{AccumSpec, AxisRole, ContractionAxes, ReduceStage};
 
 // ===========================================================================
 
@@ -401,6 +401,93 @@ pub(super) fn bit_fold(rop: ReduceOp, v: i128, (int_acc, acc): (bool, &mut i128)
 // C. RowReduce (per-row staged reductions, then a full-width epilogue).
 // ===========================================================================
 
+/// What a row reduction reads: the plan and its buffers, and the last axis.
+struct RowRun<'a, 'p> {
+    plan: &'a KernelPlan<'p>,
+    operands: &'a [OperandDesc],
+    inputs: &'a [TypedBuffer],
+    params: &'a [f64],
+    last: u8,
+}
+
+impl RowRun<'_, '_> {
+    /// Input `i` at element `j` of the row `row` whose first element is at `base`.
+    fn leaf(&self, i: u8, (base, row): (i64, i64), j: i64) -> Val {
+        let at = role_index(
+            self.plan,
+            i as usize,
+            self.last,
+            input_base(self.plan, self.operands, i as usize, (base, row)),
+            j,
+            row,
+        );
+        read_flat(self.inputs, self.operands, i as usize, at)
+    }
+
+    /// `expr` at element `j` of the row, the finalized stage folds `reduced` bound as `Reduced(s)`.
+    fn eval_at(&self, expr: &ScalarExpr, reduced: &[Val], at: (i64, i64), j: i64) -> Val {
+        let leaf = |i: u8| self.leaf(i, at, j);
+        let reduced_leaf = |s: u8| reduced[s as usize];
+        let ev = Eval {
+            dtype: self.plan.dtype,
+            params: self.params,
+            leaf: &leaf,
+            reduced: &reduced_leaf,
+            coord: &panic_coord,
+        };
+        eval(expr, &ev)
+    }
+
+    /// One stage's fold over a row of `k` elements, given the earlier stages' values `reduced`.
+    fn stage(&self, st: &ReduceStage, reduced: &[Val], at: (i64, i64), k: i64) -> Val {
+        // a product starts at the multiplicative identity (KISS-OPS-6.11-0002)
+        let mut acc = if matches!(st.op, ReduceOp::Prod) {
+            1.0f64
+        } else {
+            0.0f64
+        };
+        let mut have = false;
+        for j in 0..k {
+            let e = self.eval_at(&st.pre, reduced, at, j).f64();
+            fold_row_step(st.op, &mut acc, &mut have, e);
+        }
+        Val::Float(if matches!(st.op, ReduceOp::Mean) {
+            acc / k as f64
+        } else {
+            acc
+        })
+    }
+}
+
+/// Folds `e` into the running stage value `acc`; `have` is set once a `Max` or `Min` has seen a value.
+fn fold_row_step(op: ReduceOp, acc: &mut f64, have: &mut bool, e: f64) {
+    match op {
+        ReduceOp::Sum | ReduceOp::Mean => *acc += e,
+        ReduceOp::Prod => *acc *= e,
+        ReduceOp::Max => {
+            if !*have || e.is_nan() || e > *acc {
+                *acc = e;
+            }
+            *have = true;
+        }
+        ReduceOp::Min => {
+            if !*have || e.is_nan() || e < *acc {
+                *acc = e;
+            }
+            *have = true;
+        }
+        ReduceOp::And
+        | ReduceOp::Or
+        | ReduceOp::Xor
+        | ReduceOp::MaxNum
+        | ReduceOp::MinNum
+        | ReduceOp::ArgMax
+        | ReduceOp::ArgMin => {
+            panic!("oracle: RowReduce {op:?} stage is unsupported")
+        }
+    }
+}
+
 pub(super) fn eval_row_reduce(
     plan: &KernelPlan<'_>,
     operands: &[OperandDesc],
@@ -413,11 +500,17 @@ pub(super) fn eval_row_reduce(
     };
     let n_in = plan.n_inputs as usize;
     let rank = plan.key.rank as usize;
-    let last = (rank - 1) as u8;
     let out = &operands[n_in];
     let k = out.shape[rank - 1];
     let total = prod(&out.shape[..rank]).max(0);
     let n_rows = if k > 0 { total / k } else { 0 };
+    let run = RowRun {
+        plan,
+        operands,
+        inputs,
+        params,
+        last: (rank - 1) as u8,
+    };
 
     let mut result = alloc_output(plan, operands, n_in, 0);
     let out_dt = plan.out_dtype_of(0);
@@ -427,97 +520,12 @@ pub(super) fn eval_row_reduce(
         // Run each stage in order → Reduced(0..n_stages).
         let mut reduced_vals: Vec<Val> = Vec::with_capacity(stages.len());
         for st in stages {
-            // a product starts at the multiplicative identity (KISS-OPS-6.11-0002)
-            let mut acc = if matches!(st.op, ReduceOp::Prod) {
-                1.0f64
-            } else {
-                0.0f64
-            };
-            let mut have = false;
-            for j in 0..k {
-                let leaf = |i: u8| {
-                    read_flat(
-                        inputs,
-                        operands,
-                        i as usize,
-                        role_index(
-                            plan,
-                            i as usize,
-                            last,
-                            input_base(plan, operands, i as usize, (base, row)),
-                            j,
-                            row,
-                        ),
-                    )
-                };
-                let reduced_leaf = |s: u8| reduced_vals[s as usize];
-                let ev = Eval {
-                    dtype: plan.dtype,
-                    params,
-                    leaf: &leaf,
-                    reduced: &reduced_leaf,
-                    coord: &panic_coord,
-                };
-                let e = eval(&st.pre, &ev).f64();
-                match st.op {
-                    ReduceOp::Sum | ReduceOp::Mean => acc += e,
-                    ReduceOp::Prod => acc *= e,
-                    ReduceOp::Max => {
-                        if !have || e.is_nan() || e > acc {
-                            acc = e;
-                        }
-                        have = true;
-                    }
-                    ReduceOp::Min => {
-                        if !have || e.is_nan() || e < acc {
-                            acc = e;
-                        }
-                        have = true;
-                    }
-                    ReduceOp::And
-                    | ReduceOp::Or
-                    | ReduceOp::Xor
-                    | ReduceOp::MaxNum
-                    | ReduceOp::MinNum
-                    | ReduceOp::ArgMax
-                    | ReduceOp::ArgMin => {
-                        panic!("oracle: RowReduce {:?} stage is unsupported", st.op)
-                    }
-                }
-            }
-            let finalized = if matches!(st.op, ReduceOp::Mean) {
-                acc / k as f64
-            } else {
-                acc
-            };
-            reduced_vals.push(Val::Float(finalized));
+            let v = run.stage(st, &reduced_vals, (base, row), k);
+            reduced_vals.push(v);
         }
         // Epilogue: full-width output, Reduced(s) = the finalized stage folds.
         for j in 0..k {
-            let leaf = |i: u8| {
-                read_flat(
-                    inputs,
-                    operands,
-                    i as usize,
-                    role_index(
-                        plan,
-                        i as usize,
-                        last,
-                        input_base(plan, operands, i as usize, (base, row)),
-                        j,
-                        row,
-                    ),
-                )
-            };
-            let reduced_leaf = |s: u8| reduced_vals[s as usize];
-            let ev = Eval {
-                dtype: plan.dtype,
-                params,
-                leaf: &leaf,
-                reduced: &reduced_leaf,
-                coord: &panic_coord,
-            };
-            let v = eval(epilogue, &ev);
+            let v = run.eval_at(epilogue, &reduced_vals, (base, row), j);
             store_val(v, out_dt, &mut result.bytes, (base + j) as usize);
         }
     }
