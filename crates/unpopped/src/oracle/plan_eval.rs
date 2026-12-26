@@ -410,6 +410,178 @@ pub(super) fn eval_row_sort(
 // A. Elementwise (+ multi-output / hetero).
 // ===========================================================================
 
+/// What an elementwise evaluation reads and writes: the plan and its buffers.
+///
+/// A GATHER is `Access::Elementwise` with one data-dependent read address (the plan gate admits it nowhere else), so it belongs in
+/// this walk rather than beside it; a SCATTER is the mirror, with one data-dependent WRITE address. Both are inert for every
+/// ordinary elementwise op.
+struct ElemRun<'a, 'p> {
+    plan: &'a KernelPlan<'p>,
+    operands: &'a [OperandDesc],
+    inputs: &'a [TypedBuffer],
+    params: &'a [f64],
+}
+
+impl ElemRun<'_, '_> {
+    /// The integer in index operand `idx_op` at `coords`, `i64::MIN` when it does not fit.
+    fn index_at(&self, idx_op: u8, coords: &[i64]) -> i64 {
+        let raw = read_strided(
+            self.inputs,
+            self.operands,
+            idx_op as usize,
+            coords,
+            input_read(self.plan, idx_op as usize),
+        )
+        .i128();
+        i64::try_from(raw).unwrap_or(i64::MIN)
+    }
+
+    /// The source coordinates of the element at `coords` (the gathered axis replaced by its clamped index) and whether an
+    /// out-of-range index zero-fills; `None` when the element is skipped.
+    ///
+    /// **Out-of-range is a STORE predicate, not a load behaviour**: the policy docs are explicit that no OOB load occurs, because
+    /// the emitter clamps the load address in-bounds and guards the store. So the address is always clamped here, and the OOB
+    /// decision changes what is written: `Skip` leaves the cell alone, `ZeroFill` writes zero, `Clamp` stores the clamped read as
+    /// an ordinary value. Loading out of range and then discarding would agree on every output byte and disagree on whether the load
+    /// happened, which is exactly the difference a sanitizer sees.
+    fn gather_coords(&self, coords: &[i64]) -> Option<(Vec<i64>, bool)> {
+        let mut gcoords = coords.to_vec();
+        let Some((g, idx_op, axis, oob, _)) = crate::plan::gather_of(self.plan.read_index) else {
+            return Some((gcoords, false));
+        };
+        let axis = axis as usize;
+        let extent = self.operands[g].shape[axis];
+        let raw = self.index_at(idx_op, coords);
+        gcoords[axis] = raw.clamp(0, (extent - 1).max(0));
+        let mut oob_zero = false;
+        if raw < 0 || raw >= extent {
+            match oob {
+                crate::ir::OobPolicy::Skip => return None,
+                crate::ir::OobPolicy::ZeroFill => oob_zero = true,
+                crate::ir::OobPolicy::Clamp => {}
+            }
+        }
+        Some((gcoords, oob_zero))
+    }
+
+    /// The body values of every output at `coords`, the gathered input read at `gcoords`; zero when `oob_zero`. The zero is in the
+    /// output's own domain: `Val::Int(0)` for an integer output (an exact 0 rather than a float that has to round back),
+    /// `Val::Float(0.0)` otherwise.
+    fn values(&self, (coords, gcoords): (&[i64], &[i64]), oob_zero: bool) -> Vec<Val> {
+        let plan = self.plan;
+        let gather = crate::plan::gather_of(plan.read_index);
+        let leaf = |i: u8| {
+            let c = if gather.is_some_and(|(g, ..)| g == i as usize) {
+                gcoords
+            } else {
+                coords
+            };
+            read_strided(
+                self.inputs,
+                self.operands,
+                i as usize,
+                c,
+                input_read(plan, i as usize),
+            )
+        };
+        let coord = |d: u8| Val::Float(coords[d as usize] as f64);
+        let ev = Eval {
+            dtype: plan.dtype,
+            params: self.params,
+            leaf: &leaf,
+            reduced: &panic_reduced,
+            coord: &coord,
+        };
+        let bodies = plan.output_bodies();
+        (0..plan.n_outputs as usize)
+            .map(|j| {
+                if !oob_zero {
+                    eval(bodies[j], &ev)
+                } else if is_int(plan.out_dtype_of(j)) {
+                    Val::Int(0)
+                } else {
+                    Val::Float(0.0)
+                }
+            })
+            .collect()
+    }
+
+    /// Where the element at `coords` is written and how it combines with what is there; `None` when a scatter index is out
+    /// of range and the element is dropped (the gate pins the policy to `Skip`: bespoke scatter, scatter_add, index_add and bincount
+    /// all skip an out-of-range target). The store address is redirected along one axis, resolved after the bodies run, because an
+    /// out-of-range target guards the store rather than the read.
+    ///
+    /// **Two semantics worth stating.** (1) Under `evaluate` the destination starts ZEROED (`alloc_output`): right for
+    /// `AtomicAdd`, and a real assumption for `AtomicMax`/`Min`, where an all-negative source would max against the 0 already there;
+    /// a caller that pre-initialises the destination differently uses `evaluate_onto`. (2) `Assign` with DUPLICATE indices is
+    /// last-writer-wins with no defined order on device; this walks the iteration space in order, so it produces ONE valid outcome,
+    /// not THE outcome: compare against it only on a unique-index corpus.
+    fn scatter_target(
+        &self,
+        coords: &[i64],
+    ) -> Option<(Vec<i64>, Option<crate::ir::WriteCombine>)> {
+        let mut scoords = coords.to_vec();
+        let Some((idx_op, axis, cmb, _oob, _)) = crate::plan::scatter_of(self.plan.write_index)
+        else {
+            return Some((scoords, None));
+        };
+        let axis = axis as usize;
+        let extent = self.operands[self.plan.n_inputs as usize].shape[axis];
+        let raw = self.index_at(idx_op, coords);
+        if raw < 0 || raw >= extent {
+            return None;
+        }
+        scoords[axis] = raw;
+        Some((scoords, Some(cmb)))
+    }
+
+    /// Writes output `j`'s `val` at `dst`, combining it with the value there as `combine` says.
+    fn store(
+        &self,
+        outs: &mut [TypedBuffer],
+        (j, dst): (usize, &[i64]),
+        combine: Option<crate::ir::WriteCombine>,
+        val: Val,
+    ) {
+        let od = &self.operands[self.plan.n_inputs as usize + j];
+        let rank = self.plan.key.rank as usize;
+        let off: i64 = dst
+            .iter()
+            .enumerate()
+            .take(rank)
+            .map(|(d, &c)| c * od.strides[d])
+            .sum();
+        let odt = self.plan.out_dtype_of(j);
+        let val = match combine {
+            None | Some(crate::ir::WriteCombine::Assign) => val,
+            Some(cmb) => {
+                let prev = Val::Raw(read_elem(&outs[j].bytes, off as usize, odt), odt);
+                combine_write(cmb, odt, prev, val)
+            }
+        };
+        store_val(val, odt, &mut outs[j].bytes, off as usize);
+    }
+}
+
+/// `prev` combined with `val` under the atomic write combine `cmb`, in the output's element type `odt`. A read-modify-write that is
+/// serial here, and exact for these three: integer add is associative and commutative, and so are max and min (the gate admits
+/// max/min for integers only, which also keeps `max(-0.0, +0.0)` from arising). Float `AtomicAdd` is order-dependent in general
+/// and exact only on a corpus of integer-valued floats inside 2^24 (f32) / 2^53 (f64); see docs/deferred.md.
+fn combine_write(cmb: crate::ir::WriteCombine, odt: ElementKind, prev: Val, val: Val) -> Val {
+    match cmb {
+        crate::ir::WriteCombine::AtomicAdd => {
+            if is_int(odt) {
+                Val::Int(prev.i128() + val.i128())
+            } else {
+                Val::Float(prev.f64() + val.f64())
+            }
+        }
+        crate::ir::WriteCombine::AtomicMax => Val::Int(prev.i128().max(val.i128())),
+        crate::ir::WriteCombine::AtomicMin => Val::Int(prev.i128().min(val.i128())),
+        crate::ir::WriteCombine::Assign => unreachable!("handled above"),
+    }
+}
+
 pub(super) fn eval_elementwise(
     plan: &KernelPlan<'_>,
     operands: &[OperandDesc],
@@ -419,203 +591,38 @@ pub(super) fn eval_elementwise(
 ) -> Vec<TypedBuffer> {
     let n_in = plan.n_inputs as usize;
     let rank = plan.key.rank as usize;
-    let n_outputs = plan.n_outputs as usize;
-    let out0 = &operands[n_in];
-
-    let bodies = plan.output_bodies();
-
-    // A GATHER is `Access::Elementwise` with one data-dependent read address —
-    // the plan gate admits it nowhere else — so it belongs in this walk rather
-    // than beside it. `None` for every ordinary elementwise op, and then every
-    // branch below is inert.
-    let gather = crate::plan::gather_of(plan.read_index);
-
-    // A SCATTER is the mirror: `Access::Elementwise`, single output, one
-    // data-dependent WRITE address. Its OOB policy is pinned to `Skip` by the
-    // gate ("bespoke scatter/scatter_add/index_add/bincount all skip an OOB
-    // target"), so there is no ZeroFill/Clamp branch to write here.
-    //
-    // **Two semantics worth stating rather than leaving to the reader:**
-    //
-    // 1. Under `evaluate` the destination starts ZEROED (`alloc_output`). That is
-    //    right for `AtomicAdd` — scatter-add accumulates into zero — and it is a real
-    //    assumption for `AtomicMax`/`Min`, where an all-negative source would
-    //    max against the 0 that was already there. A caller that pre-initialises
-    //    the destination differently uses `evaluate_onto`.
-    // 2. `Assign` with DUPLICATE indices is last-writer-wins with no defined
-    //    order on device. This walks the iteration space in order, so it
-    //    produces ONE valid outcome, not THE outcome. Compare against it only on
-    //    a unique-index corpus; the other combines are order-independent and do
-    //    not carry that caveat.
-    let scatter = crate::plan::scatter_of(plan.write_index);
-
-    // ⚠️ THE ITERATION SPACE IS THE SOURCE'S FOR A SCATTER, not the output's.
-    //
-    // Every other elementwise op produces one output element per iteration, so
-    // walking the output shape is the same walk. **A scatter does not**: its
-    // destination can be smaller than its source (bincount is the extreme —
-    // thousands of elements into a handful of bins), and walking the output
-    // would visit the bins and silently drop every source element past the
-    // first few. The value operand is the input that is not the index; a scatter with
-    // ONE input (bincount) indexes itself, so that input is the source. (Without this,
-    // `usize::from(idx_op == 0)` named operand 1, the OUTPUT, and bincount counted only
-    // the first `bins` elements of its data.)
-    let src_slot = scatter.map(|(idx_op, ..)| {
+    let run = ElemRun {
+        plan,
+        operands,
+        inputs,
+        params,
+    };
+    // ⚠️ THE ITERATION SPACE IS THE SOURCE'S FOR A SCATTER, not the output's. Every other elementwise op produces one output
+    // element per iteration, so walking the output shape is the same walk. **A scatter does not**: its destination can be smaller
+    // than its source (bincount is the extreme: thousands of elements into a handful of bins), and walking the output would visit
+    // the bins and silently drop every source element past the first few. The value operand is the input that is not the index;
+    // a scatter with ONE input (bincount) indexes itself, so that input is the source.
+    let src_slot = crate::plan::scatter_of(plan.write_index).map(|(idx_op, ..)| {
         if n_in == 1 {
             0
         } else {
             usize::from(idx_op == 0)
         }
     });
-    let ext: Vec<i64> = match src_slot {
-        Some(v) => operands[v].shape[..rank].to_vec(),
-        None => out0.shape[..rank].to_vec(),
-    };
+    let ext: Vec<i64> = operands[src_slot.unwrap_or(n_in)].shape[..rank].to_vec();
     let n_out = prod(&ext).max(0);
 
     for lin in 0..n_out {
         let coords = unravel(lin, &ext);
-
-        // Resolve the index ONCE per output element, before any body runs.
-        //
-        // **Out-of-range is a STORE predicate, not a load behaviour** — the
-        // policy docs are explicit that no OOB load occurs, because the emitter
-        // clamps the load address in-bounds and guards the store. So the address
-        // is always clamped here, and the OOB decision changes what is written:
-        // `Skip` leaves the cell alone, `ZeroFill` writes zero, `Clamp` stores
-        // the clamped read as an ordinary value. Reading OOB and then discarding
-        // would agree on every output byte and disagree on whether the load
-        // happened, which is exactly the difference a sanitizer sees.
-        let mut gcoords = coords.clone();
-        let mut oob_zero = false;
-        if let Some((g, idx_op, axis, oob, _)) = gather {
-            let axis = axis as usize;
-            let extent = operands[g].shape[axis];
-            let raw = i64::try_from(
-                read_strided(
-                    inputs,
-                    operands,
-                    idx_op as usize,
-                    &coords,
-                    input_read(plan, idx_op as usize),
-                )
-                .i128(),
-            )
-            .unwrap_or(i64::MIN);
-            gcoords[axis] = raw.clamp(0, (extent - 1).max(0));
-            if raw < 0 || raw >= extent {
-                match oob {
-                    crate::ir::OobPolicy::Skip => continue,
-                    crate::ir::OobPolicy::ZeroFill => oob_zero = true,
-                    crate::ir::OobPolicy::Clamp => {}
-                }
-            }
-        }
-
-        let leaf = |i: u8| {
-            let c = if gather.is_some_and(|(g, ..)| g == i as usize) {
-                &gcoords
-            } else {
-                &coords
-            };
-            read_strided(
-                inputs,
-                operands,
-                i as usize,
-                c,
-                input_read(plan, i as usize),
-            )
+        let Some((gcoords, oob_zero)) = run.gather_coords(&coords) else {
+            continue;
         };
-        let coord = |d: u8| Val::Float(coords[d as usize] as f64);
-        let ev = Eval {
-            dtype: plan.dtype,
-            params,
-            leaf: &leaf,
-            reduced: &panic_reduced,
-            coord: &coord,
+        let vals = run.values((&coords, &gcoords), oob_zero);
+        let Some((dst, combine)) = run.scatter_target(&coords) else {
+            continue;
         };
-        // Evaluate all output bodies first (they share the input reads), then store.
-        let vals: Vec<Val> = (0..n_outputs)
-            .map(|j| {
-                if oob_zero {
-                    // The op's zero fill, in the output's own domain: `Val::Int(0)`
-                    // for an integer output (an exact 0 rather than a float that
-                    // has to round back), `Val::Float(0.0)` otherwise (a float
-                    // output has no integer encoding, and embedding's output is a
-                    // float: `encode_int` panicked on it before).
-                    if is_int(plan.out_dtype_of(j)) {
-                        Val::Int(0)
-                    } else {
-                        Val::Float(0.0)
-                    }
-                } else {
-                    eval(bodies[j], &ev)
-                }
-            })
-            .collect();
-        // Scatter redirects the STORE address along one axis. Resolved after the
-        // bodies run, because an OOB target guards the store rather than the
-        // read — the same shape as gather's policy, mirrored.
-        let mut scoords = coords.clone();
-        let mut combine = None;
-        if let Some((idx_op, axis, cmb, _oob, _)) = scatter {
-            let axis = axis as usize;
-            let extent = operands[n_in].shape[axis];
-            let raw = i64::try_from(
-                read_strided(
-                    inputs,
-                    operands,
-                    idx_op as usize,
-                    &coords,
-                    input_read(plan, idx_op as usize),
-                )
-                .i128(),
-            )
-            .unwrap_or(i64::MIN);
-            // v1 pins the policy to Skip, so an out-of-range target is dropped.
-            if raw < 0 || raw >= extent {
-                continue;
-            }
-            scoords[axis] = raw;
-            combine = Some(cmb);
-        }
-
         for (j, val) in vals.into_iter().enumerate() {
-            let od = &operands[n_in + j];
-            let dst = if scatter.is_some() { &scoords } else { &coords };
-            let off: i64 = dst
-                .iter()
-                .enumerate()
-                .take(rank)
-                .map(|(d, &c)| c * od.strides[d])
-                .sum();
-            let odt = plan.out_dtype_of(j);
-            let val = match combine {
-                None | Some(crate::ir::WriteCombine::Assign) => val,
-                Some(cmb) => {
-                    // Read-modify-write. Serial here, and that is exact for
-                    // these three: integer add is associative and commutative,
-                    // and max/min are too — the gate admits max/min for integers
-                    // only, which is also what keeps `max(-0.0, +0.0)` from ever
-                    // arising. Float `AtomicAdd` is order-dependent in general
-                    // and is exact only on a corpus of integer-valued floats
-                    // inside 2^24 (f32) / 2^53 (f64); see docs/deferred.md.
-                    let prev = Val::Raw(read_elem(&outs[j].bytes, off as usize, odt), odt);
-                    match cmb {
-                        crate::ir::WriteCombine::AtomicAdd => {
-                            if is_int(odt) {
-                                Val::Int(prev.i128() + val.i128())
-                            } else {
-                                Val::Float(prev.f64() + val.f64())
-                            }
-                        }
-                        crate::ir::WriteCombine::AtomicMax => Val::Int(prev.i128().max(val.i128())),
-                        crate::ir::WriteCombine::AtomicMin => Val::Int(prev.i128().min(val.i128())),
-                        crate::ir::WriteCombine::Assign => unreachable!("handled above"),
-                    }
-                }
-            };
-            store_val(val, odt, &mut outs[j].bytes, off as usize);
+            run.store(&mut outs, (j, &dst), combine, val);
         }
     }
     outs
@@ -625,42 +632,22 @@ pub(super) fn eval_elementwise(
 // B. Reduction (fold over the reduced axes; post epilogue).
 // ===========================================================================
 
-pub(super) fn eval_reduction(
-    plan: &KernelPlan<'_>,
-    operands: &[OperandDesc],
-    inputs: &[TypedBuffer],
-    params: &[f64],
-) -> TypedBuffer {
-    let (rop, axes, keepdim, post) = match plan.access {
-        Access::Reduction {
-            op,
-            axes,
-            keepdim,
-            post,
-            accum: _,
-        } => (*op, *axes, *keepdim, post),
-        _ => unreachable!(),
+/// The reduced and kept axes of a reduction plan: an EMPTY mask means the legacy last-axis default.
+fn reduction_axes(plan: &KernelPlan<'_>, rank: usize) -> (Vec<usize>, Vec<usize>) {
+    let Access::Reduction { axes, .. } = plan.access else {
+        unreachable!()
     };
-    let n_in = plan.n_inputs as usize;
-    let rank = plan.key.rank as usize;
-    let in0 = &operands[0];
-
-    // Reduced set: EMPTY mask ⇒ the legacy last-axis default.
     let reduced: Vec<usize> = if axes.is_empty() {
         vec![rank - 1]
     } else {
         (0..rank).filter(|&d| axes.is_set(d as u8)).collect()
     };
     let kept: Vec<usize> = (0..rank).filter(|&d| !reduced.contains(&d)).collect();
-    let kept_ext: Vec<i64> = kept.iter().map(|&a| in0.shape[a]).collect();
-    let red_ext: Vec<i64> = reduced.iter().map(|&a| in0.shape[a]).collect();
-    let divisor = prod(&red_ext) as f64;
-    let n_kept = prod(&kept_ext).max(0);
-    let n_red = prod(&red_ext).max(0);
+    (reduced, kept)
+}
 
-    let mut out = alloc_output(plan, operands, n_in, 0);
-    let out_dt = plan.out_dtype_of(0);
-    let int_acc = is_int(plan.dtype);
+/// The scope rules of an integer reduction `rop` over `plan.dtype`.
+fn check_int_reduction(plan: &KernelPlan<'_>, rop: ReduceOp) {
     // Integer reductions: `I32`/`I64` (the emitter's scope) and, from 0.40.13, the narrow `I8`/`U8`/
     // `I16`/`U16` (ROADMAP E19), which fold at the dtype's width like the elementwise `Add`/`Mul`: the
     // accumulator is exact `i128` and the store wraps it to the dtype, which for `Sum` and `Prod`
@@ -668,7 +655,7 @@ pub(super) fn eval_reduction(
     // emitter asserts `!(int_acc && Mean)`); keep the oracle's out-of-scope-PANIC convention
     // (cf. eval_scan/eval_window/eval_row_reduce) rather than returning the un-divided sum for a
     // buildable integer Mean plan. Every integer dtype is now in scope for `Sum`/`Prod`/`Max`/`Min`.
-    if int_acc {
+    {
         assert!(
             matches!(
                 plan.dtype,
@@ -689,31 +676,39 @@ pub(super) fn eval_reduction(
             "oracle: integer Mean reduction out of scope (emitter rejects int_acc && Mean)"
         );
     }
+}
 
-    for klin in 0..n_kept {
-        let kc = unravel(klin, &kept_ext);
+/// What a reduction reads: the plan and its buffers, the reduced and kept axes and their extents.
+struct ReduceRun<'a, 'p> {
+    plan: &'a KernelPlan<'p>,
+    operands: &'a [OperandDesc],
+    inputs: &'a [TypedBuffer],
+    params: &'a [f64],
+    rop: ReduceOp,
+    reduced: Vec<usize>,
+    kept: Vec<usize>,
+    red_ext: Vec<i64>,
+}
+
+impl ReduceRun<'_, '_> {
+    /// The reduction of the kept position `kc` (the finalized fold; `Mean` divides by the reduced-extent product, and an empty
+    /// reduction is 0/0 = NaN).
+    fn fold_cell(&self, kc: &[i64]) -> Val {
+        let (plan, rop) = (self.plan, self.rop);
+        let int_acc = is_int(plan.dtype);
+        let n_red = prod(&self.red_ext).max(0);
         // Fold over the reduced-axis cartesian product.
-        let mut acc_f = if matches!(rop, ReduceOp::Prod) {
-            1.0
-        } else {
-            0.0
-        };
-        let mut acc_i: i128 = if matches!(rop, ReduceOp::Prod) { 1 } else { 0 };
+        let one = matches!(rop, ReduceOp::Prod);
+        let mut acc_f = if one { 1.0 } else { 0.0 };
+        let mut acc_i: i128 = i128::from(one);
         let mut have = false;
         let mut best_idx = 0i64;
         for rlin in 0..n_red {
-            let rc = unravel(rlin, &red_ext);
-            let mut coords = vec![0i64; rank];
-            for (j, &a) in kept.iter().enumerate() {
-                coords[a] = kc[j];
-            }
-            for (j, &a) in reduced.iter().enumerate() {
-                coords[a] = rc[j];
-            }
+            let coords = self.coords(kc, &unravel(rlin, &self.red_ext));
             let leaf = |i: u8| {
                 read_strided(
-                    inputs,
-                    operands,
+                    self.inputs,
+                    self.operands,
                     i as usize,
                     &coords,
                     input_read(plan, i as usize),
@@ -721,7 +716,7 @@ pub(super) fn eval_reduction(
             };
             let ev = Eval {
                 dtype: plan.dtype,
-                params,
+                params: self.params,
                 leaf: &leaf,
                 reduced: &panic_reduced,
                 coord: &panic_coord,
@@ -734,41 +729,95 @@ pub(super) fn eval_reduction(
                 fold_step(rop, e, int_acc, &mut acc_f, &mut acc_i, &mut have);
             }
         }
-        // Finalize (Mean divides by the reduced-extent product; k==0 ⇒ 0/0 = NaN).
-        let finalized: Val = if matches!(rop, ReduceOp::ArgMax | ReduceOp::ArgMin) {
+        if matches!(rop, ReduceOp::ArgMax | ReduceOp::ArgMin) {
             Val::Int(i128::from(best_idx))
         } else if int_acc {
             Val::Int(acc_i)
         } else if matches!(rop, ReduceOp::Mean) {
-            Val::Float(acc_f / divisor)
+            Val::Float(acc_f / prod(&self.red_ext) as f64)
         } else {
             Val::Float(acc_f)
-        };
-        // Apply the post epilogue (default identity Reduced(0)).
+        }
+    }
+
+    /// The input coordinates of kept position `kc` and reduced position `rc`.
+    fn coords(&self, kc: &[i64], rc: &[i64]) -> Vec<i64> {
+        let mut coords = vec![0i64; self.plan.key.rank as usize];
+        for (j, &a) in self.kept.iter().enumerate() {
+            coords[a] = kc[j];
+        }
+        for (j, &a) in self.reduced.iter().enumerate() {
+            coords[a] = rc[j];
+        }
+        coords
+    }
+
+    /// The output offset of kept position `kc`: `keepdim` ⇒ per-input-axis; collapse ⇒ per-kept-position.
+    fn out_offset(&self, kc: &[i64], strides: &[i64], keepdim: bool) -> i64 {
+        self.kept
+            .iter()
+            .enumerate()
+            .map(|(j, &a)| kc[j] * strides[if keepdim { a } else { j }])
+            .sum()
+    }
+
+    /// The `post` epilogue over `Reduced(0)` = `finalized` (default identity).
+    fn post(&self, post: &ScalarExpr, finalized: Val) -> Val {
         let reduced_leaf = |s: u8| {
             assert_eq!(s, 0, "reduction post reads only Reduced(0)");
             finalized
         };
         let ev = Eval {
-            dtype: plan.dtype,
-            params,
+            dtype: self.plan.dtype,
+            params: self.params,
             leaf: &(|i: u8| panic!("reduction post reads no Input({i})")),
             reduced: &reduced_leaf,
             coord: &panic_coord,
         };
-        let posted = eval(post, &ev);
-        // Output offset: keepdim ⇒ per-input-axis; collapse ⇒ per-kept-position.
-        let off: i64 = if keepdim {
-            kept.iter()
-                .enumerate()
-                .map(|(j, &a)| kc[j] * out.strides[a])
-                .sum()
-        } else {
-            kept.iter()
-                .enumerate()
-                .map(|(j, _)| kc[j] * out.strides[j])
-                .sum()
-        };
+        eval(post, &ev)
+    }
+}
+
+pub(super) fn eval_reduction(
+    plan: &KernelPlan<'_>,
+    operands: &[OperandDesc],
+    inputs: &[TypedBuffer],
+    params: &[f64],
+) -> TypedBuffer {
+    let (rop, keepdim, post) = match plan.access {
+        Access::Reduction {
+            op, keepdim, post, ..
+        } => (*op, *keepdim, post),
+        _ => unreachable!(),
+    };
+    let n_in = plan.n_inputs as usize;
+    let rank = plan.key.rank as usize;
+    let in0 = &operands[0];
+    let (reduced, kept) = reduction_axes(plan, rank);
+    let kept_ext: Vec<i64> = kept.iter().map(|&a| in0.shape[a]).collect();
+    let red_ext: Vec<i64> = reduced.iter().map(|&a| in0.shape[a]).collect();
+    let n_kept = prod(&kept_ext).max(0);
+
+    let mut out = alloc_output(plan, operands, n_in, 0);
+    let out_dt = plan.out_dtype_of(0);
+    if is_int(plan.dtype) {
+        check_int_reduction(plan, rop);
+    }
+    let run = ReduceRun {
+        plan,
+        operands,
+        inputs,
+        params,
+        rop,
+        reduced,
+        kept,
+        red_ext,
+    };
+
+    for klin in 0..n_kept {
+        let kc = unravel(klin, &kept_ext);
+        let posted = run.post(post, run.fold_cell(&kc));
+        let off = run.out_offset(&kc, &out.strides, keepdim);
         store_val(posted, out_dt, &mut out.bytes, off as usize);
     }
     out
