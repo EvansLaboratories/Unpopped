@@ -2222,25 +2222,33 @@ impl<'a> Machine<'a> {
         eval(e, &ev)
     }
 
+    /// A lane of a packed local (its bits hold the lanes, lane 0 least significant, as a `BitcastPacked` slices them), of a
+    /// `BitcastPacked`, or of a `Pack` or lane-wise operator over `Pack`s and packed locals; `None` for any other operand.
+    fn extract_lane(&self, x: &ScalarExpr, lane: u8) -> Result<Option<Val>, KernelTrap> {
+        if let ScalarExpr::Local(p) = x {
+            if let Ty::Packed(elem, lanes) = self.local_tys[*p as usize] {
+                return self.packed_local_lane(*p, (elem, lanes), lane).map(Some);
+            }
+        }
+        if matches!(*x, ScalarExpr::BitcastPacked(..)) {
+            return self.packed_value_lane(x, lane).map(Some);
+        }
+        // a lane of a `Pack`, or of a lane-wise operator over `Pack`s and packed locals
+        if let Ok(one) = types::lane_of(&self.expand_packed_locals(x)?, lane) {
+            return self.eval_expr(&one).map(Some);
+        }
+        Ok(None)
+    }
+
     /// Evaluate `e` one node at a time: children first (each by [`Self::eval_expr`], so a pure
     /// compute-dtype subtree still takes the fast path), then the node itself under the oracle,
     /// with the children's values as its leaves and the node's operand type as the evaluation
     /// dtype. So `Add` of two `f64` locals is rounded at `f64`, and a `Cast` of an `i32` local
     /// reads its operand as `i32`.
     fn eval_mixed(&self, e: &ScalarExpr) -> Result<Val, KernelTrap> {
-        // a lane of a packed local (ROADMAP U15): its bits hold the lanes, lane 0 least significant, as a `BitcastPacked` slices them
         if let ScalarExpr::Extract(x, lane) = e {
-            if let ScalarExpr::Local(p) = &**x {
-                if let Ty::Packed(elem, lanes) = self.local_tys[*p as usize] {
-                    return self.packed_local_lane(*p, (elem, lanes), *lane);
-                }
-            }
-            if matches!(**x, ScalarExpr::BitcastPacked(..)) {
-                return self.packed_value_lane(x, *lane);
-            }
-            // a lane of a `Pack`, or of a lane-wise operator over `Pack`s and packed locals
-            if let Ok(one) = types::lane_of(&self.expand_packed_locals(x)?, *lane) {
-                return self.eval_expr(&one);
+            if let Some(v) = self.extract_lane(x, *lane)? {
+                return Ok(v);
             }
         }
         match e {
@@ -2259,17 +2267,7 @@ impl<'a> Machine<'a> {
                 "a leaf with no mixed-type evaluation",
             ));
         }
-        let mut vals = Vec::with_capacity(kids.len());
-        let mut tys = Vec::with_capacity(kids.len());
-        for k in &kids {
-            let ty = types::infer_ty_in(k, self.k.compute, &self.local_tys)
-                .map_err(|_| KernelTrap::Unsupported("ill-typed operand"))?;
-            let Ty::Scalar(t) = ty else {
-                return Err(KernelTrap::Unsupported("packed operand"));
-            };
-            tys.push(t);
-            vals.push(self.eval_expr(k)?);
-        }
+        let (mut vals, tys) = self.eval_scalar_operands(&kids)?;
         // a `Select` takes its condition as an `If` does, at the condition's own type
         if matches!(e, ScalarExpr::Select(..)) {
             vals[0] = Val::Float(f64::from(u8::from(self.value_taken(kids[0])?)));
@@ -2289,16 +2287,40 @@ impl<'a> Machine<'a> {
         let leaf = |s: u8| vals[usize::from(s)];
         let v = self.run_oracle(&node, dtype, &leaf);
         // per-operation rounding (U45): the node's own result is rounded to its own float type before its parent reads it
+        Ok(self.round_node(e, v))
+    }
+
+    /// The values and scalar types of a node's operands; a packed or ill-typed operand is unsupported here.
+    fn eval_scalar_operands(
+        &self,
+        kids: &[&ScalarExpr],
+    ) -> Result<(Vec<Val>, Vec<ElementKind>), KernelTrap> {
+        let mut vals = Vec::with_capacity(kids.len());
+        let mut tys = Vec::with_capacity(kids.len());
+        for k in kids {
+            let ty = types::infer_ty_in(k, self.k.compute, &self.local_tys)
+                .map_err(|_| KernelTrap::Unsupported("ill-typed operand"))?;
+            let Ty::Scalar(t) = ty else {
+                return Err(KernelTrap::Unsupported("packed operand"));
+            };
+            tys.push(t);
+            vals.push(self.eval_expr(k)?);
+        }
+        Ok((vals, tys))
+    }
+
+    /// With per-operation rounding, a node's result is rounded to its own float type before its parent reads it.
+    fn round_node(&self, e: &ScalarExpr, v: Val) -> Val {
         if self.per_op_rounding() {
             if let (Val::Float(f), Ok(Ty::Scalar(rt))) =
                 (v, types::infer_ty_in(e, self.k.compute, &self.local_tys))
             {
                 if types::int_range(rt).is_none() {
-                    return Ok(Val::Float(super::round_to_compute(f, rt)));
+                    return Val::Float(super::round_to_compute(f, rt));
                 }
             }
         }
-        Ok(v)
+        v
     }
 
     /// `value` for local `local`: a packed local takes the lanes of a packed expression as one word of bits (lane 0 least
