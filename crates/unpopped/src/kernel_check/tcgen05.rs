@@ -626,6 +626,37 @@ fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
             "a split offset that leaves the warp's 32 lanes of tensor memory",
         ));
     }
+    let side = LdSide {
+        elem,
+        shape,
+        private: *private,
+        count: *count,
+        pack,
+    };
+    check_ld_side(k, st, side)?;
+    check_int(k, col, sc)
+}
+
+/// What a tensor-memory load or store moves: the element type, the shape, the private register allocation, the `.num` count and
+/// whether it packs.
+#[derive(Clone, Copy)]
+struct LdSide {
+    elem: ElementKind,
+    shape: TmemShape,
+    private: u32,
+    count: u32,
+    pack: bool,
+}
+
+/// The register side and the `.red` and `.compress` forms of a tensor-memory load or store `st` of `elem` in `shape`.
+fn check_ld_side(k: &KernelFn, st: &Stmt, side: LdSide) -> Result<(), KernelError> {
+    let LdSide {
+        elem,
+        shape,
+        private,
+        count,
+        pack,
+    } = side;
     let compress = matches!(
         st,
         Stmt::Tcgen05Ld {
@@ -633,10 +664,10 @@ fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
             ..
         }
     );
-    let registers = shape.registers() * *count;
+    let registers = shape.registers() * count;
     check_registers(
         k,
-        *private,
+        private,
         elem,
         registers / if compress { 2 } else { 1 },
         pack,
@@ -653,9 +684,9 @@ fn check_ld(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
         ..
     } = st
     {
-        check_ld_compress(k, c, red.as_ref(), elem, shape, *count, pack)?;
+        check_ld_compress(k, c, red.as_ref(), elem, shape, count, pack)?;
     }
-    check_int(k, col, sc)
+    Ok(())
 }
 
 /// The launch a tensor-memory load, store or wait needs.
