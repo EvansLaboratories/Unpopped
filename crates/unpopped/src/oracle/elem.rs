@@ -190,65 +190,18 @@ pub(super) fn wrap_bits(x: i128, bits: u32) -> i128 {
 /// The dtype's most-negative (`most_negative`) or most-positive integer extreme
 /// — the scan/window Max/Min monoid identity.
 pub(super) fn int_extreme(dt: ElementKind, most_negative: bool) -> i128 {
-    match dt {
-        ElementKind::I32 => {
-            if most_negative {
-                i128::from(i32::MIN)
-            } else {
-                i128::from(i32::MAX)
-            }
-        }
-        ElementKind::I64 => {
-            if most_negative {
-                i128::from(i64::MIN)
-            } else {
-                i128::from(i64::MAX)
-            }
-        }
-        ElementKind::I8 => {
-            if most_negative {
-                -128
-            } else {
-                127
-            }
-        }
-        ElementKind::I16 => {
-            if most_negative {
-                i128::from(i16::MIN)
-            } else {
-                i128::from(i16::MAX)
-            }
-        }
-        ElementKind::U16 => {
-            if most_negative {
-                0
-            } else {
-                i128::from(u16::MAX)
-            }
-        }
-        ElementKind::U32 => {
-            if most_negative {
-                0
-            } else {
-                i128::from(u32::MAX)
-            }
-        }
-        ElementKind::U64 => {
-            if most_negative {
-                0
-            } else {
-                i128::from(u64::MAX)
-            }
-        }
-        ElementKind::U8 | ElementKind::Bool => {
-            if most_negative {
-                0
-            } else {
-                255
-            }
-        }
+    let (lo, hi): (i128, i128) = match dt {
+        ElementKind::I8 => (i128::from(i8::MIN), i128::from(i8::MAX)),
+        ElementKind::I16 => (i128::from(i16::MIN), i128::from(i16::MAX)),
+        ElementKind::I32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
+        ElementKind::I64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
+        ElementKind::U8 | ElementKind::Bool => (0, i128::from(u8::MAX)),
+        ElementKind::U16 => (0, i128::from(u16::MAX)),
+        ElementKind::U32 => (0, i128::from(u32::MAX)),
+        ElementKind::U64 => (0, i128::from(u64::MAX)),
         other => panic!("oracle: no integer extreme for {other:?}"),
-    }
+    };
+    if most_negative { lo } else { hi }
 }
 
 #[cfg(test)]

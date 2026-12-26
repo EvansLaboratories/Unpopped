@@ -1761,6 +1761,12 @@ impl<'a> Machine<'a> {
         if let Some((alloc, index)) = self.alloc_bound(place) {
             return self.alloc_store(alloc, index, v);
         }
+        self.global_store(place, v)
+    }
+
+    /// A store to a global buffer element: noted for the race detector (a store of the bytes the element already holds is a
+    /// benign race when the launch allows it), then written.
+    fn global_store(&mut self, place: &Place, v: Val) -> Result<(), KernelTrap> {
         let (b, off) = self.offset(place)?;
         // whether this store writes the bytes the element already holds (a benign race when the launch allows it)
         let same = match &self.args[b] {
