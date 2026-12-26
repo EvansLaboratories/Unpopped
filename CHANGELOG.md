@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.46` — refactor
+
+Smaller oracle and lift code (U39 slice AF): the tile product `tile_mma` computes each element through `mma_cell` over an `MmaProduct`, with `mma_mode` reading its mode; the expression `tokenize` hands numbers and punctuation to `number` and `punctuation`. No behaviour change.
+
+---
+
 ## `0.166.45` — refactor
 
 Smaller mixed-type evaluation (U39 slice AE): `eval_mixed` hands its packed-lane case, its operand evaluation and its per-operation rounding to `extract_lane`, `eval_scalar_operands` and `round_node`. No behaviour change.

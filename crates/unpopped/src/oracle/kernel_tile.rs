@@ -299,6 +299,20 @@ impl Machine<'_> {
         Ok(())
     }
 
+    /// How the tile product over A (and so B) accumulates into `acc`: a bit operation makes a `B1` pair, and A and B are both
+    /// TF32 or neither (`check_kernel`).
+    fn mma_mode(&self, a: u32, acc: ElementKind) -> MmaMode {
+        let tile = self.alloc_k.allocs.get(a as usize).and_then(|x| x.tile);
+        let tile_op = tile.and_then(|t| t.bit_op);
+        MmaMode {
+            acc,
+            b1: tile_op.is_some(),
+            // `and` of two bits is their product; only `xor` differs
+            bit_op: tile_op.unwrap_or(BitOp::And),
+            narrow: tile.is_some_and(|t| t.tf32),
+        }
+    }
+
     /// `D = A * B + C` over the tiles `[d, a, b, c]`.
     fn tile_mma(&mut self, [d, a, b, c]: [u32; 4]) -> Result<(), KernelTrap> {
         let (m, k) = self.tile_shape(a)?;
@@ -308,59 +322,22 @@ impl Machine<'_> {
             self.private_all(b)?,
             self.private_all(c)?,
         );
-        let acc = self.tile_elem(d)?;
-        // `and` of two bits is their product; only `xor` differs
-        let tile_op = self
-            .alloc_k
-            .allocs
-            .get(a as usize)
-            .and_then(|x| x.tile)
-            .and_then(|t| t.bit_op);
-        let (b1, bit_op) = (tile_op.is_some(), tile_op.unwrap_or(BitOp::And));
-        let xor = bit_op == BitOp::Xor;
-        // A and B are both TF32 or neither (`check_kernel`)
-        let narrow = self
-            .alloc_k
-            .allocs
-            .get(a as usize)
-            .and_then(|x| x.tile)
-            .is_some_and(|t| t.tf32);
-        let operand = |v: Val| if narrow { tf32(v.f64()) } else { v.f64() };
+        let mode = self.mma_mode(a, self.tile_elem(d)?);
         let mut out = Vec::with_capacity((m * n) as usize);
+        let shape = MmaShape {
+            n: n as usize,
+            k: k as usize,
+        };
+        let product = MmaProduct {
+            shape: &shape,
+            mode: &mode,
+            av: &av,
+            bv: &bv,
+            cv: &cv,
+        };
         for i in 0..m as usize {
             for j in 0..n as usize {
-                if b1 {
-                    // a `B1` pair counts with one scalar `popc` per 32-bit word (`mma_b1::b1_word_popc_dot`)
-                    let ab: Vec<bool> = (0..k as usize)
-                        .map(|l| av[i * k as usize + l].i128() != 0)
-                        .collect();
-                    let bb: Vec<bool> = (0..k as usize)
-                        .map(|l| bv[l * n as usize + j].i128() != 0)
-                        .collect();
-                    let sum = cv[i * n as usize + j].i128()
-                        + i128::from(b1_word_popc_dot(&ab, &bb, bit_op));
-                    out.push(int_val(wrap(acc, sum), acc));
-                    continue;
-                }
-                if types::int_range(acc).is_some() {
-                    let sum = (0..k as usize).fold(cv[i * n as usize + j].i128(), |s, l| {
-                        let (x, y) = (av[i * k as usize + l].i128(), bv[l * n as usize + j].i128());
-                        s + match xor {
-                            true => x ^ y,
-                            false => x * y,
-                        }
-                    });
-                    out.push(int_val(wrap(acc, sum), acc));
-                    continue;
-                }
-                let sum = (0..k as usize).fold(cv[i * n as usize + j].f64(), |s, l| {
-                    s + operand(av[i * k as usize + l]) * operand(bv[l * n as usize + j])
-                });
-                // the one rounding to the accumulator type: here for a half type, the store's for `F32`, none for `F64`
-                out.push(Val::Float(match acc {
-                    ElementKind::F16 | ElementKind::Bf16 => super::round_to_compute(sum, acc),
-                    _ => sum,
-                }));
+                out.push(mma_cell(&product, i, j));
             }
         }
         for (i, v) in out.into_iter().enumerate() {
@@ -421,4 +398,66 @@ impl Origin {
         let (r, c) = if transpose { (c, r) } else { (r, c) };
         (self.y + i128::from(r)) * self.per_row + self.x + i128::from(c)
     }
+}
+
+/// The extents of a tile product: `n` columns of B and C, `k` the contracted length.
+struct MmaShape {
+    n: usize,
+    k: usize,
+}
+
+/// How a tile product accumulates: the accumulator type, a `B1` pair counted with `popc` (and its bit operation), and whether
+/// float operands are narrowed to TF32 first.
+struct MmaMode {
+    acc: ElementKind,
+    b1: bool,
+    bit_op: BitOp,
+    narrow: bool,
+}
+
+/// The operands of a tile product `D = A * B + C`: its extents, its mode and the values of the three tiles.
+#[derive(Clone, Copy)]
+struct MmaProduct<'a> {
+    shape: &'a MmaShape,
+    mode: &'a MmaMode,
+    av: &'a [Val],
+    bv: &'a [Val],
+    cv: &'a [Val],
+}
+
+/// Element `(i, j)` of `D = A * B + C`.
+fn mma_cell(product: &MmaProduct<'_>, i: usize, j: usize) -> Val {
+    let MmaProduct {
+        shape,
+        mode,
+        av,
+        bv,
+        cv,
+    } = *product;
+    let (n, k, acc) = (shape.n, shape.k, mode.acc);
+    if mode.b1 {
+        // a `B1` pair counts with one scalar `popc` per 32-bit word (`mma_b1::b1_word_popc_dot`)
+        let ab: Vec<bool> = (0..k).map(|l| av[i * k + l].i128() != 0).collect();
+        let bb: Vec<bool> = (0..k).map(|l| bv[l * n + j].i128() != 0).collect();
+        let sum = cv[i * n + j].i128() + i128::from(b1_word_popc_dot(&ab, &bb, mode.bit_op));
+        return int_val(wrap(acc, sum), acc);
+    }
+    if types::int_range(acc).is_some() {
+        // `and` of two bits is their product; only `xor` differs
+        let xor = mode.bit_op == BitOp::Xor;
+        let sum = (0..k).fold(cv[i * n + j].i128(), |s, l| {
+            let (x, y) = (av[i * k + l].i128(), bv[l * n + j].i128());
+            s + if xor { x ^ y } else { x * y }
+        });
+        return int_val(wrap(acc, sum), acc);
+    }
+    let operand = |v: Val| if mode.narrow { tf32(v.f64()) } else { v.f64() };
+    let sum = (0..k).fold(cv[i * n + j].f64(), |s, l| {
+        s + operand(av[i * k + l]) * operand(bv[l * n + j])
+    });
+    // the one rounding to the accumulator type: here for a half type, the store's for `F32`, none for `F64`
+    Val::Float(match acc {
+        ElementKind::F16 | ElementKind::Bf16 => super::round_to_compute(sum, acc),
+        _ => sum,
+    })
 }

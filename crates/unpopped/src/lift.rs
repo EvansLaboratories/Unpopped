@@ -363,6 +363,48 @@ enum Tok {
     Comma,
 }
 
+/// The numeric literal that starts at byte `st` of `s` (digits, a point, an exponent with its sign, and an `f` or `F` suffix),
+/// and the byte position after it.
+fn number(s: &str, st: usize) -> Result<(Tok, usize), LiftError> {
+    let b = s.as_bytes();
+    let mut i = st;
+    while i < b.len() {
+        let d = b[i] as char;
+        let signed_exponent =
+            (d == '+' || d == '-') && i > st && matches!(b[i - 1] as char, 'e' | 'E');
+        if d.is_ascii_digit() || matches!(d, '.' | 'e' | 'E') || signed_exponent {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    let lit = &s[st..i];
+    // Consume a trailing float suffix (`f`/`F`).
+    if i < b.len() && matches!(b[i] as char, 'f' | 'F') {
+        i += 1;
+    }
+    let v: f64 = lit
+        .parse()
+        .map_err(|_| LiftError::Unrecognized(format!("literal {lit}")))?;
+    Ok((Tok::Num(v), i))
+}
+
+/// The punctuation token for `c`.
+fn punctuation(c: char) -> Result<Tok, LiftError> {
+    Ok(match c {
+        '+' => Tok::Plus,
+        '-' => Tok::Minus,
+        '*' => Tok::Star,
+        '/' => Tok::Slash,
+        '(' => Tok::LParen,
+        ')' => Tok::RParen,
+        '[' => Tok::LBrack,
+        ']' => Tok::RBrack,
+        ',' => Tok::Comma,
+        other => return Err(LiftError::Unrecognized(format!("token '{other}'"))),
+    })
+}
+
 fn tokenize(s: &str) -> Result<Vec<Tok>, LiftError> {
     let b = s.as_bytes();
     let mut i = 0;
@@ -374,29 +416,9 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, LiftError> {
         } else if c.is_ascii_digit()
             || (c == '.' && i + 1 < b.len() && (b[i + 1] as char).is_ascii_digit())
         {
-            let st = i;
-            while i < b.len() {
-                let d = b[i] as char;
-                if d.is_ascii_digit()
-                    || d == '.'
-                    || d == 'e'
-                    || d == 'E'
-                    || ((d == '+' || d == '-') && i > st && matches!(b[i - 1] as char, 'e' | 'E'))
-                {
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
-            let lit = &s[st..i];
-            // Consume a trailing float suffix (`f`/`F`).
-            if i < b.len() && matches!(b[i] as char, 'f' | 'F') {
-                i += 1;
-            }
-            let v: f64 = lit
-                .parse()
-                .map_err(|_| LiftError::Unrecognized(format!("literal {lit}")))?;
-            out.push(Tok::Num(v));
+            let (tok, next) = number(s, i)?;
+            out.push(tok);
+            i = next;
         } else if c.is_ascii_alphabetic() || c == '_' {
             let st = i;
             while i < b.len() && ((b[i] as char).is_ascii_alphanumeric() || b[i] as char == '_') {
@@ -404,19 +426,7 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, LiftError> {
             }
             out.push(Tok::Ident(s[st..i].to_string()));
         } else {
-            let t = match c {
-                '+' => Tok::Plus,
-                '-' => Tok::Minus,
-                '*' => Tok::Star,
-                '/' => Tok::Slash,
-                '(' => Tok::LParen,
-                ')' => Tok::RParen,
-                '[' => Tok::LBrack,
-                ']' => Tok::RBrack,
-                ',' => Tok::Comma,
-                other => return Err(LiftError::Unrecognized(format!("token '{other}'"))),
-            };
-            out.push(t);
+            out.push(punctuation(c)?);
             i += 1;
         }
     }
