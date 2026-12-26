@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.58` — refactor: smaller window and row-sort plan checks (U39 slice AQ)
+
+The window and row-sort plan checks are split by what they check (dtype, geometry, operand roles, expressions). Every refusal and its text are unchanged.
+
+---
+
 ## `0.166.57` — refactor: smaller plan builder (U39 slice AP)
 
 The plan builder derives each access kind's schedule in its own small function (reduction, window, row sort, im2col, elementwise) and assembles the plan in one place. Behaviour is unchanged.
