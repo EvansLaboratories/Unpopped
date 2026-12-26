@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.34` — refactor
+
+Smaller oracle functions (U39 slice T): `int_extreme` reads a table of ranges, and the kernel `store` hands its global-buffer case to `global_store`. No behaviour change.
+
+---
+
 ## `0.166.33` — refactor
 
 Smaller kernel checks (U39 slice S): `check_tile_mma` hands its accumulator rule to `tile_accumulator_ok`, and `check_copy_bulk` hands its sub-byte alignment checks to `check_bulk_alignment`. No behaviour change.
