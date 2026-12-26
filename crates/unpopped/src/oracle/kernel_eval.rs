@@ -1217,6 +1217,60 @@ impl<'a> Machine<'a> {
         Ok(())
     }
 
+    /// An `AtomicRmw`: a packed operand goes through the packed word path, anything else through the scalar one.
+    fn exec_atomic_rmw(
+        &mut self,
+        op: AtomicOp,
+        place: &Place,
+        value: &ScalarExpr,
+        (order, scope): (crate::kernel::MemoryOrder, crate::exec::Scope),
+    ) -> Result<Val, KernelTrap> {
+        let packed = types::infer_ty_in(value, self.k.compute, &self.local_tys);
+        if let Ok(Ty::Packed(elem, lanes)) = packed {
+            let word = self.packed_word(value, (elem, lanes))?;
+            self.set_site(order, scope);
+            self.packed_atomic(op, place, (elem, lanes), word)
+        } else {
+            let v = atomic_operand(self.eval_expr(value)?);
+            self.set_site(order, scope);
+            self.atomic_rmw(op, place, v)
+        }
+    }
+
+    /// An `AtomicCasWeak` statement: it may fail spuriously once per site, and the `stored` flag local records whether it stored.
+    /// Returns the previous value.
+    fn exec_cas_weak(&mut self, st: &Stmt) -> Result<Val, KernelTrap> {
+        let Stmt::AtomicCasWeak {
+            place,
+            expected,
+            desired,
+            stored,
+            order,
+            failure,
+            scope,
+            ..
+        } = st
+        else {
+            unreachable!("exec_cas_weak is called for an AtomicCasWeak");
+        };
+        let site = std::ptr::from_ref(st) as usize;
+        let e = atomic_operand(self.eval_expr(expected)?);
+        let d = atomic_operand(self.eval_expr(desired)?);
+        self.set_site(*order, *scope);
+        let may_fail = !self.weak_failed.contains(&site);
+        let (prev, outcome) = self.atomic_cas(place, e, d, may_fail, Some(*failure))?;
+        self.finish_weak_cas(site, *stored, outcome);
+        Ok(prev)
+    }
+
+    /// Records the outcome of a weak compare-and-swap: a spurious failure is remembered per site, and the `stored` flag local is set.
+    fn finish_weak_cas(&mut self, site: usize, stored: u32, outcome: Cas) {
+        if outcome == Cas::Spurious {
+            self.weak_failed.push(site);
+        }
+        self.locals[stored as usize] = Some(Val::Int(i128::from(outcome == Cas::Stored)));
+    }
+
     fn exec_atomic(&mut self, st: &Stmt) -> Result<(), KernelTrap> {
         let (prev, old) = match st {
             Stmt::AtomicRmw {
@@ -1226,18 +1280,10 @@ impl<'a> Machine<'a> {
                 old,
                 order,
                 scope,
-            } => {
-                let packed = types::infer_ty_in(value, self.k.compute, &self.local_tys);
-                if let Ok(Ty::Packed(elem, lanes)) = packed {
-                    let word = self.packed_word(value, (elem, lanes))?;
-                    self.set_site(*order, *scope);
-                    (self.packed_atomic(*op, place, (elem, lanes), word)?, old)
-                } else {
-                    let v = atomic_operand(self.eval_expr(value)?);
-                    self.set_site(*order, *scope);
-                    (self.atomic_rmw(*op, place, v)?, old)
-                }
-            }
+            } => (
+                self.exec_atomic_rmw(*op, place, value, (*order, *scope))?,
+                old,
+            ),
             Stmt::AtomicCas {
                 place,
                 expected,
@@ -1251,28 +1297,7 @@ impl<'a> Machine<'a> {
                 self.set_site(*order, *scope);
                 (self.atomic_cas(place, e, d, false, None)?.0, old)
             }
-            Stmt::AtomicCasWeak {
-                place,
-                expected,
-                desired,
-                old,
-                stored,
-                order,
-                failure,
-                scope,
-            } => {
-                let e = atomic_operand(self.eval_expr(expected)?);
-                let d = atomic_operand(self.eval_expr(desired)?);
-                self.set_site(*order, *scope);
-                let site = std::ptr::from_ref(st) as usize;
-                let may_fail = !self.weak_failed.contains(&site);
-                let (prev, outcome) = self.atomic_cas(place, e, d, may_fail, Some(*failure))?;
-                if outcome == Cas::Spurious {
-                    self.weak_failed.push(site);
-                }
-                self.locals[*stored as usize] = Some(Val::Int(i128::from(outcome == Cas::Stored)));
-                (prev, old)
-            }
+            Stmt::AtomicCasWeak { old, .. } => (self.exec_cas_weak(st)?, old),
             _ => unreachable!("exec_atomic is called for atomic statements only"),
         };
         if let Some(local) = old {

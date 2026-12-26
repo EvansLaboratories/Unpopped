@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.35` — refactor
+
+Smaller kernel oracle (U39 slice U): `exec_atomic` hands its read-modify-write and weak compare-and-swap cases to `exec_atomic_rmw`, `exec_cas_weak` and `finish_weak_cas`. No behaviour change.
+
+---
+
 ## `0.166.34` — refactor
 
 Smaller oracle functions (U39 slice T): `int_extreme` reads a table of ranges, and the kernel `store` hands its global-buffer case to `global_store`. No behaviour change.
