@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.32` — refactor
+
+Smaller C helper-text functions (U39 slice R): the portable-C source of each half, FP8, sub-byte and complex codec helper is a named constant, so `half_helpers`, `fp8_helpers`, `sub_byte_helpers` and `complex_helpers` are a match over constants. The emitted C is byte-identical.
+
+---
+
 ## `0.166.31` — refactor
 
 A smaller MMA spelling in `unpopped-cpu-c` (U39 slice O): `mma` hands its refusals to `admit_mma`, its scale lookup to `scale_block` and its block opening to `mma_open`. No behaviour change.
