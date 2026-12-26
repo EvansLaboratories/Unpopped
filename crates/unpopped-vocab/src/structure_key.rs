@@ -1561,54 +1561,14 @@ fn contraction_from_axes(
 ) -> Result<ContractionKey, DeriveDecline> {
     let frame = Frame::of(operands);
     let (m, n, k) = (axes.m, axes.n, axes.k);
-    if m == n || m == k || n == k {
-        return Err(DeriveDecline::ContractionAxisInvalid);
-    }
-    // KISS 0.24.0 §6.6-0023a: K is a role set. A further K axis must be distinct from M, N, K and every other further K axis.
-    let k_more: Vec<AxisRef> = axes.k_more_axes().collect();
-    for (i, x) in k_more.iter().enumerate() {
-        if *x == m || *x == n || *x == k || k_more[..i].contains(x) {
-            return Err(DeriveDecline::ContractionAxisInvalid);
-        }
-    }
-    // The extent of a role axis and the frame axis it lands on (right-aligned).
-    let role = |r: AxisRef| -> Result<(i64, usize), DeriveDecline> {
-        let o = operands
-            .get(r.operand)
-            .ok_or(DeriveDecline::ContractionAxisInvalid)?;
-        let rank = o.rank as usize;
-        if r.axis >= rank {
-            return Err(DeriveDecline::ContractionAxisInvalid);
-        }
-        Ok((o.shape[r.axis], frame.rank - rank + r.axis))
-    };
-    let ((m_ext, m_fr), (n_ext, n_fr), (k_first, k_fr)) = (role(m)?, role(n)?, role(k)?);
-    // the K extent is the product of every declared K extent (a saturating product: a class of `Large` cannot overflow)
-    let mut k_ext = k_first;
-    let mut k_frames = vec![k_fr];
-    for x in &k_more {
-        let (e, f) = role(*x)?;
-        // §6.6-0023a: a further K axis has extent `>= 1`; refuse it by name, before any layout test.
-        if e < 1 {
-            return Err(DeriveDecline::ContractionAxisInvalid);
-        }
-        k_ext = k_ext.saturating_mul(e);
-        k_frames.push(f);
-    }
-    let weight_od = operands
-        .get(weight)
-        .ok_or(DeriveDecline::WeightRoleOutOfRange { index: weight })?;
-    let scale_od = facts
-        .scale_operand
-        .map(|index| {
-            operands
-                .get(index)
-                .ok_or(DeriveDecline::ScaleRoleOutOfRange { index })
-        })
-        .transpose()?;
-    let out = output_operand(operands)
-        .map(|i| &operands[i])
-        .ok_or(DeriveDecline::ContractionNoOutput)?;
+    let k_more = distinct_role_axes(axes)?;
+    let rank = frame.rank;
+    let ((m_ext, m_fr), (n_ext, n_fr)) = (
+        role_extent(operands, rank, m)?,
+        role_extent(operands, rank, n)?,
+    );
+    let (k_ext, k_frames) = contracted_extent(operands, rank, (k, &k_more))?;
+    let (weight_od, scale_od, out) = designated_operands(operands, facts, weight)?;
     let out_axes: Vec<usize> = (frame.rank - out.rank as usize..frame.rank).collect();
     let batch_axes: Vec<usize> = axes.batch_axes().collect();
     let batch = derive_batch_class(
@@ -1618,26 +1578,11 @@ fn contraction_from_axes(
         &out_axes,
     )
     .map_err(DeriveDecline::Batch)?;
-    for od in [weight_od, out] {
-        if od.dtype.is_reserved() {
-            return Err(DeriveDecline::ReservedContractionDtype { dtype: od.dtype });
-        }
-    }
-    if let Some(od) = scale_od.filter(|od| od.dtype.is_reserved()) {
-        return Err(DeriveDecline::ReservedScaleDtype { dtype: od.dtype });
-    }
+    reject_reserved_dtypes([weight_od, out], scale_od)?;
 
     // This crate's layout coordinates, from the operands that carry M and N.
     let (lhs, rhs) = (&operands[m.operand], &operands[n.operand]);
-    let lhs_order = classify_mat_layout(lhs).ok_or(DeriveDecline::ContractionOutOfScope)?;
-    let rhs_order = classify_mat_layout(rhs).ok_or(DeriveDecline::ContractionOutOfScope)?;
-    // The token spells an order at rank 3 (batched) or 2 (not) only.
-    let spellable = if batch.is_some() { 3 } else { 2 };
-    for (od, order) in [(lhs, &lhs_order), (rhs, &rhs_order)] {
-        if !order.is_identity() && od.rank as usize != spellable {
-            return Err(DeriveDecline::ContractionOutOfScope);
-        }
-    }
+    let (lhs_order, rhs_order) = spellable_orders((lhs, rhs), batch.is_some())?;
 
     let primary = operands.first().map_or(ElementKind::F32, |o| o.dtype);
     // §6.1-0016, after the §6.1-0001 reserved checks above so a reserved dtype keeps
@@ -1663,18 +1608,123 @@ fn contraction_from_axes(
         scale: scale_od.map(|od| od.dtype),
         // sk8 (§6.6-0022): the weight's block length (the product of its `block_shape`) rides beside a designated scale and
         // is a closed set; an operand that declares none, or another length, is a typed decline.
-        block: if scale_od.is_some() {
-            let len = weight_od
-                .block_len
-                .ok_or(DeriveDecline::BlockLengthMissing)?;
-            Some(
-                BlockLength::from_elements(len)
-                    .ok_or(DeriveDecline::BlockLengthUnsupported { len })?,
-            )
-        } else {
-            None
-        },
+        block: scale_od.map(|_| weight_block(weight_od)).transpose()?,
     })
+}
+
+/// The extent of a role axis and the frame axis it lands on (right-aligned in a frame of `frame_rank` axes).
+fn role_extent(
+    operands: &[OperandDesc],
+    frame_rank: usize,
+    r: AxisRef,
+) -> Result<(i64, usize), DeriveDecline> {
+    let o = operands
+        .get(r.operand)
+        .ok_or(DeriveDecline::ContractionAxisInvalid)?;
+    let rank = o.rank as usize;
+    if r.axis >= rank {
+        return Err(DeriveDecline::ContractionAxisInvalid);
+    }
+    Ok((o.shape[r.axis], frame_rank - rank + r.axis))
+}
+
+/// The K extent, the product of every declared K extent (saturating: a class of `Large` cannot overflow), and the frame axis of
+/// each K axis. §6.6-0023a: a further K axis has extent `>= 1`; one that does not is refused by name, before any layout test.
+fn contracted_extent(
+    operands: &[OperandDesc],
+    frame_rank: usize,
+    (k, k_more): (AxisRef, &[AxisRef]),
+) -> Result<(i64, Vec<usize>), DeriveDecline> {
+    let (mut k_ext, k_fr) = role_extent(operands, frame_rank, k)?;
+    let mut k_frames = vec![k_fr];
+    for x in k_more {
+        let (e, f) = role_extent(operands, frame_rank, *x)?;
+        if e < 1 {
+            return Err(DeriveDecline::ContractionAxisInvalid);
+        }
+        k_ext = k_ext.saturating_mul(e);
+        k_frames.push(f);
+    }
+    Ok((k_ext, k_frames))
+}
+
+/// The weight, the designated scale if any, and the output of a contraction, or the decline of a role that names no operand.
+fn designated_operands<'o>(
+    operands: &'o [OperandDesc],
+    facts: &CellFacts,
+    weight: usize,
+) -> Result<(&'o OperandDesc, Option<&'o OperandDesc>, &'o OperandDesc), DeriveDecline> {
+    let weight_od = operands
+        .get(weight)
+        .ok_or(DeriveDecline::WeightRoleOutOfRange { index: weight })?;
+    let scale_od = facts
+        .scale_operand
+        .map(|index| {
+            operands
+                .get(index)
+                .ok_or(DeriveDecline::ScaleRoleOutOfRange { index })
+        })
+        .transpose()?;
+    let out = output_operand(operands)
+        .map(|i| &operands[i])
+        .ok_or(DeriveDecline::ContractionNoOutput)?;
+    Ok((weight_od, scale_od, out))
+}
+
+/// KISS 0.24.0 §6.6-0023a: K is a role set. The M, N and K axes are distinct, and a further K axis is distinct from them and
+/// from every other further K axis; the further K axes, in order, or [`DeriveDecline::ContractionAxisInvalid`].
+fn distinct_role_axes(axes: &ContractionRoles) -> Result<Vec<AxisRef>, DeriveDecline> {
+    let (m, n, k) = (axes.m, axes.n, axes.k);
+    if m == n || m == k || n == k {
+        return Err(DeriveDecline::ContractionAxisInvalid);
+    }
+    let k_more: Vec<AxisRef> = axes.k_more_axes().collect();
+    for (i, x) in k_more.iter().enumerate() {
+        if *x == m || *x == n || *x == k || k_more[..i].contains(x) {
+            return Err(DeriveDecline::ContractionAxisInvalid);
+        }
+    }
+    Ok(k_more)
+}
+
+/// This crate's layout order of each of the operands that carry M and N. The token spells an order at rank 3 (batched) or 2 (not)
+/// only, so a transposed operand of any other rank is out of scope.
+fn spellable_orders(
+    (lhs, rhs): (&OperandDesc, &OperandDesc),
+    batched: bool,
+) -> Result<(LayoutOrder, LayoutOrder), DeriveDecline> {
+    let lhs_order = classify_mat_layout(lhs).ok_or(DeriveDecline::ContractionOutOfScope)?;
+    let rhs_order = classify_mat_layout(rhs).ok_or(DeriveDecline::ContractionOutOfScope)?;
+    let spellable = if batched { 3 } else { 2 };
+    for (od, order) in [(lhs, &lhs_order), (rhs, &rhs_order)] {
+        if !order.is_identity() && od.rank as usize != spellable {
+            return Err(DeriveDecline::ContractionOutOfScope);
+        }
+    }
+    Ok((lhs_order, rhs_order))
+}
+
+/// §6.1-0001: the weight and the output may not be a reserved dtype, nor the designated scale.
+fn reject_reserved_dtypes(
+    operands: [&OperandDesc; 2],
+    scale: Option<&OperandDesc>,
+) -> Result<(), DeriveDecline> {
+    for od in operands {
+        if od.dtype.is_reserved() {
+            return Err(DeriveDecline::ReservedContractionDtype { dtype: od.dtype });
+        }
+    }
+    if let Some(od) = scale.filter(|od| od.dtype.is_reserved()) {
+        return Err(DeriveDecline::ReservedScaleDtype { dtype: od.dtype });
+    }
+    Ok(())
+}
+
+/// sk8 (§6.6-0022): the weight's block length (the product of its `block_shape`) rides beside a designated scale and is a closed
+/// set; an operand that declares none, or another length, is a typed decline.
+fn weight_block(weight: &OperandDesc) -> Result<BlockLength, DeriveDecline> {
+    let len = weight.block_len.ok_or(DeriveDecline::BlockLengthMissing)?;
+    BlockLength::from_elements(len).ok_or(DeriveDecline::BlockLengthUnsupported { len })
 }
 
 fn derive_unchecked(operands: &[OperandDesc], facts: &CellFacts, target: TargetId) -> StructureKey {
@@ -1920,98 +1970,113 @@ fn derive_contraction(
         return None;
     }
     match rank {
-        2 => {
-            let (m, k) = (lhs.shape[0], lhs.shape[1]);
-            let (k2, n) = (rhs.shape[0], rhs.shape[1]);
-            let dense = |o: &OperandDesc| o.strides[0] == o.shape[1] && o.strides[1] == 1;
-            if k != k2 || out.shape[0] != m || out.shape[1] != n || !dense(out) {
-                return None;
-            }
-            let lhs_order = classify_mat_layout(lhs)?;
-            let rhs_order = classify_mat_layout(rhs)?;
-            // A fused bias must be the DENSE per-column `[N]` vector (unit stride,
-            // broadcast over M). The emitter reads a hardcoded `in2[col]`, so a
-            // strided or broadcast (stride-0) bias would silently mis-read / read
-            // out of bounds — decline (honest miss) rather than emit a wrong load.
-            // The extra operand is either that bias or a full dense row-major `[M,N]`
-            // C the epilogue reads at `[m,n]` (ROADMAP U7 S1a-2). The two key differently
-            // through `OperandKey::bcast` (the bias is broadcast over M); any other shape,
-            // stride or order declines.
-            if has_bias && !extra_operand_ok(&operands[2], m, n) {
-                return None;
-            }
-            Some(ContractionKey {
-                m: SizeClass::of(m),
-                n: SizeClass::of(n),
-                k: SizeClass::of(k),
-                k_div: div_bucket(k),
-                batch: None,
-                lhs_order,
-                rhs_order,
-                wdt,
-                acc,
-                out: out_dt,
-                mp,
-                scale: None,
-                block: None,
-            })
-        }
-        3 => {
-            // Batched `[B,M,K]·[B,K,N] → [B,M,N]`. v1 does not combine batch with a
-            // fused bias (a follow-up).
-            if has_bias {
-                return None;
-            }
-            let (b, m, k) = (lhs.shape[0], lhs.shape[1], lhs.shape[2]);
-            let (b2, k2, n) = (rhs.shape[0], rhs.shape[1], rhs.shape[2]);
-            // Dense row-major rank-3: strides `[shape1*shape2, shape2, 1]`.
-            let dense3 = |o: &OperandDesc| {
-                o.strides[0] == o.shape[1] * o.shape[2]
-                    && o.strides[1] == o.shape[2]
-                    && o.strides[2] == 1
-            };
-            if b != b2
-                || k != k2
-                || out.shape[0] != b
-                || out.shape[1] != m
-                || out.shape[2] != n
-                || !dense3(out)
-            {
-                return None;
-            }
-            let lhs_order = classify_mat_layout(lhs)?;
-            let rhs_order = classify_mat_layout(rhs)?;
-            // The v1 emitter binds the batch axis as the OUTERMOST storage stride
-            // (`blockIdx.z`), so `operand_stride_binding` never treats batch as a
-            // stride FACTOR (`ext(Batch)` is `unreachable!`). `classify_mat_layout`
-            // is role-agnostic and admits any packed permutation, including one that
-            // sorts a real batch axis storage-inner — decline that honestly here
-            // (sub-spec D) rather than let it reach the emitter's `ext(Batch)` panic.
-            // A BROADCAST batch (stride 0) is exempt: the emitter filters bcast axes
-            // before the factor loop, so it never reaches `ext(Batch)` either.
-            if (lhs.strides[0] != 0 && lhs_order.perm()[0] != 0)
-                || (rhs.strides[0] != 0 && rhs_order.perm()[0] != 0)
-            {
-                return None;
-            }
-            Some(ContractionKey {
-                m: SizeClass::of(m),
-                n: SizeClass::of(n),
-                k: SizeClass::of(k),
-                k_div: div_bucket(k),
-                batch: Some(SizeClass::of(b)),
-                lhs_order,
-                rhs_order,
-                wdt,
-                acc,
-                out: out_dt,
-                mp,
-                scale: None,
-                block: None,
-            })
-        }
+        2 => derive_plain_contraction((lhs, rhs, out), operands, (wdt, acc, out_dt, mp)),
+        3 => derive_batched_contraction((lhs, rhs, out), has_bias, (wdt, acc, out_dt, mp)),
         _ => None,
     }
+}
+
+/// The plain `[M,K]·[K,N] → [M,N]` case of [`derive_contraction`] (a fused bias or a full `C` may be `operands[2]`): the three core
+/// operands, the whole operand list, and the `wdt`, `acc`, `out` and `mp` precision coordinates.
+fn derive_plain_contraction(
+    (lhs, rhs, out): (&OperandDesc, &OperandDesc, &OperandDesc),
+    operands: &[OperandDesc],
+    (wdt, acc, out_dt, mp): (ElementKind, ElementKind, ElementKind, MpCode),
+) -> Option<ContractionKey> {
+    let has_bias = operands.len() == 4;
+    let (m, k) = (lhs.shape[0], lhs.shape[1]);
+    let (k2, n) = (rhs.shape[0], rhs.shape[1]);
+    let dense = |o: &OperandDesc| o.strides[0] == o.shape[1] && o.strides[1] == 1;
+    if k != k2 || out.shape[0] != m || out.shape[1] != n || !dense(out) {
+        return None;
+    }
+    let lhs_order = classify_mat_layout(lhs)?;
+    let rhs_order = classify_mat_layout(rhs)?;
+    // A fused bias must be the DENSE per-column `[N]` vector (unit stride,
+    // broadcast over M). The emitter reads a hardcoded `in2[col]`, so a
+    // strided or broadcast (stride-0) bias would silently mis-read / read
+    // out of bounds — decline (honest miss) rather than emit a wrong load.
+    // The extra operand is either that bias or a full dense row-major `[M,N]`
+    // C the epilogue reads at `[m,n]` (ROADMAP U7 S1a-2). The two key differently
+    // through `OperandKey::bcast` (the bias is broadcast over M); any other shape,
+    // stride or order declines.
+    if has_bias && !extra_operand_ok(&operands[2], m, n) {
+        return None;
+    }
+    Some(ContractionKey {
+        m: SizeClass::of(m),
+        n: SizeClass::of(n),
+        k: SizeClass::of(k),
+        k_div: div_bucket(k),
+        batch: None,
+        lhs_order,
+        rhs_order,
+        wdt,
+        acc,
+        out: out_dt,
+        mp,
+        scale: None,
+        block: None,
+    })
+}
+
+/// The batched `[B,M,K]·[B,K,N] → [B,M,N]` case of [`derive_contraction`]: the three core operands, whether a fused bias came with
+/// them, and the `wdt`, `acc`, `out` and `mp` precision coordinates.
+fn derive_batched_contraction(
+    (lhs, rhs, out): (&OperandDesc, &OperandDesc, &OperandDesc),
+    has_bias: bool,
+    (wdt, acc, out_dt, mp): (ElementKind, ElementKind, ElementKind, MpCode),
+) -> Option<ContractionKey> {
+    // Batched `[B,M,K]·[B,K,N] → [B,M,N]`. v1 does not combine batch with a
+    // fused bias (a follow-up).
+    if has_bias {
+        return None;
+    }
+    let (b, m, k) = (lhs.shape[0], lhs.shape[1], lhs.shape[2]);
+    let (b2, k2, n) = (rhs.shape[0], rhs.shape[1], rhs.shape[2]);
+    // Dense row-major rank-3: strides `[shape1*shape2, shape2, 1]`.
+    let dense3 = |o: &OperandDesc| {
+        o.strides[0] == o.shape[1] * o.shape[2] && o.strides[1] == o.shape[2] && o.strides[2] == 1
+    };
+    if b != b2
+        || k != k2
+        || out.shape[0] != b
+        || out.shape[1] != m
+        || out.shape[2] != n
+        || !dense3(out)
+    {
+        return None;
+    }
+    let lhs_order = classify_mat_layout(lhs)?;
+    let rhs_order = classify_mat_layout(rhs)?;
+    // The v1 emitter binds the batch axis as the OUTERMOST storage stride
+    // (`blockIdx.z`), so `operand_stride_binding` never treats batch as a
+    // stride FACTOR (`ext(Batch)` is `unreachable!`). `classify_mat_layout`
+    // is role-agnostic and admits any packed permutation, including one that
+    // sorts a real batch axis storage-inner — decline that honestly here
+    // (sub-spec D) rather than let it reach the emitter's `ext(Batch)` panic.
+    // A BROADCAST batch (stride 0) is exempt: the emitter filters bcast axes
+    // before the factor loop, so it never reaches `ext(Batch)` either.
+    if (lhs.strides[0] != 0 && lhs_order.perm()[0] != 0)
+        || (rhs.strides[0] != 0 && rhs_order.perm()[0] != 0)
+    {
+        return None;
+    }
+    Some(ContractionKey {
+        m: SizeClass::of(m),
+        n: SizeClass::of(n),
+        k: SizeClass::of(k),
+        k_div: div_bucket(k),
+        batch: Some(SizeClass::of(b)),
+        lhs_order,
+        rhs_order,
+        wdt,
+        acc,
+        out: out_dt,
+        mp,
+        scale: None,
+        block: None,
+    })
 }
 
 /// [item 03] Derive the reduced-axis set for a reduction cell from **keepdim-form**

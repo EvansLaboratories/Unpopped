@@ -244,31 +244,7 @@ pub fn store_expr_of(plan: &KernelPlan<'_>, j: usize, root: String) -> String {
     cast_scalar(from, d, &root)
 }
 
-/// Portable-C source for the f16/bf16 codec helpers a kernel needs, or `None`
-/// for a dtype that needs none.
-///
-/// The halves have FP8's shape ([`fp8_helpers`]): STORED in a 16-bit carrier
-/// (`unsigned short`), COMPUTED as `float`, converted by a decode on load and an
-/// encode on store emitted with the kernel. Portable C99, no vendor intrinsic
-/// anywhere. A backend with native halves spells its own; this is the default
-/// for one without.
-///
-/// # Correctness over cleverness, as for FP8
-///
-/// FP8's encoder searches every pattern for the nearest. A 16-bit format has too
-/// many patterns for that, so these encoders round arithmetically, but in a form
-/// a reader can check: scaling by a power of two (`ldexpf`, `frexpf`) is exact,
-/// so the ONLY rounding is the one written out — `floorf`, then
-/// round-half-to-even on the remainder. No bit-twiddling.
-///
-/// Checked bit for bit through a real C compiler against the oracle's
-/// independently written codec (`half_kernels_round_trip_against_the_oracles_
-/// independent_codec` in `unpopped-cpu-c`), which is itself checked against the
-/// `half` crate. NaN encodes as the canonical quiet NaN; its payload is not kept.
-pub fn half_helpers(kind: ElementKind) -> Option<&'static str> {
-    match kind {
-        ElementKind::F16 => Some(
-            r"
+const HALF_F16: &str = r"
 /* IEEE-754 binary16 (KISS-CLASSIFY 6.1): 1 sign, 5 exp (bias 15), 10 mantissa.
    Max finite 65504; subnormals down to 2^-24; IEEE infinities and NaN. */
 static float unpopped_f16_load(unsigned short h) {
@@ -307,10 +283,9 @@ static unsigned short unpopped_f16_store(float x) {
     /* f == 2048 carries into the exponent field, which is the right encoding. */
     return (unsigned short)(sign | (((e + 14) << 10) + ((int)f - 1024)));
 }
-",
-        ),
-        ElementKind::Bf16 => Some(
-            r"
+";
+
+const HALF_BF16: &str = r"
 /* bfloat16 (KISS-CLASSIFY 6.1): the top half of binary32 — 1 sign, 8 exp
    (bias 127), 7 mantissa. Same range as float; IEEE infinities and NaN. */
 static float unpopped_bf16_load(unsigned short h) {
@@ -349,47 +324,38 @@ static unsigned short unpopped_bf16_store(float x) {
     /* f == 256 carries into the exponent field, which is the right encoding. */
     return (unsigned short)(sign | (((e + 126) << 7) + ((int)f - 128)));
 }
-",
-        ),
+";
+
+/// Portable-C source for the f16/bf16 codec helpers a kernel needs, or `None`
+/// for a dtype that needs none.
+///
+/// The halves have FP8's shape ([`fp8_helpers`]): STORED in a 16-bit carrier
+/// (`unsigned short`), COMPUTED as `float`, converted by a decode on load and an
+/// encode on store emitted with the kernel. Portable C99, no vendor intrinsic
+/// anywhere. A backend with native halves spells its own; this is the default
+/// for one without.
+///
+/// # Correctness over cleverness, as for FP8
+///
+/// FP8's encoder searches every pattern for the nearest. A 16-bit format has too
+/// many patterns for that, so these encoders round arithmetically, but in a form
+/// a reader can check: scaling by a power of two (`ldexpf`, `frexpf`) is exact,
+/// so the ONLY rounding is the one written out — `floorf`, then
+/// round-half-to-even on the remainder. No bit-twiddling.
+///
+/// Checked bit for bit through a real C compiler against the oracle's
+/// independently written codec (`half_kernels_round_trip_against_the_oracles_
+/// independent_codec` in `unpopped-cpu-c`), which is itself checked against the
+/// `half` crate. NaN encodes as the canonical quiet NaN; its payload is not kept.
+pub fn half_helpers(kind: ElementKind) -> Option<&'static str> {
+    match kind {
+        ElementKind::F16 => Some(HALF_F16),
+        ElementKind::Bf16 => Some(HALF_BF16),
         _ => None,
     }
 }
 
-/// Portable-C source for the FP8 codec helpers a kernel needs, or `None` for a
-/// dtype that needs none.
-///
-/// # Why this exists rather than a scalar type
-///
-/// C has no FP8 type, and that is not the obstacle it sounds like. An FP8 value
-/// is **stored** as a byte and **computed** as a float; what a kernel needs is
-/// not a native type but a decode on load and an encode on store. These helpers
-/// are that, in portable C99 with no vendor intrinsic anywhere.
-///
-/// # The neutral seam, first proven here
-///
-/// FP8 got this shape first because it had **no existing goldens to break**. The
-/// halves adopted it in 0.15.0 ([`half_helpers`]), once baracuda had shadowed the
-/// functions that reached the old `__half2float` spelling.
-///
-/// The general form is broader than either: *a backend may substitute the whole
-/// spelling family, and its arity, for any dtype whose target has a native one,
-/// with this module supplying the portable default.* An intrinsic-carrying backend
-/// substitutes four things together — scalar ctype, load, store, and a packed pair
-/// type (`__half2`) — and the fourth reshapes the emit loop rather than renaming
-/// anything in it.
-///
-/// # Correctness over cleverness in the encoder
-///
-/// The encoder searches the 127 non-NaN magnitude patterns for the nearest,
-/// ties-to-even, rather than manipulating exponent bits. Bit-twiddling rounders
-/// are where FP8 conversion bugs live, and this is the *reference* backend — the
-/// one an independent implementation is checked against. A reader can verify a
-/// search by inspection; they cannot verify a shift-and-mask rounder that way.
-/// A performance-shaped emitter should do better and prove it against this.
-pub fn fp8_helpers(kind: ElementKind) -> Option<&'static str> {
-    match kind {
-        ElementKind::Fp8E4M3FN => Some(
-            r"
+const FP8_FP8E4M3FN: &str = r"
 /* OCP FP8 E4M3 (KISS-CLASSIFY 6.1-0010): 1 sign, 4 exp (bias 7), 3 mantissa.
    Max finite 448. NO infinities. A SINGLE NaN encoding, S.1111.111 — every
    other all-ones-exponent pattern is an ordinary finite value, which is where a
@@ -425,10 +391,9 @@ static unsigned char unpopped_f8e4m3fn_store(float x) {
     }
     return sign | best;
 }
-",
-        ),
-        ElementKind::Fp8E5M2 => Some(
-            r"
+";
+
+const FP8_FP8E5M2: &str = r"
 /* OCP FP8 E5M2 (KISS-CLASSIFY 6.1-0011): 1 sign, 5 exp (bias 15), 2 mantissa.
    Max finite 57344. IEEE-style infinities and NaN — unlike E4M3, the all-ones
    exponent behaves the way an IEEE reader expects. */
@@ -463,35 +428,48 @@ static unsigned char unpopped_f8e5m2_store(float x) {
     }
     return sign | best;
 }
-",
-        ),
+";
+
+/// Portable-C source for the FP8 codec helpers a kernel needs, or `None` for a
+/// dtype that needs none.
+///
+/// # Why this exists rather than a scalar type
+///
+/// C has no FP8 type, and that is not the obstacle it sounds like. An FP8 value
+/// is **stored** as a byte and **computed** as a float; what a kernel needs is
+/// not a native type but a decode on load and an encode on store. These helpers
+/// are that, in portable C99 with no vendor intrinsic anywhere.
+///
+/// # The neutral seam, first proven here
+///
+/// FP8 got this shape first because it had **no existing goldens to break**. The
+/// halves adopted it in 0.15.0 ([`half_helpers`]), once baracuda had shadowed the
+/// functions that reached the old `__half2float` spelling.
+///
+/// The general form is broader than either: *a backend may substitute the whole
+/// spelling family, and its arity, for any dtype whose target has a native one,
+/// with this module supplying the portable default.* An intrinsic-carrying backend
+/// substitutes four things together — scalar ctype, load, store, and a packed pair
+/// type (`__half2`) — and the fourth reshapes the emit loop rather than renaming
+/// anything in it.
+///
+/// # Correctness over cleverness in the encoder
+///
+/// The encoder searches the 127 non-NaN magnitude patterns for the nearest,
+/// ties-to-even, rather than manipulating exponent bits. Bit-twiddling rounders
+/// are harder to check, and this is the *reference* backend — the
+/// one an independent implementation is checked against. A reader can verify a
+/// search by inspection; they cannot verify a shift-and-mask rounder that way.
+/// A performance-shaped emitter should do better and prove it against this.
+pub fn fp8_helpers(kind: ElementKind) -> Option<&'static str> {
+    match kind {
+        ElementKind::Fp8E4M3FN => Some(FP8_FP8E4M3FN),
+        ElementKind::Fp8E5M2 => Some(FP8_FP8E5M2),
         _ => None,
     }
 }
 
-/// Portable-C helpers for a **sub-byte** dtype's packed load and store, or
-/// `None` for a dtype stored one-per-byte or wider.
-///
-/// The packing is KISS's, not a choice made here (§6.1, normative per §6.0-0001):
-/// `i4`/`u4` pack two per byte with the LOW nibble at the even index, `b1` packs
-/// eight with the LSB at the lowest logical index. `i4` sign-extends on read;
-/// `u4` and `b1` zero-extend. Both halves of that — the order and the extension —
-/// produce a plausible wrong answer rather than a crash when guessed.
-///
-/// # The store is a read-modify-write, and that bounds which backends may use it
-///
-/// Two logical elements share a byte, so writing one must preserve its
-/// neighbour. In this backend's **serial** `for` loop that is simply correct. In
-/// a parallel kernel two threads would read-modify-write the same byte and race.
-/// So this helper is safe for the scalar reference emitter and **must not be
-/// copied into a threaded backend unchanged** — a GPU emitter needs either a
-/// byte-per-thread decomposition or an atomic, and should decline until it has
-/// one. Recorded here rather than in a follow-up note because the code that
-/// looks copyable is exactly the code that gets copied.
-pub fn sub_byte_helpers(kind: ElementKind) -> Option<&'static str> {
-    match kind {
-        ElementKind::I2 => Some(
-            r"
+const SUB_BYTE_I2: &str = r"
 /* i2: four per byte, element 0 in the two LOW bits (KISS-CLASSIFY 6.1-0023); SIGN-extended. */
 static int unpopped_i2_load(const unsigned char* p, long long i) {
     return (int)(((p[i >> 2] >> ((i & 3) * 2)) & 3) ^ 2) - 2;
@@ -503,10 +481,9 @@ static void unpopped_i2_store(unsigned char* p, long long i, int v) {
     /* Read-modify-write: the other three elements of this byte belong to neighbours. */
     *b = (unsigned char)((*b & ~(3 << shift)) | ((v & 3) << shift));
 }
-",
-        ),
-        ElementKind::U2 => Some(
-            r"
+";
+
+const SUB_BYTE_U2: &str = r"
 /* u2: packing identical to i2; ZERO-extended on read. */
 static int unpopped_u2_load(const unsigned char* p, long long i) {
     return (int)((p[i >> 2] >> ((i & 3) * 2)) & 3);
@@ -518,10 +495,9 @@ static void unpopped_u2_store(unsigned char* p, long long i, int v) {
     /* Read-modify-write: the other three elements of this byte belong to neighbours. */
     *b = (unsigned char)((*b & ~(3 << shift)) | ((v & 3) << shift));
 }
-",
-        ),
-        ElementKind::I4 => Some(
-            r"
+";
+
+const SUB_BYTE_I4: &str = r"
 /* i4: two per byte, LOW nibble = even index (KISS-CLASSIFY 6.1); SIGN-extended. */
 static int unpopped_i4_load(const unsigned char* p, long long i) {
     unsigned char nib = (i & 1) ? (p[i >> 1] >> 4) : (p[i >> 1] & 0x0F);
@@ -535,10 +511,9 @@ static void unpopped_i4_store(unsigned char* p, long long i, int v) {
     *b = (i & 1) ? (unsigned char)((*b & 0x0F) | (nib << 4))
                  : (unsigned char)((*b & 0xF0) | nib);
 }
-",
-        ),
-        ElementKind::U4 => Some(
-            r"
+";
+
+const SUB_BYTE_U4: &str = r"
 /* u4: packing identical to i4; ZERO-extended on read. */
 static int unpopped_u4_load(const unsigned char* p, long long i) {
     return (int)((i & 1) ? (p[i >> 1] >> 4) : (p[i >> 1] & 0x0F));
@@ -550,10 +525,9 @@ static void unpopped_u4_store(unsigned char* p, long long i, int v) {
     *b = (i & 1) ? (unsigned char)((*b & 0x0F) | (nib << 4))
                  : (unsigned char)((*b & 0xF0) | nib);
 }
-",
-        ),
-        ElementKind::B1 => Some(
-            r"
+";
+
+const SUB_BYTE_B1: &str = r"
 /* b1: eight per byte, LSB = LOWEST logical index (KISS-CLASSIFY 6.1). */
 static int unpopped_b1_load(const unsigned char* p, long long i) {
     return (int)((p[i >> 3] >> (i & 7)) & 1);
@@ -564,36 +538,39 @@ static void unpopped_b1_store(unsigned char* p, long long i, int v) {
     unsigned char* b = &p[i >> 3];
     *b = (v & 1) ? (unsigned char)(*b | mask) : (unsigned char)(*b & ~mask);
 }
-",
-        ),
+";
+
+/// Portable-C helpers for a **sub-byte** dtype's packed load and store, or
+/// `None` for a dtype stored one-per-byte or wider.
+///
+/// The packing is KISS's, not a choice made here (§6.1, normative per §6.0-0001):
+/// `i4`/`u4` pack two per byte with the LOW nibble at the even index, `b1` packs
+/// eight with the LSB at the lowest logical index. `i4` sign-extends on read;
+/// `u4` and `b1` zero-extend. Both halves of that, the order and the extension,
+/// must be stated, not guessed.
+///
+/// # The store is a read-modify-write, and that bounds which backends may use it
+///
+/// Two logical elements share a byte, so writing one must preserve its
+/// neighbour. In this backend's **serial** `for` loop that is simply correct. In
+/// a parallel kernel two threads would read-modify-write the same byte and race.
+/// So this helper is safe for the scalar reference emitter and **must not be
+/// copied into a threaded backend unchanged** — a GPU emitter needs either a
+/// byte-per-thread decomposition or an atomic, and should decline until it has
+/// one. Recorded here rather than in a follow-up note because the code that
+/// looks copyable is exactly the code that gets copied.
+pub fn sub_byte_helpers(kind: ElementKind) -> Option<&'static str> {
+    match kind {
+        ElementKind::I2 => Some(SUB_BYTE_I2),
+        ElementKind::U2 => Some(SUB_BYTE_U2),
+        ElementKind::I4 => Some(SUB_BYTE_I4),
+        ElementKind::U4 => Some(SUB_BYTE_U4),
+        ElementKind::B1 => Some(SUB_BYTE_B1),
         _ => None,
     }
 }
 
-/// Portable-C helpers for a **complex** dtype: the struct type and its
-/// arithmetic, or `None` for a non-complex dtype.
-///
-/// # Why a struct rather than C99 `_Complex`
-///
-/// **MSVC does not implement C99 complex.** Its `<complex.h>` ships `_Fcomplex`
-/// / `_Dcomplex` — opaque structs constructed with `_FCbuild` and multiplied with
-/// `_FCmulcc` — and rejects `float _Complex` outright (measured: `error C2440:
-/// cannot convert from 'int' to '_Fcomplex'`). Clang and GCC do implement it. So
-/// `_Complex` is not portable C, it is *portable-except-MSVC* C, and using it
-/// would put a `#if defined(_MSC_VER)` fork in a module whose whole claim is
-/// neutrality.
-///
-/// A plain struct with our own arithmetic compiles identically everywhere, needs
-/// no conditional compilation, and carries no vendor's spelling. Same answer FP8
-/// and the sub-byte dtypes reached: emit the operation rather than name someone
-/// else's.
-///
-/// The multiply is the one to read carefully — `(ac - bd, ad + bc)`, not
-/// component-wise. The oracle's independently-written Rust rule is the check.
-pub fn complex_helpers(kind: ElementKind) -> Option<&'static str> {
-    match kind {
-        ElementKind::Complex64 => Some(
-            r"
+const COMPLEX_COMPLEX64: &str = r"
 /* c64: a pair of f32, real component first (KISS-CLASSIFY 6.1: named by TOTAL
    width). A struct rather than C99 `float _Complex`, which MSVC does not
    implement — see `complex_helpers` for the measurement. */
@@ -631,10 +608,9 @@ static unpopped_c64 unpopped_c64_div(unpopped_c64 a, unpopped_c64 b) {
     }
     return r;
 }
-",
-        ),
-        ElementKind::Complex128 => Some(
-            r"
+";
+
+const COMPLEX_COMPLEX128: &str = r"
 /* c128: a pair of f64, real component first. */
 typedef struct { double re, im; } unpopped_c128;
 
@@ -670,8 +646,32 @@ static unpopped_c128 unpopped_c128_div(unpopped_c128 a, unpopped_c128 b) {
     }
     return r;
 }
-",
-        ),
+";
+
+/// Portable-C helpers for a **complex** dtype: the struct type and its
+/// arithmetic, or `None` for a non-complex dtype.
+///
+/// # Why a struct rather than C99 `_Complex`
+///
+/// **MSVC does not implement C99 complex.** Its `<complex.h>` ships `_Fcomplex`
+/// / `_Dcomplex` — opaque structs constructed with `_FCbuild` and multiplied with
+/// `_FCmulcc` — and rejects `float _Complex` outright (measured: `error C2440:
+/// cannot convert from 'int' to '_Fcomplex'`). Clang and GCC do implement it. So
+/// `_Complex` is not portable C, it is *portable-except-MSVC* C, and using it
+/// would put a `#if defined(_MSC_VER)` fork in a module whose purpose is
+/// neutrality.
+///
+/// A plain struct with our own arithmetic compiles identically everywhere, needs
+/// no conditional compilation, and carries no vendor's spelling. Same answer FP8
+/// and the sub-byte dtypes reached: emit the operation rather than name someone
+/// else's.
+///
+/// The multiply is the one to read carefully — `(ac - bd, ad + bc)`, not
+/// component-wise. The oracle's independently-written Rust rule is the check.
+pub fn complex_helpers(kind: ElementKind) -> Option<&'static str> {
+    match kind {
+        ElementKind::Complex64 => Some(COMPLEX_COMPLEX64),
+        ElementKind::Complex128 => Some(COMPLEX_COMPLEX128),
         _ => None,
     }
 }
