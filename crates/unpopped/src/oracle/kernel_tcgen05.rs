@@ -237,6 +237,26 @@ impl Machine<'_> {
     ///
     /// The bytes `id .. id + vec` of a row are numbered across column groups: byte `p` is byte `p % 4` of the word of
     /// group `p / 4`.
+    /// A block-scale factor of B is the same in all four 32-lane partitions of tensor memory, over the bytes in use (`used_mask`).
+    fn check_b_duplicated(&mut self, word: ScaleWord) -> Result<(), KernelTrap> {
+        let ScaleWord {
+            alloc,
+            cols,
+            lane,
+            at,
+            w,
+            used_mask,
+        } = word;
+        for part in 1..4 {
+            if self.tmem_word(alloc, cols, 32 * part + lane, at)? & used_mask != w & used_mask {
+                return Err(KernelTrap::TmemMisuse {
+                    what: "a block-scale factor of B that is not duplicated to all four 32-lane partitions",
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn tcgen05_scales(
         &mut self,
         bs: &Tcgen05BlockScale,
@@ -253,23 +273,14 @@ impl Machine<'_> {
         // one column of 128 lanes, or one column per 32 rows (columns); the next group of bytes is `stride` columns on
         let wide = is_a && bs.sfa_128_lane;
         let words = if wide { 1 } else { count.div_ceil(32) };
-        let stride = match (is_a, wide) {
-            (true, true) => 1,
-            (true, false) => 4,
-            (false, _) if count > 128 => 8,
-            (false, _) => 4,
-        };
+        let stride = scale_stride(is_a, wide, count);
         let (first, end) = (id as usize, (id + bs.vec) as usize);
         let groups = end.div_ceil(4);
         let col0 = usize::try_from(self.wgmma_int(col_expr)?)
             .ok()
             .filter(|c| c + (groups - 1) * stride + words <= cols)
             .ok_or(KernelTrap::AllocOutOfBounds { alloc })?;
-        let decode = |byte: u32| match bs.scale_ty {
-            ElementKind::F8UE4M3 => crate::cast_ref::decode_ue4m3(u128::from(byte)),
-            ElementKind::F8UE5M3 => crate::cast_ref::decode_ue5m3(u128::from(byte)),
-            _ => crate::cast_ref::decode_e8m0(u128::from(byte)),
-        };
+        let decode = |byte: u32| decode_scale(bs.scale_ty, byte);
         let mut out = Vec::with_capacity(count);
         for i in 0..count {
             let (lane, col) = if wide {
@@ -287,15 +298,15 @@ impl Machine<'_> {
                 let used_mask = used.clone().fold(0u32, |m, p| m | (0xFF << (8 * (p % 4))));
                 let w = self.tmem_word(alloc, cols, lane, at)?;
                 if !is_a {
-                    for part in 1..4 {
-                        if self.tmem_word(alloc, cols, 32 * part + lane, at)? & used_mask
-                            != w & used_mask
-                        {
-                            return Err(KernelTrap::TmemMisuse {
-                                what: "a block-scale factor of B that is not duplicated to all four 32-lane partitions",
-                            });
-                        }
-                    }
+                    let word = ScaleWord {
+                        alloc,
+                        cols,
+                        lane,
+                        at,
+                        w,
+                        used_mask,
+                    };
+                    self.check_b_duplicated(word)?;
                 }
                 row.extend(used.map(|p| decode((w >> (8 * (p % 4))) & 0xFF)));
             }
@@ -837,6 +848,38 @@ fn reduce_bits(values: &[u32], dt: ElementKind, red: &Tcgen05Reduce) -> u32 {
                 .unwrap_or(nan)
                 .to_bits()
         }
+    }
+}
+
+/// One tensor-memory word of a block-scale factor: where it is (`alloc`, `lane`, column `at`, of `cols`), its value `w`, and the
+/// bytes in use (`used_mask`).
+#[derive(Clone, Copy)]
+struct ScaleWord {
+    alloc: u32,
+    cols: usize,
+    lane: usize,
+    at: usize,
+    w: u32,
+    used_mask: u32,
+}
+
+/// How many tensor-memory columns the next group of four scale bytes is on: 1 for the 128-lane form of A, 4 otherwise, and 8
+/// for a B of more than 128 rows.
+fn scale_stride(is_a: bool, wide: bool, count: usize) -> usize {
+    match (is_a, wide) {
+        (true, true) => 1,
+        (true, false) => 4,
+        (false, _) if count > 128 => 8,
+        (false, _) => 4,
+    }
+}
+
+/// One block-scale byte as the number it stands for, in the scale type `ty`.
+fn decode_scale(ty: ElementKind, byte: u32) -> f64 {
+    match ty {
+        ElementKind::F8UE4M3 => crate::cast_ref::decode_ue4m3(u128::from(byte)),
+        ElementKind::F8UE5M3 => crate::cast_ref::decode_ue5m3(u128::from(byte)),
+        _ => crate::cast_ref::decode_e8m0(u128::from(byte)),
     }
 }
 
