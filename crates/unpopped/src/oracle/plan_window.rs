@@ -243,58 +243,61 @@ pub(super) fn scan_identity(sop: ReduceOp, dt: ElementKind) -> (f64, i128) {
 // E. Window (sliding-window pool; count_include_pad divisor).
 // ===========================================================================
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "`eval_window` is one linear evaluation of a window plan"
-)]
-pub(super) fn eval_window(
-    plan: &KernelPlan<'_>,
-    operands: &[OperandDesc],
-    inputs: &[TypedBuffer],
-    params: &[f64],
-) -> TypedBuffer {
-    let (pre, post) = match plan.access {
+/// What a window reads and writes: the plan and its buffers, the stride `inner` between a row's elements, the last axis, and
+/// the output element type.
+struct WindowRun<'a, 'p> {
+    plan: &'a KernelPlan<'p>,
+    operands: &'a [OperandDesc],
+    inputs: &'a [TypedBuffer],
+    params: &'a [f64],
+    inner: i64,
+    last: u8,
+    out_dt: ElementKind,
+}
+
+/// A window plan's schedule, read once.
+struct WindowCfg {
+    wop: ReduceOp,
+    axis: u8,
+    k_in: i64,
+    k_out: i64,
+    size: i64,
+    stride: i64,
+    dil: i64,
+    plo: i64,
+    count_include_pad: bool,
+}
+
+/// The `pre` and `post` expressions of a window plan.
+fn window_bodies<'a>(plan: &KernelPlan<'a>) -> (&'a ScalarExpr, &'a ScalarExpr) {
+    match plan.access {
         Access::Window { pre, post, .. } => (pre, post),
         _ => unreachable!(),
+    }
+}
+
+/// The schedule of a window plan, and the declining check on it: KISS-OPS-6.13-0011 has a reader decline a window with no
+/// in-bounds tap (the oracle used to answer with the monoid identity). The oracle has no error channel, so it panics, as its
+/// other precondition failures do, with the typed error's text.
+fn window_cfg(plan: &KernelPlan<'_>, operands: &[OperandDesc]) -> WindowCfg {
+    let Schedule::Window {
+        op,
+        axis,
+        size,
+        stride,
+        dilation,
+        pad_lo,
+        count_include_pad,
+        ..
+    } = plan.schedule
+    else {
+        unreachable!()
     };
-    let (wop, axis, size, stride, dilation, pad_lo, _pad_hi, count_include_pad) =
-        match plan.schedule {
-            Schedule::Window {
-                op,
-                axis,
-                size,
-                stride,
-                dilation,
-                pad_lo,
-                pad_hi,
-                count_include_pad,
-            } => (
-                op,
-                axis,
-                size,
-                stride,
-                dilation,
-                pad_lo,
-                pad_hi,
-                count_include_pad,
-            ),
-            _ => unreachable!(),
-        };
-    let n_in = plan.n_inputs as usize;
-    let rank = plan.key.rank as usize;
-    let last = (rank - 1) as u8;
-    let in0 = &operands[0];
-    let out = &operands[n_in];
-    // The pooled axis `axis` splits the tensor as (outer, k, inner): a "row" is one (outer, inner) pair and its
-    // elements sit `inner` apart. Along the innermost axis `inner` is 1 and this is the dense row walk.
     let ax = usize::from(axis);
-    let k_in = in0.shape[ax];
-    let k_out = out.shape[ax];
-    let inner = prod(&out.shape[ax + 1..rank]).max(1);
-    let outer = prod(&out.shape[..ax]).max(0);
-    // KISS-OPS-6.13-0011: a reader declines a window with no in-bounds tap (the oracle used to
-    // answer with the monoid identity). The oracle has no error channel, so it panics, as its
-    // other precondition failures do, with the typed error's text.
+    let (k_in, k_out) = (
+        operands[0].shape[ax],
+        operands[plan.n_inputs as usize].shape[ax],
+    );
     if let Err(e) = crate::window_taps::check_window_taps(
         k_in,
         k_out,
@@ -305,18 +308,216 @@ pub(super) fn eval_window(
     ) {
         panic!("oracle: {e}");
     }
-    let n_rows = if k_out > 0 { outer * inner } else { 0 };
-    let int_acc = is_int(plan.dtype);
+    WindowCfg {
+        wop: op,
+        axis,
+        k_in,
+        k_out,
+        size: i64::from(size),
+        stride: i64::from(stride),
+        dil: i64::from(dilation),
+        plo: i64::from(pad_lo),
+        count_include_pad,
+    }
+}
 
-    let (size, stride, dil, plo) = (
-        i64::from(size),
-        i64::from(stride),
-        i64::from(dilation),
-        i64::from(pad_lo),
-    );
+/// The running fold of one window's taps, in the integer domain (`i`) or the float one (`f`); `best_*` is the running extreme.
+struct WindowAcc {
+    f: f64,
+    i: i128,
+    best_f: f64,
+    best_i: i128,
+    cnt: i64,
+    have: bool,
+}
+
+impl WindowAcc {
+    /// A product starts at the multiplicative identity.
+    fn new(wop: ReduceOp) -> Self {
+        let one = matches!(wop, ReduceOp::Prod);
+        Self {
+            f: if one { 1.0 } else { 0.0 },
+            i: i128::from(one),
+            best_f: 0.0,
+            best_i: 0,
+            cnt: 0,
+            have: false,
+        }
+    }
+
+    /// Folds one tap value `v` in. `dom` is (integer domain, wrap width).
+    fn fold(&mut self, wop: ReduceOp, dom: (bool, u32), v: Val) {
+        let (int_acc, width) = dom;
+        match wop {
+            ReduceOp::Sum | ReduceOp::Mean => {
+                if int_acc {
+                    self.i = wrap_bits(self.i.wrapping_add(v.i128()), width);
+                } else {
+                    self.f += v.f64();
+                }
+                self.cnt += 1;
+            }
+            ReduceOp::Prod => {
+                if int_acc {
+                    self.i = wrap_bits(self.i.wrapping_mul(v.i128()), width);
+                } else {
+                    self.f *= v.f64();
+                }
+                self.cnt += 1;
+            }
+            ReduceOp::Max | ReduceOp::Min => self.fold_extreme(wop, int_acc, v),
+            ReduceOp::And
+            | ReduceOp::Or
+            | ReduceOp::Xor
+            | ReduceOp::MaxNum
+            | ReduceOp::MinNum
+            | ReduceOp::ArgMax
+            | ReduceOp::ArgMin => panic!("oracle: Window rejects {wop:?}"),
+        }
+    }
+
+    /// Folds `v` into the running `Max` or `Min`; a float NaN replaces the extreme.
+    fn fold_extreme(&mut self, wop: ReduceOp, int_acc: bool, v: Val) {
+        let max = matches!(wop, ReduceOp::Max);
+        if int_acc {
+            let x = v.i128();
+            let better = if max {
+                x > self.best_i
+            } else {
+                x < self.best_i
+            };
+            if !self.have || better {
+                self.best_i = x;
+            }
+        } else {
+            let x = v.f64();
+            let better = if max {
+                x > self.best_f
+            } else {
+                x < self.best_f
+            };
+            if !self.have || x.is_nan() || better {
+                self.best_f = x;
+            }
+        }
+        self.have = true;
+    }
+
+    /// The window's value, the `Reduced(0)` its `post` sees.
+    fn finish(&self, cfg: &WindowCfg, plan: &KernelPlan<'_>) -> Val {
+        let int_acc = is_int(plan.dtype);
+        match cfg.wop {
+            ReduceOp::Sum | ReduceOp::Prod => {
+                if int_acc {
+                    Val::Int(self.i)
+                } else {
+                    Val::Float(self.f)
+                }
+            }
+            ReduceOp::Mean => {
+                // Float-only (asserted upstream).
+                let div = if cfg.count_include_pad {
+                    cfg.size as f64
+                } else {
+                    self.cnt as f64
+                };
+                Val::Float(if cfg.count_include_pad || self.cnt > 0 {
+                    self.f / div
+                } else {
+                    0.0
+                })
+            }
+            ReduceOp::Max | ReduceOp::Min => {
+                let (ident_f, ident_i) = scan_identity(cfg.wop, plan.dtype);
+                if int_acc {
+                    Val::Int(if self.have { self.best_i } else { ident_i })
+                } else {
+                    Val::Float(if self.have { self.best_f } else { ident_f })
+                }
+            }
+            ReduceOp::And
+            | ReduceOp::Or
+            | ReduceOp::Xor
+            | ReduceOp::MaxNum
+            | ReduceOp::MinNum
+            | ReduceOp::ArgMax
+            | ReduceOp::ArgMin => unreachable!(),
+        }
+    }
+}
+
+impl WindowRun<'_, '_> {
+    /// Input `i` at position `pos` of the row starting at `base`.
+    fn read_at(&self, i: u8, base: i64, pos: i64, row: i64) -> Val {
+        let at = if self.inner == 1 {
+            role_index(self.plan, i as usize, self.last, base, pos, row)
+        } else {
+            base + pos * self.inner // a strided window: every input is full-width dense
+        };
+        read_flat(self.inputs, self.operands, i as usize, at)
+    }
+
+    /// The `pre` expression at input position `pos`.
+    fn eval_pre(&self, pre: &ScalarExpr, (base, row): (i64, i64), pos: i64) -> Val {
+        let leaf = |i: u8| self.read_at(i, base, pos, row);
+        let ev = Eval {
+            dtype: self.plan.dtype,
+            params: self.params,
+            leaf: &leaf,
+            reduced: &panic_reduced,
+            coord: &panic_coord,
+        };
+        eval(pre, &ev)
+    }
+
+    /// The `post` expression at output position `o`, the window value `prefix` bound as `Reduced(0)`.
+    fn eval_post(&self, post: &ScalarExpr, prefix: Val, (base, row): (i64, i64), o: i64) -> Val {
+        let leaf = |i: u8| self.read_at(i, base, o, row);
+        let reduced_leaf = |s: u8| {
+            assert_eq!(s, 0, "window post reads only Reduced(0)");
+            prefix
+        };
+        let ev = Eval {
+            dtype: self.plan.dtype,
+            params: self.params,
+            leaf: &leaf,
+            reduced: &reduced_leaf,
+            coord: &panic_coord,
+        };
+        eval(post, &ev)
+    }
+}
+
+pub(super) fn eval_window(
+    plan: &KernelPlan<'_>,
+    operands: &[OperandDesc],
+    inputs: &[TypedBuffer],
+    params: &[f64],
+) -> TypedBuffer {
+    let (pre, post) = window_bodies(plan);
+    let n_in = plan.n_inputs as usize;
+    let rank = plan.key.rank as usize;
+    // The pooled axis splits the tensor as (outer, k, inner): a "row" is one (outer, inner) pair and its elements sit
+    // `inner` apart. Along the innermost axis `inner` is 1 and this is the dense row walk.
+    let cfg = window_cfg(plan, operands);
+    let ax = usize::from(cfg.axis);
+    let (k_in, k_out) = (cfg.k_in, cfg.k_out);
+    let out = &operands[n_in];
+    let inner = prod(&out.shape[ax + 1..rank]).max(1);
+    let outer = prod(&out.shape[..ax]).max(0);
+    let n_rows = if k_out > 0 { outer * inner } else { 0 };
+    let dom = (is_int(plan.dtype), op_width(plan.dtype));
 
     let mut result = alloc_output(plan, operands, n_in, 0);
-    let out_dt = plan.out_dtype_of(0);
+    let run = WindowRun {
+        plan,
+        operands,
+        inputs,
+        params,
+        inner,
+        last: (rank - 1) as u8,
+        out_dt: plan.out_dtype_of(0),
+    };
 
     for row in 0..n_rows {
         let (ob, ib) = (row / inner, row % inner);
@@ -324,154 +525,18 @@ pub(super) fn eval_window(
         let out_base = ob * k_out * inner + ib;
         for o in 0..k_out {
             // Fold the valid taps.
-            // a product starts at the multiplicative identity
-            let one = matches!(wop, ReduceOp::Prod);
-            let mut acc_f = if one { 1.0f64 } else { 0.0f64 };
-            let mut acc_i: i128 = i128::from(one);
-            let mut best_f = 0.0f64;
-            let mut best_i: i128 = 0;
-            let mut cnt = 0i64;
-            let mut have = false;
-            for kk in 0..size {
-                let p = o * stride - plo + kk * dil;
+            let mut acc = WindowAcc::new(cfg.wop);
+            for kk in 0..cfg.size {
+                let p = o * cfg.stride - cfg.plo + kk * cfg.dil;
                 if p < 0 || p >= k_in {
                     continue;
                 }
-                let leaf = |i: u8| {
-                    let at = if inner == 1 {
-                        role_index(plan, i as usize, last, base, p, row)
-                    } else {
-                        base + p * inner // a strided window: every input is full-width dense
-                    };
-                    read_flat(inputs, operands, i as usize, at)
-                };
-                let ev = Eval {
-                    dtype: plan.dtype,
-                    params,
-                    leaf: &leaf,
-                    reduced: &panic_reduced,
-                    coord: &panic_coord,
-                };
-                let v = eval(pre, &ev);
-                match wop {
-                    ReduceOp::Sum | ReduceOp::Mean => {
-                        if int_acc {
-                            acc_i = wrap_bits(acc_i.wrapping_add(v.i128()), op_width(plan.dtype));
-                        } else {
-                            acc_f += v.f64();
-                        }
-                        cnt += 1;
-                    }
-                    ReduceOp::Prod => {
-                        if int_acc {
-                            acc_i = wrap_bits(acc_i.wrapping_mul(v.i128()), op_width(plan.dtype));
-                        } else {
-                            acc_f *= v.f64();
-                        }
-                        cnt += 1;
-                    }
-                    ReduceOp::Max => {
-                        if int_acc {
-                            let x = v.i128();
-                            if !have || x > best_i {
-                                best_i = x;
-                            }
-                        } else {
-                            let x = v.f64();
-                            if !have || x.is_nan() || x > best_f {
-                                best_f = x;
-                            }
-                        }
-                        have = true;
-                    }
-                    ReduceOp::Min => {
-                        if int_acc {
-                            let x = v.i128();
-                            if !have || x < best_i {
-                                best_i = x;
-                            }
-                        } else {
-                            let x = v.f64();
-                            if !have || x.is_nan() || x < best_f {
-                                best_f = x;
-                            }
-                        }
-                        have = true;
-                    }
-                    ReduceOp::And
-                    | ReduceOp::Or
-                    | ReduceOp::Xor
-                    | ReduceOp::MaxNum
-                    | ReduceOp::MinNum
-                    | ReduceOp::ArgMax
-                    | ReduceOp::ArgMin => panic!("oracle: Window rejects {wop:?}"),
-                }
+                acc.fold(cfg.wop, dom, run.eval_pre(pre, (base, row), p));
             }
-            // Finalize.
-            let prefix: Val = match wop {
-                ReduceOp::Sum | ReduceOp::Prod => {
-                    if int_acc {
-                        Val::Int(acc_i)
-                    } else {
-                        Val::Float(acc_f)
-                    }
-                }
-                ReduceOp::Mean => {
-                    // Float-only (asserted upstream).
-                    let div = if count_include_pad {
-                        size as f64
-                    } else {
-                        cnt as f64
-                    };
-                    Val::Float(if count_include_pad || cnt > 0 {
-                        acc_f / div
-                    } else {
-                        0.0
-                    })
-                }
-                ReduceOp::Max | ReduceOp::Min => {
-                    let (ident_f, ident_i) = scan_identity(wop, plan.dtype);
-                    if int_acc {
-                        Val::Int(if have { best_i } else { ident_i })
-                    } else {
-                        Val::Float(if have { best_f } else { ident_f })
-                    }
-                }
-                ReduceOp::And
-                | ReduceOp::Or
-                | ReduceOp::Xor
-                | ReduceOp::MaxNum
-                | ReduceOp::MinNum
-                | ReduceOp::ArgMax
-                | ReduceOp::ArgMin => unreachable!(),
-            };
-            // Epilogue.
-            let leaf = |i: u8| {
-                let at = if inner == 1 {
-                    role_index(plan, i as usize, last, base, o, row)
-                } else {
-                    base + o * inner
-                };
-                read_flat(inputs, operands, i as usize, at)
-            };
-            let reduced_leaf = |s: u8| {
-                assert_eq!(s, 0, "window post reads only Reduced(0)");
-                prefix
-            };
-            let ev = Eval {
-                dtype: plan.dtype,
-                params,
-                leaf: &leaf,
-                reduced: &reduced_leaf,
-                coord: &panic_coord,
-            };
-            let v = eval(post, &ev);
-            store_val(
-                v,
-                out_dt,
-                &mut result.bytes,
-                (out_base + o * inner) as usize,
-            );
+            let prefix = acc.finish(&cfg, plan);
+            let v = run.eval_post(post, prefix, (base, row), o);
+            let at = (out_base + o * inner) as usize;
+            store_val(v, run.out_dt, &mut result.bytes, at);
         }
     }
     result
