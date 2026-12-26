@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.48` — refactor
+
+Smaller key derivation and token checks (U39 slice AH): `derive_unchecked` hands its operand keys and index width to `derive_operand_keys`; `attribute_bad_contraction` hands its scale and precision coordinates to `take_scale_coordinate` and `check_precision_codes`. No behaviour change.
+
+---
+
 ## `0.166.47` — refactor
 
 Smaller scatter validation (U39 slice AG): `assert_valid_scatter` hands its composition and body assertions to `assert_scatter_composition` and `assert_scatter_body`. No behaviour change; the assertion messages are unchanged.
