@@ -238,13 +238,15 @@ impl Machine<'_> {
     /// The bytes `id .. id + vec` of a row are numbered across column groups: byte `p` is byte `p % 4` of the word of
     /// group `p / 4`.
     /// A block-scale factor of B is the same in all four 32-lane partitions of tensor memory, over the bytes in use (`used_mask`).
-    fn check_b_duplicated(
-        &mut self,
-        alloc: u32,
-        cols: usize,
-        (lane, at): (usize, usize),
-        (w, used_mask): (u32, u32),
-    ) -> Result<(), KernelTrap> {
+    fn check_b_duplicated(&mut self, word: ScaleWord) -> Result<(), KernelTrap> {
+        let ScaleWord {
+            alloc,
+            cols,
+            lane,
+            at,
+            w,
+            used_mask,
+        } = word;
         for part in 1..4 {
             if self.tmem_word(alloc, cols, 32 * part + lane, at)? & used_mask != w & used_mask {
                 return Err(KernelTrap::TmemMisuse {
@@ -296,7 +298,15 @@ impl Machine<'_> {
                 let used_mask = used.clone().fold(0u32, |m, p| m | (0xFF << (8 * (p % 4))));
                 let w = self.tmem_word(alloc, cols, lane, at)?;
                 if !is_a {
-                    self.check_b_duplicated(alloc, cols, (lane, at), (w, used_mask))?;
+                    let word = ScaleWord {
+                        alloc,
+                        cols,
+                        lane,
+                        at,
+                        w,
+                        used_mask,
+                    };
+                    self.check_b_duplicated(word)?;
                 }
                 row.extend(used.map(|p| decode((w >> (8 * (p % 4))) & 0xFF)));
             }
@@ -823,6 +833,18 @@ fn reduce_bits(values: &[u32], dt: ElementKind, red: &Tcgen05Reduce) -> u32 {
                 .to_bits()
         }
     }
+}
+
+/// One tensor-memory word of a block-scale factor: where it is (`alloc`, `lane`, column `at`, of `cols`), its value `w`, and the
+/// bytes in use (`used_mask`).
+#[derive(Clone, Copy)]
+struct ScaleWord {
+    alloc: u32,
+    cols: usize,
+    lane: usize,
+    at: usize,
+    w: u32,
+    used_mask: u32,
 }
 
 /// How many tensor-memory columns the next group of four scale bytes is on: 1 for the 128-lane form of A, 4 otherwise, and 8
