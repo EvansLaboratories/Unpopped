@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.38` — refactor
+
+Smaller kernel oracle and checks (U39 slice X): `tcgen05_scales` hands its stride, byte decode and B-duplication check to `scale_stride`, `decode_scale` and `check_b_duplicated`; `check_ld` hands its register, `.red` and `.compress` checks to `check_ld_side`. No behaviour change.
+
+---
+
 ## `0.166.37` — refactor
 
 Smaller kernel oracle (U39 slice W): `raw_span` hands its buffer-argument checks to `raw_root`; `tcgen05_ld` takes the statement (it had 9 parameters) and hands the compressed store to `store_compressed`. No behaviour change.
