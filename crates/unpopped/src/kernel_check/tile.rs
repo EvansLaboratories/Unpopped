@@ -412,6 +412,18 @@ fn tile_move(k: &KernelFn, sc: &Scope, mv: &Move<'_>, load: bool) -> Result<(), 
     Ok(())
 }
 
+/// Whether an accumulator of element type `acc` fits a `TileMma` over operands of type `operand`: `F32` over a float or an FP8,
+/// `F64` over `F64`, a half over a half, or `I32` over a narrow integer or a bit.
+fn tile_accumulator_ok(acc: ElementKind, operand: ElementKind) -> bool {
+    let half = |t| matches!(t, F16 | Bf16);
+    let float = |t| half(t) || matches!(t, F32 | F64);
+    let fp8 = matches!(operand, Fp8E4M3FN | Fp8E5M2);
+    (acc == F32 && (float(operand) || fp8))
+        || (acc == F64 && operand == F64)
+        || (half(acc) && half(operand))
+        || (acc == I32 && matches!(operand, I8 | U8 | I4 | U4 | B1))
+}
+
 /// A `TileMma` over `[d, a, b, c]`: `a` is `m x k`, `b` is `k x n`, `c` and `d` are `m x n`; `a` and `b` share an element type, `c`
 /// and `d` share the accumulator type (`F32` over any float, the 8-bit floats included, `F64` over `F64`, `F16` or `BF16` over `F16`/`BF16`, `S32` over
 /// `S8`/`U8`/`S4`/`U4`/`B1` operands; `B1` operands share one bit operation).
@@ -452,14 +464,7 @@ fn check_tile_mma(k: &KernelFn, [d, a, b, c]: [u32; 4]) -> Result<(), KernelErro
             "a TileMma whose A and B have different bit operations",
         ));
     }
-    let half = |t| matches!(t, F16 | Bf16);
-    let float = |t| half(t) || matches!(t, F32 | F64);
-    let fp8 = matches!(da.2, Fp8E4M3FN | Fp8E5M2);
-    let acc_ok = (dc.2 == F32 && (float(da.2) || fp8))
-        || (dc.2 == F64 && da.2 == F64)
-        || (half(dc.2) && half(da.2))
-        || (dc.2 == I32 && matches!(da.2, I8 | U8 | I4 | U4 | B1));
-    if !acc_ok {
+    if !tile_accumulator_ok(dc.2, da.2) {
         return Err(refuse(
             c,
             "a TileMma accumulator other than F32 over a float, F64 over F64, F16/BF16 over F16/BF16, or S32 over S8/U8/S4/U4/B1",
