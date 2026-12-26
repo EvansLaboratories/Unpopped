@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.43` — refactor
+
+Smaller kernel checks and launch (U39 slice AC): `check_layout` hands its descriptor-offset and tile-offset checks to `check_descriptor_offsets` and `check_tile_offsets`; the launch `release` hands its group search to `ready_groups`. No behaviour change.
+
+---
+
 ## `0.166.42` — refactor
 
 Smaller oracle code (U39 slice AB): `eval_row_sort` hands its output buffers, permutation and per-row write to `sort_outputs`, `sorted_permutation` and `SortSink`; `tcgen05_scales` hands its mask to `scale_used_mask` and builds its word with `ScaleWord::new`. No behaviour change.
