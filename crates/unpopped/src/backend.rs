@@ -1634,7 +1634,34 @@ fn packed_node(
     if let ScalarExpr::Extract(x, i) = e {
         return native_extract(e, x, *i, lo, child);
     }
-    let (op, kids): (VectorOp, Vec<&ScalarExpr>) = match e {
+    let (op, kids) = packed_operation(e, compute, lo)?;
+    let Ok(Ty::Packed(elem, lanes)) = crate::types::infer_ty_in(e, compute, lo.locals) else {
+        return None;
+    };
+    let Some(seam) = lo.vector else {
+        let int = elem != compute && crate::types::is_cast_int(elem);
+        let arithmetic = !matches!(op, VectorOp::Pack | VectorOp::BitcastPacked { .. });
+        return (int && arithmetic).then(|| Ok(packed_decline()));
+    };
+    let mut operands = Vec::with_capacity(kids.len());
+    for (n, k) in kids.into_iter().enumerate() {
+        match child(n, k) {
+            Ok(Spelling::Spelled(s)) => operands.push(s),
+            declined_or_failed => return Some(declined_or_failed),
+        }
+    }
+    Some(seam(op, elem, lanes, operands))
+}
+
+/// The vector operation a packed-valued node stands for, with the operands it takes, or `None` for any other node (and for a cast
+/// or reinterpretation whose operand does not type as a packed value).
+fn packed_operation<'e>(
+    e: &'e ScalarExpr,
+    compute: ElementKind,
+    lo: &Lowering<'_>,
+) -> Option<(VectorOp, Vec<&'e ScalarExpr>)> {
+    use crate::types::Ty;
+    Some(match e {
         ScalarExpr::Pack(xs) => (VectorOp::Pack, xs.iter().collect()),
         ScalarExpr::Add(a, b) => (VectorOp::Add, vec![a, b]),
         ScalarExpr::Sub(a, b) => (VectorOp::Sub, vec![a, b]),
@@ -1660,23 +1687,7 @@ fn packed_node(
             (VectorOp::BitcastPacked { from }, vec![x])
         }
         _ => return None,
-    };
-    let Ok(Ty::Packed(elem, lanes)) = crate::types::infer_ty_in(e, compute, lo.locals) else {
-        return None;
-    };
-    let Some(seam) = lo.vector else {
-        let int = elem != compute && crate::types::is_cast_int(elem);
-        let arithmetic = !matches!(op, VectorOp::Pack | VectorOp::BitcastPacked { .. });
-        return (int && arithmetic).then(|| Ok(packed_decline()));
-    };
-    let mut operands = Vec::with_capacity(kids.len());
-    for (n, k) in kids.into_iter().enumerate() {
-        match child(n, k) {
-            Ok(Spelling::Spelled(s)) => operands.push(s),
-            declined_or_failed => return Some(declined_or_failed),
-        }
-    }
-    Some(seam(op, elem, lanes, operands))
+    })
 }
 
 /// The scalar expression an `Extract` stands for ([`crate::types::lane_of`], the reference meaning the

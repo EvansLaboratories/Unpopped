@@ -15,6 +15,30 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.31` — refactor
+
+A smaller MMA spelling in `unpopped-cpu-c` (U39 slice O): `mma` hands its refusals to `admit_mma`, its scale lookup to `scale_block` and its block opening to `mma_open`. No behaviour change.
+
+---
+
+## `0.166.30` — refactor
+
+Smaller core functions (U39 slice Q): `cast_bits` hands each of its four cases to a named function, and `packed_node` hands its operation table to `packed_operation`. No behaviour change.
+
+---
+
+## `0.166.29` — refactor
+
+Smaller C cast and integer-operation spellings in `unpopped-cpu-c` (U39 slice P): `cpu_cast`, `cpu_narrow_cast` and `cpu_int_op` hand their arms to named helpers. No behaviour change.
+
+---
+
+## `0.166.28` — refactor
+
+Smaller key-derivation functions in `unpopped-vocab` (U39 slice N): `contraction_from_axes` and `derive_contraction` hand their checks to named helpers (`distinct_role_axes`, `role_extent`, `contracted_extent`, `designated_operands`, `spellable_orders`, `reject_reserved_dtypes`, `weight_block`, `derive_plain_contraction`, `derive_batched_contraction`). No behaviour change; every token is byte-identical.
+
+---
+
 ## `0.166.27` — refactor
 
 Smaller C emitter functions (U39 slices L and M): `function_text`, `collective`, `admit` and `launched_body` each hand a block to a named helper (`kernel_binary`, `local_spelling`, `collective_spec`, `admit_types`, `declare_thread_state`). No behaviour change.
