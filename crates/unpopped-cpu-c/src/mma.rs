@@ -59,6 +59,60 @@ fn is_float(t: ElementKind) -> bool {
     )
 }
 
+/// The block length and the extra-operand slots of the two scales of a block-scaled atom, or `None` for any other.
+fn scale_block(atom: &MmaAtom) -> Option<(usize, usize, usize)> {
+    match (
+        atom.block(),
+        atom.extra_which(ExtraRole::ScaleA),
+        atom.extra_which(ExtraRole::ScaleB),
+    ) {
+        (Some(bk), Some(wa), Some(wb)) => Some((bk as usize, wa, wb)),
+        _ => None,
+    }
+}
+
+/// What an emitter cannot spell of an MMA over a block of `nt` threads with `extras` extra operands, refused before any text is
+/// written; otherwise the atom's extra-operand roles and the C type of its accumulator fragment.
+fn admit_mma(
+    atom: &MmaAtom,
+    extras: usize,
+    nt: u32,
+) -> Result<(Vec<(ExtraRole, ElementKind)>, &'static str), LowerError> {
+    if atom.groups() != 1 {
+        return Err(refuse(
+            "an MMA atom that runs independent groups of lanes in one subgroup (no emitter spells it yet)",
+        ));
+    }
+    let roles: Vec<(ExtraRole, ElementKind)> = atom.extras().collect();
+    if extras != roles.len() {
+        return Err(refuse("an MMA whose extra operands are not the atom's"));
+    }
+    if atom.extra_which(ExtraRole::Metadata).is_some() {
+        return Err(refuse(
+            "a 2:4 sparse matrix multiply (MmaAtom::with_sparse_24) is lowered by an NVIDIA emitter only",
+        ));
+    }
+    if nt % atom.lanes() != 0 {
+        return Err(refuse(
+            "a block that is not a whole number of the atom's subgroups",
+        ));
+    }
+    let (ta, tb, tacc) = atom.dtypes();
+    for (t, what) in [(ta, "an MMA A fragment"), (tb, "an MMA B fragment")] {
+        fragment_ctype(t, what)?;
+    }
+    for (_, t) in &roles {
+        fragment_ctype(*t, "an MMA extra fragment")?;
+    }
+    if crate::narrow::is_narrow(tacc) {
+        return Err(refuse(format!(
+            "an MMA accumulator of dtype {tacc:?}: no atom has one, so its encode is unchecked (ROADMAP U26)"
+        )));
+    }
+    let td = fragment_ctype(tacc, "an MMA accumulator fragment")?;
+    Ok((roles, td))
+}
+
 impl Emitter<'_> {
     /// Spell a `Stmt::Mma` at block level (the caller is between two thread loops).
     pub(crate) fn mma(&mut self, st: &Stmt) -> Result<(), LowerError> {
@@ -73,41 +127,11 @@ impl Emitter<'_> {
         else {
             unreachable!("mma is called for an Mma");
         };
-        if atom.groups() != 1 {
-            return Err(refuse(
-                "an MMA atom that runs independent groups of lanes in one subgroup (no emitter spells it yet)",
-            ));
-        }
-        let roles: Vec<(ExtraRole, ElementKind)> = atom.extras().collect();
-        if extra.len() != roles.len() {
-            return Err(refuse("an MMA whose extra operands are not the atom's"));
-        }
-        if atom.extra_which(ExtraRole::Metadata).is_some() {
-            return Err(refuse(
-                "a 2:4 sparse matrix multiply (MmaAtom::with_sparse_24) is lowered by an NVIDIA emitter only",
-            ));
-        }
         let info = self.launch.expect("a launched emitter");
         let nt = info.threads();
         let lanes = atom.lanes();
-        if nt % lanes != 0 {
-            return Err(refuse(
-                "a block that is not a whole number of the atom's subgroups",
-            ));
-        }
         let (ta, tb, tacc) = atom.dtypes();
-        for (t, what) in [(ta, "an MMA A fragment"), (tb, "an MMA B fragment")] {
-            fragment_ctype(t, what)?;
-        }
-        for (_, t) in &roles {
-            fragment_ctype(*t, "an MMA extra fragment")?;
-        }
-        if crate::narrow::is_narrow(tacc) {
-            return Err(refuse(format!(
-                "an MMA accumulator of dtype {tacc:?}: no atom has one, so its encode is unchecked (ROADMAP U26)"
-            )));
-        }
-        let td = fragment_ctype(tacc, "an MMA accumulator fragment")?;
+        let (roles, td) = admit_mma(atom, extra.len(), nt)?;
         let wide = if is_float(tacc) {
             "double"
         } else {
@@ -115,38 +139,20 @@ impl Emitter<'_> {
         };
         let id = self.fresh;
         self.fresh += 1;
-        self.line("{");
-        self.depth += 1;
-        for w in 0..3 + roles.len() {
-            let table = id_table(atom, w, &format!("mi{id}o{w}"))?;
-            self.line(&table);
-        }
-        self.line(&format!(
-            "for (int g = 0; g < {nt}; g += {lanes}) {{ /* {} */",
-            atom.name()
-        ));
-        self.depth += 1;
+        self.mma_open(atom, (id, roles.len()), (nt, lanes))?;
         let mut allocs = vec![*a, *b, *c];
         allocs.extend(extra.iter().copied());
         let mut dtypes = vec![ta, tb, tacc];
         dtypes.extend(roles.iter().map(|(_, t)| *t));
         self.mma_gather(atom, &allocs, &dtypes, id, wide);
         let a_name = "ma";
-        let block = match (
-            atom.block(),
-            atom.extra_which(ExtraRole::ScaleA),
-            atom.extra_which(ExtraRole::ScaleB),
-        ) {
-            (Some(bk), Some(wa), Some(wb)) => Some((bk as usize, wa, wb)),
-            _ => None,
-        };
         if atom.tf32_inputs() {
             // the tf32 atoms round A and B to tf32 (ties away from zero, `cvt.rna.tf32.f32`) before the products
             let (m, n, k) = atom.mnk();
             self.mma_round_tf32(a_name, (m * k) as usize);
             self.mma_round_tf32("mb", (k * n) as usize);
         }
-        self.mma_product(atom, wide, a_name, block);
+        self.mma_product(atom, wide, a_name, scale_block(atom));
         let vd = atom.values(2);
         let stored = format!("({td})md[mi{id}o2[l * {vd} + v]]");
         self.line(&format!(
@@ -156,6 +162,27 @@ impl Emitter<'_> {
         self.line("}");
         self.depth -= 1;
         self.line("}");
+        Ok(())
+    }
+
+    /// Open the block of one MMA: the lane-to-element table of every operand, then the loop over the block's subgroups.
+    fn mma_open(
+        &mut self,
+        atom: &MmaAtom,
+        (id, n_extra): (u32, usize),
+        (nt, lanes): (u32, u32),
+    ) -> Result<(), LowerError> {
+        self.line("{");
+        self.depth += 1;
+        for w in 0..3 + n_extra {
+            let table = id_table(atom, w, &format!("mi{id}o{w}"))?;
+            self.line(&table);
+        }
+        self.line(&format!(
+            "for (int g = 0; g < {nt}; g += {lanes}) {{ /* {} */",
+            atom.name()
+        ));
+        self.depth += 1;
         Ok(())
     }
 
