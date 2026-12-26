@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.51` — refactor: smaller contract emitter (U39 slice AK)
+
+The contract emitter is split into a shape-honesty check, the advertisement, and one function per contract section. Behaviour is unchanged.
+
+---
+
+## `0.166.50` — refactor: smaller oracle window evaluator (U39 slice AJ)
+
+The oracle window evaluator is split into a schedule reader, a per-window accumulator and per-tap read helpers. Behaviour is unchanged.
+
+---
+
 ## `0.166.49` — refactor: smaller oracle scan evaluator (U39 slice AI)
 
 The oracle scan evaluator is split into small named pieces (scan setup, the per-element read and write, and one fold step per operation). Behaviour is unchanged.
