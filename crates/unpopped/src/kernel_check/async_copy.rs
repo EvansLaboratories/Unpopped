@@ -75,6 +75,39 @@ fn refuse(what: &'static str) -> KernelError {
 }
 
 /// Check an async-copy statement.
+/// A `CopyAsync` destination is a place in a `Shared` allocation.
+fn check_shared_dst(k: &KernelFn, dst: &Place) -> Result<(), KernelError> {
+    let shared = matches!(dst, Place::Alloc { alloc, .. }
+        if k.allocs.get(*alloc as usize).is_some_and(|a| a.space == MemorySpace::Shared));
+    if shared {
+        Ok(())
+    } else {
+        Err(refuse(
+            "a CopyAsync destination that is not a Shared allocation place",
+        ))
+    }
+}
+
+/// The size and hints of a `CopyAsync` of `bits` bits: 4, 8 or 16 bytes (16 for `.cg`), and an L2 prefetch of 64, 128 or 256.
+fn check_async_size(
+    bits: usize,
+    cache: CacheHint,
+    l2_prefetch: Option<u32>,
+) -> Result<(), KernelError> {
+    if bits % 8 != 0 || !matches!(bits / 8, 4 | 8 | 16) {
+        return Err(refuse("a CopyAsync of other than 4, 8 or 16 bytes"));
+    }
+    if cache == CacheHint::Global && bits / 8 != 16 {
+        return Err(refuse("a CopyAsync .cg of other than 16 bytes"));
+    }
+    if l2_prefetch.is_some_and(|b| !matches!(b, 64 | 128 | 256)) {
+        return Err(refuse(
+            "a CopyAsync L2 prefetch size other than 64, 128 or 256",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn check_async(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     let Stmt::CopyAsync {
         dst,
@@ -87,19 +120,7 @@ pub(super) fn check_async(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
     else {
         return Ok(());
     };
-    let Place::Alloc { alloc, .. } = dst else {
-        return Err(refuse(
-            "a CopyAsync destination that is not a Shared allocation place",
-        ));
-    };
-    if k.allocs
-        .get(*alloc as usize)
-        .is_none_or(|a| a.space != MemorySpace::Shared)
-    {
-        return Err(refuse(
-            "a CopyAsync destination that is not a Shared allocation place",
-        ));
-    }
+    check_shared_dst(k, dst)?;
     let (Place::Logical { buffer, .. } | Place::Raw { buffer, .. }) = src else {
         return Err(refuse(
             "a CopyAsync source that is not a global buffer place",
@@ -125,18 +146,7 @@ pub(super) fn check_async(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
         se,
         "a CopyAsync from a sub-byte global buffer at an index that is not a whole byte",
     )?;
-    let bits = elem_bits(de) * *elems as usize;
-    if bits % 8 != 0 || !matches!(bits / 8, 4 | 8 | 16) {
-        return Err(refuse("a CopyAsync of other than 4, 8 or 16 bytes"));
-    }
-    if *cache == CacheHint::Global && bits / 8 != 16 {
-        return Err(refuse("a CopyAsync .cg of other than 16 bytes"));
-    }
-    if l2_prefetch.is_some_and(|b| !matches!(b, 64 | 128 | 256)) {
-        return Err(refuse(
-            "a CopyAsync L2 prefetch size other than 64, 128 or 256",
-        ));
-    }
+    check_async_size(elem_bits(de) * *elems as usize, *cache, *l2_prefetch)?;
     if let Some(v) = valid {
         let int = matches!(check_expr(k, v, sc)?, Ty::Scalar(t) if types::int_range(t).is_some());
         if !int {
