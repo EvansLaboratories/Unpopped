@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.49` — refactor: smaller oracle scan evaluator (U39 slice AI)
+
+The oracle scan evaluator is split into small named pieces (scan setup, the per-element read and write, and one fold step per operation). Behaviour is unchanged.
+
+---
+
 ## `0.166.48` — refactor
 
 Smaller key derivation and token checks (U39 slice AH): `derive_unchecked` hands its operand keys and index width to `derive_operand_keys`; `attribute_bad_contraction` hands its scale and precision coordinates to `take_scale_coordinate` and `check_precision_codes`. No behaviour change.
