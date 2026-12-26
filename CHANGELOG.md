@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.57` — refactor: smaller plan builder (U39 slice AP)
+
+The plan builder derives each access kind's schedule in its own small function (reduction, window, row sort, im2col, elementwise) and assembles the plan in one place. Behaviour is unchanged.
+
+---
+
+## `0.166.56` — test
+
+Conformance round 28: a mutation pass over the lift of a source's own operators on CUDA vector types (`vector_operators.rs`). 39 mutants; the existing suites left 30 alive. The new `kernel_body_vector_operators_edges` test file covers which definitions are free operators (member and template ones are not), operators written with a space or a comment in the parameters, a different return vector type, a `const` first parameter and a by-value overload of a compound operator, a vector sum on the right of `+=`, a `volatile` operator, `/` and unary against binary `-`, and how a literal, a lane, a helper call, a scalar product and a negation each pick the overload.
+
+---
+
 ## `0.166.55` — refactor: smaller oracle reduction evaluator (U39 slice AO); U112 re-review triggers
 
 The oracle reduction evaluator is split into the axis split, the integer scope check, and a run struct (the per-position fold, the coordinates, the epilogue, the output offset). Behaviour is unchanged. ROADMAP U112 and CLAUDE.md now state the lane counts each permute row needs and three cases that need a fresh review before they are built.
