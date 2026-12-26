@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.44` — refactor
+
+Smaller kernel check and launch (U39 slice AD): `check_kernel_with` hands its parameter scoping to `declare_params`; the launch `advance` hands the yield requeue and the barrier release to `requeue_yielded` and `release_or_deadlock`. No behaviour change.
+
+---
+
 ## `0.166.43` — refactor
 
 Smaller kernel checks and launch (U39 slice AC): `check_layout` hands its descriptor-offset and tile-offset checks to `check_descriptor_offsets` and `check_tile_offsets`; the launch `release` hands its group search to `ready_groups`. No behaviour change.

@@ -1069,6 +1069,37 @@ fn start_block<'a>(b: &BlockRun<'a>) -> BlockState<'a> {
     BlockState { threads }
 }
 
+/// A yielded thread goes back to the scheduler (and wakes the waiters its yield may have unblocked). Whether any yielded.
+fn requeue_yielded(threads: &mut [ThreadRun<'_>], own: &mut BlockMem) -> bool {
+    let mut yielded = false;
+    for t in threads.iter_mut() {
+        if t.status == Status::Yielded {
+            t.status = Status::Runnable;
+            yielded = true;
+        }
+    }
+    if yielded {
+        wake_mbar_waiters(threads, own);
+        wake_named_waiters(threads, own);
+    }
+    yielded
+}
+
+/// [`release`], where a barrier no group can pass while a thread waits on an mbarrier or a named barrier is a deadlock.
+fn release_or_deadlock(
+    b: &BlockRun<'_>,
+    threads: &mut [ThreadRun<'_>],
+    own: &mut BlockMem,
+) -> Result<(), KernelTrap> {
+    let blocked = threads
+        .iter()
+        .any(|t| matches!(t.status, Status::MbarWait { .. } | Status::NamedWait { .. }));
+    match release(b, threads, own) {
+        Err(KernelTrap::BarrierMismatch) if blocked => Err(KernelTrap::MbarrierDeadlock),
+        r => r,
+    }
+}
+
 /// Run a block until it finishes or all its threads wait at one `Device` barrier.
 fn advance<'a>(
     b: &BlockRun<'a>,
@@ -1091,16 +1122,7 @@ fn advance<'a>(
             run_phase(b, t, ((&mut *own, peers), wide, &mut *edges), args)?;
         }
         // a yielded thread goes back to the scheduler before any barrier of the block is judged
-        let mut yielded = false;
-        for t in &mut st.threads {
-            if t.status == Status::Yielded {
-                t.status = Status::Runnable;
-                yielded = true;
-            }
-        }
-        if yielded {
-            wake_mbar_waiters(&mut st.threads, own);
-            wake_named_waiters(&mut st.threads, own);
+        if requeue_yielded(&mut st.threads, own) {
             return Ok(BlockStop::Yield);
         }
         if st.threads.iter().all(|t| t.status == Status::Done) {
@@ -1117,17 +1139,8 @@ fn advance<'a>(
         if let Some((scope, at)) = at_grid_barrier(&st.threads) {
             return Ok(BlockStop::Wait { scope, at });
         }
-        let blocked = st
-            .threads
-            .iter()
-            .any(|t| matches!(t.status, Status::MbarWait { .. } | Status::NamedWait { .. }));
         let before = (own.block_epoch, own.sub_epoch.clone());
-        match release(b, &mut st.threads, own) {
-            Err(KernelTrap::BarrierMismatch) if blocked => {
-                return Err(KernelTrap::MbarrierDeadlock);
-            }
-            r => r?,
-        }
+        release_or_deadlock(b, &mut st.threads, own)?;
         share_grid_dep(b, st.threads.len() as u32, before, own, edges);
     }
 }
