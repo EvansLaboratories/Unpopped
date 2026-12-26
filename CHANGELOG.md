@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.61` — refactor: smaller view and gather plan checks (U39 slice AT)
+
+The view and gather plan checks are split by what they check (one view, a layout view, a nested view, the gather index). Every refusal and its text are unchanged.
+
+---
+
 ## `0.166.60` — refactor: smaller output-shape derivation (U39 slice AS)
 
 The output-shape derivation takes one small function per access kind (gather, reduction, contraction, window, im2col). Behaviour is unchanged.

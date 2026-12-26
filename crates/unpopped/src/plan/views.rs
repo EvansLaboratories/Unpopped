@@ -40,6 +40,98 @@ pub(crate) fn op_has_addressing_view(op: &OpDef) -> bool {
     op.views.iter().any(view_is_addressing)
 }
 
+/// One input's view against its operand key and the iteration rank.
+fn check_view(op: &OpDef, key: &StructureKey, (i, v): (usize, &View)) {
+    let name = &op.name;
+    let rank = key.rank;
+    assert!(
+        v.is_valid(rank),
+        "OpDef '{name}': input {i} view {v:?} is invalid for iteration rank \
+             {rank} (a Permute must be a true permutation of 0..rank)"
+    );
+    // Input operands are the first `n_inputs` key operands (inputs then
+    // outputs). The array is fixed [OperandKey; MAX_OPERANDS], so indexing a
+    // valid input slot never panics; a smaller n_operands reads a default
+    // (empty-broadcast) key, which the checks below treat conservatively.
+    let o = key.operands[i];
+    match v {
+        View::Identity => {}
+        View::Permute { .. } => {
+            assert!(
+                o.bcast.is_empty(),
+                "OpDef '{name}': input {i} has a Permute view AND a broadcast \
+                     mask ({:#04x}) — v1 keeps the transpose remap and stride-0 \
+                     broadcast orthogonal (a permuted-and-broadcast operand is \
+                     deferred)",
+                o.bcast.0
+            );
+        }
+        View::Broadcast { bcast } => {
+            assert!(
+                bcast.0 & !o.bcast.0 == 0,
+                "OpDef '{name}': input {i} Broadcast view declares axes \
+                     ({:#04x}) the operand key does not broadcast ({:#04x}) — the \
+                     key drives address math, so the named view must agree (a \
+                     view-only broadcast the emitter ignores would be a silent lie)",
+                bcast.0,
+                o.bcast.0
+            );
+        }
+        View::Layout { shape, .. } => check_layout_view(op, (i, o), (rank, shape.len())),
+        View::Nested { axes } => check_nested_view(op, (i, o), (rank, axes.len())),
+        View::Reshape { producer_rank } => {
+            assert!(
+                *producer_rank == rank,
+                "OpDef '{name}': input {i} Reshape view producer_rank \
+                     ({producer_rank}) != iteration rank ({rank}) — a rank-change \
+                     reshape is genuine rank-change emit (items 03/10), out of \
+                     item-01 scope; v1 accepts only a same-rank (identity \
+                     linear-map) reshape"
+            );
+        }
+    }
+}
+
+/// A `Layout` view: only on an elementwise op, no key broadcast, and one extent per iteration axis.
+fn check_layout_view(op: &OpDef, (i, o): (usize, OperandKey), (rank, extents): (u8, usize)) {
+    let name = &op.name;
+    assert!(
+        matches!(op.access, Access::Elementwise),
+        "OpDef '{name}': input {i} Layout view is admitted only on Access::Elementwise in v1 (its extents are the iteration extents, which a {}-class op does not have)",
+        access_tag(&op.access)
+    );
+    assert!(
+        o.bcast.is_empty(),
+        "OpDef '{name}': input {i} has a Layout view AND a broadcast mask ({:#04x}): the view's strides are the truth for this input, so the operand must carry no key broadcast (write a broadcast as a stride 0 in the view instead)",
+        o.bcast.0
+    );
+    assert!(
+        extents == usize::from(rank),
+        "OpDef '{name}': input {i} Layout view has {} extents for iteration rank {rank}",
+        extents
+    );
+}
+
+/// A `Nested` view: only on an elementwise op, no key broadcast, and one axis per iteration axis.
+fn check_nested_view(op: &OpDef, (i, o): (usize, OperandKey), (rank, axes): (u8, usize)) {
+    let name = &op.name;
+    assert!(
+        matches!(op.access, Access::Elementwise),
+        "OpDef '{name}': input {i} Nested view is admitted only on Access::Elementwise in v1 (its extents are the iteration extents, which a {}-class op does not have)",
+        access_tag(&op.access)
+    );
+    assert!(
+        o.bcast.is_empty(),
+        "OpDef '{name}': input {i} has a Nested view AND a broadcast mask ({:#04x}): the view's strides are the truth for this input (write a broadcast as a stride 0 in the view instead)",
+        o.bcast.0
+    );
+    assert!(
+        axes == usize::from(rank),
+        "OpDef '{name}': input {i} Nested view has {} axes for iteration rank {rank}",
+        axes
+    );
+}
+
 /// Item-01 **layout-view** admissibility gate — runs at the TOP of
 /// [`build_plan`] (the house pattern), with an independent emitter backstop in
 /// the backend. A view-free op (empty `views`, every
@@ -98,86 +190,8 @@ pub(super) fn assert_valid_views(op: &OpDef, key: &StructureKey) {
          view on it must be Identity",
         access_tag(&op.access)
     );
-    let rank = key.rank;
     for (i, v) in op.views.iter().enumerate() {
-        assert!(
-            v.is_valid(rank),
-            "OpDef '{name}': input {i} view {v:?} is invalid for iteration rank \
-             {rank} (a Permute must be a true permutation of 0..rank)"
-        );
-        // Input operands are the first `n_inputs` key operands (inputs then
-        // outputs). The array is fixed [OperandKey; MAX_OPERANDS], so indexing a
-        // valid input slot never panics; a smaller n_operands reads a default
-        // (empty-broadcast) key, which the checks below treat conservatively.
-        let o = key.operands[i];
-        match v {
-            View::Identity => {}
-            View::Permute { .. } => {
-                assert!(
-                    o.bcast.is_empty(),
-                    "OpDef '{name}': input {i} has a Permute view AND a broadcast \
-                     mask ({:#04x}) — v1 keeps the transpose remap and stride-0 \
-                     broadcast orthogonal (a permuted-and-broadcast operand is \
-                     deferred)",
-                    o.bcast.0
-                );
-            }
-            View::Broadcast { bcast } => {
-                assert!(
-                    bcast.0 & !o.bcast.0 == 0,
-                    "OpDef '{name}': input {i} Broadcast view declares axes \
-                     ({:#04x}) the operand key does not broadcast ({:#04x}) — the \
-                     key drives address math, so the named view must agree (a \
-                     view-only broadcast the emitter ignores would be a silent lie)",
-                    bcast.0,
-                    o.bcast.0
-                );
-            }
-            View::Layout { shape, .. } => {
-                assert!(
-                    matches!(op.access, Access::Elementwise),
-                    "OpDef '{name}': input {i} Layout view is admitted only on Access::Elementwise in v1 (its extents are the iteration extents, which a {}-class op does not have)",
-                    access_tag(&op.access)
-                );
-                assert!(
-                    o.bcast.is_empty(),
-                    "OpDef '{name}': input {i} has a Layout view AND a broadcast mask ({:#04x}): the view's strides are the truth for this input, so the operand must carry no key broadcast (write a broadcast as a stride 0 in the view instead)",
-                    o.bcast.0
-                );
-                assert!(
-                    shape.len() == usize::from(rank),
-                    "OpDef '{name}': input {i} Layout view has {} extents for iteration rank {rank}",
-                    shape.len()
-                );
-            }
-            View::Nested { axes } => {
-                assert!(
-                    matches!(op.access, Access::Elementwise),
-                    "OpDef '{name}': input {i} Nested view is admitted only on Access::Elementwise in v1 (its extents are the iteration extents, which a {}-class op does not have)",
-                    access_tag(&op.access)
-                );
-                assert!(
-                    o.bcast.is_empty(),
-                    "OpDef '{name}': input {i} has a Nested view AND a broadcast mask ({:#04x}): the view's strides are the truth for this input (write a broadcast as a stride 0 in the view instead)",
-                    o.bcast.0
-                );
-                assert!(
-                    axes.len() == usize::from(rank),
-                    "OpDef '{name}': input {i} Nested view has {} axes for iteration rank {rank}",
-                    axes.len()
-                );
-            }
-            View::Reshape { producer_rank } => {
-                assert!(
-                    *producer_rank == rank,
-                    "OpDef '{name}': input {i} Reshape view producer_rank \
-                     ({producer_rank}) != iteration rank ({rank}) — a rank-change \
-                     reshape is genuine rank-change emit (items 03/10), out of \
-                     item-01 scope; v1 accepts only a same-rank (identity \
-                     linear-map) reshape"
-                );
-            }
-        }
+        check_view(op, key, (i, v));
     }
 }
 
@@ -237,6 +251,58 @@ pub(crate) fn op_has_gather(op: &OpDef) -> bool {
 /// can never disagree about whether an op is offsetted.
 pub(crate) fn op_has_offset(op: &OpDef) -> bool {
     op.base_offsets.iter().any(|b| !b.is_zero()) || !op.out_base_offset.is_zero()
+}
+
+/// The gathered input and its index operand: the index is a real, direct, integer operand other than the data, the axis is inside
+/// the rank, and the data operand is neither address-viewed nor broadcast along the gathered axis.
+fn check_gather_index(op: &OpDef, key: &StructureKey) {
+    let name = &op.name;
+    let (g, index_operand, axis, _oob, index_dtype) =
+        gather_of(&op.read_index).expect("one gathered input checked above");
+    assert!(
+        (index_operand as usize) < op.n_inputs as usize,
+        "OpDef '{name}': gather index_operand ({index_operand}) >= n_inputs ({})",
+        op.n_inputs
+    );
+    assert!(
+        index_operand as usize != g,
+        "OpDef '{name}': gather input {g} names ITSELF as its index_operand — an \
+         input cannot index itself"
+    );
+    assert!(
+        is_index_dtype(index_dtype),
+        "OpDef '{name}': gather index_dtype must be an integer index dtype \
+         (I8/U8/I16/U16/I32/U32/I64/U64), got {index_dtype:?} — a float index address is meaningless"
+    );
+    assert!(
+        (axis as usize) < key.rank as usize,
+        "OpDef '{name}': gather axis ({axis}) >= iteration rank ({})",
+        key.rank
+    );
+    assert!(
+        op.read_index[index_operand as usize].is_direct(),
+        "OpDef '{name}': the gather index operand ({index_operand}) must not ITSELF \
+         be gathered — an index-of-an-index is out of v1 scope"
+    );
+    // gather ⊥ view (v1): the gathered input must not carry an address-affecting
+    // view. An index-free/all-identity `views` is fine (the common case).
+    if !op.views.is_empty() {
+        assert!(
+            !view_is_addressing(&op.views[g]),
+            "OpDef '{name}': gathered input {g} also carries an address-affecting \
+             View ({:?}) — gather ⊥ view in v1 (the composed address math is \
+             unproven)",
+            op.views[g]
+        );
+    }
+    // The gathered axis of the DATA operand needs a live stride (the substituted
+    // `idx·stride[axis]` term); a broadcast gathered axis is a degenerate no-op.
+    // Input operands are the first `n_inputs` key slots.
+    assert!(
+        !key.operands[g].bcast.is_set(axis),
+        "OpDef '{name}': gathered input {g} broadcasts the gathered axis ({axis}) \
+         — the substituted idx·stride[axis] term needs a live stride"
+    );
 }
 
 /// Increment-4 **GATHER** admissibility gate — runs at the TOP of [`build_plan`]
@@ -303,52 +369,7 @@ pub(super) fn assert_valid_gather(op: &OpDef, key: &StructureKey) {
         "OpDef '{name}': v1 admits exactly one gathered input, got {n_gathered} — a \
          second data-dependent address (and combined OOB predicates) is deferred"
     );
-    let (g, index_operand, axis, _oob, index_dtype) =
-        gather_of(&op.read_index).expect("one gathered input checked above");
-    assert!(
-        (index_operand as usize) < op.n_inputs as usize,
-        "OpDef '{name}': gather index_operand ({index_operand}) >= n_inputs ({})",
-        op.n_inputs
-    );
-    assert!(
-        index_operand as usize != g,
-        "OpDef '{name}': gather input {g} names ITSELF as its index_operand — an \
-         input cannot index itself"
-    );
-    assert!(
-        is_index_dtype(index_dtype),
-        "OpDef '{name}': gather index_dtype must be an integer index dtype \
-         (I8/U8/I16/U16/I32/U32/I64/U64), got {index_dtype:?} — a float index address is meaningless"
-    );
-    assert!(
-        (axis as usize) < key.rank as usize,
-        "OpDef '{name}': gather axis ({axis}) >= iteration rank ({})",
-        key.rank
-    );
-    assert!(
-        op.read_index[index_operand as usize].is_direct(),
-        "OpDef '{name}': the gather index operand ({index_operand}) must not ITSELF \
-         be gathered — an index-of-an-index is out of v1 scope"
-    );
-    // gather ⊥ view (v1): the gathered input must not carry an address-affecting
-    // view. An index-free/all-identity `views` is fine (the common case).
-    if !op.views.is_empty() {
-        assert!(
-            !view_is_addressing(&op.views[g]),
-            "OpDef '{name}': gathered input {g} also carries an address-affecting \
-             View ({:?}) — gather ⊥ view in v1 (the composed address math is \
-             unproven)",
-            op.views[g]
-        );
-    }
-    // The gathered axis of the DATA operand needs a live stride (the substituted
-    // `idx·stride[axis]` term); a broadcast gathered axis is a degenerate no-op.
-    // Input operands are the first `n_inputs` key slots.
-    assert!(
-        !key.operands[g].bcast.is_set(axis),
-        "OpDef '{name}': gathered input {g} broadcasts the gathered axis ({axis}) \
-         — the substituted idx·stride[axis] term needs a live stride"
-    );
+    check_gather_index(op, key);
 }
 
 /// `true` if `op` scatters (a [`WriteIndex::ScatterIndexed`] output; increment 5).
