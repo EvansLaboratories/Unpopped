@@ -212,6 +212,210 @@ pub fn build_plan<'a>(op: &'a OpDef, key: &'a StructureKey) -> KernelPlan<'a> {
     try_build_plan(op, key).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// The schedule of an elementwise op: strided whenever an address is data-dependent, offset, viewed or coordinate-dependent or an
+/// operand is not contiguous; otherwise vectorized at the narrowest width every operand supports, else scalar.
+fn elementwise_schedule(op: &OpDef, key: &StructureKey) -> Schedule {
+    let n = key.n_operands as usize;
+    let all_contig = n > 0 && (0..n).all(|k| key.operands[k].contig == Contiguity::Contig);
+    // The kernel vectorizes at the *narrowest* width every operand supports.
+    let min_width = (0..n)
+        .map(|k| vec_width_elems(key.operands[k].vec_width))
+        .min()
+        .unwrap_or(1);
+    // Every output stores its compute-dtype value raw (no U8/hetero store):
+    // output 0 uniform (`out_dtype` None) AND every extra output uniform
+    // (`extra_out_dtypes` all None / empty). A hetero output has no packed
+    // vector store, so it must fall to Scalar/Strided (G4). This is the
+    // per-output generalization of the single-output 0b `out_dtype.is_none()`
+    // vectorize gate — byte-identical for every uniform op.
+    let all_outputs_uniform =
+        op.out_dtype.is_none() && op.extra_out_dtypes.iter().all(Option::is_none);
+    if op_has_gather(op) || op_has_scatter(op) {
+        // Increment 4/5: a GATHERED input (read) or a SCATTERED output
+        // (write) resolves a DATA-DEPENDENT address (one axis coordinate
+        // is a runtime index value), which only the strided emitter folds
+        // (it substitutes `idx·stride[axis]` for `c{axis}·stride[axis]`, on
+        // the input side for gather / the output side for scatter). NEVER
+        // vectorized/packed/scalar — a data-dependent address cannot
+        // coalesce into a vector load/store, and the vector/packed emitters
+        // iterate a bare linear index that would ignore the index operand
+        // entirely. Pinned by the force-strided tests + the independent
+        // `assert_gather_lowerable` / `assert_scatter_lowerable` backstops.
+        // Index-free / write-Direct ops never reach here, so emission stays
+        // byte-identical.
+        Schedule::Strided
+    } else if op_has_offset(op) {
+        // BASE_OFFSET SLICE (G4): a Runtime base offset shifts the effective
+        // base pointer at kernel entry, so the keyed `align_bytes → VecWidth`
+        // fact the float4/ld.128 vectorized path relies on becomes a LIE —
+        // even for a width-multiple offset VALUE (the gate keys on PRESENCE, a
+        // compile-time mask, never the runtime value). Force Strided: only its
+        // single per-pointer entry-bump lowering is proven, and `emit_vectorized`
+        // indexes width-element vectors that would silently ignore the bump.
+        // This cannot be patched in the emitter alone. An offset-free op never
+        // reaches here (op_has_offset false), so emission stays byte-identical.
+        // Pinned by the force-strided positive test + the independent
+        // `assert_offsets_lowerable` backstop.
+        Schedule::Strided
+    } else if op_has_addressing_view(op) {
+        // Item 01: a viewed INPUT (a `Permute`/transpose or a `Broadcast`
+        // read-through) reads the producer through a layout change, which
+        // only the strided emitter folds into address math (`offset_expr`
+        // remaps `c{d}·stride[perm[d]]`). NEVER vectorized/packed/scalar —
+        // a transposed read is non-contiguous, and the vector/packed
+        // emitters iterate a bare linear index that would ignore the view
+        // (silently loading the un-transposed operand). `Identity` and a
+        // same-rank `Reshape` (identity linear map) are NOT addressing
+        // views, so a view-free or all-identity op is unaffected here —
+        // byte-identical. Pinned by the vectorize-never view test in
+        // `cuda` and the independent `assert_views_lowerable` backstop.
+        Schedule::Strided
+    } else if expr_contains_coord(&op.body) {
+        // A Coord body always takes the STRIDED schedule (increment
+        // 0d): the strided emitter is the only one that materializes
+        // the per-axis output coordinates `c{d}` a Coord leaf reads —
+        // the Vectorized/Scalar emitters iterate a bare linear index.
+        // Contiguous cells are still CORRECT under strided emission
+        // (the unravel + stride dot-product reproduces the linear
+        // offset exactly), just unoptimized — a coordinate-aware
+        // vectorized variant is a follow-up. Pinned by the
+        // vectorize-never test in `cuda`.
+        Schedule::Strided
+    } else if !all_contig {
+        Schedule::Strided
+    } else if min_width >= 2 && all_outputs_uniform {
+        // A hetero-output (u8 predicate) kernel takes the SCALAR path
+        // in v1 — never Vectorized: the vector/packed emitters load and
+        // STORE one vector type, and a u8-mask output has no packed
+        // store (a contiguous u8 output even keys V8, which would
+        // otherwise widen `min_width` past the inputs'). `all_outputs_uniform`
+        // (G4) covers BOTH the single-output predicate (`out_dtype` Some)
+        // AND a hetero MULTI-output (any `extra_out_dtypes` Some, e.g. the
+        // dropout U8 keep-mask): any U8 output forces Scalar/Strided so
+        // `emit_vectorized_multi` never receives a hetero plan. Pinned by
+        // the packed-fallback golden + `dropout_hetero_never_vectorizes`.
+        Schedule::Vectorized { width: min_width }
+    } else {
+        Schedule::Scalar
+    }
+}
+
+/// The schedule of a reduction. `class` and `keepdim` are consumed by the emitter; today all classes lower to the same sequential
+/// fold, so the legacy last-axis path (empty mask ⇒ `InnerContig`) stays byte-identical.
+fn reduction_schedule(op: &OpDef, key: &StructureKey) -> Schedule {
+    let Access::Reduction {
+        op: rop,
+        axes,
+        keepdim,
+        ..
+    } = op.access
+    else {
+        unreachable!()
+    };
+    let input0_contig = key.n_operands > 0 && key.operands[0].contig == Contiguity::Contig;
+    Schedule::Reduction {
+        op: rop,
+        class: classify_reduce_axes(axes, key.rank, input0_contig),
+        keepdim,
+    }
+}
+
+/// The one-thread-per-output pooling schedule of a window, after validating its geometry. The geometry is `Copy`, so it rides the
+/// schedule; `pre` and `post` ride on `KernelPlan::access`.
+fn window_schedule(op: &OpDef, key: &StructureKey) -> Schedule {
+    let Access::Window {
+        op: wop,
+        axis,
+        size,
+        stride,
+        dilation,
+        pad_lo,
+        pad_hi,
+        count_include_pad,
+        ..
+    } = op.access
+    else {
+        unreachable!()
+    };
+    validate_window(op, key, axis, size, stride, dilation, pad_lo, pad_hi);
+    Schedule::Window {
+        op: wop,
+        axis,
+        size,
+        stride,
+        dilation,
+        pad_lo,
+        pad_hi,
+        count_include_pad,
+    }
+}
+
+/// The per-output RANK-sort BASE schedule, after validating admissibility. The cooperative smem bitonic pair-sort is produced
+/// separately by `cuda::row_sort_bitonic_variant` (a `lower_variants` filter), never here.
+fn row_sort_schedule(op: &OpDef, key: &StructureKey) -> Schedule {
+    let Access::RowSort {
+        order,
+        stable,
+        out,
+        limit,
+    } = op.access
+    else {
+        unreachable!()
+    };
+    validate_row_sort(op, key, order, stable, out, limit);
+    Schedule::RowSort {
+        order,
+        stable,
+        out,
+        limit,
+    }
+}
+
+/// The one-thread-per-output-cell expanding-gather schedule of an im2col, after validating admissibility. All geometry fields are
+/// `Copy`; `body == Input(0)` (no pre/post), and im2col has no vectorize/variant gate.
+fn im2col_schedule(op: &OpDef, key: &StructureKey) -> Schedule {
+    let Access::Im2Col {
+        kernel,
+        stride,
+        pad_lo,
+        pad_hi,
+        dilation,
+    } = op.access
+    else {
+        unreachable!()
+    };
+    validate_im2col(op, key, kernel, stride, dilation);
+    Schedule::Im2Col {
+        kernel,
+        stride,
+        pad_lo,
+        pad_hi,
+        dilation,
+    }
+}
+
+/// The plan of `op` over `key` with its derived `schedule`: every other field is read straight off the op.
+fn assemble_plan<'a>(op: &'a OpDef, key: &'a StructureKey, schedule: Schedule) -> KernelPlan<'a> {
+    KernelPlan {
+        op_name: &op.name,
+        n_inputs: op.n_inputs,
+        dtype: key.dtype,
+        out_dtype: op.out_dtype.unwrap_or(key.dtype),
+        schedule,
+        key,
+        body: &op.body,
+        n_outputs: op.n_outputs(),
+        extra_out_bodies: &op.extra_out_bodies,
+        extra_out_dtypes: &op.extra_out_dtypes,
+        access: &op.access,
+        views: &op.views,
+        read_index: &op.read_index,
+        write_index: &op.write_index,
+        base_offsets: &op.base_offsets,
+        out_base_offset: op.out_base_offset,
+    }
+}
+
 /// [`build_plan`] minus the admissibility gates [`try_build_plan`] already ran.
 ///
 /// The gates left here are **structural invariants about how an `OpDef` was
@@ -235,23 +439,7 @@ pub(super) fn build_plan_core<'a>(
     assert_valid_scatter(op, key);
     assert_valid_offsets(op, key);
     let schedule = match op.access {
-        Access::Reduction {
-            op: rop,
-            axes,
-            keepdim,
-            post: _,
-            accum: _,
-        } => {
-            // `class`/`keepdim` are consumed by the emitter in step 3; today all
-            // classes lower to the same sequential fold, so the legacy last-axis
-            // path (empty mask ⇒ `InnerContig`) stays byte-identical.
-            let input0_contig = key.n_operands > 0 && key.operands[0].contig == Contiguity::Contig;
-            Schedule::Reduction {
-                op: rop,
-                class: classify_reduce_axes(axes, key.rank, input0_contig),
-                keepdim,
-            }
-        }
+        Access::Reduction { .. } => reduction_schedule(op, key),
         // `ref` borrows (the Vec/expr can't move out of the borrowed `op.access`);
         // v1 always routes RowReduce to the block-parallel tree reduce.
         Access::RowReduce {
@@ -297,172 +485,21 @@ pub(super) fn build_plan_core<'a>(
         // `validate_scan` call), then derive the one-thread-per-output pooling
         // schedule. The window geometry is Copy, so it rides the schedule; `pre`/
         // `post` ride on `KernelPlan::access` (Scan/RowReduce precedent).
-        Access::Window {
-            op: wop,
-            axis,
-            size,
-            stride,
-            dilation,
-            pad_lo,
-            pad_hi,
-            count_include_pad,
-            ..
-        } => {
-            validate_window(op, key, axis, size, stride, dilation, pad_lo, pad_hi);
-            Schedule::Window {
-                op: wop,
-                axis,
-                size,
-                stride,
-                dilation,
-                pad_lo,
-                pad_hi,
-                count_include_pad,
-            }
-        }
+        Access::Window { .. } => window_schedule(op, key),
         // Increment 8 SORT_PERM: validate admissibility (mirrors the Scan/Window
         // arms), then derive the per-output RANK-sort BASE schedule. The
         // cooperative smem bitonic pair-sort is produced separately by
         // `cuda::row_sort_bitonic_variant` (a `lower_variants` filter), never
         // here. All payload fields are Copy — no `ref` borrow.
-        Access::RowSort {
-            order,
-            stable,
-            out,
-            limit,
-        } => {
-            validate_row_sort(op, key, order, stable, out, limit);
-            Schedule::RowSort {
-                order,
-                stable,
-                out,
-                limit,
-            }
-        }
+        Access::RowSort { .. } => row_sort_schedule(op, key),
         // Increment 11 IM2COL: validate admissibility (mirrors the Scan/Window/Sort
         // arms), then thread the conv geometry into the one-thread-per-output-cell
         // expanding-gather schedule. All geometry fields are Copy — no `ref` borrow;
         // `body == Input(0)` (no pre/post), and im2col has no vectorize/variant gate.
-        Access::Im2Col {
-            kernel,
-            stride,
-            pad_lo,
-            pad_hi,
-            dilation,
-        } => {
-            validate_im2col(op, key, kernel, stride, dilation);
-            Schedule::Im2Col {
-                kernel,
-                stride,
-                pad_lo,
-                pad_hi,
-                dilation,
-            }
-        }
-        Access::Elementwise => {
-            let n = key.n_operands as usize;
-            let all_contig = n > 0 && (0..n).all(|k| key.operands[k].contig == Contiguity::Contig);
-            // The kernel vectorizes at the *narrowest* width every operand supports.
-            let min_width = (0..n)
-                .map(|k| vec_width_elems(key.operands[k].vec_width))
-                .min()
-                .unwrap_or(1);
-            // Every output stores its compute-dtype value raw (no U8/hetero store):
-            // output 0 uniform (`out_dtype` None) AND every extra output uniform
-            // (`extra_out_dtypes` all None / empty). A hetero output has no packed
-            // vector store, so it must fall to Scalar/Strided (G4). This is the
-            // per-output generalization of the single-output 0b `out_dtype.is_none()`
-            // vectorize gate — byte-identical for every uniform op.
-            let all_outputs_uniform =
-                op.out_dtype.is_none() && op.extra_out_dtypes.iter().all(Option::is_none);
-            if op_has_gather(op) || op_has_scatter(op) {
-                // Increment 4/5: a GATHERED input (read) or a SCATTERED output
-                // (write) resolves a DATA-DEPENDENT address (one axis coordinate
-                // is a runtime index value), which only the strided emitter folds
-                // (it substitutes `idx·stride[axis]` for `c{axis}·stride[axis]`, on
-                // the input side for gather / the output side for scatter). NEVER
-                // vectorized/packed/scalar — a data-dependent address cannot
-                // coalesce into a vector load/store, and the vector/packed emitters
-                // iterate a bare linear index that would ignore the index operand
-                // entirely. Pinned by the force-strided tests + the independent
-                // `assert_gather_lowerable` / `assert_scatter_lowerable` backstops.
-                // Index-free / write-Direct ops never reach here, so emission stays
-                // byte-identical.
-                Schedule::Strided
-            } else if op_has_offset(op) {
-                // BASE_OFFSET SLICE (G4): a Runtime base offset shifts the effective
-                // base pointer at kernel entry, so the keyed `align_bytes → VecWidth`
-                // fact the float4/ld.128 vectorized path relies on becomes a LIE —
-                // even for a width-multiple offset VALUE (the gate keys on PRESENCE, a
-                // compile-time mask, never the runtime value). Force Strided: only its
-                // single per-pointer entry-bump lowering is proven, and `emit_vectorized`
-                // indexes width-element vectors that would silently ignore the bump.
-                // This cannot be patched in the emitter alone. An offset-free op never
-                // reaches here (op_has_offset false), so emission stays byte-identical.
-                // Pinned by the force-strided positive test + the independent
-                // `assert_offsets_lowerable` backstop.
-                Schedule::Strided
-            } else if op_has_addressing_view(op) {
-                // Item 01: a viewed INPUT (a `Permute`/transpose or a `Broadcast`
-                // read-through) reads the producer through a layout change, which
-                // only the strided emitter folds into address math (`offset_expr`
-                // remaps `c{d}·stride[perm[d]]`). NEVER vectorized/packed/scalar —
-                // a transposed read is non-contiguous, and the vector/packed
-                // emitters iterate a bare linear index that would ignore the view
-                // (silently reading the un-transposed operand). `Identity` and a
-                // same-rank `Reshape` (identity linear map) are NOT addressing
-                // views, so a view-free or all-identity op is unaffected here —
-                // byte-identical. Pinned by the vectorize-never view test in
-                // `cuda` and the independent `assert_views_lowerable` backstop.
-                Schedule::Strided
-            } else if expr_contains_coord(&op.body) {
-                // A Coord body always takes the STRIDED schedule (increment
-                // 0d): the strided emitter is the only one that materializes
-                // the per-axis output coordinates `c{d}` a Coord leaf reads —
-                // the Vectorized/Scalar emitters iterate a bare linear index.
-                // Contiguous cells are still CORRECT under strided emission
-                // (the unravel + stride dot-product reproduces the linear
-                // offset exactly), just unoptimized — a coordinate-aware
-                // vectorized variant is a follow-up. Pinned by the
-                // vectorize-never test in `cuda`.
-                Schedule::Strided
-            } else if !all_contig {
-                Schedule::Strided
-            } else if min_width >= 2 && all_outputs_uniform {
-                // A hetero-output (u8 predicate) kernel takes the SCALAR path
-                // in v1 — never Vectorized: the vector/packed emitters load and
-                // STORE one vector type, and a u8-mask output has no packed
-                // store (a contiguous u8 output even keys V8, which would
-                // otherwise widen `min_width` past the inputs'). `all_outputs_uniform`
-                // (G4) covers BOTH the single-output predicate (`out_dtype` Some)
-                // AND a hetero MULTI-output (any `extra_out_dtypes` Some, e.g. the
-                // dropout U8 keep-mask): any U8 output forces Scalar/Strided so
-                // `emit_vectorized_multi` never receives a hetero plan. Pinned by
-                // the packed-fallback golden + `dropout_hetero_never_vectorizes`.
-                Schedule::Vectorized { width: min_width }
-            } else {
-                Schedule::Scalar
-            }
-        }
+        Access::Im2Col { .. } => im2col_schedule(op, key),
+        Access::Elementwise => elementwise_schedule(op, key),
     };
-    KernelPlan {
-        op_name: &op.name,
-        n_inputs: op.n_inputs,
-        dtype: key.dtype,
-        out_dtype: op.out_dtype.unwrap_or(key.dtype),
-        schedule,
-        key,
-        body: &op.body,
-        n_outputs: op.n_outputs(),
-        extra_out_bodies: &op.extra_out_bodies,
-        extra_out_dtypes: &op.extra_out_dtypes,
-        access: &op.access,
-        views: &op.views,
-        read_index: &op.read_index,
-        write_index: &op.write_index,
-        base_offsets: &op.base_offsets,
-        out_base_offset: op.out_base_offset,
-    }
+    assemble_plan(op, key, schedule)
 }
 
 /// Classify a reduction's axis geometry (design-doc predicate #9) from its
