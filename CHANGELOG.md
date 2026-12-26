@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.31` — refactor
+
+A smaller MMA spelling in `unpopped-cpu-c` (U39 slice O): `mma` hands its refusals to `admit_mma`, its scale lookup to `scale_block` and its block opening to `mma_open`. No behaviour change.
+
+---
+
 ## `0.166.30` — refactor
 
 Smaller core functions (U39 slice Q): `cast_bits` hands each of its four cases to a named function, and `packed_node` hands its operation table to `packed_operation`. No behaviour change.
