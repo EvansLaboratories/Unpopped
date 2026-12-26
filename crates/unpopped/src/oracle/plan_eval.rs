@@ -442,7 +442,7 @@ impl ElemRun<'_, '_> {
     /// **Out-of-range is a STORE predicate, not a load behaviour**: the policy docs are explicit that no OOB load occurs, because
     /// the emitter clamps the load address in-bounds and guards the store. So the address is always clamped here, and the OOB
     /// decision changes what is written: `Skip` leaves the cell alone, `ZeroFill` writes zero, `Clamp` stores the clamped read as
-    /// an ordinary value. Reading OOB and then discarding would agree on every output byte and disagree on whether the load
+    /// an ordinary value. Loading out of range and then discarding would agree on every output byte and disagree on whether the load
     /// happened, which is exactly the difference a sanitizer sees.
     fn gather_coords(&self, coords: &[i64]) -> Option<(Vec<i64>, bool)> {
         let mut gcoords = coords.to_vec();
