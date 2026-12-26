@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.33` — refactor
+
+Smaller kernel checks (U39 slice S): `check_tile_mma` hands its accumulator rule to `tile_accumulator_ok`, and `check_copy_bulk` hands its sub-byte alignment checks to `check_bulk_alignment`. No behaviour change.
+
+---
+
 ## `0.166.32` — refactor
 
 Smaller C helper-text functions (U39 slice R): the portable-C source of each half, FP8, sub-byte and complex codec helper is a named constant, so `half_helpers`, `fp8_helpers`, `sub_byte_helpers` and `complex_helpers` are a match over constants. The emitted C is byte-identical.
