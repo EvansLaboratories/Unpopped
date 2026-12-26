@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.36` — refactor
+
+Smaller kernel checks and lifts (U39 slice V): `check_mma_pair` hands its single-block statement to `pair_share` and its alignment rule to `check_pair_n_alignment`; the window lift `taps` hands its loads to `tap_loads`. No behaviour change.
+
+---
+
 ## `0.166.35` — refactor
 
 Smaller kernel oracle (U39 slice U): `exec_atomic` hands its read-modify-write and weak compare-and-swap cases to `exec_atomic_rmw`, `exec_cas_weak` and `finish_weak_cas`. No behaviour change.

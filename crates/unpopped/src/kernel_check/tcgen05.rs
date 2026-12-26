@@ -254,7 +254,24 @@ fn check_a_columns(k: &KernelFn, t: &crate::kernel::Tcgen05ATmem) -> Result<(), 
     Ok(())
 }
 
-fn check_mma_pair(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+/// A two-block `n` is a multiple of 32 for integer inputs or a transposed 8-bit B.
+fn check_pair_n_alignment(
+    n: u32,
+    (ab, bt): (ElementKind, ElementKind),
+    b_layout: &crate::kernel::OperandLayout,
+) -> Result<(), KernelError> {
+    let int8 = |t: ElementKind| matches!(t, ElementKind::I8 | ElementKind::U8);
+    let fp8 = |t: ElementKind| matches!(t, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
+    if (int8(ab) || (fp8(bt) && is_mn_major(b_layout))) && n % 32 != 0 {
+        return Err(refuse(
+            "a two-block n that is not a multiple of 32 for integer inputs or a transposed 8-bit B",
+        ));
+    }
+    Ok(())
+}
+
+/// The single-block `Tcgen05Mma` one block of a `Tcgen05MmaPair` runs: half the rows and columns, the rest as the pair states.
+fn pair_share(st: &Stmt) -> Stmt {
     let Stmt::Tcgen05MmaPair {
         n,
         m,
@@ -272,26 +289,9 @@ fn check_mma_pair(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError
         negate_b,
     } = st
     else {
-        unreachable!("check_mma_pair is called for a Tcgen05MmaPair");
+        unreachable!("pair_share is called for a Tcgen05MmaPair");
     };
-    check_cta_group(k, true)?;
-    if !matches!(*m, 128 | 256) {
-        return Err(refuse("a two-block m other than 128 or 256"));
-    }
-    if *n == 0 || *n > 256 || *n % 16 != 0 {
-        return Err(refuse(
-            "a two-block n that is not a multiple of 16 from 16 to 256",
-        ));
-    }
-    let bt = b_ty.unwrap_or(*ab);
-    let int8 = |t: ElementKind| matches!(t, ElementKind::I8 | ElementKind::U8);
-    let fp8 = |t: ElementKind| matches!(t, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
-    if (int8(*ab) || (fp8(bt) && is_mn_major(b_layout))) && *n % 32 != 0 {
-        return Err(refuse(
-            "a two-block n that is not a multiple of 32 for integer inputs or a transposed 8-bit B",
-        ));
-    }
-    let share = Stmt::Tcgen05Mma {
+    Stmt::Tcgen05Mma {
         n: *n / 2,
         ab: *ab,
         acc: *acc,
@@ -311,8 +311,32 @@ fn check_mma_pair(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError
         block_scale: None,
         a_tmem: None,
         collector_a: None,
+    }
+}
+
+fn check_mma_pair(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::Tcgen05MmaPair {
+        n,
+        m,
+        ab,
+        b_ty,
+        b_layout,
+        ..
+    } = st
+    else {
+        unreachable!("check_mma_pair is called for a Tcgen05MmaPair");
     };
-    check_mma(k, &share, sc)
+    check_cta_group(k, true)?;
+    if !matches!(*m, 128 | 256) {
+        return Err(refuse("a two-block m other than 128 or 256"));
+    }
+    if *n == 0 || *n > 256 || *n % 16 != 0 {
+        return Err(refuse(
+            "a two-block n that is not a multiple of 16 from 16 to 256",
+        ));
+    }
+    check_pair_n_alignment(*n, (*ab, b_ty.unwrap_or(*ab)), b_layout)?;
+    check_mma(k, &pair_share(st), sc)
 }
 
 /// The `.cta_group` rules of a statement that takes two blocks (`two_block`) or one: a two-block one needs a launch
