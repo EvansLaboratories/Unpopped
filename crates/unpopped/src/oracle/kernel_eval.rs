@@ -257,6 +257,15 @@ struct EntryPtr {
 }
 
 /// The entry function's pointer `ptr` bound to element `at.1` of buffer parameter `at.0`.
+/// A scalar argument as a value of its parameter type: an integer for an integer type, a float for a float type, otherwise none.
+fn scalar_arg(ty: ElementKind, a: &KernelArg) -> Option<Val> {
+    match a {
+        KernelArg::Int(v) if types::int_range(ty).is_some() => Some(int_val(*v, ty)),
+        KernelArg::Float(v) if types::int_range(ty).is_none() => Some(scalar_float(ty, *v)),
+        _ => None,
+    }
+}
+
 fn bind_entry_pointer(
     k: &KernelFn,
     locals: &mut [Option<Val>],
@@ -445,58 +454,94 @@ impl<'a> Machine<'a> {
         self.exec_block(&k.body).map(|_| ())
     }
 
+    /// A specialization constant is built in: binds its default whatever the launch slot holds; true when parameter `i` is one.
+    fn bind_spec_const(
+        k: &KernelFn,
+        locals: &mut [Option<Val>],
+        (i, p): (usize, &crate::kernel::Param),
+    ) -> bool {
+        // a specialization constant is built in: the oracle binds its default whatever the launch slot holds
+        if let (Some(sc), ParamKind::Scalar { ty, local }) = (
+            k.spec_consts.iter().find(|c| c.param as usize == i),
+            &p.kind,
+        ) {
+            locals[*local as usize] = Some(match sc.default {
+                SpecValue::Int(v) => int_val(v, *ty),
+                SpecValue::Float(v) => Val::Float(v),
+            });
+            return true;
+        }
+        false
+    }
+
+    /// Binds a struct parameter's fields: a pointer field to its named buffer and offset, a scalar field to its value.
+    fn bind_struct_fields(
+        k: &KernelFn,
+        locals: &mut [Option<Val>],
+        fields: &[crate::kernel::StructField],
+        vals: &[KernelArg],
+    ) -> Result<(), KernelTrap> {
+        for (f, v) in fields.iter().zip(vals) {
+            if let Some((_, role)) = f.pointer {
+                let KernelArg::Ptr(target, at) = v else {
+                    return Err(KernelTrap::ArgMismatch(
+                        "a pointer field needs a named buffer and an offset",
+                    ));
+                };
+                bind_entry_pointer(
+                    k,
+                    locals,
+                    &EntryPtr {
+                        local: f.local,
+                        elem: f.ty,
+                        role,
+                    },
+                    (*target, *at),
+                )?;
+                continue;
+            }
+            match v {
+                KernelArg::Int(x) if types::int_range(f.ty).is_some() => {
+                    locals[f.local as usize] = Some(int_val(*x, f.ty));
+                }
+                KernelArg::Float(x) if types::int_range(f.ty).is_none() => {
+                    locals[f.local as usize] = Some(scalar_float(f.ty, *x));
+                }
+                _ => {
+                    return Err(KernelTrap::ArgMismatch(
+                        "a struct field argument differs from its field type",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A pointer-array argument may name only buffer parameters the array can point at.
+    fn check_ptr_array_targets(&self, i: usize, v: &[(u32, i64)]) -> Result<(), KernelTrap> {
+        let targets = crate::kernel_check::pointer::array_targets(self.k, i as u32);
+        if v.iter()
+            .any(|(p, _)| !targets.contains(&crate::kernel::PtrBase::Buffer(*p)))
+        {
+            return Err(KernelTrap::ArgMismatch(
+                "a pointer-array element names no buffer parameter the array may point at",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn bind_args(&mut self) -> Result<(), KernelTrap> {
         let base = self.dev_base();
         let k = self.k;
         for (i, (p, a)) in k.params.iter().zip(self.args[base..].iter()).enumerate() {
-            // a specialization constant is built in: the oracle binds its default whatever the launch slot holds
-            if let (Some(sc), ParamKind::Scalar { ty, local }) = (
-                self.k.spec_consts.iter().find(|c| c.param as usize == i),
-                &p.kind,
-            ) {
-                self.locals[*local as usize] = Some(match sc.default {
-                    SpecValue::Int(v) => int_val(v, *ty),
-                    SpecValue::Float(v) => Val::Float(v),
-                });
+            if Self::bind_spec_const(k, &mut self.locals, (i, p)) {
                 continue;
             }
             match (&p.kind, a) {
                 (ParamKind::Struct { fields }, KernelArg::Struct(vals))
                     if fields.len() == vals.len() =>
                 {
-                    for (f, v) in fields.iter().zip(vals) {
-                        if let Some((_, role)) = f.pointer {
-                            let KernelArg::Ptr(target, at) = v else {
-                                return Err(KernelTrap::ArgMismatch(
-                                    "a pointer field needs a named buffer and an offset",
-                                ));
-                            };
-                            bind_entry_pointer(
-                                k,
-                                &mut self.locals,
-                                &EntryPtr {
-                                    local: f.local,
-                                    elem: f.ty,
-                                    role,
-                                },
-                                (*target, *at),
-                            )?;
-                            continue;
-                        }
-                        match v {
-                            KernelArg::Int(x) if types::int_range(f.ty).is_some() => {
-                                self.locals[f.local as usize] = Some(int_val(*x, f.ty));
-                            }
-                            KernelArg::Float(x) if types::int_range(f.ty).is_none() => {
-                                self.locals[f.local as usize] = Some(scalar_float(f.ty, *x));
-                            }
-                            _ => {
-                                return Err(KernelTrap::ArgMismatch(
-                                    "a struct field argument differs from its field type",
-                                ));
-                            }
-                        }
-                    }
+                    Self::bind_struct_fields(k, &mut self.locals, fields, vals)?;
                 }
                 (ParamKind::Buffer { elem, .. }, KernelArg::Buffer(b)) if b.dtype == *elem => {}
                 (
@@ -517,24 +562,12 @@ impl<'a> Machine<'a> {
                 (ParamKind::PtrArray { len, .. }, KernelArg::PtrArray(v))
                     if v.len() == *len as usize =>
                 {
-                    let targets = crate::kernel_check::pointer::array_targets(self.k, i as u32);
-                    if v.iter()
-                        .any(|(p, _)| !targets.contains(&crate::kernel::PtrBase::Buffer(*p)))
-                    {
-                        return Err(KernelTrap::ArgMismatch(
-                            "a pointer-array element names no buffer parameter the array may point at",
-                        ));
-                    }
+                    self.check_ptr_array_targets(i, v)?;
                 }
-                (ParamKind::Scalar { ty, local }, KernelArg::Int(v))
-                    if types::int_range(*ty).is_some() =>
+                (ParamKind::Scalar { ty, local }, KernelArg::Int(_) | KernelArg::Float(_))
+                    if scalar_arg(*ty, a).is_some() =>
                 {
-                    self.locals[*local as usize] = Some(int_val(*v, *ty));
-                }
-                (ParamKind::Scalar { ty, local }, KernelArg::Float(v))
-                    if types::int_range(*ty).is_none() =>
-                {
-                    self.locals[*local as usize] = Some(scalar_float(*ty, *v));
+                    self.locals[*local as usize] = scalar_arg(*ty, a);
                 }
                 _ => {
                     return Err(KernelTrap::ArgMismatch(
