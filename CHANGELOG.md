@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.30` — refactor
+
+Smaller core functions (U39 slice Q): `cast_bits` hands each of its four cases to a named function, and `packed_node` hands its operation table to `packed_operation`. No behaviour change.
+
+---
+
 ## `0.166.29` — refactor
 
 Smaller C cast and integer-operation spellings in `unpopped-cpu-c` (U39 slice P): `cpu_cast`, `cpu_narrow_cast` and `cpu_int_op` hand their arms to named helpers. No behaviour change.
