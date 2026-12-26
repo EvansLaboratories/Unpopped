@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.52` — refactor: smaller oracle contraction evaluator (U39 slice AL)
+
+The oracle contraction evaluator is split into a run struct with one method per step (the K-sum pair, the integer source-C add, the epilogue). Behaviour is unchanged for plans the gate admits.
+
+---
+
 ## `0.166.51` — refactor: smaller contract emitter (U39 slice AK)
 
 The contract emitter is split into a shape-honesty check, the advertisement, and one function per contract section. Behaviour is unchanged.
