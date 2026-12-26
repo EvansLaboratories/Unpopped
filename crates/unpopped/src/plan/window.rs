@@ -57,23 +57,7 @@ pub(super) fn validate_window(
 
     // Mean (avg_pool) is float-only: an integer average rounds (i32 sum/count
     // truncates). Max/Min/Sum ride the integer base too.
-    if matches!(wop, ReduceOp::Mean) {
-        assert!(
-            matches!(
-                key.dtype,
-                ElementKind::F16
-                    | ElementKind::Bf16
-                    | ElementKind::F32
-                    | ElementKind::F32Strict
-                    | ElementKind::F64
-            ),
-            "OpDef '{name}': Window Mean (avg_pool) requires a float dtype, got \
-             {:?} — an integer average has rounding semantics (miss honestly; \
-             integer max/min/sum-pool are legal)",
-            key.dtype
-        );
-    }
-
+    check_window_mean_dtype(wop, key.dtype, name);
     let n = op.n_inputs as usize;
     assert!(
         (1..MAX_OPERANDS).contains(&n),
@@ -106,6 +90,34 @@ pub(super) fn validate_window(
     }
 
     // Window-parameter legality — a degenerate (empty-window) config is a reject.
+    check_window_geometry((size, stride, dilation), (pad_lo, pad_hi));
+    check_window_roles(key, n, rank);
+    check_window_expr(pre, op.n_inputs, false, "pre-map", name);
+    check_window_expr(post, op.n_inputs, true, "post-epilogue", name);
+}
+
+/// `Mean` (avg_pool) needs a float dtype: an integer average has rounding semantics.
+fn check_window_mean_dtype(wop: &ReduceOp, dtype: ElementKind, name: &str) {
+    if matches!(wop, ReduceOp::Mean) {
+        assert!(
+            matches!(
+                dtype,
+                ElementKind::F16
+                    | ElementKind::Bf16
+                    | ElementKind::F32
+                    | ElementKind::F32Strict
+                    | ElementKind::F64
+            ),
+            "OpDef '{name}': Window Mean (avg_pool) requires a float dtype, got \
+             {:?} — an integer average has rounding semantics (miss honestly; \
+             integer max/min/sum-pool are legal)",
+            dtype
+        );
+    }
+}
+
+/// The window parameters: a window, stride and dilation of at least 1, and no edge window wholly in padding.
+fn check_window_geometry((size, stride, dilation): (u8, u8, u8), (pad_lo, pad_hi): (u8, u8)) {
     assert!(
         size >= 1,
         "Window size must be >= 1 (an empty window has no taps)"
@@ -132,6 +144,12 @@ pub(super) fn validate_window(
     // Operand roles + layout legality (mirrors validate_scan). Input 0 is the
     // row-streamed pooled tensor: `base = row*k_in` + the tap walk `idx = base+p`
     // assume a dense, forward inner axis, so it must be Contig and NOT flipped.
+}
+
+/// The operand roles: each input is row-streamed, a column broadcast or a row scalar, input 0 is the streamed tensor, and the
+/// output is full-width forward-dense.
+fn check_window_roles(key: &StructureKey, n: usize, rank: usize) {
+    let last = (rank - 1) as u8;
     let mut input0_streamed = false;
     #[allow(
         clippy::needless_range_loop,
@@ -191,65 +209,76 @@ pub(super) fn validate_window(
     // `pre`); `post` (per-output epilogue) reads the result as the single
     // `Reduced(0)` leaf. Coord is rejected upstream (non-elementwise); Param is
     // f32-only (emitter). Input indices must be in range.
-    fn check(e: &ScalarExpr, n_inputs: u8, allow_reduced: bool, ctx: &str, name: &str) {
-        match e {
-            ScalarExpr::Input(i) => assert!(
-                *i < n_inputs,
-                "Window '{name}' {ctx} Input({i}) >= n_inputs {n_inputs}"
-            ),
-            ScalarExpr::Reduced(s) => {
-                assert!(
-                    allow_reduced,
-                    "Window '{name}' {ctx} must not read Reduced({s}) — the window result does not exist in the pre-map (it reads taps only)"
-                );
-                assert!(
-                    *s == 0,
-                    "Window '{name}' {ctx} Reduced({s}) — the window result is the single Reduced(0) leaf"
-                );
-            }
-            ScalarExpr::Const(v) => assert!(
-                v.is_finite(),
-                "Window '{name}' {ctx} Const must be finite, got {v}"
-            ),
-            ScalarExpr::Param(_)
-            | ScalarExpr::Coord(_)
-            | ScalarExpr::CoordInt(..)
-            | ScalarExpr::ConstInt(..)
-            | ScalarExpr::Local(_)
-            | ScalarExpr::Exec(_) => {}
-            ScalarExpr::Unary(_, x) => check(x, n_inputs, allow_reduced, ctx, name),
-            ScalarExpr::Cast(x, _)
-            | ScalarExpr::Bitcast(x, _)
-            | ScalarExpr::Qualified(x, _)
-            | ScalarExpr::Extract(x, _)
-            | ScalarExpr::Field(x, _)
-            | ScalarExpr::BitcastPacked(x, ..) => check(x, n_inputs, allow_reduced, ctx, name),
-            ScalarExpr::Pack(xs)
-            | ScalarExpr::Aggregate(xs)
-            | ScalarExpr::ExternPure { args: xs, .. } => {
-                for x in xs {
-                    check(x, n_inputs, allow_reduced, ctx, name);
-                }
-            }
-            ScalarExpr::Add(a, b)
-            | ScalarExpr::Sub(a, b)
-            | ScalarExpr::Mul(a, b)
-            | ScalarExpr::Div(a, b)
-            | ScalarExpr::Binary(_, a, b) => {
-                check(a, n_inputs, allow_reduced, ctx, name);
-                check(b, n_inputs, allow_reduced, ctx, name);
-            }
-            ScalarExpr::Select(c, a, b)
-            | ScalarExpr::Fma(c, a, b)
-            | ScalarExpr::IntOp3(_, c, a, b) => {
-                check(c, n_inputs, allow_reduced, ctx, name);
-                check(a, n_inputs, allow_reduced, ctx, name);
-                check(b, n_inputs, allow_reduced, ctx, name);
+}
+
+/// The checked leaves of a window expression: an input in range, a `Reduced` only in the post-epilogue and only slot 0, a finite
+/// constant.
+fn check_window_leaf(e: &ScalarExpr, n_inputs: u8, allow_reduced: bool, (ctx, name): (&str, &str)) {
+    match e {
+        ScalarExpr::Input(i) => assert!(
+            *i < n_inputs,
+            "Window '{name}' {ctx} Input({i}) >= n_inputs {n_inputs}"
+        ),
+        ScalarExpr::Reduced(s) => {
+            assert!(
+                allow_reduced,
+                "Window '{name}' {ctx} must not read Reduced({s}) — the window result does not exist in the pre-map (it reads taps only)"
+            );
+            assert!(
+                *s == 0,
+                "Window '{name}' {ctx} Reduced({s}) — the window result is the single Reduced(0) leaf"
+            );
+        }
+        ScalarExpr::Const(v) => assert!(
+            v.is_finite(),
+            "Window '{name}' {ctx} Const must be finite, got {v}"
+        ),
+        _ => {}
+    }
+}
+
+/// A window expression's leaves: inputs in range, `Reduced` only in the post-epilogue and only slot 0, constants finite.
+fn check_window_expr(e: &ScalarExpr, n_inputs: u8, allow_reduced: bool, ctx: &str, name: &str) {
+    match e {
+        ScalarExpr::Input(_) | ScalarExpr::Reduced(_) | ScalarExpr::Const(_) => {
+            check_window_leaf(e, n_inputs, allow_reduced, (ctx, name));
+        }
+        ScalarExpr::Param(_)
+        | ScalarExpr::Coord(_)
+        | ScalarExpr::CoordInt(..)
+        | ScalarExpr::ConstInt(..)
+        | ScalarExpr::Local(_)
+        | ScalarExpr::Exec(_) => {}
+        ScalarExpr::Unary(_, x) => check_window_expr(x, n_inputs, allow_reduced, ctx, name),
+        ScalarExpr::Cast(x, _)
+        | ScalarExpr::Bitcast(x, _)
+        | ScalarExpr::Qualified(x, _)
+        | ScalarExpr::Extract(x, _)
+        | ScalarExpr::Field(x, _)
+        | ScalarExpr::BitcastPacked(x, ..) => {
+            check_window_expr(x, n_inputs, allow_reduced, ctx, name)
+        }
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => {
+            for x in xs {
+                check_window_expr(x, n_inputs, allow_reduced, ctx, name);
             }
         }
+        ScalarExpr::Add(a, b)
+        | ScalarExpr::Sub(a, b)
+        | ScalarExpr::Mul(a, b)
+        | ScalarExpr::Div(a, b)
+        | ScalarExpr::Binary(_, a, b) => {
+            check_window_expr(a, n_inputs, allow_reduced, ctx, name);
+            check_window_expr(b, n_inputs, allow_reduced, ctx, name);
+        }
+        ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
+            check_window_expr(c, n_inputs, allow_reduced, ctx, name);
+            check_window_expr(a, n_inputs, allow_reduced, ctx, name);
+            check_window_expr(b, n_inputs, allow_reduced, ctx, name);
+        }
     }
-    check(pre, op.n_inputs, false, "pre-map", name);
-    check(post, op.n_inputs, true, "post-epilogue", name);
 }
 
 /// G2 and G3 — the input is a rank-4 forward-dense NCHW operand and the output a rank-3 forward-dense one, of an `Im2Col` op
@@ -450,39 +479,13 @@ pub(super) fn validate_row_sort(
     out: SortOut,
     _limit: SortLimit,
 ) {
+    check_row_sort_op(op, key.dtype, (stable, out));
+    check_row_sort_operands(op, key, out);
+}
+
+/// A row argsort produces an `I32` index output; a values sort or the fused two-output form is dtype-preserving on output 0.
+fn check_row_sort_out_dtype(op: &OpDef, out: SortOut) {
     let name = &op.name;
-
-    // v1 emits only the stable pair-sort. Reject stable=false before anything else
-    // so the message is unambiguous.
-    assert!(
-        stable,
-        "OpDef '{name}': row_sort v1 emits only the stable pair-sort (stable=true); \
-         unstable declined (an unstable network would emit byte-identical code under \
-         a different symbol — dead keying)"
-    );
-
-    // dtype gate: the v1 comparable value set. U32 is index-only (no value dtype);
-    // S8/U8 are a v1 de-scope (bespoke argsort covers small ints).
-    assert!(
-        matches!(
-            key.dtype,
-            ElementKind::F32
-                | ElementKind::F32Strict
-                | ElementKind::F64
-                | ElementKind::F16
-                | ElementKind::Bf16
-                | ElementKind::I32
-                | ElementKind::I64
-        ),
-        "OpDef '{name}': row_sort dtype {:?} is out of the v1 set \
-         (F32/F32Strict/F64/F16/Bf16/I32/I64) — U32 is index-only and S8/U8 are a \
-         v1 de-scope (miss honestly)",
-        key.dtype
-    );
-
-    // out_dtype ↔ SortOut state coupling (double-gated with assert_valid_out_dtype).
-    // G1: Indices ⇒ Some(I32); Values | Both ⇒ None (Both's I32 out_idx is
-    // emitter-hardwired off the symbol, not carried by out_dtype).
     match out {
         SortOut::Indices => assert!(
             op.out_dtype == Some(ElementKind::I32),
@@ -501,6 +504,46 @@ pub(super) fn validate_row_sort(
 
     // body must be exactly Input(0): v1 has no pre/post, so a single equality check
     // rejects Param/Coord/Reduced/Const/composed bodies in one stroke.
+}
+
+/// The op-level rules of a row sort: stable only, a v1 dtype, an output dtype that matches `out`, body `Input(0)` and one output
+/// body.
+fn check_row_sort_op(op: &OpDef, dtype: ElementKind, (stable, out): (bool, SortOut)) {
+    let name = &op.name;
+
+    // v1 emits only the stable pair-sort. Reject stable=false before anything else
+    // so the message is unambiguous.
+    assert!(
+        stable,
+        "OpDef '{name}': row_sort v1 emits only the stable pair-sort (stable=true); \
+         unstable declined (an unstable network would emit byte-identical code under \
+         a different symbol — dead keying)"
+    );
+
+    // dtype gate: the v1 comparable value set. U32 is index-only (no value dtype);
+    // S8/U8 are a v1 de-scope (bespoke argsort covers small ints).
+    assert!(
+        matches!(
+            dtype,
+            ElementKind::F32
+                | ElementKind::F32Strict
+                | ElementKind::F64
+                | ElementKind::F16
+                | ElementKind::Bf16
+                | ElementKind::I32
+                | ElementKind::I64
+        ),
+        "OpDef '{name}': row_sort dtype {:?} is out of the v1 set \
+         (F32/F32Strict/F64/F16/Bf16/I32/I64) — U32 is index-only and S8/U8 are a \
+         v1 de-scope (miss honestly)",
+        dtype
+    );
+
+    // out_dtype ↔ SortOut state coupling (double-gated with assert_valid_out_dtype).
+    // G1: Indices ⇒ Some(I32); Values | Both ⇒ None (Both's I32 out_idx is
+    // emitter-hardwired off the symbol, not carried by out_dtype).
+    check_row_sort_out_dtype(op, out);
+
     assert!(
         matches!(op.body, ScalarExpr::Input(0)),
         "OpDef '{name}': row_sort body must be exactly Input(0) (v1 has no pre/post \
@@ -517,6 +560,11 @@ pub(super) fn validate_row_sort(
 
     // Operand count + rank. G2: Values/Indices write one output ([in0, out]);
     // Both writes two ([in0, out_val, out_idx]).
+}
+
+/// The operand rules of a row sort: one row-streamed contiguous forward input, and forward-dense outputs.
+fn check_row_sort_operands(op: &OpDef, key: &StructureKey, out: SortOut) {
+    let name = &op.name;
     let n = op.n_inputs as usize;
     assert!(
         n == 1,
