@@ -205,6 +205,49 @@ impl<'a> Machine<'a> {
         self.exec_call(reference, &call_args, results)
     }
 
+    /// A float argument is held in the parameter's own type `ty`, as a C call converts it.
+    fn eval_rounded(
+        &mut self,
+        e: &ScalarExpr,
+        ty: unpopped_vocab::ElementKind,
+    ) -> Result<super::Val, KernelTrap> {
+        Ok(match self.eval_expr(e)? {
+            super::Val::Float(x) => super::Val::Float(crate::oracle::round_to_compute(x, ty)),
+            other => other,
+        })
+    }
+
+    /// A group argument: its member locals become the callee's fields in order; a pointer field takes the next slot past the
+    /// `n_params` parameters (`extra` collects what those slots map to).
+    fn bind_group(
+        &mut self,
+        g: u32,
+        fields: &[crate::kernel::StructField],
+        n_params: usize,
+        (bound, extra): (&mut Bound, &mut Vec<usize>),
+    ) -> Result<(), KernelTrap> {
+        // the group's member locals, read in the caller's frame, become the callee's fields in order
+        let members = self.k.groups.get(g as usize).map(|grp| &grp.locals);
+        let Some(members) = members.filter(|m| m.len() == fields.len()) else {
+            return Err(KernelTrap::ArgMismatch(
+                "a group argument and its parameter",
+            ));
+        };
+        for (&l, fld) in members.iter().zip(fields) {
+            if fld.pointer.is_some() {
+                // a pointer field names the next slot past the parameters, which maps to the caller's memory
+                let slot = (n_params + extra.len()) as u32;
+                let (v, root) = self.bind_pointer(l, slot)?;
+                bound.scalars.push((fld.local, v));
+                extra.push(root);
+                continue;
+            }
+            let v = self.eval_expr(&ScalarExpr::Local(l))?;
+            bound.scalars.push((fld.local, v));
+        }
+        Ok(())
+    }
+
     /// Evaluate the arguments in the caller's frame.
     pub(super) fn bind_call(
         &mut self,
@@ -221,12 +264,7 @@ impl<'a> Machine<'a> {
             match (a, &p.kind) {
                 (CallArg::Scalar(e), ParamKind::Scalar { local, ty }) => {
                     // a float argument is held in the parameter's own type, as a C call converts it
-                    let v = match self.eval_expr(e)? {
-                        super::Val::Float(f) => {
-                            super::Val::Float(crate::oracle::round_to_compute(f, *ty))
-                        }
-                        other => other,
-                    };
+                    let v = self.eval_rounded(e, *ty)?;
                     bound.scalars.push((*local, v));
                     bound.bufmap.push(usize::MAX);
                 }
@@ -234,36 +272,13 @@ impl<'a> Machine<'a> {
                     if vals.len() == fields.len() =>
                 {
                     for (e, f) in vals.iter().zip(fields) {
-                        let v = match self.eval_expr(e)? {
-                            super::Val::Float(x) => {
-                                super::Val::Float(crate::oracle::round_to_compute(x, f.ty))
-                            }
-                            other => other,
-                        };
+                        let v = self.eval_rounded(e, f.ty)?;
                         bound.scalars.push((f.local, v));
                     }
                     bound.bufmap.push(usize::MAX);
                 }
                 (CallArg::Group(g), ParamKind::Struct { fields }) => {
-                    // the group's member locals, read in the caller's frame, become the callee's fields in order
-                    let members = self.k.groups.get(*g as usize).map(|grp| &grp.locals);
-                    let Some(members) = members.filter(|m| m.len() == fields.len()) else {
-                        return Err(KernelTrap::ArgMismatch(
-                            "a group argument and its parameter",
-                        ));
-                    };
-                    for (&l, fld) in members.iter().zip(fields) {
-                        if fld.pointer.is_some() {
-                            // a pointer field names the next slot past the parameters, which maps to the caller's memory
-                            let slot = (f.params.len() + extra.len()) as u32;
-                            let (v, root) = self.bind_pointer(l, slot)?;
-                            bound.scalars.push((fld.local, v));
-                            extra.push(root);
-                            continue;
-                        }
-                        let v = self.eval_expr(&ScalarExpr::Local(l))?;
-                        bound.scalars.push((fld.local, v));
-                    }
+                    self.bind_group(*g, fields, f.params.len(), (&mut bound, &mut extra))?;
                     bound.bufmap.push(usize::MAX);
                 }
                 (CallArg::Buffer(b), ParamKind::Buffer { .. }) => {
