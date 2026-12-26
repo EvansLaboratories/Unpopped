@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.59` — refactor: smaller scan and row-reduce plan checks (U39 slice AR)
+
+The scan and row-reduce plan checks are split by what they check (dtype, axis, operand roles, expressions). Every refusal and its text are unchanged.
+
+---
+
 ## `0.166.58` — refactor: smaller window and row-sort plan checks (U39 slice AQ)
 
 The window and row-sort plan checks are split by what they check (dtype, geometry, operand roles, expressions). Every refusal and its text are unchanged.
