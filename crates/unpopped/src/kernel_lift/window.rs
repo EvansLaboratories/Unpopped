@@ -263,13 +263,9 @@ impl Win {
     }
 
     /// The loop over taps: each valid tap is loaded, mapped by `pre` and folded.
-    fn taps(&self, g: &Geometry) -> Stmt {
-        let o = local(self.cell(self.axis));
-        let position = add(
-            sub(mul(o, int(i64::from(g.stride))), int(i64::from(g.pad_lo))),
-            mul(local(self.tap), int(i64::from(g.dilation))),
-        );
-        let mut valid: Vec<Stmt> = (0..self.n)
+    /// One load per input at the tap position: the window axis reads `pos`, every other axis its own cell.
+    fn tap_loads(&self) -> Vec<Stmt> {
+        (0..self.n)
             .map(|k| Stmt::Load {
                 local: self.loaded(k),
                 place: Place::Logical {
@@ -285,7 +281,16 @@ impl Win {
                         .collect(),
                 },
             })
-            .collect();
+            .collect()
+    }
+
+    fn taps(&self, g: &Geometry) -> Stmt {
+        let o = local(self.cell(self.axis));
+        let position = add(
+            sub(mul(o, int(i64::from(g.stride))), int(i64::from(g.pad_lo))),
+            mul(local(self.tap), int(i64::from(g.dilation))),
+        );
+        let mut valid = self.tap_loads();
         valid.push(Stmt::Let {
             local: self.val,
             init: self.up(substitute_inputs(&g.pre, &|k| self.loaded(k))),
