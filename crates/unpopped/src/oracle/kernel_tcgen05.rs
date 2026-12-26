@@ -238,15 +238,13 @@ impl Machine<'_> {
     /// The bytes `id .. id + vec` of a row are numbered across column groups: byte `p` is byte `p % 4` of the word of
     /// group `p / 4`.
     /// A block-scale factor of B is the same in all four 32-lane partitions of tensor memory, over the bytes in use (`used_mask`).
-    fn check_b_duplicated(&mut self, word: ScaleWord) -> Result<(), KernelTrap> {
-        let ScaleWord {
-            alloc,
-            cols,
-            lane,
-            at,
-            w,
-            used_mask,
-        } = word;
+    fn check_b_duplicated(
+        &mut self,
+        sa: ScaleAlloc,
+        (lane, at): (usize, usize),
+        (w, used_mask): (u32, u32),
+    ) -> Result<(), KernelTrap> {
+        let ScaleAlloc { alloc, cols } = sa;
         for part in 1..4 {
             if self.tmem_word(alloc, cols, 32 * part + lane, at)? & used_mask != w & used_mask {
                 return Err(KernelTrap::TmemMisuse {
@@ -270,6 +268,7 @@ impl Machine<'_> {
         };
         self.require_tmem(alloc)?;
         let cols = self.tmem_columns(alloc);
+        let sa = ScaleAlloc { alloc, cols };
         // one column of 128 lanes, or one column per 32 rows (columns); the next group of bytes is `stride` columns on
         let wide = is_a && bs.sfa_128_lane;
         let words = if wide { 1 } else { count.div_ceil(32) };
@@ -298,8 +297,7 @@ impl Machine<'_> {
                 let w = self.tmem_word(alloc, cols, lane, at)?;
                 if !is_a {
                     let used_mask = scale_used_mask(&used);
-                    let word = ScaleWord::new((alloc, cols), (lane, at), (w, used_mask));
-                    self.check_b_duplicated(word)?;
+                    self.check_b_duplicated(sa, (lane, at), (w, used_mask))?;
                 }
                 row.extend(used.map(|p| decode((w >> (8 * (p % 4))) & 0xFF)));
             }
@@ -844,33 +842,11 @@ fn reduce_bits(values: &[u32], dt: ElementKind, red: &Tcgen05Reduce) -> u32 {
     }
 }
 
-/// One tensor-memory word of a block-scale factor: where it is (`alloc`, `lane`, column `at`, of `cols`), its value `w`, and the
-/// bytes in use (`used_mask`).
+/// The tensor-memory allocation a block-scale factor is in, and its width in columns.
 #[derive(Clone, Copy)]
-struct ScaleWord {
+struct ScaleAlloc {
     alloc: u32,
     cols: usize,
-    lane: usize,
-    at: usize,
-    w: u32,
-    used_mask: u32,
-}
-
-impl ScaleWord {
-    fn new(
-        (alloc, cols): (u32, usize),
-        (lane, at): (usize, usize),
-        (w, used_mask): (u32, u32),
-    ) -> Self {
-        Self {
-            alloc,
-            cols,
-            lane,
-            at,
-            w,
-            used_mask,
-        }
-    }
 }
 
 /// The bytes of a 32-bit tensor-memory word that the scale positions `used` select.
