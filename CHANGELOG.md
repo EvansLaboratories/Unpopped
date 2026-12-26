@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.64` — refactor: smaller kernel argument binding (U39 slice AV)
+
+The oracle kernel argument binder takes one small function per parameter kind (specialization constant, struct fields, pointer array, scalar). Every refusal and its text are unchanged.
+
+---
+
 ## `0.166.63` — refactor: smaller kernel phase runner (U39 slice AU)
 
 The oracle kernel phase runner builds its thread context, loads the thread's saved state and stores the context back in small named functions. Behaviour is unchanged.
