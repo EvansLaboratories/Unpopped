@@ -53,6 +53,184 @@ pub enum ShapeError {
     },
 }
 
+/// The gathered output: the data operand's shape with the gathered axis replaced by the index operand's shape; `None` when the op
+/// gathers nothing.
+fn gather_shape(op: &OpDef, input_shapes: &[Vec<i64>]) -> Option<Result<Vec<i64>, ShapeError>> {
+    let (data, index_operand, axis) =
+        op.read_index
+            .iter()
+            .enumerate()
+            .find_map(|(i, r)| match r {
+                ReadIndex::Indexed {
+                    index_operand,
+                    axis,
+                    ..
+                } => Some((i, *index_operand as usize, *axis as usize)),
+                ReadIndex::Direct => None,
+            })?;
+    Some(gathered(input_shapes, (data, index_operand, axis)))
+}
+
+/// The gathered shape: the data shape before `axis`, the index shape, then the data shape after `axis`.
+fn gathered(
+    input_shapes: &[Vec<i64>],
+    (data, index_operand, axis): (usize, usize, usize),
+) -> Result<Vec<i64>, ShapeError> {
+    let data_shape = shape_of(input_shapes, data)?;
+    let index_shape = shape_of(input_shapes, index_operand)?;
+    if axis >= data_shape.len() {
+        return Err(ShapeError::AxisOutOfRange {
+            axis,
+            rank: data_shape.len(),
+        });
+    }
+    let mut out = data_shape[..axis].to_vec();
+    out.extend_from_slice(index_shape);
+    out.extend_from_slice(&data_shape[axis + 1..]);
+    Ok(out)
+}
+
+/// The shape of a reduction: the reduced axes dropped, or kept at extent 1 under `keepdim`.
+fn reduction_shape(op: &OpDef, in0: &[i64]) -> Result<Vec<i64>, ShapeError> {
+    let Access::Reduction { axes, keepdim, .. } = &op.access else {
+        unreachable!()
+    };
+    let rank = in0.len();
+    // The empty mask is the legacy LAST-axis sentinel.
+    let reduced: Vec<usize> = if axes.is_empty() {
+        if rank == 0 {
+            return Err(ShapeError::AxisOutOfRange { axis: 0, rank });
+        }
+        vec![rank - 1]
+    } else {
+        // Validate every set bit against the mask's full width, not
+        // just the rank-filtered subset below: a bit at/above `rank`
+        // must decline with AxisOutOfRange rather than silently drop
+        // out of the `0..rank` filter and behave as if unset.
+        if let Some(bad) = (0..MAX_RANK as u8).find(|&d| axes.is_set(d) && usize::from(d) >= rank) {
+            return Err(ShapeError::AxisOutOfRange {
+                axis: bad as usize,
+                rank,
+            });
+        }
+        (0..rank).filter(|&d| axes.is_set(d as u8)).collect()
+    };
+    let mut out = Vec::with_capacity(rank);
+    for (d, &e) in in0.iter().enumerate() {
+        match (reduced.contains(&d), *keepdim) {
+            (true, true) => out.push(1),
+            (true, false) => {}
+            (false, _) => out.push(e),
+        }
+    }
+    Ok(out)
+}
+
+/// The shape of a contraction: its batch extents, then M and N.
+fn contraction_shape(op: &OpDef, input_shapes: &[Vec<i64>]) -> Result<Vec<i64>, ShapeError> {
+    let Access::Contraction { axes, .. } = &op.access else {
+        unreachable!()
+    };
+    let lhs = shape_of(input_shapes, 0)?;
+    let rhs = shape_of(input_shapes, 1)?;
+    let pick = |shape: &Vec<i64>, roles: &[AxisRole], want: AxisRole| {
+        roles
+            .iter()
+            .position(|r| *r == want)
+            .and_then(|d| shape.get(d).copied())
+    };
+    let mut out: Vec<i64> = axes
+        .lhs
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| **r == AxisRole::Batch)
+        .filter_map(|(d, _)| lhs.get(d).copied())
+        .collect();
+    let m = pick(lhs, &axes.lhs, AxisRole::FreeM).ok_or(ShapeError::AxisOutOfRange {
+        axis: 0,
+        rank: lhs.len(),
+    })?;
+    let n = pick(rhs, &axes.rhs, AxisRole::FreeN).ok_or(ShapeError::AxisOutOfRange {
+        axis: 0,
+        rank: rhs.len(),
+    })?;
+    out.push(m);
+    out.push(n);
+    Ok(out)
+}
+
+/// The shape of a window: the input with the pooled axis replaced by its windowed extent.
+fn window_shape(op: &OpDef, in0: &[i64]) -> Result<Vec<i64>, ShapeError> {
+    let Access::Window {
+        axis,
+        size,
+        stride,
+        dilation,
+        pad_lo,
+        pad_hi,
+        ..
+    } = &op.access
+    else {
+        unreachable!()
+    };
+    let d = *axis as usize;
+    if d >= in0.len() {
+        return Err(ShapeError::AxisOutOfRange {
+            axis: d,
+            rank: in0.len(),
+        });
+    }
+    if *stride == 0 {
+        return Err(ShapeError::InvalidStride {
+            reason: "windowed pooling: stride must be >= 1",
+        });
+    }
+    let mut out = in0.to_vec();
+    out[d] = windowed_extent(in0[d], *size, *stride, *dilation, *pad_lo, *pad_hi);
+    Ok(out)
+}
+
+/// The shape of an im2col: `[n, c * kernel area, output positions]`.
+fn im2col_shape(op: &OpDef, in0: &[i64]) -> Result<Vec<i64>, ShapeError> {
+    let Access::Im2Col {
+        kernel,
+        stride,
+        pad_lo,
+        pad_hi,
+        dilation,
+    } = &op.access
+    else {
+        unreachable!()
+    };
+    if in0.len() != 4 {
+        return Err(ShapeError::AxisOutOfRange {
+            axis: 3,
+            rank: in0.len(),
+        });
+    }
+    if stride.0 == 0 {
+        return Err(ShapeError::InvalidStride {
+            reason: "im2col: stride.0 (height stride) must be >= 1",
+        });
+    }
+    if stride.1 == 0 {
+        return Err(ShapeError::InvalidStride {
+            reason: "im2col: stride.1 (width stride) must be >= 1",
+        });
+    }
+    let (n, c, h, w) = (in0[0], in0[1], in0[2], in0[3]);
+    let h_out = windowed_extent(h, kernel.0, stride.0, dilation.0, pad_lo.0, pad_hi.0);
+    let w_out = windowed_extent(w, kernel.1, stride.1, dilation.1, pad_lo.1, pad_hi.1);
+    // Saturating: an adversarial channel/extent near i64::MAX saturates
+    // rather than overflow-panicking (the never-panic contract).
+    Ok(vec![
+        n,
+        c.saturating_mul(i64::from(kernel.0))
+            .saturating_mul(i64::from(kernel.1)),
+        h_out.saturating_mul(w_out),
+    ])
+}
+
 /// The concrete output shape of `op` given its **input** operand shapes.
 ///
 /// `input_shapes[i]` is input `i`'s shape; an extent equal to [`SYMBOLIC`]
@@ -77,28 +255,8 @@ pub fn output_shape(op: &OpDef, input_shapes: &[Vec<i64>]) -> Result<Vec<i64>, S
     // its output shape is the data shape with the gathered axis REPLACED by
     // the index operand's shape (§6.20-0008 — the class the oracle most exists
     // to catch; never `SameAs(data)`).
-    if let Some((data, index_operand, axis)) =
-        op.read_index.iter().enumerate().find_map(|(i, r)| match r {
-            ReadIndex::Indexed {
-                index_operand,
-                axis,
-                ..
-            } => Some((i, *index_operand as usize, *axis as usize)),
-            ReadIndex::Direct => None,
-        })
-    {
-        let data_shape = shape_of(input_shapes, data)?;
-        let index_shape = shape_of(input_shapes, index_operand)?;
-        if axis >= data_shape.len() {
-            return Err(ShapeError::AxisOutOfRange {
-                axis,
-                rank: data_shape.len(),
-            });
-        }
-        let mut out = data_shape[..axis].to_vec();
-        out.extend_from_slice(index_shape);
-        out.extend_from_slice(&data_shape[axis + 1..]);
-        return Ok(out);
+    if let Some(shape) = gather_shape(op, input_shapes) {
+        return shape;
     }
     match &op.access {
         // Elementwise output = the broadcast frame: per-axis max across inputs
@@ -111,98 +269,15 @@ pub fn output_shape(op: &OpDef, input_shapes: &[Vec<i64>]) -> Result<Vec<i64>, S
         // reduce-family: the input shape with the reduced axes removed
         // (keepdim = false) or set to 1 (keepdim = true) — derived from the
         // op's semantics, not a free shape attr (§6.20-0007).
-        Access::Reduction { axes, keepdim, .. } => {
-            let rank = in0.len();
-            // The empty mask is the legacy LAST-axis sentinel.
-            let reduced: Vec<usize> = if axes.is_empty() {
-                if rank == 0 {
-                    return Err(ShapeError::AxisOutOfRange { axis: 0, rank });
-                }
-                vec![rank - 1]
-            } else {
-                // Validate every set bit against the mask's full width, not
-                // just the rank-filtered subset below: a bit at/above `rank`
-                // must decline with AxisOutOfRange rather than silently drop
-                // out of the `0..rank` filter and behave as if unset.
-                if let Some(bad) =
-                    (0..MAX_RANK as u8).find(|&d| axes.is_set(d) && usize::from(d) >= rank)
-                {
-                    return Err(ShapeError::AxisOutOfRange {
-                        axis: bad as usize,
-                        rank,
-                    });
-                }
-                (0..rank).filter(|&d| axes.is_set(d as u8)).collect()
-            };
-            let mut out = Vec::with_capacity(rank);
-            for (d, &e) in in0.iter().enumerate() {
-                match (reduced.contains(&d), *keepdim) {
-                    (true, true) => out.push(1),
-                    (true, false) => {}
-                    (false, _) => out.push(e),
-                }
-            }
-            Ok(out)
-        }
+        Access::Reduction { .. } => reduction_shape(op, in0),
         // A contraction's output shape is ROLE-derived (§6.20-0008): the shared
         // batch dims, then [M, N]. M comes from the lhs axis tagged FreeM, N
         // from the rhs axis tagged FreeN — read off the op's own ContractionAxes,
         // so it holds for rank-2 and batched alike with no rank special-casing.
-        Access::Contraction { axes, .. } => {
-            let lhs = in0;
-            let rhs = shape_of(input_shapes, 1)?;
-            let pick = |shape: &Vec<i64>, roles: &[AxisRole], want: AxisRole| {
-                roles
-                    .iter()
-                    .position(|r| *r == want)
-                    .and_then(|d| shape.get(d).copied())
-            };
-            let mut out: Vec<i64> = axes
-                .lhs
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| **r == AxisRole::Batch)
-                .filter_map(|(d, _)| lhs.get(d).copied())
-                .collect();
-            let m = pick(lhs, &axes.lhs, AxisRole::FreeM).ok_or(ShapeError::AxisOutOfRange {
-                axis: 0,
-                rank: lhs.len(),
-            })?;
-            let n = pick(rhs, &axes.rhs, AxisRole::FreeN).ok_or(ShapeError::AxisOutOfRange {
-                axis: 0,
-                rank: rhs.len(),
-            })?;
-            out.push(m);
-            out.push(n);
-            Ok(out)
-        }
+        Access::Contraction { .. } => contraction_shape(op, input_shapes),
         // Pooling: the pooled axis downsamples by the window geometry; every
         // other axis passes through.
-        Access::Window {
-            axis,
-            size,
-            stride,
-            dilation,
-            pad_lo,
-            pad_hi,
-            ..
-        } => {
-            let d = *axis as usize;
-            if d >= in0.len() {
-                return Err(ShapeError::AxisOutOfRange {
-                    axis: d,
-                    rank: in0.len(),
-                });
-            }
-            if *stride == 0 {
-                return Err(ShapeError::InvalidStride {
-                    reason: "windowed pooling: stride must be >= 1",
-                });
-            }
-            let mut out = in0.clone();
-            out[d] = windowed_extent(in0[d], *size, *stride, *dilation, *pad_lo, *pad_hi);
-            Ok(out)
-        }
+        Access::Window { .. } => window_shape(op, in0),
         // A full row sort is a permutation (shape-preserving); a TopK caps the
         // trailing axis at a RUNTIME `k_out` launch arg, which is a
         // caller-supplied fact the key deliberately does not carry.
@@ -214,41 +289,7 @@ pub fn output_shape(op: &OpDef, input_shapes: &[Vec<i64>]) -> Result<Vec<i64>, S
         },
         // im2col assembles a THREE-axis output from a rank-4 NCHW input:
         // [N, C·kh·kw, H_out·W_out].
-        Access::Im2Col {
-            kernel,
-            stride,
-            pad_lo,
-            pad_hi,
-            dilation,
-        } => {
-            if in0.len() != 4 {
-                return Err(ShapeError::AxisOutOfRange {
-                    axis: 3,
-                    rank: in0.len(),
-                });
-            }
-            if stride.0 == 0 {
-                return Err(ShapeError::InvalidStride {
-                    reason: "im2col: stride.0 (height stride) must be >= 1",
-                });
-            }
-            if stride.1 == 0 {
-                return Err(ShapeError::InvalidStride {
-                    reason: "im2col: stride.1 (width stride) must be >= 1",
-                });
-            }
-            let (n, c, h, w) = (in0[0], in0[1], in0[2], in0[3]);
-            let h_out = windowed_extent(h, kernel.0, stride.0, dilation.0, pad_lo.0, pad_hi.0);
-            let w_out = windowed_extent(w, kernel.1, stride.1, dilation.1, pad_lo.1, pad_hi.1);
-            // Saturating: an adversarial channel/extent near i64::MAX saturates
-            // rather than overflow-panicking (the never-panic contract).
-            Ok(vec![
-                n,
-                c.saturating_mul(i64::from(kernel.0))
-                    .saturating_mul(i64::from(kernel.1)),
-                h_out.saturating_mul(w_out),
-            ])
-        }
+        Access::Im2Col { .. } => im2col_shape(op, in0),
         // Every shipped Access variant is now covered, so this arm is presently
         // unreachable — but `Access` grows over time (§6.20 tracks §6.13's
         // vocabulary), and it exists so a NEWLY ADDED variant is an honest miss
