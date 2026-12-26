@@ -77,6 +77,35 @@ pub fn check_kernel(k: &KernelFn) -> Result<(), KernelError> {
     check_kernel_with(k, Vec::new(), Vec::new(), true)
 }
 
+/// Puts every parameter local (and the locals of a struct parameter's fields) in scope; a pointer parameter is in a space its
+/// function can bind.
+fn declare_params(k: &KernelFn, sc: &mut Scope, entry: bool) -> Result<(), KernelError> {
+    for p in &k.params {
+        match &p.kind {
+            ParamKind::Scalar { ty, local } => declare_param_local(k, sc, *ty, *local)?,
+            ParamKind::Struct { fields } => {
+                for f in fields {
+                    match f.pointer {
+                        None => declare_param_local(k, sc, f.ty, f.local)?,
+                        Some((space, _)) => {
+                            entry_space(entry, space)?;
+                            pointer::declare_param(k, sc, (f.ty, space), f.local)?;
+                        }
+                    }
+                }
+            }
+            ParamKind::Pointer {
+                elem, space, local, ..
+            } => {
+                entry_space(entry, *space)?;
+                pointer::declare_param(k, sc, (*elem, *space), *local)?;
+            }
+            ParamKind::Buffer { .. } | ParamKind::PtrArray { .. } => {}
+        }
+    }
+    Ok(())
+}
+
 /// [`check_kernel`] with the signatures of the module the function lives in, so a `Call` resolves.
 ///
 /// `entry` is whether nothing in the module calls `k`: only then are its buffer parameters bound by the launcher (distinct
@@ -111,29 +140,7 @@ pub(crate) fn check_kernel_with(
         callees,
         externs,
     };
-    for p in &k.params {
-        match &p.kind {
-            ParamKind::Scalar { ty, local } => declare_param_local(k, &mut sc, *ty, *local)?,
-            ParamKind::Struct { fields } => {
-                for f in fields {
-                    match f.pointer {
-                        None => declare_param_local(k, &mut sc, f.ty, f.local)?,
-                        Some((space, _)) => {
-                            entry_space(entry, space)?;
-                            pointer::declare_param(k, &mut sc, (f.ty, space), f.local)?;
-                        }
-                    }
-                }
-            }
-            ParamKind::Pointer {
-                elem, space, local, ..
-            } => {
-                entry_space(entry, *space)?;
-                pointer::declare_param(k, &mut sc, (*elem, *space), *local)?;
-            }
-            ParamKind::Buffer { .. } | ParamKind::PtrArray { .. } => {}
-        }
-    }
+    declare_params(k, &mut sc, entry)?;
     check_allocs(k)?;
     crate::kernel_tile::check_tiles(k).map_err(KernelError::TileDecl)?;
     check_spec_consts(k)?;

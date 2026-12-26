@@ -59,27 +59,13 @@ pub(super) fn check_tile(
 /// 9.7.17.5.1.2.2, `matrix-descriptor-encode(x) = (x & 0x3FFFF) >> 4`).
 pub(super) const MAX_DESCRIPTOR_OFFSET: u32 = (1 << 18) - 16;
 
-/// Check how a `Wgmma` tile of `rows` rows is laid out. A `Canonical` layout is what an emitter lowers to a descriptor,
-/// so it must be one: no swizzle (the others are not built), byte offsets the descriptor can carry (multiples of 16,
-/// at most `MAX_DESCRIPTOR_OFFSET`), a start the descriptor can name (a constant, 16-byte aligned, so the descriptor's
-/// base offset is 0) and offsets that put every element of the tile at its own place inside the allocation.
-pub(super) fn check_layout(
-    k: &KernelFn,
-    place: &Place,
-    layout: &OperandLayout,
-    rows: usize,
+/// The leading and stride byte offsets of a `Canonical` layout: a multiple of 16, nonzero, within the descriptor's 14-bit field.
+fn check_descriptor_offsets(
+    major: Major,
+    swizzle: Swizzle,
+    (lbo, sbo): (Option<u32>, u32),
     max_lbo: u32,
-    elem_bytes: usize,
 ) -> Result<(), &'static str> {
-    let OperandLayout::Canonical {
-        major,
-        swizzle,
-        lbo,
-        sbo,
-    } = *layout
-    else {
-        return Ok(());
-    };
     // the leading offset is "not used, assumed to be 1" for a swizzled K-major operand (so it must be absent); every
     // other layout needs it
     let swizzled = swizzle != Swizzle::None;
@@ -102,6 +88,54 @@ pub(super) fn check_layout(
             );
         }
     }
+    Ok(())
+}
+
+/// Every element of the tile lands inside the allocation (`len` elements, the tile starting at `start`) and no two share a place.
+fn check_tile_offsets(
+    layout: &OperandLayout,
+    (rows, elem_bytes): (usize, usize),
+    (start, len): (usize, usize),
+) -> Result<(), &'static str> {
+    let mut seen = std::collections::HashSet::new();
+    for mn in 0..rows {
+        for kk in 0..(32 / elem_bytes) {
+            let Some(off) = layout.element_offset_sized(mn, kk, elem_bytes) else {
+                return Err("an operand layout with no element offset");
+            };
+            if start + off >= len {
+                return Err("an operand layout that leaves the allocation");
+            }
+            if !seen.insert(off) {
+                return Err("an operand layout that puts two elements of the tile at one place");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Check how a `Wgmma` tile of `rows` rows is laid out. A `Canonical` layout is what an emitter lowers to a descriptor,
+/// so it must be one: no swizzle (the others are not built), byte offsets the descriptor can carry (multiples of 16,
+/// at most `MAX_DESCRIPTOR_OFFSET`), a start the descriptor can name (a constant, 16-byte aligned, so the descriptor's
+/// base offset is 0) and offsets that put every element of the tile at its own place inside the allocation.
+pub(super) fn check_layout(
+    k: &KernelFn,
+    place: &Place,
+    layout: &OperandLayout,
+    rows: usize,
+    max_lbo: u32,
+    elem_bytes: usize,
+) -> Result<(), &'static str> {
+    let OperandLayout::Canonical {
+        major,
+        swizzle,
+        lbo,
+        sbo,
+    } = *layout
+    else {
+        return Ok(());
+    };
+    check_descriptor_offsets(major, swizzle, (lbo, sbo), max_lbo)?;
     let Place::Alloc { alloc, index } = place else {
         return Err("a tile that is not a Shared allocation place");
     };
@@ -122,21 +156,7 @@ pub(super) fn check_layout(
     let Some(Extent::Static(len)) = k.allocs.get(*alloc as usize).map(|a| a.extent) else {
         return Err("a Canonical operand layout on an allocation without a static extent");
     };
-    let mut seen = std::collections::HashSet::new();
-    for mn in 0..rows {
-        for kk in 0..(32 / elem_bytes) {
-            let Some(off) = layout.element_offset_sized(mn, kk, elem_bytes) else {
-                return Err("an operand layout with no element offset");
-            };
-            if start + off >= len as usize {
-                return Err("an operand layout that leaves the allocation");
-            }
-            if !seen.insert(off) {
-                return Err("an operand layout that puts two elements of the tile at one place");
-            }
-        }
-    }
-    Ok(())
+    check_tile_offsets(layout, (rows, elem_bytes), (start, len as usize))
 }
 
 /// Whether `layout` is a transposed (MN-major) one.
