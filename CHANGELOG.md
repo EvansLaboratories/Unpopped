@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.40` — refactor
+
+Smaller window plan code (U39 slice Z): the `Im2Col` oracle reads its geometry from an `Im2ColDims` value, and `validate_im2col` hands its operand and geometry assertions to `assert_im2col_operands` and `assert_im2col_geometry`. No behaviour change; the assertion messages are unchanged.
+
+---
+
 ## `0.166.39` — refactor
 
 Smaller kernel checks (U39 slice Y): `check_async` hands its size, hint and destination checks to `check_async_size` and `check_shared_dst`; `check_matrix` hands its per-lane element count and fragment checks to `elements_per_lane` and `check_fragment`. No behaviour change.
