@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.60` — refactor: smaller output-shape derivation (U39 slice AS)
+
+The output-shape derivation takes one small function per access kind (gather, reduction, contraction, window, im2col). Behaviour is unchanged.
+
+---
+
 ## `0.166.59` — refactor: smaller scan and row-reduce plan checks (U39 slice AR)
 
 The scan and row-reduce plan checks are split by what they check (dtype, axis, operand roles, expressions). Every refusal and its text are unchanged.
