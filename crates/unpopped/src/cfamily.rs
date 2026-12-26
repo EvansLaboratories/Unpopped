@@ -457,7 +457,7 @@ static unsigned char unpopped_f8e5m2_store(float x) {
 ///
 /// The encoder searches the 127 non-NaN magnitude patterns for the nearest,
 /// ties-to-even, rather than manipulating exponent bits. Bit-twiddling rounders
-/// are where FP8 conversion bugs live, and this is the *reference* backend — the
+/// are harder to check, and this is the *reference* backend — the
 /// one an independent implementation is checked against. A reader can verify a
 /// search by inspection; they cannot verify a shift-and-mask rounder that way.
 /// A performance-shaped emitter should do better and prove it against this.
@@ -546,8 +546,8 @@ static void unpopped_b1_store(unsigned char* p, long long i, int v) {
 /// The packing is KISS's, not a choice made here (§6.1, normative per §6.0-0001):
 /// `i4`/`u4` pack two per byte with the LOW nibble at the even index, `b1` packs
 /// eight with the LSB at the lowest logical index. `i4` sign-extends on read;
-/// `u4` and `b1` zero-extend. Both halves of that — the order and the extension —
-/// produce a plausible wrong answer rather than a crash when guessed.
+/// `u4` and `b1` zero-extend. Both halves of that, the order and the extension,
+/// must be stated, not guessed.
 ///
 /// # The store is a read-modify-write, and that bounds which backends may use it
 ///
@@ -658,7 +658,7 @@ static unpopped_c128 unpopped_c128_div(unpopped_c128 a, unpopped_c128 b) {
 /// `_FCmulcc` — and rejects `float _Complex` outright (measured: `error C2440:
 /// cannot convert from 'int' to '_Fcomplex'`). Clang and GCC do implement it. So
 /// `_Complex` is not portable C, it is *portable-except-MSVC* C, and using it
-/// would put a `#if defined(_MSC_VER)` fork in a module whose whole claim is
+/// would put a `#if defined(_MSC_VER)` fork in a module whose purpose is
 /// neutrality.
 ///
 /// A plain struct with our own arithmetic compiles identically everywhere, needs
