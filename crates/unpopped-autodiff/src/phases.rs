@@ -6,8 +6,8 @@
 //! element with an atomic, since several threads read one element. That is sound when no phase both stores and loads the
 //! allocation, and the thread whose own element it is does every store:
 //!
-//! - every store to a float `Shared` or `Global` allocation is at the index `threadIdx.x`, so no two threads store one
-//!   element;
+//! - every store to a float `Shared` or `Global` allocation is at `threadIdx.x`, or that times a nonzero constant plus a
+//!   constant, so no two threads store one element;
 //! - no phase both loads and stores the allocation, so a barrier lies between a load and a later overwrite of the
 //!   element it read (an overwrite needs no tape: a load puts the value in a local, which the reverse sweep reads, and the
 //!   adjoint of an element is zeroed at the store, between the additions of the phases either side of it);
@@ -74,10 +74,10 @@ fn visit(k: &KernelFn, s: &Stmt, phase: usize, seen: &mut [Phases]) -> Result<()
             place: Place::Alloc { alloc, index },
             ..
         } if shared_float(k, *alloc) => {
-            if *index != E::Exec(ExecId::ThreadIdx(0)) {
+            if !owned_index(index) {
                 let name = &k.allocs[*alloc as usize].name;
                 return Err(unsupported(format!(
-                    "reverse mode of a store to the allocation `{name}` at an index other than `threadIdx.x`"
+                    "reverse mode of a store to the allocation `{name}` at an index other than `threadIdx.x` times a nonzero constant plus a constant"
                 )));
             }
             let p = &mut seen[*alloc as usize];
@@ -107,6 +107,23 @@ fn visit_block(
     seen: &mut [Phases],
 ) -> Result<(), AutodiffError> {
     b.0.iter().try_for_each(|s| visit(k, s, phase, seen))
+}
+
+/// Whether `e` names one element per thread of the one-dimensional block: `threadIdx.x`, or that times a nonzero integer
+/// constant, plus an integer constant. Two threads then never store one element (the store traps if the index leaves the
+/// allocation).
+fn owned_index(e: &E) -> bool {
+    let tid = |x: &E| *x == E::Exec(ExecId::ThreadIdx(0));
+    let konst = |x: &E| matches!(x, E::ConstInt(..));
+    match e {
+        e if tid(e) => true,
+        E::Mul(a, b) => {
+            let nonzero = |x: &E| matches!(x, E::ConstInt(c, _) if *c != 0);
+            (tid(a) && nonzero(b)) || (nonzero(a) && tid(b))
+        }
+        E::Add(a, b) => (owned_index(a) && konst(b)) || (konst(a) && owned_index(b)),
+        _ => false,
+    }
 }
 
 /// Whether allocation `alloc` is a `Shared` or `Global` one of float elements, the ones whose adjoint the threads share.
