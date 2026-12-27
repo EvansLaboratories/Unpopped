@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.73` — refactor: smaller qualified-admissibility plan check (U39 slice BB)
+
+The qualified-admissibility check hands its form check and its per-node check to named functions. Every refusal and its text are unchanged.
+
+---
+
 ## `0.166.72` — test
 
 Conformance round 31: a mutation pass over the struct-pointer local lifts (`struct_pointer_local` and `layout_struct_read` in `layout_structs.rs`, `struct_pointer_declaration` in `layouts.rs`; #961). 19 mutants; the existing suites killed 9. The new `kernel_body_struct_pointer_decl_edges` test file kills 5 more: the offset is fixed where the pointer is declared, a pointer declared in a loop body stays in the loop's scope (and shadows an outer one only inside it), a pointer to a pointer or an array declarator declines by the rule's own words, and a pointer initialised from a non-pointer declines by name. Four survivors are judged equivalent, not proven: the lane count of the declared pointer is never read on the layout route, a flush before the offset is pinned has nothing pending there, a laid-out field of count 0 is refused by the layout check, and an element with a side effect already declines before the read.
