@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.74` — refactor: smaller oracle pointer-set step (U39 slice BC)
+
+The oracle pointer-set step takes one small method per pointer form that needs more than a line (byte view, entry pointer array, peer, kernel pointer array). Every trap and its text are unchanged.
+
+---
+
 ## `0.166.73` — refactor: smaller qualified-admissibility plan check (U39 slice BB)
 
 The qualified-admissibility check hands its form check and its per-node check to named functions. Every refusal and its text are unchanged.
