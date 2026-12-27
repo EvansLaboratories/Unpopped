@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.167.7` — test
+
+Conformance round 46: a mutation pass over assignment through a call that returns a reference in `kernel_body/ref_call.rs` (U19). 16 mutants (one, moving a declaration, is a no-op); the existing suites killed 7, and the new `kernel_body_ref_call_edges.rs` (4 tests: a functor call stores to the returned element, with `=`, `+=`, `-=`, `*=` and `<<=`, two instances and a commented body; the right side runs before the call's arguments; a body that is not one `return` declines by name, including one with dead code after the return and one with no return) kills 3 more (10/16). The 6 survivors are judged equivalent or unreachable, not proven: the recursion guards (the walker's inlining depth stops a recursive body first), the push of the callee name, the identifier check on the callee (a non-identifier fails the symbol lookup), the name used in a message, and the reordered declaration.
+
+---
+
 ## `0.167.6` — test
 
 Conformance round 45: a mutation pass over template deduction from a vector argument in `kernel_body/deduce_vector.rs` (U19). 16 mutants (1 does not compile); the existing suites killed none of the 15, and the new `kernel_body_deduce_vector_edges.rs` (3 tests: two arguments of one vector type deduce it, for the float, int, uint and half vectors of 2 and 4 lanes from a local, a vector-pointer element, an array element and a `make_` call; two of different vector types conflict by name; a scalar pointer element is not a vector) kills 7 (7/15). The 8 survivors are judged equivalent or unreachable, not proven: the double and bfloat16 spellings (no vector of them lifts under an F32 compute type), the allocation and element symbol arms and the identifier filter on a subscript base (reached through the same spelling by another route), and the pointer lane and struct guards (a scalar or struct pointer element deduces the same spelling elsewhere).
