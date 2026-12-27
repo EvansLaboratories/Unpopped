@@ -50,25 +50,225 @@ fn check_int(k: &KernelFn, e: &crate::ir::ScalarExpr, sc: &Scope) -> Result<(), 
     }
 }
 
-fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+/// The integer `.kind::i8` and `.kind::ti16` forms: no negate bit, no transposed operand, and the N step of the kind.
+fn check_mma_int_form(st: &Stmt, ti16: bool) -> Result<(), KernelError> {
     let Stmt::Tcgen05Mma {
         n,
+        m,
+        negate_a,
+        negate_b,
+        a_layout,
+        b_layout,
+        ..
+    } = st
+    else {
+        unreachable!("check_mma_int_form is called for a Tcgen05Mma");
+    };
+    // the same tables: no negate bit for `.kind::i8`, and a `dtype` of `S32` only; N steps by 16 above 32
+    if *negate_a || *negate_b {
+        return Err(refuse("a negated integer operand"));
+    }
+    if is_mn_major(a_layout) || is_mn_major(b_layout) {
+        return Err(refuse("a transposed (MN-major) integer operand"));
+    }
+    if !ti16 && *n > 32 && *n % 16 != 0 {
+        return Err(refuse("an integer n above 32 that is not a multiple of 16"));
+    }
+    // M = 128 steps N by 16 for `.kind::ti16`; M = 64 steps it by 8 (the general rule above)
+    if ti16 && *m == 128 && *n % 16 != 0 {
+        return Err(refuse(
+            "an s1z4m11 n at m = 128 that is not a multiple of 16",
+        ));
+    }
+    Ok(())
+}
+
+/// A 4-bit tile is bytes: its layout is the canonical row-major one.
+fn check_mma_fp4_layout(st: &Stmt, bt: ElementKind) -> Result<(), KernelError> {
+    let Stmt::Tcgen05Mma {
+        ab,
+        a_layout,
+        b_layout,
+        ..
+    } = st
+    else {
+        unreachable!("check_mma_fp4_layout is called for a Tcgen05Mma");
+    };
+    let fp4 = |t: ElementKind| t == ElementKind::F4E2M1;
+    // an FP4 tile is bytes: 16-byte slots of 16 elements (U8 Shared, filled by `CopyUnpack`), row-major, oracle only
+    if (fp4(*ab) && *a_layout != OperandLayout::RowMajor)
+        || (fp4(bt) && *b_layout != OperandLayout::RowMajor)
+    {
+        return Err(refuse(
+            "a canonical layout for a 4-bit tile (no second source for a 16-byte slot inside a core matrix)",
+        ));
+    }
+    Ok(())
+}
+
+/// The accumulator type against the tensor-memory cell it lands in.
+fn check_mma_acc(k: &KernelFn, st: &Stmt, int: bool) -> Result<(), KernelError> {
+    let Stmt::Tcgen05Mma { acc, d, .. } = st else {
+        unreachable!("check_mma_acc is called for a Tcgen05Mma");
+    };
+    // dtype F32 (a 32-bit float cell) or F16 (a 32-bit word whose low 16 bits are the element: PTX 9.7.18.10.5)
+    let cell = check_tmem(k, *d)?;
+    let acc_ok = match *acc {
+        ElementKind::F32 => !int && cell == ElementKind::F32,
+        ElementKind::F16 => !int && cell == ElementKind::U32,
+        ElementKind::I32 => int && cell == ElementKind::I32,
+        _ => false,
+    };
+    if !acc_ok {
+        return Err(refuse(
+            "an accumulator that is not f32 (F32 tensor memory) or f16 (U32 tensor memory words), or i32 (I32 tensor memory) for integer inputs",
+        ));
+    }
+    Ok(())
+}
+
+/// The A operand (from tensor memory or a Shared tile) and the B tile.
+fn check_mma_tiles(
+    k: &KernelFn,
+    st: &Stmt,
+    sc: &Scope,
+    bt: ElementKind,
+) -> Result<(), KernelError> {
+    let Stmt::Tcgen05Mma {
         ab,
         acc,
         a,
         b,
-        d,
+        a_layout,
+        m,
+        d_lane,
+        block_scale,
+        a_tmem,
+        ..
+    } = st
+    else {
+        unreachable!("check_mma_tiles is called for a Tcgen05Mma");
+    };
+    let fp4 = |t: ElementKind| t == ElementKind::F4E2M1;
+    let tile_ty = |t: ElementKind| if fp4(t) { ElementKind::U8 } else { t };
+    if let Some(t) = a_tmem {
+        check_a_tmem(
+            k,
+            t,
+            (*ab, *acc, *m, *d_lane),
+            (a, a_layout, block_scale.is_some()),
+            sc,
+        )?;
+    } else {
+        check_tile(k, a, tile_ty(*ab), sc)
+            .map_err(|_| refuse("an A tile that is not a Shared place of the input type"))?;
+    }
+    check_tile(k, b, tile_ty(bt), sc)
+        .map_err(|_| refuse("a B tile that is not a Shared place of the input type"))?;
+    Ok(())
+}
+
+/// The block-scale part of a tcgen05 MMA, when it has one.
+fn check_mma_block_scale(
+    k: &KernelFn,
+    st: &Stmt,
+    sc: &Scope,
+    bt: ElementKind,
+) -> Result<(), KernelError> {
+    let Stmt::Tcgen05Mma {
+        ab,
+        acc,
+        a_layout,
+        b_layout,
+        m,
+        negate_a,
+        negate_b,
+        block_scale,
+        ..
+    } = st
+    else {
+        unreachable!("check_mma_block_scale is called for a Tcgen05Mma");
+    };
+    if let Some(bs) = block_scale {
+        check_block_scale(
+            k,
+            bs,
+            (*ab, bt),
+            (*acc, *m, *negate_a || *negate_b, a_layout, b_layout),
+            sc,
+        )?;
+    }
+    Ok(())
+}
+
+/// The M and lane alignment, the operand layouts, the scalar operands and the block-scale part.
+fn check_mma_geometry(
+    k: &KernelFn,
+    st: &Stmt,
+    sc: &Scope,
+    bt: ElementKind,
+) -> Result<(), KernelError> {
+    let Stmt::Tcgen05Mma {
+        n,
+        ab,
+        a,
+        b,
         d_col,
         scale_d,
         a_layout,
         b_layout,
         m,
         d_lane,
-        b_ty,
-        negate_a,
-        negate_b,
-        block_scale,
         a_tmem,
+        ..
+    } = st
+    else {
+        unreachable!("check_mma_geometry is called for a Tcgen05Mma");
+    };
+    let half = |t: ElementKind| matches!(t, ElementKind::F16 | ElementKind::Bf16);
+    let bytes = |t: ElementKind| match t {
+        t if half(t) || t == ElementKind::S1Z4M11 => 2,
+        ElementKind::F32 => 4,
+        _ => 1,
+    };
+    // the tcgen05 descriptor's leading field is 15 bits (PTX ISA 9.5 9.7.18.4.1): twice the wgmma range
+    let max_lbo = 2 * MAX_DESCRIPTOR_OFFSET + 16;
+    // PTX ISA 9.5 9.7.18.10.5: M = 64 (non-.ws, cta_group::1: Layout F, lane alignment 0 or 16) or M = 128 (Layout D)
+    if !matches!((*m, *d_lane), (128, 0) | (64, 0 | 16)) {
+        return Err(refuse(
+            "an m other than 128 (d_lane 0) or 64 (d_lane 0 or 16)",
+        ));
+    }
+    if a_tmem.is_none() {
+        check_layout(k, a, a_layout, *m as usize, max_lbo, bytes(*ab)).map_err(refuse)?;
+    }
+    check_layout(k, b, b_layout, *n as usize, max_lbo, bytes(bt)).map_err(refuse)?;
+    check_int(k, d_col, sc)?;
+    check_int(k, scale_d, sc)?;
+    check_mma_block_scale(k, st, sc, bt)
+}
+
+/// The tiles, the accumulator, the layouts and the block-scale part of a tcgen05 MMA, once its input types are known.
+fn check_mma_operands(
+    k: &KernelFn,
+    st: &Stmt,
+    sc: &Scope,
+    (int, bt): (bool, ElementKind),
+) -> Result<(), KernelError> {
+    check_mma_fp4_layout(st, bt)?;
+    check_mma_acc(k, st, int)?;
+    check_mma_tiles(k, st, sc, bt)?;
+    check_mma_geometry(k, st, sc, bt)
+}
+
+fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::Tcgen05Mma {
+        n,
+        ab,
+        acc,
+        a_layout,
+        b_layout,
+        b_ty,
         ..
     } = st
     else {
@@ -105,95 +305,10 @@ fn check_mma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     if tf32 && *acc != ElementKind::F32 {
         return Err(refuse("a tf32 product with an accumulator other than f32"));
     }
-    // the same tables: no negate bit for `.kind::i8`, and a `dtype` of `S32` only; N steps by 16 above 32
     if int {
-        let Stmt::Tcgen05Mma {
-            negate_a, negate_b, ..
-        } = st
-        else {
-            unreachable!("matched above");
-        };
-        if *negate_a || *negate_b {
-            return Err(refuse("a negated integer operand"));
-        }
-        if is_mn_major(a_layout) || is_mn_major(b_layout) {
-            return Err(refuse("a transposed (MN-major) integer operand"));
-        }
-        if !ti16 && *n > 32 && *n % 16 != 0 {
-            return Err(refuse("an integer n above 32 that is not a multiple of 16"));
-        }
-        // M = 128 steps N by 16 for `.kind::ti16`; M = 64 steps it by 8 (the general rule above)
-        if ti16 && *m == 128 && *n % 16 != 0 {
-            return Err(refuse(
-                "an s1z4m11 n at m = 128 that is not a multiple of 16",
-            ));
-        }
+        check_mma_int_form(st, ti16)?;
     }
-    let bytes = |t: ElementKind| match t {
-        t if half(t) || t == ElementKind::S1Z4M11 => 2,
-        ElementKind::F32 => 4,
-        _ => 1,
-    };
-    // an FP4 tile is bytes: 16-byte slots of 16 elements (U8 Shared, filled by `CopyUnpack`), row-major, oracle only
-    if (fp4(*ab) && *a_layout != OperandLayout::RowMajor)
-        || (fp4(bt) && *b_layout != OperandLayout::RowMajor)
-    {
-        return Err(refuse(
-            "a canonical layout for a 4-bit tile (no second source for a 16-byte slot inside a core matrix)",
-        ));
-    }
-    let tile_ty = |t: ElementKind| if fp4(t) { ElementKind::U8 } else { t };
-    // dtype F32 (a 32-bit float cell) or F16 (a 32-bit word whose low 16 bits are the element: PTX 9.7.18.10.5)
-    let cell = check_tmem(k, *d)?;
-    let acc_ok = match *acc {
-        ElementKind::F32 => !int && cell == ElementKind::F32,
-        ElementKind::F16 => !int && cell == ElementKind::U32,
-        ElementKind::I32 => int && cell == ElementKind::I32,
-        _ => false,
-    };
-    if !acc_ok {
-        return Err(refuse(
-            "an accumulator that is not f32 (F32 tensor memory) or f16 (U32 tensor memory words), or i32 (I32 tensor memory) for integer inputs",
-        ));
-    }
-    if let Some(t) = a_tmem {
-        check_a_tmem(
-            k,
-            t,
-            (*ab, *acc, *m, *d_lane),
-            (a, a_layout, block_scale.is_some()),
-            sc,
-        )?;
-    } else {
-        check_tile(k, a, tile_ty(*ab), sc)
-            .map_err(|_| refuse("an A tile that is not a Shared place of the input type"))?;
-    }
-    check_tile(k, b, tile_ty(bt), sc)
-        .map_err(|_| refuse("a B tile that is not a Shared place of the input type"))?;
-    // the tcgen05 descriptor's leading field is 15 bits (PTX ISA 9.5 9.7.18.4.1): twice the wgmma range
-    let max_lbo = 2 * MAX_DESCRIPTOR_OFFSET + 16;
-    // PTX ISA 9.5 9.7.18.10.5: M = 64 (non-.ws, cta_group::1: Layout F, lane alignment 0 or 16) or M = 128 (Layout D)
-    if !matches!((*m, *d_lane), (128, 0) | (64, 0 | 16)) {
-        return Err(refuse(
-            "an m other than 128 (d_lane 0) or 64 (d_lane 0 or 16)",
-        ));
-    }
-    if a_tmem.is_none() {
-        check_layout(k, a, a_layout, *m as usize, max_lbo, bytes(*ab)).map_err(refuse)?;
-    }
-    check_layout(k, b, b_layout, *n as usize, max_lbo, bytes(bt)).map_err(refuse)?;
-    check_int(k, d_col, sc)?;
-    check_int(k, scale_d, sc)?;
-    if let Some(bs) = block_scale {
-        check_block_scale(
-            k,
-            bs,
-            (*ab, bt),
-            (*acc, *m, *negate_a || *negate_b, a_layout, b_layout),
-            sc,
-        )?;
-    }
-    Ok(())
+    check_mma_operands(k, st, sc, (int, bt))
 }
 
 /// `A` from tensor memory (`[a-tmem]`): the dense one-block `.kind::f16` form only, see [`crate::kernel::Tcgen05ATmem`].
