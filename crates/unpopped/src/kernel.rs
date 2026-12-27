@@ -3340,7 +3340,7 @@ pub enum Stmt {
     /// `U32`, `I32`; `Inc` and `Dec` take `U32`; `And`, `Or` and `Xor` take 32-bit integers.
     ///
     /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
-    /// emulation. Not modelled: the `.vec` and `.b128` forms. The release forms into global memory are [`Stmt::ReleaseAsyncGlobal`].
+    /// emulation. `value` may be a packed value of the destination's element type, stored to that many consecutive elements: two lanes of a 32- or 64-bit element (`.v2`), four of a 32-bit element (`.v4`), or any lanes that make 128 bits (`.b128`; PTX ISA 9.5 9.7.10.12, `.b128` from PTX 9.2). The destination must be aligned to the whole vector (PTX leaves a misaligned one undefined; the index is a run-time value, so the checker cannot see it), and the barrier receives the vector's size in bytes. A combine (`op`) takes one element only: `red.async` has no vector form. The release forms into global memory are [`Stmt::ReleaseAsyncGlobal`].
     StoreAsyncCluster {
         /// The destination element: a [`Place::ClusterPeer`].
         dst: Place,
