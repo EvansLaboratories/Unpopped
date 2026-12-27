@@ -720,21 +720,10 @@ fn coord_to_lin(coord: &[usize], shape: &[usize]) -> usize {
     idx
 }
 
-/// The emitter's documented int-reduction fold (see the section doc above for
-/// why this doesn't ride `crate::oracle::evaluate`): fold `axes` of `data`
-/// (shaped `shape`) with `monoid`, seeded at the KISS-OPS-6.11-0002 monoid
-/// identity (sum=0, prod=1, max=dtype-min, min=dtype-max — so an EMPTY
-/// reduced extent yields the identity untouched), accumulating UNWRAPPED in
-/// `i128` end-to-end (no intermediate width truncation).
-fn emitter_reduce_int(
-    data: &[i128],
-    shape: &[usize],
-    axes: &[usize],
-    monoid: Monoid,
-    dtype: ElementKind,
-) -> Vec<i128> {
+/// The identity of an integer fold: 0 for a sum, 1 for a product, the type's minimum for a max and its maximum for a min.
+fn int_identity(monoid: Monoid, dtype: ElementKind) -> i128 {
     let (bits, signed) = int_width(dtype);
-    let ident = match monoid {
+    match monoid {
         Monoid::Sum => 0i128,
         Monoid::Prod => 1i128,
         Monoid::Max => {
@@ -754,7 +743,46 @@ fn emitter_reduce_int(
         // `Monoid` is `#[non_exhaustive]` since kiss-ref 0.4.0: a monoid this
         // reference does not know must fail loudly, never fold as something else.
         other => panic!("emitter_reduce_int: unhandled monoid {other:?}"),
-    };
+    }
+}
+
+/// One fold step of an integer reduction, unwrapped.
+fn fold_int(monoid: Monoid, acc: i128, x: i128) -> i128 {
+    match monoid {
+        Monoid::Sum => acc + x,
+        Monoid::Prod => acc * x,
+        Monoid::Max => {
+            if x > acc {
+                x
+            } else {
+                acc
+            }
+        }
+        Monoid::Min => {
+            if x < acc {
+                x
+            } else {
+                acc
+            }
+        }
+        other => panic!("emitter_reduce_int: unhandled monoid {other:?}"),
+    }
+}
+
+/// The emitter's documented int-reduction fold (see the section doc above for
+/// why this doesn't ride `crate::oracle::evaluate`): fold `axes` of `data`
+/// (shaped `shape`) with `monoid`, seeded at the KISS-OPS-6.11-0002 monoid
+/// identity (sum=0, prod=1, max=dtype-min, min=dtype-max — so an EMPTY
+/// reduced extent yields the identity untouched), accumulating UNWRAPPED in
+/// `i128` end-to-end (no intermediate width truncation).
+fn emitter_reduce_int(
+    data: &[i128],
+    shape: &[usize],
+    axes: &[usize],
+    monoid: Monoid,
+    dtype: ElementKind,
+) -> Vec<i128> {
+    let ident = int_identity(monoid, dtype);
 
     let rank = shape.len();
     let mut is_reduced = vec![false; rank];
@@ -786,25 +814,7 @@ fn emitter_reduce_int(
                 coord[a] = rc[j];
             }
             let x = data[coord_to_lin(&coord, shape)];
-            acc = match monoid {
-                Monoid::Sum => acc + x,
-                Monoid::Prod => acc * x,
-                Monoid::Max => {
-                    if x > acc {
-                        x
-                    } else {
-                        acc
-                    }
-                }
-                Monoid::Min => {
-                    if x < acc {
-                        x
-                    } else {
-                        acc
-                    }
-                }
-                other => panic!("emitter_reduce_int: unhandled monoid {other:?}"),
-            };
+            acc = fold_int(monoid, acc, x);
         }
         out.push(acc);
     }
