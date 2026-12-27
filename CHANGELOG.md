@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.78` — refactor: smaller collective kernel check (U39 slice BF)
+
+The collective check hands its scope check and its value check to named functions. The result-type match stays whole, and every refusal and its text is unchanged.
+
+---
+
 ## `0.166.77` — test
 
 Conformance round 32: a mutation pass over the oracle's integer index evaluation (`eval_int_op`, `int_val` and the `CoordInt` / `ConstInt` leaves in `oracle/expr_eval.rs`, #941). 18 mutants; the existing suites killed 5. The new `integer_index_edges` test file kills 9 more, at 1- and 2-byte widths and I32: `Min` and `Max` and each of the six comparisons are read through a `Select` so a swap changes a stored value, a narrow `CoordInt` is compared before any store can wrap it again (300 is 44 at U8, 200 is -56 at I8), a float `Select` condition is rounded to the compute dtype first, and a wrapped narrow sum compares as its wrapped value. Four survivors are judged equivalent, not proven: the type tag of an in-range `ConstInt` is never read back, a raw integer condition is zero exactly when its bits are, an unmasked `int_val` is masked again where it is read, and the compute-dtype wrap in `arith` is masked again at the store.
