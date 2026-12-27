@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.99` — test
+
+Conformance round 41: a mutation pass over the file-scope constant arrays in `kernel_body/global_arrays.rs` (U19). 14 mutants (1 does not compile); the existing suites killed 5 of 13, and the new `kernel_body_global_arrays_edges.rs` (2 tests: an array whose initialiser cannot be built leaves the next array intact, with its own element type and without a stale boolean mark) kills 2 more (7/13). The 6 survivors are judged equivalent or unreachable, not proven: the launch requirement (every lift here has one), the allocation and hoisted-statement rollback (a failed build leaves nothing a later read can see), the array-kind and initialiser checks (a scalar or an uninitialised declarator fails the array build anyway) and the flush after a build with nothing pending.
+
+---
+
 ## `0.166.98` — test
 
 Conformance round 40: a mutation pass over explicit template calls in `kernel_body/explicit_call.rs` (U19). 15 mutants (2 do not compile); the existing suites killed 1 of 13, and the new `kernel_body_explicit_call_edges.rs` (3 tests: a namespace and spaces in the written name; a struct bound to a type parameter supplies its static members, and a second call does not see the first call's binding; an undefined template declines) kills 4 more (5/13). The 8 survivors are judged equivalent or unreachable, not proven: the struct-member binding survives any change to how its key is matched because a source's statics have unique short names, and the `<` guard, the `template_function` kind check and the argument trim are each repeated by an earlier check or by the parser.
