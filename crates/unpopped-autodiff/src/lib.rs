@@ -303,9 +303,19 @@ impl Tangents {
                 self.store(place, value, Some(mask), out)?;
             }
             Stmt::Collective {
-                kind: CollectiveKind::Reduce(ReduceOp::Sum),
+                kind:
+                    CollectiveKind::Reduce(ReduceOp::Sum)
+                    | CollectiveKind::Scan {
+                        op: ReduceOp::Sum, ..
+                    }
+                    | CollectiveKind::Broadcast { .. }
+                    | CollectiveKind::Shuffle { .. },
                 ..
-            } => self.sum_reduction(s, out)?,
+            } => self.linear_collective(s, out)?,
+            Stmt::Collective { kind, .. } => {
+                let what = format!("the collective {kind:?}");
+                return Err(AutodiffError::Unsupported(what));
+            }
             // These are replaced by their derivative rather than preceded by it.
             Stmt::If { .. }
             | Stmt::For { .. }
@@ -363,8 +373,10 @@ impl Tangents {
         Ok(s)
     }
 
-    /// The sum of the tangents: the derivative of a sum reduction over the same group.
-    fn sum_reduction(&self, s: &Stmt, out: &mut Vec<Stmt>) -> Result<(), AutodiffError> {
+    /// The same collective over the tangents. A sum reduction, a sum scan (inclusive or exclusive), a broadcast and a
+    /// shuffle each give a lane a sum or a copy of values the lanes contributed, so a result is linear in them: its
+    /// tangent is that sum or copy of their tangents. The lane operand of a broadcast or a shuffle is not differentiated.
+    fn linear_collective(&self, s: &Stmt, out: &mut Vec<Stmt>) -> Result<(), AutodiffError> {
         let mut tangent = s.clone();
         let Stmt::Collective { value, result, .. } = &mut tangent else {
             return Ok(());
