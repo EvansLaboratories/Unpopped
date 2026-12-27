@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.167.9` — test
+
+Conformance round 48: a mutation pass over `auto` return deduction in `kernel_body/auto_return.rs` (U77). 22 mutants; the existing suite killed 11, and the new `kernel_body_auto_return_edges.rs` (6 tests: every integer width the deduction names; mixed operands take the arithmetic type; a nameless parameter is skipped without hiding the next one; a comment where the value should be counts as no value; a lambda inside keeps its own return type; a bare `return;` among valued ones declines) kills 7 more (18/22). The 4 survivors are judged equivalent or unreachable, not proven: the `f64` spelling (no double lifts under an F32 compute type), the empty-values guard (a `return;` already fails the walk first), the void-return arm for the same reason, and the pointer-declarator filter on a parameter (its name would carry the star and never match an identifier).
+
+---
+
 ## `0.167.8` — test
 
 Conformance round 47: a mutation pass over the half-precision atomic helper recogniser in `kernel_body/half_atomic.rs` (U19). 15 mutants; the existing suites killed 10, and the new `kernel_body_half_atomic_edges.rs` (4 tests: comments of every awkward shape and white space written into either helper still lift as the one atomic add; a comment before the parameters or after the last brace is dropped; near misses of either helper, and a changed constant hidden behind a comment, are not recognised) kills 4 more (14/15). The one survivor is judged equivalent, not proven: replacing the guarded `let ... else` on the callee's parameters and body with unwraps cannot change a call that reaches here, because the caller only passes a function definition.
