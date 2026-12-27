@@ -3,16 +3,19 @@
 //!
 //! A kernel's own body may hold a `Barrier` at its top level, which splits it into phases. Reverse mode then runs the
 //! phases backwards with the same barriers between them, and adds to the adjoint of a `Shared` or `Global` allocation
-//! element with an atomic, since several threads read one element. That is sound when the allocation is **stored in
-//! earlier phases than it is read**, by the thread whose own element it is:
+//! element with an atomic, since several threads read one element. That is sound when no phase both stores and loads the
+//! allocation, and the thread whose own element it is does every store:
 //!
 //! - every store to a float `Shared` or `Global` allocation is at the index `threadIdx.x`, so no two threads store one
 //!   element;
-//! - every phase that loads the allocation is later than every phase that stores it, so nothing is overwritten after it
-//!   is read, and no forward value is lost;
+//! - no phase both loads and stores the allocation, so a barrier lies between a load and a later overwrite of the
+//!   element it read (an overwrite needs no tape: a load puts the value in a local, which the reverse sweep reads, and the
+//!   adjoint of an element is zeroed at the store, between the additions of the phases either side of it);
 //! - the launch is one block of a one-dimensional shape, so `threadIdx.x` names a thread.
 //!
 //! Anything else is refused by name, with the allocation that breaks it.
+
+use std::collections::BTreeSet;
 
 use unpopped::exec::{ExecId, MemorySpace};
 use unpopped::ir::ScalarExpr as E;
@@ -24,10 +27,10 @@ use crate::reverse::unsupported;
 /// What one allocation's accesses are, by phase.
 #[derive(Default, Clone)]
 struct Phases {
-    /// The latest phase that stores it.
-    last_store: Option<usize>,
-    /// The earliest phase that loads it.
-    first_load: Option<usize>,
+    /// The phases that store it.
+    stores: BTreeSet<usize>,
+    /// The phases that load it.
+    loads: BTreeSet<usize>,
 }
 
 /// Refuse a kernel whose barriers are not in the shape described above. A kernel with no barrier passes.
@@ -54,14 +57,11 @@ pub(crate) fn check(k: &KernelFn) -> Result<(), AutodiffError> {
         }
     }
     for (i, p) in seen.iter().enumerate() {
-        let (Some(store), Some(load)) = (p.last_store, p.first_load) else {
-            continue;
-        };
-        if load <= store {
+        if let Some(phase) = p.stores.intersection(&p.loads).next() {
             let name = &k.allocs[i].name;
             return Err(unsupported(format!(
-                "reverse mode of the allocation `{name}`, which is loaded in phase {load} and stored in phase {store} \
-                 (a barrier-uniform kernel stores it in earlier phases than it loads it)"
+                "reverse mode of the allocation `{name}`, which is both loaded and stored in phase {phase} \
+                 (a barrier-uniform kernel keeps the loads and the stores of an allocation in different phases)"
             )));
         }
     }
@@ -81,14 +81,14 @@ fn visit(k: &KernelFn, s: &Stmt, phase: usize, seen: &mut [Phases]) -> Result<()
                 )));
             }
             let p = &mut seen[*alloc as usize];
-            p.last_store = Some(p.last_store.map_or(phase, |old| old.max(phase)));
+            p.stores.insert(phase);
         }
         Stmt::Load {
             place: Place::Alloc { alloc, .. },
             ..
         } if shared_float(k, *alloc) => {
             let p = &mut seen[*alloc as usize];
-            p.first_load = Some(p.first_load.map_or(phase, |old| old.min(phase)));
+            p.loads.insert(phase);
         }
         Stmt::If { then, els, .. } => {
             visit_block(k, then, phase, seen)?;

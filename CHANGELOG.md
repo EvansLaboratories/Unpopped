@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.95` — feat: reverse mode admits an overwrite after a read across a barrier (U54 step 1)
+
+Reverse mode of a launch of one block of one dimension now admits a store to a float Shared or Global allocation after another thread read the same element, when no phase both stores and loads the allocation. The gradient matches finite differences on a double buffer without a tape. A phase that both stores and loads an allocation still refuses by name.
+
+---
+
+## `0.166.94` — docs: U54 option A tape design note, I1 and I5 rows closed
+
+A design note for reverse mode through barriers with overwrites: what a tape would keep, a proposed bound of 256 entries per thread and the refusal past it, and a first step that may need no tape. The ROADMAP closes the I1 and I5 rows.
+
+---
+
 ## `0.166.93` — refactor: smaller tcgen05 matrix-multiply oracle (U39 slice BO)
 
 The oracle step for the tcgen05 matrix multiply takes its runnable check, destination columns, operand tiles, block scales, per-cell product and K choice as separate functions, run in the original order. Results and traps are unchanged.
