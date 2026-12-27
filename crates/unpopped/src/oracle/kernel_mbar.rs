@@ -52,24 +52,7 @@ impl Machine<'_> {
         stack: &mut [Frame<'k>],
     ) -> Result<Option<Stop>, KernelTrap> {
         match st {
-            Stmt::MbarInit { bar, count } => {
-                let count = self.mbar_operand(count)?;
-                if count < 1 {
-                    return Err(misuse(
-                        "an mbarrier initialised with an arrival count below 1",
-                    ));
-                }
-                let key = self.mbar_key(bar, AccessKind::Write, None)?;
-                self.mbar_table().insert(
-                    key,
-                    MbarState {
-                        expected: count,
-                        pending: count,
-                        tx: 0,
-                        phase: 0,
-                    },
-                );
-            }
+            Stmt::MbarInit { bar, count } => self.mbar_init(bar, count)?,
             Stmt::MbarArrive { bar, tx } => {
                 let tx = tx.as_ref().map(|e| self.mbar_operand(e)).transpose()?;
                 self.arrive(bar, tx.unwrap_or(0))?;
@@ -103,6 +86,27 @@ impl Machine<'_> {
             _ => unreachable!("mbar_stmt is called for an mbarrier statement"),
         }
         Ok(None)
+    }
+
+    /// Set up the barrier at `bar` with `count` expected arrivals per phase.
+    fn mbar_init(&mut self, bar: &Place, count: &ScalarExpr) -> Result<(), KernelTrap> {
+        let count = self.mbar_operand(count)?;
+        if count < 1 {
+            return Err(misuse(
+                "an mbarrier initialised with an arrival count below 1",
+            ));
+        }
+        let key = self.mbar_key(bar, AccessKind::Write, None)?;
+        self.mbar_table().insert(
+            key,
+            MbarState {
+                expected: count,
+                pending: count,
+                tx: 0,
+                phase: 0,
+            },
+        );
+        Ok(())
     }
 
     /// A release-class arrival at `bar`, first adding `tx` bytes to its transaction count.
