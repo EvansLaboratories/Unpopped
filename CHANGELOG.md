@@ -15,6 +15,30 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.99` — test
+
+Conformance round 41: a mutation pass over the file-scope constant arrays in `kernel_body/global_arrays.rs` (U19). 14 mutants (1 does not compile); the existing suites killed 5 of 13, and the new `kernel_body_global_arrays_edges.rs` (2 tests: an array whose initialiser cannot be built leaves the next array intact, with its own element type and without a stale boolean mark) kills 2 more (7/13). The 6 survivors are judged equivalent or unreachable, not proven: the launch requirement (every lift here has one), the allocation and hoisted-statement rollback (a failed build leaves nothing a later read can see), the array-kind and initialiser checks (a scalar or an uninitialised declarator fails the array build anyway) and the flush after a build with nothing pending.
+
+---
+
+## `0.166.98` — test
+
+Conformance round 40: a mutation pass over explicit template calls in `kernel_body/explicit_call.rs` (U19). 15 mutants (2 do not compile); the existing suites killed 1 of 13, and the new `kernel_body_explicit_call_edges.rs` (3 tests: a namespace and spaces in the written name; a struct bound to a type parameter supplies its static members, and a second call does not see the first call's binding; an undefined template declines) kills 4 more (5/13). The 8 survivors are judged equivalent or unreachable, not proven: the struct-member binding survives any change to how its key is matched because a source's statics have unique short names, and the `<` guard, the `template_function` kind check and the argument trim are each repeated by an earlier check or by the parser.
+
+---
+
+## `0.166.97` — test
+
+Conformance round 39: a mutation pass over the word-address rounding in `kernel_body/word_address.rs` (U115). 27 mutants; the existing suite killed 9, and the new `kernel_body_word_address_edges.rs` (3 tests: every accepted spelling of the address conversion, the word mask and the half bit gives the same word; the half bit as a value; a zero alignment claim and `a | mask` decline) kills 10 more (19/27). The 8 survivors are judged equivalent or unreachable, not proven: the call-argument pattern (a one-argument cast is all the grammar allows), the identifier checks (a non-name fails the symbol lookup anyway), a no-op mutant, the commutative `&` operand order, and the mask and half constants and result type, which the oracle's values cannot tell apart at these offsets.
+
+---
+
+## `0.166.96` — feat: the per-field vector popcount, `Popc` of a packed value (ROADMAP U75)
+
+`UnaryOp::Popc` on a packed value counts each lane at the lane's own width and returns a packed value of the same lane type; the oracle runs it (`tests/kernel_popc_lanes.rs`, checked against a per-bit loop at 8 and 16 bits). cpu-c declines it by name. Other forms stay held until reviewed.
+
+---
+
 ## `0.166.95` — feat: reverse mode admits an overwrite after a read across a barrier (U54 step 1)
 
 Reverse mode of a launch of one block of one dimension now admits a store to a float Shared or Global allocation after another thread read the same element, when no phase both stores and loads the allocation. The gradient matches finite differences on a double buffer without a tape. A phase that both stores and loads an allocation still refuses by name.

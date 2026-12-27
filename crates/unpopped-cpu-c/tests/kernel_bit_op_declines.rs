@@ -55,3 +55,21 @@ fn bit_ops_decline_by_name_and_an_integer_op_it_spells_lowers() {
     let k = kernel(|x| ScalarExpr::Binary(BinaryOp::BitAnd, Box::new(x.clone()), Box::new(x)));
     assert!(CpuC.lower_kernel(&k).is_ok());
 }
+
+/// The per-field vector popcount (`Popc` of a packed value) is built in the oracle only; cpu_c declines the kernel by name.
+/// It stops at the packed value (`PackedResult`) before it reaches the bit operation, so the reason is the packed one.
+#[test]
+fn per_field_popcount_declines_by_name() {
+    let k = kernel(|x| {
+        let packed = ScalarExpr::BitcastPacked(Box::new(x), ElementKind::U8, 4);
+        ScalarExpr::Bitcast(
+            Box::new(ScalarExpr::Unary(UnaryOp::Popc, Box::new(packed))),
+            U32,
+        )
+    });
+    assert_eq!(check_kernel(&k), Ok(()));
+    let err = CpuC
+        .lower_kernel(&k)
+        .expect_err("a per-field popcount is not lowered by cpu_c");
+    assert!(format!("{err:?}").contains("PackedResult"), "{err:?}");
+}
