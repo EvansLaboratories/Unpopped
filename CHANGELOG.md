@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.82` — test
+
+Conformance round 34: a mutation pass over the address-of and pointer-offset lifts (`ptr_address_of`, `offset_by` and `scaled_by` in `kernel_body/pointer_ops.rs`). 24 mutants, one of which did not compile; the existing pointer suites killed 12 of the 23 that ran. The new `kernel_body_pointer_ops_edges` test file kills 6 more: the address of an element of a `float4*` moves whole vectors, a pointer to a scalar local reads and writes it at its own type, a float index in an address declines by name, an address with two subscripts declines by name, and a dereference is not read as an address. Five survivors are judged equivalent or unreachable, not proven: the identifier filter on an address-of argument (no other node kind names a vector allocation), the bool flag on a pointer to a bool local (the store normalises either way), one mutant that is a no-op by construction (`.or(None)`), and the two no-whole-byte-size arms (a sub-byte pointee is refused before an offset is taken).
+
+---
+
 ## `0.166.81` — refactor: smaller cast legality check (U39 slice BH)
 
 The cast legality check hands the clamp-finite-only targets and the endpoint-kind saturation rule to named functions. Every refusal and its text are unchanged.
