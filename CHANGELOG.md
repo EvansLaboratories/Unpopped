@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.105` — test
+
+Conformance round 43: a mutation pass over `decltype` declarations in `kernel_body/decltype.rs` (U77). 11 mutants; the existing suites killed 6, and the new `kernel_body_decltype_edges.rs` (3 tests: a spaced `decltype( x )`, a float `decltype(auto)`, a parenthesised value anywhere in a declarator list declines) kills 3 more (9/11). The 2 survivors are judged equivalent, not proven: the `decltype((..))` prefix check (the inner text is not a local's name, so the lookup declines the same way) and the `__shared__` refusal (an earlier declaration check already refuses it).
+
+---
+
 ## `0.166.104` — test
 
 Conformance round 42: a mutation pass over `std::is_same` and `std::is_same_v` in `kernel_body/type_traits.rs` (U19). 26 mutants (2 do not compile); the one existing suite that touches it (`kernel_body_shared_tile`) killed 8 of 24, and the new `kernel_body_is_same_edges.rs` (3 tests: every spelling and alias gives the right constant; an unknown type, a pair of spellings of one element type and a template-id decline by name; text that is not an `is_same` is not read as one) kills 9 more (17/24). The 7 survivors are judged equivalent or unreachable, not proven: the nesting depth of `)` and the second `>` (a nested template argument list is balanced either way for the spellings a kernel writes), the outer trim, the last-versus-first `>` search, the whitespace normalisation of the second argument and its alias resolution when the first already agrees.
