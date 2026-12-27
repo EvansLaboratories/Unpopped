@@ -13,7 +13,7 @@ input tangents (the direction) and reads the output tangents.
   mixed in one kernel; a tangent has the type of its value. A callee must have the caller's compute type.
 - Each `Private`, `Shared` or `Global` floating-point allocation gets a tangent allocation; a `Constant` one has
   derivative zero, as does an initial value that is never overwritten.
-- The `Sum` reduction collective: its tangent is the sum of the tangents. Other collectives are refused.
+- The collectives whose result is linear in the contributed values: the `Sum` reduction, the `Sum` scan (inclusive or exclusive), `Broadcast` and `Shuffle`. The tangent is the same collective over the tangents, and the lane operand of a broadcast or a shuffle is not differentiated (`tests/forward_collectives.rs`). Every other collective is refused by name, with its kind.
 - `Let`, `Assign`, `Load`, `Store`, the masked load and store, `If`, `For`, `While`, and statements that carry no
   value (barriers, fences, `Break`, `Continue`, `Return`, traps, prints, hints). Aggregates are resolved first.
 - Arithmetic, `Fma`, `Select`, `Max`, `Min`, `Pow`, conversions from integers and between those four float types (not
