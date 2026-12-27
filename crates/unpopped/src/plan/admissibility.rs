@@ -38,6 +38,72 @@ pub(crate) fn expr_contains_coord(e: &ScalarExpr) -> bool {
     }
 }
 
+/// A `CoordInt` leaf: elementwise only, with an axis inside the rank.
+fn check_coord_int(d: u8, op_name: &str, rank: u8, elementwise: bool) -> Result<(), PlanError> {
+    if !elementwise {
+        return Err(PlanError::InadmissibleOpInCell {
+            detail: format!(
+                "op '{op_name}': CoordInt({d}) is Elementwise-only, like Coord (a                              coordinate along a reduced/folded axis is ambiguous); miss honestly"
+            ),
+        });
+    }
+    if d >= rank {
+        return Err(PlanError::InadmissibleOpInCell {
+            detail: format!(
+                "op '{op_name}': CoordInt({d}) axis out of range for rank {rank} —                              the iteration space has no such coordinate"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// A `Coord` leaf: elementwise only, an f32 or f64 compute dtype, and an axis inside the rank.
+fn check_coord(
+    d: u8,
+    op_name: &str,
+    dtype: ElementKind,
+    (rank, elementwise): (u8, bool),
+) -> Result<(), PlanError> {
+    // Message text is preserved BYTE-FOR-BYTE from the `assert!`s
+    // this replaced. `build_plan` panics with `Display`, which is
+    // this `detail`, so every existing `#[should_panic(expected =
+    // ...)]` against the panicking path keeps matching — including
+    // an adopter's 34, which this crate cannot run.
+    if !elementwise {
+        return Err(PlanError::InadmissibleOpInCell {
+            detail: format!(
+                "op '{op_name}': Coord({d}) is Elementwise-only in 0d — a coordinate \
+                     along a reduced/folded axis is ambiguous (which fold iteration?), and \
+                     the RowReduce/Contraction stages/epilogues iterate their own \
+                     coordinate spaces; miss honestly"
+            ),
+        });
+    }
+    if !matches!(
+        dtype,
+        ElementKind::F32 | ElementKind::F32Strict | ElementKind::F64
+    ) {
+        return Err(PlanError::InadmissibleOpAtDtype {
+            dtype,
+            detail: format!(
+                "op '{op_name}': Coord({d}) requires an f32/f64 compute dtype, got \
+                     {dtype:?} — f16/bf16 coordinates round past extent 2048 (bf16: 256) \
+                     and int dtypes would inject the float-cast coordinate into integer \
+                     math (int-literal coordinate spelling is a follow-up); miss honestly"
+            ),
+        });
+    }
+    if d >= rank {
+        return Err(PlanError::InadmissibleOpInCell {
+            detail: format!(
+                "op '{op_name}': Coord({d}) axis out of range for rank {rank} — the \
+                     iteration space has no such coordinate"
+            ),
+        });
+    }
+    Ok(())
+}
+
 /// Increment-0d [`ScalarExpr::Coord`] admissibility gate — runs at the TOP of
 /// [`build_plan`] and walks the expressions of EVERY Access arm (the 0a
 /// lesson: emitter backstops alone are bypassed by the reduction-class
@@ -76,63 +142,8 @@ pub(crate) fn check_coord_admissibility(op: &OpDef, key: &StructureKey) -> Resul
             | ScalarExpr::Param(_)
             | ScalarExpr::Reduced(_) => Ok(()),
             ScalarExpr::ConstInt(..) | ScalarExpr::Local(_) | ScalarExpr::Exec(_) => Ok(()),
-            ScalarExpr::CoordInt(d, _) => {
-                if !elementwise {
-                    return Err(PlanError::InadmissibleOpInCell {
-                        detail: format!(
-                            "op '{op_name}': CoordInt({d}) is Elementwise-only, like Coord (a                              coordinate along a reduced/folded axis is ambiguous); miss honestly"
-                        ),
-                    });
-                }
-                if *d >= rank {
-                    return Err(PlanError::InadmissibleOpInCell {
-                        detail: format!(
-                            "op '{op_name}': CoordInt({d}) axis out of range for rank {rank} —                              the iteration space has no such coordinate"
-                        ),
-                    });
-                }
-                Ok(())
-            }
-            ScalarExpr::Coord(d) => {
-                // Message text is preserved BYTE-FOR-BYTE from the `assert!`s
-                // this replaced. `build_plan` panics with `Display`, which is
-                // this `detail`, so every existing `#[should_panic(expected =
-                // ...)]` against the panicking path keeps matching — including
-                // an adopter's 34, which this crate cannot run.
-                if !elementwise {
-                    return Err(PlanError::InadmissibleOpInCell {
-                        detail: format!(
-                            "op '{op_name}': Coord({d}) is Elementwise-only in 0d — a coordinate \
-                             along a reduced/folded axis is ambiguous (which fold iteration?), and \
-                             the RowReduce/Contraction stages/epilogues iterate their own \
-                             coordinate spaces; miss honestly"
-                        ),
-                    });
-                }
-                if !matches!(
-                    dtype,
-                    ElementKind::F32 | ElementKind::F32Strict | ElementKind::F64
-                ) {
-                    return Err(PlanError::InadmissibleOpAtDtype {
-                        dtype,
-                        detail: format!(
-                            "op '{op_name}': Coord({d}) requires an f32/f64 compute dtype, got \
-                             {dtype:?} — f16/bf16 coordinates round past extent 2048 (bf16: 256) \
-                             and int dtypes would inject the float-cast coordinate into integer \
-                             math (int-literal coordinate spelling is a follow-up); miss honestly"
-                        ),
-                    });
-                }
-                if *d >= rank {
-                    return Err(PlanError::InadmissibleOpInCell {
-                        detail: format!(
-                            "op '{op_name}': Coord({d}) axis out of range for rank {rank} — the \
-                             iteration space has no such coordinate"
-                        ),
-                    });
-                }
-                Ok(())
-            }
+            ScalarExpr::CoordInt(d, _) => check_coord_int(*d, op_name, rank, elementwise),
+            ScalarExpr::Coord(d) => check_coord(*d, op_name, dtype, (rank, elementwise)),
             ScalarExpr::Unary(_, x) => walk(x, op_name, dtype, rank, elementwise),
             ScalarExpr::Cast(x, _)
             | ScalarExpr::Bitcast(x, _)
