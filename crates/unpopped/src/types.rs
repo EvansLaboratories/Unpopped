@@ -577,6 +577,54 @@ fn check_f128_cast(from: ElementKind, spec: CastSpec) -> Result<(), TypeError> {
     }
 }
 
+/// The targets that saturate and have no overflow value, so the only legal saturation into them is `ClampFinite`; the reason
+/// the Cast refuses otherwise.
+fn clamp_finite_only(to: ElementKind) -> Option<&'static str> {
+    // An MX element has no infinity or NaN to overflow into: a conversion into one
+    // saturates (largest finite value; NaN to +0), from a float or an integer alike, so
+    // the only legal saturation is the explicit ClampFinite.
+    if is_mx_element(to) {
+        return Some("a Cast into an MX element type saturates: use Saturation::ClampFinite");
+    }
+    // `F8UE4M3` (KISS 0.24.0 §6.1-0020, the unsigned NVFP4 scale) has no infinity either: it saturates at 448, NaN is its one NaN
+    // code, and a value below zero lands on 0 (the IR's rule, UNVERIFIED against a vendor conversion), so the only legal
+    // saturation is the explicit ClampFinite.
+    // `F8UE5M3` (KISS 0.35.0 §6.1-0022) is the same case with a wider exponent: it saturates at 114688.
+    match to {
+        ElementKind::F8UE5M3 => Some("a Cast into f8ue5m3 saturates: use Saturation::ClampFinite"),
+        ElementKind::F8UE4M3 => Some("a Cast into f8ue4m3 saturates: use Saturation::ClampFinite"),
+        _ => None,
+    }
+}
+
+/// The saturation a float or integer Cast takes, by the kinds of its two endpoints.
+fn check_cast_saturation(from: ElementKind, spec: CastSpec) -> Result<(), TypeError> {
+    let bad = |why: &'static str| Err(TypeError::IllegalCast { from, spec, why });
+    let to = spec.to;
+    match (is_cast_float_endpoint(from), is_cast_float_endpoint(to)) {
+        // float -> float
+        (true, true) => match spec.sat {
+            Saturation::Wrap | Saturation::ClampFinite => Ok(()),
+            _ => bad("float to float takes Wrap or ClampFinite"),
+        },
+        // float -> int: saturating, NaN to 0, so no emitter reaches C's undefined behaviour
+        (true, false) => match spec.sat {
+            Saturation::Clamp => Ok(()),
+            _ => bad("float to integer is saturating: use Saturation::Clamp"),
+        },
+        // int -> float: rounding only; saturation has no meaning
+        (false, true) => match spec.sat {
+            Saturation::Wrap => Ok(()),
+            _ => bad("integer to float takes Saturation::Wrap (no out-of-range case)"),
+        },
+        // int -> int
+        (false, false) => match spec.sat {
+            Saturation::Wrap | Saturation::Clamp => Ok(()),
+            _ => bad("integer to integer takes Wrap or Clamp"),
+        },
+    }
+}
+
 /// Check that `from -> spec.to` with `spec.round` / `spec.sat` is a conversion this
 /// version defines.
 ///
@@ -634,53 +682,13 @@ pub fn check_cast(from: ElementKind, spec: CastSpec) -> Result<(), TypeError> {
             "a Cast endpoint outside {f4e2m1, f6e2m3, f6e3m2, f8e3m4, f8ue4m3, f8ue5m3, fp8e4m3fn, fp8e5m2, f16, bf16, f32, f32s, f64, i8, i16, i32, i64, u8, u16, u32, u64} is not defined yet",
         );
     }
-    // An MX element has no infinity or NaN to overflow into: a conversion into one
-    // saturates (largest finite value; NaN to +0), from a float or an integer alike, so
-    // the only legal saturation is the explicit ClampFinite.
-    if is_mx_element(to) {
+    if let Some(why) = clamp_finite_only(to) {
         return match spec.sat {
             Saturation::ClampFinite => Ok(()),
-            _ => bad("a Cast into an MX element type saturates: use Saturation::ClampFinite"),
+            _ => bad(why),
         };
     }
-    // `F8UE4M3` (KISS 0.24.0 §6.1-0020, the unsigned NVFP4 scale) has no infinity either: it saturates at 448, NaN is its one NaN
-    // code, and a value below zero lands on 0 (the IR's rule, UNVERIFIED against a vendor conversion), so the only legal
-    // saturation is the explicit ClampFinite.
-    // `F8UE5M3` (KISS 0.35.0 §6.1-0022) is the same case with a wider exponent: it saturates at 114688.
-    if to == ElementKind::F8UE5M3 {
-        return match spec.sat {
-            Saturation::ClampFinite => Ok(()),
-            _ => bad("a Cast into f8ue5m3 saturates: use Saturation::ClampFinite"),
-        };
-    }
-    if to == ElementKind::F8UE4M3 {
-        return match spec.sat {
-            Saturation::ClampFinite => Ok(()),
-            _ => bad("a Cast into f8ue4m3 saturates: use Saturation::ClampFinite"),
-        };
-    }
-    match (is_cast_float_endpoint(from), is_cast_float_endpoint(to)) {
-        // float -> float
-        (true, true) => match spec.sat {
-            Saturation::Wrap | Saturation::ClampFinite => Ok(()),
-            _ => bad("float to float takes Wrap or ClampFinite"),
-        },
-        // float -> int: saturating, NaN to 0, so no emitter reaches C's undefined behaviour
-        (true, false) => match spec.sat {
-            Saturation::Clamp => Ok(()),
-            _ => bad("float to integer is saturating: use Saturation::Clamp"),
-        },
-        // int -> float: rounding only; saturation has no meaning
-        (false, true) => match spec.sat {
-            Saturation::Wrap => Ok(()),
-            _ => bad("integer to float takes Saturation::Wrap (no out-of-range case)"),
-        },
-        // int -> int
-        (false, false) => match spec.sat {
-            Saturation::Wrap | Saturation::Clamp => Ok(()),
-            _ => bad("integer to integer takes Wrap or Clamp"),
-        },
-    }
+    check_cast_saturation(from, spec)
 }
 
 /// An `approx` node at `f64` (ROADMAP U43b): an operation with an ulp bound, no direction, and no `f32` intrinsic hint.
