@@ -84,17 +84,21 @@ fn after(buffers: &[&[f64]], run: impl Fn(&mut [KernelArg])) -> Vec<Vec<f64>> {
 
 /// The tangent of `k` against a central difference, on every output, and that the case tells a wrong tangent from a right one.
 fn assert_tangent_matches(k: &KernelFn) {
+    assert_tangent_matches_at(k, X);
+}
+
+fn assert_tangent_matches_at(k: &KernelFn, at_x: [f64; 2]) {
     let d = forward(k, &[0, 1]).expect("differentiable");
     let primal = |args: &mut [KernelArg]| {
         run_launch(k, args).expect("runs");
     };
-    let moved = |s: f64| [X[0] + s * DIRECTION[0], X[1] + s * DIRECTION[1]];
+    let moved = |s: f64| [at_x[0] + s * DIRECTION[0], at_x[1] + s * DIRECTION[1]];
     let value = |x: [f64; 2]| after(&[&x, &[0.0; 2]], primal)[1].clone();
     let (up, down) = (value(moved(STEP)), value(moved(-STEP)));
-    let got = after(&[&X, &[0.0; 2], &DIRECTION, &[0.0; 2]], |args| {
+    let got = after(&[&at_x, &[0.0; 2], &DIRECTION, &[0.0; 2]], |args| {
         run_launch(&d, args).expect("the derivative runs");
     });
-    assert_eq!(got[1], value(X), "primal");
+    assert_eq!(got[1], value(at_x), "primal");
     let mut discriminates = false;
     for i in 0..2 {
         let difference = (up[i] - down[i]) / (2.0 * STEP);
@@ -153,9 +157,40 @@ fn refusal(kind: CollectiveKind) -> String {
 }
 
 #[test]
-fn a_maximum_reduction_is_refused_by_name() {
-    let what = refusal(CollectiveKind::Reduce(ReduceOp::Max));
-    assert!(what.contains("Reduce(Max)"), "{what}");
+fn the_tangent_of_a_maximum_reduction_matches_a_difference() {
+    // lane 1 holds the maximum here
+    assert_tangent_matches(&kernel(CollectiveKind::Reduce(ReduceOp::Max)));
+}
+
+#[test]
+fn the_tangent_of_a_minimum_reduction_matches_a_difference() {
+    // lane 0 holds the minimum here
+    assert_tangent_matches(&kernel(CollectiveKind::Reduce(ReduceOp::Min)));
+}
+
+/// `d/dx (sin x * x)`.
+fn slope(x: f64) -> f64 {
+    x.cos() * x + x.sin()
+}
+
+/// With equal contributions the oracle keeps the first lane, so the tangent is that lane's, for both extremes; a central
+/// difference has a kink there and cannot say, so the rule itself is asserted.
+#[test]
+fn a_tie_takes_the_tangent_of_the_first_lane() {
+    let tie = [1.2, 1.2];
+    for op in [ReduceOp::Max, ReduceOp::Min] {
+        let k = kernel(CollectiveKind::Reduce(op));
+        let d = forward(&k, &[0, 1]).expect("differentiable");
+        let got = after(&[&tie, &[0.0; 2], &DIRECTION, &[0.0; 2]], |args| {
+            run_launch(&d, args).expect("the derivative runs");
+        });
+        let want = slope(tie[0]) * DIRECTION[0];
+        assert!(
+            slope(tie[0]) * DIRECTION[1] - want != 0.0,
+            "the case does not discriminate"
+        );
+        assert_eq!(got[3], vec![want; 2], "{op:?}");
+    }
 }
 
 #[test]
