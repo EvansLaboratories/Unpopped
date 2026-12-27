@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.87` — refactor: smaller optimizer rewrite rules (U39 slice BK)
+
+The optimizer rewrite pass takes one small function per node kind (add, sub, mul, div, neg, abs and relu). The rewrites and their order are unchanged.
+
+---
+
 ## `0.166.86` — refactor: smaller oracle fidelity comparison (U39 slice BJ)
 
 The oracle fidelity comparison takes one small function per comparison kind (bit-exact, integer, complex, float). The match over the fidelity stays whole, and every message and result is unchanged.
