@@ -274,6 +274,7 @@ impl<'a> Machine<'a> {
             | Stmt::OuterAccumulate { .. }
             | Stmt::ScheduleHint { .. }
             | Stmt::PrefetchBulk { .. }
+            | Stmt::Prefetch { .. }
             | Stmt::RegisterBudget { .. } => {
                 self.exec_simple(st)?;
             }
