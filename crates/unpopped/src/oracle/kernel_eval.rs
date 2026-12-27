@@ -2477,23 +2477,44 @@ impl<'a> Machine<'a> {
             }
             _ => {}
         }
-        let width = lane_width(elem)?;
-        let n = usize::from(lanes);
-        let mask = u128::MAX >> (128 - width);
-        let mut words = [0u128; 16];
-        if let Some((alloc, index)) = self.element_of_alloc(place) {
-            self.require_flat(alloc)?;
-            let at = self.alloc_index(alloc, index)?;
-            if at % n != 0 {
-                return Err(KernelTrap::UnalignedVectorAccess { lanes });
-            }
-            for (j, word) in words[..n].iter_mut().enumerate() {
-                let i = ScalarExpr::ConstInt((at + j) as i128, ElementKind::I64);
-                let raw = Self::element_bits(self.alloc_load(alloc, &i)?, elem)?;
-                *word = raw & mask;
-            }
-            return self.packed_val(&words[..n], elem);
+        let mask = u128::MAX >> (128 - lane_width(elem)?);
+        match self.element_of_alloc(place) {
+            Some(at) => self.load_packed_alloc(at, (elem, lanes), mask),
+            None => self.load_packed_buffer(place, (elem, lanes), mask),
         }
+    }
+
+    /// [`Self::load_packed`] of an allocation element.
+    fn load_packed_alloc(
+        &mut self,
+        (alloc, index): (u32, &ScalarExpr),
+        (elem, lanes): (ElementKind, u8),
+        mask: u128,
+    ) -> Result<Val, KernelTrap> {
+        let n = usize::from(lanes);
+        let mut words = [0u128; 16];
+        self.require_flat(alloc)?;
+        let at = self.alloc_index(alloc, index)?;
+        if at % n != 0 {
+            return Err(KernelTrap::UnalignedVectorAccess { lanes });
+        }
+        for (j, word) in words[..n].iter_mut().enumerate() {
+            let i = ScalarExpr::ConstInt((at + j) as i128, ElementKind::I64);
+            let raw = Self::element_bits(self.alloc_load(alloc, &i)?, elem)?;
+            *word = raw & mask;
+        }
+        self.packed_val(&words[..n], elem)
+    }
+
+    /// [`Self::load_packed`] of a buffer parameter.
+    fn load_packed_buffer(
+        &mut self,
+        place: &Place,
+        (elem, lanes): (ElementKind, u8),
+        mask: u128,
+    ) -> Result<Val, KernelTrap> {
+        let n = usize::from(lanes);
+        let mut words = [0u128; 16];
         let (b, off) = self.offset(place)?;
         if off % n != 0 {
             return Err(KernelTrap::UnalignedVectorAccess { lanes });
