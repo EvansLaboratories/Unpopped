@@ -188,6 +188,12 @@ impl<'s, 't> Walker<'s, 't> {
                 let e = self.convert(ScalarExpr::Const(v), E::F64, E::F32, n)?;
                 Ok((e, E::F32))
             }
+            // `0.5` in a `float` kernel is a `double` in C: where its value is exact as an `f32`, that `f32` widened is the same
+            // value, so the arithmetic around it stays `double`. An inexact one (`0.1`) has no `f64` constant to lower to
+            Some(Lit::Float(v, E::F64)) if self.compute == E::F32 && f64::from(v as f32) == v => {
+                let e = self.convert(ScalarExpr::Const(v), E::F32, E::F64, n)?;
+                Ok((e, E::F64))
+            }
             Some(Lit::Float(_, t)) => self.not_yet(
                 n,
                 format!(
