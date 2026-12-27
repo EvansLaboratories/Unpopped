@@ -21,7 +21,8 @@ pub use reverse::{reverse, reverse_bounded};
 
 use std::fmt;
 
-use unpopped::ir::{ReduceOp, ScalarExpr};
+use unpopped::exec::Scope;
+use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use unpopped::kernel::{
     Block, BufferRole, CollectiveKind, KernelError, KernelFn, LocalDecl, Module, Param, ParamKind,
     Place, Stmt, check_kernel,
@@ -312,6 +313,16 @@ impl Tangents {
                     | CollectiveKind::Shuffle { .. },
                 ..
             } => self.linear_collective(s, out)?,
+            Stmt::Collective {
+                kind: CollectiveKind::Reduce(op @ (ReduceOp::Max | ReduceOp::Min)),
+                value,
+                result,
+                scope,
+            } if self.local(*result).is_some() => {
+                out.push(s.clone());
+                self.extreme_collective(*op, value, (*result, *scope), body, out)?;
+                return Ok(());
+            }
             Stmt::Collective { kind, .. } => {
                 let what = format!("the collective {kind:?}");
                 return Err(AutodiffError::Unsupported(what));
@@ -387,6 +398,70 @@ impl Tangents {
         *value = self.or_zero(value)?;
         *result = d;
         out.push(tangent);
+        Ok(())
+    }
+
+    /// The tangent of a maximum or minimum reduction, which follows the oracle's rule that the first lane holding the
+    /// extreme wins a tie. After the reduction (so `result` is set) an exclusive scan of the same fold gives each lane the
+    /// extreme of the lanes before it; a lane is the winner when its value equals the result and the lanes before it are
+    /// strictly worse. The tangent is the sum reduction of the winner's tangent and zero from every other lane. A NaN lane
+    /// makes the result NaN and no lane the winner, so its tangent is zero.
+    fn extreme_collective(
+        &self,
+        op: ReduceOp,
+        value: &ScalarExpr,
+        (result, scope): (u32, Scope),
+        body: &mut Body<'_, '_>,
+        out: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
+        let Some(d) = self.local(result) else {
+            return Ok(());
+        };
+        let elem = body.locals[result as usize].elem;
+        let mut fresh = |elem: ElementKind| {
+            body.locals.push(LocalDecl::scalar(elem));
+            (body.locals.len() - 1) as u32
+        };
+        let before = fresh(elem);
+        let kept = fresh(elem);
+        out.push(Stmt::Collective {
+            kind: CollectiveKind::Scan {
+                op,
+                exclusive: true,
+            },
+            value: value.clone(),
+            result: before,
+            scope,
+        });
+        let worse = if op == ReduceOp::Max {
+            BinaryOp::CmpLt
+        } else {
+            BinaryOp::CmpGt
+        };
+        let compare = |op: BinaryOp, a: &ScalarExpr, b: &ScalarExpr| {
+            ScalarExpr::Binary(op, Box::new(a.clone()), Box::new(b.clone()))
+        };
+        let result_value = ScalarExpr::Local(result);
+        let zero = self.constant(0.0, elem);
+        let strictly_worse_before = ScalarExpr::Select(
+            Box::new(compare(worse, &ScalarExpr::Local(before), &result_value)),
+            Box::new(self.or_zero(value)?),
+            Box::new(zero.clone()),
+        );
+        out.push(Stmt::Let {
+            local: kept,
+            init: ScalarExpr::Select(
+                Box::new(compare(BinaryOp::CmpEq, value, &result_value)),
+                Box::new(strictly_worse_before),
+                Box::new(zero),
+            ),
+        });
+        out.push(Stmt::Collective {
+            kind: CollectiveKind::Reduce(ReduceOp::Sum),
+            value: ScalarExpr::Local(kept),
+            result: d,
+            scope,
+        });
         Ok(())
     }
 
