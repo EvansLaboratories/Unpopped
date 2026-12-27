@@ -241,8 +241,8 @@ fn the_tangent_of_a_sum_reduction_is_the_sum_of_the_tangents() {
 #[test]
 fn another_reduction_is_refused() {
     assert!(matches!(
-        forward(&summing(ReduceOp::Max), &[0, 1]),
-        Err(AutodiffError::Unsupported(what)) if what.contains("Reduce(Max)")
+        forward(&summing(ReduceOp::Prod), &[0, 1]),
+        Err(AutodiffError::Unsupported(what)) if what.contains("Reduce(Prod)")
     ));
 }
 
