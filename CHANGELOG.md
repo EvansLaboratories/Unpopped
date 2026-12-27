@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.90` — test
+
+Conformance round 37: a mutation pass over assignment-as-value, the comma operator and `may_write` in `kernel_body/effects.rs` (U19). 29 mutants; the existing suites killed 9, and the new `kernel_body_effects_edges.rs` (8 tests: a shift keeps its left value before a right operand that writes, by assignment, `++`, a nested write, a source function or a method; a call run for effect inside a comma; an assignment through an element alias) kills 7 more (16/29). The 13 survivors are judged equivalent or unreachable, not proven: the identifier-kind filter (a non-identifier target declines at the symbol lookup anyway), the bool flags (the target is read back already normalised), the lane-count arm, the named-cast exclusions (a cast's operand is walked either way, so the only difference is one extra hoisted local), the template-call and atomic arms, and the non-source-call default.
+
+---
+
 ## `0.166.89` — refactor: smaller tcgen05 matrix check (U39 slice BM)
 
 The tcgen05 matrix-multiply check takes its integer form, its 4-bit layout, its accumulator, its tiles, its geometry and its block-scale part as separate functions, called in the same order. Every refusal and its text are unchanged.
