@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.76` — refactor: smaller block-scale kernel check (U39 slice BE)
+
+The block-scaled matrix check hands its kind-by-kind facts and its scale-ID check to named functions. Every refusal and its text are unchanged.
+
+---
+
 ## `0.166.75` — refactor: smaller oracle atomic step (U39 slice BD)
 
 The oracle atomic read-modify-write hands its integer form and its flush-to-zero f32 add to named functions. Every trap and result is unchanged.
