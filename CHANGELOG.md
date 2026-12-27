@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.75` — refactor: smaller oracle atomic step (U39 slice BD)
+
+The oracle atomic read-modify-write hands its integer form and its flush-to-zero f32 add to named functions. Every trap and result is unchanged.
+
+---
+
 ## `0.166.74` — refactor: smaller oracle pointer-set step (U39 slice BC)
 
 The oracle pointer-set step takes one small method per pointer form that needs more than a line (byte view, entry pointer array, peer, kernel pointer array). Every trap and its text are unchanged.
