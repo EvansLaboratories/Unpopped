@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.68` — refactor: smaller multi-output plan check (U39 slice AZ)
+
+The multi-output plan check takes its body walk and its per-output operand check as separate functions. Every refusal and its text are unchanged.
+
+---
+
 ## `0.166.67` — refactor: smaller output-dtype plan check (U39 slice AX)
 
 The output-dtype plan check hands its elementwise and reduction cases to small named functions. The match over the access kinds stays whole, and every refusal and its text is unchanged.
