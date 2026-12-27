@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.102` — feat: the `.v2`, `.v4` and `.b128` forms of `Stmt::StoreAsyncCluster` (ROADMAP U92)
+
+`StoreAsyncCluster` takes a packed value of the destination's element type: two lanes of a 32- or 64-bit element, four of a 32-bit element, or any lanes that make 128 bits (PTX ISA 9.5 9.7.10.12). A combine has no vector form and is refused. Checker only; the interpreter and the other emitters refuse it by name. `tests/kernel_store_async_cluster_vec.rs` has each admitted shape beside the one that breaks the rule; two seeded mutants (a `.v4` of 64-bit lanes, a vector combine) fail it.
+
+---
+
 ## `0.166.101` — feat: forward mode through the linear collectives (U54)
 
 Forward-mode autodiff now differentiates a sum scan (inclusive or exclusive), a broadcast and a shuffle as well as the sum reduction: the tangent is the same collective over the tangents. Every other collective still refuses, and the message now names its kind.
