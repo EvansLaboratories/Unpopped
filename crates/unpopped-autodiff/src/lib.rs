@@ -433,6 +433,28 @@ impl Tangents {
             result: before,
             scope,
         });
+        out.push(Stmt::Let {
+            local: kept,
+            init: self.winner_tangent(op, value, (result, before), elem)?,
+        });
+        out.push(Stmt::Collective {
+            kind: CollectiveKind::Reduce(ReduceOp::Sum),
+            value: ScalarExpr::Local(kept),
+            result: d,
+            scope,
+        });
+        Ok(())
+    }
+
+    /// The tangent of the lane's own value where it is the winner (equal to the result, the lanes before it `before`
+    /// strictly worse), and zero elsewhere.
+    fn winner_tangent(
+        &self,
+        op: ReduceOp,
+        value: &ScalarExpr,
+        (result, before): (u32, u32),
+        elem: ElementKind,
+    ) -> Result<ScalarExpr, AutodiffError> {
         let worse = if op == ReduceOp::Max {
             BinaryOp::CmpLt
         } else {
@@ -448,21 +470,11 @@ impl Tangents {
             Box::new(self.or_zero(value)?),
             Box::new(zero.clone()),
         );
-        out.push(Stmt::Let {
-            local: kept,
-            init: ScalarExpr::Select(
-                Box::new(compare(BinaryOp::CmpEq, value, &result_value)),
-                Box::new(strictly_worse_before),
-                Box::new(zero),
-            ),
-        });
-        out.push(Stmt::Collective {
-            kind: CollectiveKind::Reduce(ReduceOp::Sum),
-            value: ScalarExpr::Local(kept),
-            result: d,
-            scope,
-        });
-        Ok(())
+        Ok(ScalarExpr::Select(
+            Box::new(compare(BinaryOp::CmpEq, value, &result_value)),
+            Box::new(strictly_worse_before),
+            Box::new(zero),
+        ))
     }
 
     fn local(&self, local: u32) -> Option<u32> {
