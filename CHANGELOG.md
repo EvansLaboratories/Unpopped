@@ -15,6 +15,30 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.98` — test
+
+Conformance round 40: a mutation pass over explicit template calls in `kernel_body/explicit_call.rs` (U19). 15 mutants (2 do not compile); the existing suites killed 1 of 13, and the new `kernel_body_explicit_call_edges.rs` (3 tests: a namespace and spaces in the written name; a struct bound to a type parameter supplies its static members, and a second call does not see the first call's binding; an undefined template declines) kills 4 more (5/13). The 8 survivors are judged equivalent or unreachable, not proven: the struct-member binding survives any change to how its key is matched because a source's statics have unique short names, and the `<` guard, the `template_function` kind check and the argument trim are each repeated by an earlier check or by the parser.
+
+---
+
+## `0.166.97` — test
+
+Conformance round 39: a mutation pass over the word-address rounding in `kernel_body/word_address.rs` (U115). 27 mutants; the existing suite killed 9, and the new `kernel_body_word_address_edges.rs` (3 tests: every accepted spelling of the address conversion, the word mask and the half bit gives the same word; the half bit as a value; a zero alignment claim and `a | mask` decline) kills 10 more (19/27). The 8 survivors are judged equivalent or unreachable, not proven: the call-argument pattern (a one-argument cast is all the grammar allows), the identifier checks (a non-name fails the symbol lookup anyway), a no-op mutant, the commutative `&` operand order, and the mask and half constants and result type, which the oracle's values cannot tell apart at these offsets.
+
+---
+
+## `0.166.96` — feat: the per-field vector popcount, `Popc` of a packed value (ROADMAP U75)
+
+`UnaryOp::Popc` on a packed value counts each lane at the lane's own width and returns a packed value of the same lane type; the oracle runs it (`tests/kernel_popc_lanes.rs`, checked against a per-bit loop at 8 and 16 bits). cpu-c declines it by name. Other forms stay held until reviewed.
+
+---
+
+## `0.166.95` — feat: reverse mode admits an overwrite after a read across a barrier (U54 step 1)
+
+Reverse mode of a launch of one block of one dimension now admits a store to a float Shared or Global allocation after another thread read the same element, when no phase both stores and loads the allocation. The gradient matches finite differences on a double buffer without a tape. A phase that both stores and loads an allocation still refuses by name.
+
+---
+
 ## `0.166.94` — docs: U54 option A tape design note, I1 and I5 rows closed
 
 A design note for reverse mode through barriers with overwrites: what a tape would keep, a proposed bound of 256 entries per thread and the refusal past it, and a first step that may need no tape. The ROADMAP closes the I1 and I5 rows.
