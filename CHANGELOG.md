@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.96` — feat: the per-field vector popcount, `Popc` of a packed value (ROADMAP U75)
+
+`UnaryOp::Popc` on a packed value counts each lane at the lane's own width and returns a packed value of the same lane type; the oracle runs it (`tests/kernel_popc_lanes.rs`, checked against a per-bit loop at 8 and 16 bits). cpu-c declines it by name. Other forms stay held until reviewed.
+
+---
+
+## `0.166.95` — feat: reverse mode admits an overwrite after a read across a barrier (U54 step 1)
+
+Reverse mode of a launch of one block of one dimension now admits a store to a float Shared or Global allocation after another thread read the same element, when no phase both stores and loads the allocation. The gradient matches finite differences on a double buffer without a tape. A phase that both stores and loads an allocation still refuses by name.
+
+---
+
 ## `0.166.94` — docs: U54 option A tape design note, I1 and I5 rows closed
 
 A design note for reverse mode through barriers with overwrites: what a tape would keep, a proposed bound of 256 entries per thread and the refusal past it, and a first step that may need no tape. The ROADMAP closes the I1 and I5 rows.
