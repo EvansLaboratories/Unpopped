@@ -115,3 +115,23 @@ fn a_vector_target_is_not_a_named_scalar() {
         assert!(run("", body).is_err(), "{body}");
     }
 }
+
+#[test]
+fn a_shift_takes_its_left_value_before_a_method_or_template_call_that_writes() {
+    check(
+        "struct S { int add(int& r) { r += 1; return r; } };",
+        &[("S s; int i = 1; out[0] = i << s.add(i);", 4)],
+    );
+    check(
+        "template <typename T> T inc(T& r) { r += 1; return r; }",
+        &[("int i = 1; out[0] = i << inc<int>(i);", 4)],
+    );
+}
+
+#[test]
+fn an_assignment_through_an_element_alias_has_the_stored_value() {
+    check(
+        "",
+        &[("int& r = out[0]; int y = (r = 5); out[0] = y * 10 + r;", 55)],
+    );
+}
