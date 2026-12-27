@@ -15,6 +15,13 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.167.12` — refactor: smaller checker, optimizer, oracle and layout functions (U39 slice BI)
+
+Six functions are split into smaller private ones: the cluster store check, the integer operator gate, the k-best
+table, the local definition count, the oracle's mbarrier statement and `view_to_layout`. No behaviour change.
+
+---
+
 ## `0.167.11` — test
 
 Conformance round 50: a mutation pass over the buffer-role scan in `roles.rs` (U19). New `kernel_body_roles_edges.rs` pins that a write inside an if arm, an else arm, a counted loop or a while loop keeps a buffer ReadWrite, and that a layout-read buffer written by another route inside a while loop is refused.
