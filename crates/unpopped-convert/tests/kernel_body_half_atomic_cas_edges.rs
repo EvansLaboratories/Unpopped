@@ -111,8 +111,5 @@ fn a_call_with_the_wrong_argument_count_declines_by_name() {
 
 #[test]
 fn a_call_on_an_element_that_is_not_a_buffers_declines_by_name() {
-    declines(
-        "__half t[2]; max<__half>(&t[1], in[0]);",
-        "not a buffer's",
-    );
+    declines("__half t[2]; max<__half>(&t[1], in[0]);", "not a buffer's");
 }
