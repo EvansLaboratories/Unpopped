@@ -81,6 +81,13 @@ fn every_tensor_memory_form_is_refused_for_its_space() {
 }
 
 #[test]
+fn a_prefetch_is_ignored_and_lowers() {
+    let k = kernel_of("Prefetch");
+    assert_eq!(check_kernel(&k), Ok(()));
+    assert!(CpuC.lower_kernel(&k).is_ok(), "a hint lowers");
+}
+
+#[test]
 fn a_bulk_prefetch_is_ignored_and_the_control_lowers() {
     let k = kernel_of("PrefetchBulk");
     assert_eq!(check_kernel(&k), Ok(()));

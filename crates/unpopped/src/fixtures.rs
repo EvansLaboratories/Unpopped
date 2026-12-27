@@ -212,6 +212,7 @@ variants! {
     CopyTensorMulticast { .. },
     PrefetchTensor { .. },
     PrefetchBulk { .. },
+    Prefetch { .. },
     CopyTensorStore { .. },
     GatherTensor { .. },
     ScatterTensor { .. },
@@ -2036,6 +2037,22 @@ fn prefetch_bulk() -> KernelFn {
     .with_launch(block32())
 }
 
+/// `Prefetch`: the line of one element of buffer 0 brought into L2 with the evict-last priority. A hint: the interpreter
+/// runs it as nothing.
+fn prefetch() -> KernelFn {
+    kernel(
+        "prefetch",
+        F32,
+        Some((F32, BufferRole::Read)),
+        &[],
+        vec![Stmt::Prefetch {
+            src: buf0(),
+            level: crate::kernel::PrefetchLevel::L2EvictLast,
+        }],
+    )
+    .with_launch(block32())
+}
+
 /// `GatherTensor`: four rows of the tensor of buffer 0, picked by the program, into `Shared`. Only an NVIDIA emitter
 /// lowers it.
 fn gather_tensor() -> KernelFn {
@@ -2577,6 +2594,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("CopyTensorMulticast", k(copy_tensor_multicast())),
         ("PrefetchTensor", k(prefetch_tensor())),
         ("PrefetchBulk", k(prefetch_bulk())),
+        ("Prefetch", k(prefetch())),
         ("CopyTensorStore", k(copy_tensor_store())),
         ("GatherTensor", k(gather_tensor())),
         ("ScatterTensor", k(scatter_tensor())),
@@ -2889,7 +2907,7 @@ pub fn needs(name: &str) -> &'static str {
         "CopyTensor" => "launch, shared tile, mbarrier, tensor map",
         "CopyTensorMulticast" => "launch, two-block cluster, shared tile, mbarrier, tensor map",
         "PrefetchTensor" => "launch, tensor map",
-        "PrefetchBulk" => "launch",
+        "PrefetchBulk" | "Prefetch" => "launch",
         "CopyTensorStore" | "ScatterTensor" => "launch, shared tile, tensor map",
         "GatherTensor" => "launch, shared tile, mbarrier, tensor map",
         "TensorMapReplace" | "TensorMapFence" => "launch, tensor map",
@@ -2949,10 +2967,10 @@ mod tests {
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
         // `PtrCompare` one, U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
-        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `ImageQuery` one, `LoadLanes` and `StoreLanes`
+        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `Prefetch` one (U101), `ImageQuery` one, `LoadLanes` and `StoreLanes`
         assert_eq!(
             ALL.len(),
-            128,
+            129,
             "the Stmt variants this list was written for"
         );
     }
