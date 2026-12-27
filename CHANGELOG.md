@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.84` — test
+
+Conformance round 35: a mutation pass over the `memcpy(&x, p, n)` scalar lift (`memcpy.rs` in `unpopped-convert`). 32 mutants, one of which did not compile; the existing `memcpy` suites killed 11 of the 31 that ran. The new `kernel_body_memcpy_edges` test file kills 10 more (21 of 31): the `std::memcpy` and `__builtin_memcpy` spellings, a fourth argument, a one-byte copy, a 2-byte `short` (with its own sign) and a 2-byte `half`, a destination that is a parameter, a destination that is not `&x` (`*p`, `&a[0]`, `p`), and a source pointer of another element type read a byte at a time. Ten survivors are judged equivalent or unreachable, not proven: a 16-byte arm (no 16-byte scalar exists), the sizeof-by-name and sizeof-by-operand arms (identical text for `&x`), a first-byte shift of zero, a no-op `.or(None)`, and the flush, width, bool and fixed-local guards whose cases decline at a later check either way.
+
+---
+
 ## `0.166.83` — refactor: smaller emitter-reference integer reduction (U39 slice BI)
 
 The emitter reference integer reduction takes its identity and its fold step from two named functions. Every result and panic is unchanged.
