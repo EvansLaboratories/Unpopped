@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.103` — test: a tile converted by a copy pair into a transposing layout and back (ThunderKittens 2 and 38)
+
+A test that converts a 4x4 tile by copying it into a tile with the transposing layout and back: the converted tile reads back as the same logical values, its storage order is transposed, and the way back restores the plain order. No row status changes.
+
+---
+
 ## `0.166.102` — feat: the `.v2`, `.v4` and `.b128` forms of `Stmt::StoreAsyncCluster` (ROADMAP U92)
 
 `StoreAsyncCluster` takes a packed value of the destination's element type: two lanes of a 32- or 64-bit element, four of a 32-bit element, or any lanes that make 128 bits (PTX ISA 9.5 9.7.10.12). A combine has no vector form and is refused. Checker only; the interpreter and the other emitters refuse it by name. `tests/kernel_store_async_cluster_vec.rs` has each admitted shape beside the one that breaks the rule; two seeded mutants (a `.v4` of 64-bit lanes, a vector combine) fail it.
