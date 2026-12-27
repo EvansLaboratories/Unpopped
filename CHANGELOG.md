@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.167.8` — test
+
+Conformance round 47: a mutation pass over the half-precision atomic helper recogniser in `kernel_body/half_atomic.rs` (U19). 15 mutants; the existing suites killed 10, and the new `kernel_body_half_atomic_edges.rs` (4 tests: comments of every awkward shape and white space written into either helper still lift as the one atomic add; a comment before the parameters or after the last brace is dropped; near misses of either helper, and a changed constant hidden behind a comment, are not recognised) kills 4 more (14/15). The one survivor is judged equivalent, not proven: replacing the guarded `let ... else` on the callee's parameters and body with unwraps cannot change a call that reaches here, because the caller only passes a function definition.
+
+---
+
 ## `0.167.7` — test
 
 Conformance round 46: a mutation pass over assignment through a call that returns a reference in `kernel_body/ref_call.rs` (U19). 16 mutants (one, moving a declaration, is a no-op); the existing suites killed 7, and the new `kernel_body_ref_call_edges.rs` (4 tests: a functor call stores to the returned element, with `=`, `+=`, `-=`, `*=` and `<<=`, two instances and a commented body; the right side runs before the call's arguments; a body that is not one `return` declines by name, including one with dead code after the return and one with no return) kills 3 more (10/16). The 6 survivors are judged equivalent or unreachable, not proven: the recursion guards (the walker's inlining depth stops a recursive body first), the push of the callee name, the identifier check on the callee (a non-identifier fails the symbol lookup), the name used in a message, and the reordered declaration.
