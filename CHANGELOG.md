@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.86` — refactor: smaller oracle fidelity comparison (U39 slice BJ)
+
+The oracle fidelity comparison takes one small function per comparison kind (bit-exact, integer, complex, float). The match over the fidelity stays whole, and every message and result is unchanged.
+
+---
+
 ## `0.166.85` — test
 
 Conformance round 36: a mutation pass over the `++`/`--` lifts on elements, members and lanes (`increments.rs` in `unpopped-convert`). 27 mutants; the existing suites killed 15. The new `kernel_body_increment_edges` test file kills 7 more (22 of 27): a step through a reference alias, a member of a struct held in an array, a vector field of a struct, a `double` element, and the refusals read by the rule's own words (a `half` element is not a number, a `bool` member, a pointer-array element, a vector in memory). Five survivors are judged equivalent or unreachable, not proven: the lane count on a one-element allocation, the identifier and subscript guards on the pointer-array check (the later check refuses the same cases), the fixed-scalar guard on a member, and the narrow-operand size limit (a 2-byte step wraps the same either way).
