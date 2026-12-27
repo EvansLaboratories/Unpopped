@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.89` — refactor: smaller tcgen05 matrix check (U39 slice BM)
+
+The tcgen05 matrix-multiply check takes its integer form, its 4-bit layout, its accumulator, its tiles, its geometry and its block-scale part as separate functions, called in the same order. Every refusal and its text are unchanged.
+
+---
+
 ## `0.166.88` — refactor: smaller coordinate plan check (U39 slice BL)
 
 The coordinate plan check hands its Coord and CoordInt leaves to named functions. The walk over the expression stays whole, and every refusal and its text is unchanged.
