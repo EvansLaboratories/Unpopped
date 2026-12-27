@@ -15,6 +15,30 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.103` — test: a tile converted by a copy pair into a transposing layout and back (ThunderKittens 2 and 38)
+
+A test that converts a 4x4 tile by copying it into a tile with the transposing layout and back: the converted tile reads back as the same logical values, its storage order is transposed, and the way back restores the plain order. No row status changes.
+
+---
+
+## `0.166.102` — feat: the `.v2`, `.v4` and `.b128` forms of `Stmt::StoreAsyncCluster` (ROADMAP U92)
+
+`StoreAsyncCluster` takes a packed value of the destination's element type: two lanes of a 32- or 64-bit element, four of a 32-bit element, or any lanes that make 128 bits (PTX ISA 9.5 9.7.10.12). A combine has no vector form and is refused. Checker only; the interpreter and the other emitters refuse it by name. `tests/kernel_store_async_cluster_vec.rs` has each admitted shape beside the one that breaks the rule; two seeded mutants (a `.v4` of 64-bit lanes, a vector combine) fail it.
+
+---
+
+## `0.166.101` — feat: forward mode through the linear collectives (U54)
+
+Forward-mode autodiff now differentiates a sum scan (inclusive or exclusive), a broadcast and a shuffle as well as the sum reduction: the tangent is the same collective over the tangents. Every other collective still refuses, and the message now names its kind.
+
+---
+
+## `0.166.100` — feat: reverse mode admits an affine owner index across a barrier (U54)
+
+In a launch of one block of one dimension, a store to a float Shared or Global allocation at threadIdx.x times a nonzero constant plus a constant is admitted across barriers, as threadIdx.x alone is. An index two threads share, a zero stride and a non-affine index still refuse by name.
+
+---
+
 ## `0.166.99` — test
 
 Conformance round 41: a mutation pass over the file-scope constant arrays in `kernel_body/global_arrays.rs` (U19). 14 mutants (1 does not compile); the existing suites killed 5 of 13, and the new `kernel_body_global_arrays_edges.rs` (2 tests: an array whose initialiser cannot be built leaves the next array intact, with its own element type and without a stale boolean mark) kills 2 more (7/13). The 6 survivors are judged equivalent or unreachable, not proven: the launch requirement (every lift here has one), the allocation and hoisted-statement rollback (a failed build leaves nothing a later read can see), the array-kind and initialiser checks (a scalar or an uninitialised declarator fails the array build anyway) and the flush after a build with nothing pending.
