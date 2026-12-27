@@ -635,6 +635,7 @@ impl<'a> Machine<'a> {
             | Stmt::OuterAccumulate { .. }
             | Stmt::ScheduleHint { .. }
             | Stmt::PrefetchBulk { .. }
+            | Stmt::Prefetch { .. }
             | Stmt::RegisterBudget { .. }
             | Stmt::Fence { .. } => {
                 self.exec_simple(st)?;
@@ -995,8 +996,10 @@ impl<'a> Machine<'a> {
             // a scheduling hint has no meaning: nothing to do (ROADMAP U55)
             // neither has a value: a hint, and a register budget no result depends on
             // a prefetch is a hint: it fills no cache here and faults on nothing
-            Stmt::ScheduleHint { .. } | Stmt::PrefetchBulk { .. } | Stmt::RegisterBudget { .. } => {
-            }
+            Stmt::ScheduleHint { .. }
+            | Stmt::PrefetchBulk { .. }
+            | Stmt::Prefetch { .. }
+            | Stmt::RegisterBudget { .. } => {}
             Stmt::CopyAsync {
                 dst,
                 src,
