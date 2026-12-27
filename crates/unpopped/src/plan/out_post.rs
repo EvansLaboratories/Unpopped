@@ -3,6 +3,69 @@
 
 use super::*;
 
+/// A hetero output of an elementwise op: the bincount counts of a scatter, or the U8 predicate mask of a comparison body.
+fn check_elementwise_out_dtype(op: &OpDef, od: ElementKind) {
+    // Increment 5 — a SCATTER may write an `I32` counts output (bincount:
+    // `out[x[i]] += 1`), a hetero store distinct from the U8 mask. The body is
+    // a `Const` increment (no input value read), narrowed exactly to the count
+    // cell; the write role's own gate (`assert_valid_scatter`) covers the rest.
+    if op_has_scatter(op) {
+        assert!(
+            od == ElementKind::I32 && matches!(&op.body, ScalarExpr::Const(_)),
+            "OpDef '{}': a hetero-output scatter admits only the bincount shape \
+             (out_dtype Some(I32) with a Const increment body), got out_dtype \
+             Some({od:?})",
+            op.name
+        );
+        return;
+    }
+    assert!(
+        od == ElementKind::U8,
+        "OpDef '{}': out_dtype Some({od:?}) is unsupported for an \
+             Elementwise op — the only hetero output dtype there is U8 (the \
+             comparison-predicate mask; use OpDef::elementwise_pred)",
+        op.name
+    );
+    assert!(
+        matches!(&op.body, ScalarExpr::Binary(bop, _, _) if bop.is_cmp()),
+        "OpDef '{}': out_dtype = Some(U8) requires the body ROOT to be a \
+             comparison (ScalarExpr::Binary with a Cmp* op) — only a predicate \
+             yields exactly 0.0/1.0, so any other body would truncate silently \
+             under the u8 store; nested comparisons in a float body take \
+             out_dtype = None instead",
+        op.name
+    );
+}
+
+/// A hetero output of a reduction: a U8 boolean any/all under a comparison post, or an I64 count under Sum/ArgMax/ArgMin with the identity post.
+fn check_reduction_out_dtype(op: &OpDef, od: ElementKind, (rop, post): (&ReduceOp, &ScalarExpr)) {
+    match od {
+        ElementKind::U8 => assert!(
+            matches!(post, ScalarExpr::Binary(bop, _, _) if bop.is_cmp()),
+            "OpDef '{}': a U8-output reduction requires the POST-expr ROOT to \
+             be a comparison (Cmp*) — only then is the stored value exactly \
+             0.0/1.0 (the honest any/all boolean-reduce); a non-cmp post would \
+             truncate the raw accumulator silently under the u8 store",
+            op.name
+        ),
+        ElementKind::I64 => assert!(
+            matches!(rop, ReduceOp::Sum | ReduceOp::ArgMax | ReduceOp::ArgMin)
+                && matches!(post, ScalarExpr::Reduced(0)),
+            "OpDef '{}': an I64-output reduction is the count/sum-widening shape \
+             — it requires op = Sum, ArgMax or ArgMin and the identity post (Reduced(0)); \
+             Mean/Max/Min → I64 or a non-identity post is out of scope (would \
+             not be an exact integer store)",
+            op.name
+        ),
+        other => panic!(
+            "OpDef '{}': out_dtype Some({other:?}) is unsupported for a \
+             reduction — v1 admits U8 (boolean any/all, via a Cmp* post) and \
+             I64 (count, via Sum + identity post)",
+            op.name
+        ),
+    }
+}
+
 /// Validate [`crate::ir::OpDef::out_dtype`] at plan time (AOT — like
 /// `check_no_half_nextafter`, this runs at the top of [`build_plan`] so EVERY
 /// Access arm and every lowering path is covered; a panic here is an
@@ -46,62 +109,8 @@ pub(super) fn assert_valid_out_dtype(op: &OpDef, wide_out: bool) {
         return;
     }
     match &op.access {
-        // Increment 5 — a SCATTER may write an `I32` counts output (bincount:
-        // `out[x[i]] += 1`), a hetero store distinct from the U8 mask. The body is
-        // a `Const` increment (no input value read), narrowed exactly to the count
-        // cell; the write role's own gate (`assert_valid_scatter`) covers the rest.
-        Access::Elementwise if op_has_scatter(op) => {
-            assert!(
-                od == ElementKind::I32 && matches!(&op.body, ScalarExpr::Const(_)),
-                "OpDef '{}': a hetero-output scatter admits only the bincount shape \
-                 (out_dtype Some(I32) with a Const increment body), got out_dtype \
-                 Some({od:?})",
-                op.name
-            );
-        }
-        Access::Elementwise => {
-            assert!(
-                od == ElementKind::U8,
-                "OpDef '{}': out_dtype Some({od:?}) is unsupported for an \
-                 Elementwise op — the only hetero output dtype there is U8 (the \
-                 comparison-predicate mask; use OpDef::elementwise_pred)",
-                op.name
-            );
-            assert!(
-                matches!(&op.body, ScalarExpr::Binary(bop, _, _) if bop.is_cmp()),
-                "OpDef '{}': out_dtype = Some(U8) requires the body ROOT to be a \
-                 comparison (ScalarExpr::Binary with a Cmp* op) — only a predicate \
-                 yields exactly 0.0/1.0, so any other body would truncate silently \
-                 under the u8 store; nested comparisons in a float body take \
-                 out_dtype = None instead",
-                op.name
-            );
-        }
-        Access::Reduction { op: rop, post, .. } => match od {
-            ElementKind::U8 => assert!(
-                matches!(post, ScalarExpr::Binary(bop, _, _) if bop.is_cmp()),
-                "OpDef '{}': a U8-output reduction requires the POST-expr ROOT to \
-                 be a comparison (Cmp*) — only then is the stored value exactly \
-                 0.0/1.0 (the honest any/all boolean-reduce); a non-cmp post would \
-                 truncate the raw accumulator silently under the u8 store",
-                op.name
-            ),
-            ElementKind::I64 => assert!(
-                matches!(rop, ReduceOp::Sum | ReduceOp::ArgMax | ReduceOp::ArgMin)
-                    && matches!(post, ScalarExpr::Reduced(0)),
-                "OpDef '{}': an I64-output reduction is the count/sum-widening shape \
-                 — it requires op = Sum, ArgMax or ArgMin and the identity post (Reduced(0)); \
-                 Mean/Max/Min → I64 or a non-identity post is out of scope (would \
-                 not be an exact integer store)",
-                op.name
-            ),
-            other => panic!(
-                "OpDef '{}': out_dtype Some({other:?}) is unsupported for a \
-                 reduction — v1 admits U8 (boolean any/all, via a Cmp* post) and \
-                 I64 (count, via Sum + identity post)",
-                op.name
-            ),
-        },
+        Access::Elementwise => check_elementwise_out_dtype(op, od),
+        Access::Reduction { op: rop, post, .. } => check_reduction_out_dtype(op, od, (rop, post)),
         // An integer accumulation policy stores its `i32` accumulator (`try_build_plan` has checked the rest).
         Access::Contraction { accum, .. }
             if od == ElementKind::I32 && accum_integer_step(accum).is_some() => {}
