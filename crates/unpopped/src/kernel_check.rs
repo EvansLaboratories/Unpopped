@@ -658,6 +658,132 @@ fn check_block(k: &KernelFn, b: &Block, sc: &mut Scope) -> Result<(), KernelErro
     Ok(())
 }
 
+/// An `AtomicRmwL2`: a buffer element only, with a memory order its form takes.
+fn check_rmw_l2(
+    k: &KernelFn,
+    st: &Stmt,
+    sc: &mut Scope,
+    declared_here: &mut Vec<usize>,
+) -> Result<(), KernelError> {
+    let Stmt::AtomicRmwL2 {
+        op,
+        place,
+        value,
+        old,
+        order,
+        scope,
+        ..
+    } = st
+    else {
+        unreachable!("check_rmw_l2 is called for an AtomicRmwL2 only")
+    };
+    if !matches!(place, Place::Logical { .. } | Place::Raw { .. }) {
+        return Err(KernelError::AtomicUnsupported {
+            what: "an AtomicRmwL2 on other than a buffer element",
+        });
+    }
+    let allowed = if old.is_some() {
+        matches!(
+            order,
+            MemoryOrder::Relaxed
+                | MemoryOrder::Acquire
+                | MemoryOrder::Release
+                | MemoryOrder::AcqRel
+        )
+    } else {
+        matches!(order, MemoryOrder::Relaxed | MemoryOrder::Release)
+    };
+    if !allowed {
+        return Err(KernelError::AtomicUnsupported {
+            what: "an AtomicRmwL2 with a memory order its form does not take",
+        });
+    }
+    let form = AtomicForm {
+        op: *op,
+        site: AtomicSite {
+            old: *old,
+            scope: *scope,
+        },
+    };
+    check_atomic(k, place, value, form, sc, declared_here)?;
+    Ok(())
+}
+
+/// An `AtomicCasWeak`: a failure order of Relaxed, Acquire or SeqCst, then the compare-and-swap and the success flag.
+fn check_cas_weak(
+    k: &KernelFn,
+    st: &Stmt,
+    sc: &mut Scope,
+    declared_here: &mut Vec<usize>,
+) -> Result<(), KernelError> {
+    let Stmt::AtomicCasWeak {
+        place,
+        expected,
+        desired,
+        old,
+        stored,
+        failure,
+        scope,
+        ..
+    } = st
+    else {
+        unreachable!("check_cas_weak is called for an AtomicCasWeak only")
+    };
+    if !matches!(
+        failure,
+        MemoryOrder::Relaxed | MemoryOrder::Acquire | MemoryOrder::SeqCst
+    ) {
+        return Err(KernelError::AtomicUnsupported {
+            what: "an AtomicCasWeak with a failure order other than Relaxed, Acquire or SeqCst",
+        });
+    }
+    let site = AtomicSite {
+        old: *old,
+        scope: *scope,
+    };
+    check_cas(k, place, [expected, desired], site, sc, declared_here)?;
+    declare(k, *stored, Ty::Scalar(ElementKind::Bool), sc, declared_here)?;
+    Ok(())
+}
+
+/// An `AtomicRmw`: a multicast reduction, or a read-modify-write of a place.
+fn check_rmw(
+    k: &KernelFn,
+    st: &Stmt,
+    sc: &mut Scope,
+    declared_here: &mut Vec<usize>,
+) -> Result<(), KernelError> {
+    let Stmt::AtomicRmw {
+        op,
+        place,
+        value,
+        old,
+        order,
+        scope,
+    } = st
+    else {
+        unreachable!("check_rmw is called for an AtomicRmw only")
+    };
+    if matches!(place, Place::Multicast { .. }) {
+        let red = MulticastRed {
+            op: *op,
+            old: *old,
+            order: *order,
+            scope: *scope,
+        };
+        return check_multicast_red(k, place, value, red, sc);
+    }
+    let form = AtomicForm {
+        op: *op,
+        site: AtomicSite {
+            old: *old,
+            scope: *scope,
+        },
+    };
+    check_atomic(k, place, value, form, sc, declared_here)?;
+    Ok(())
+}
+
 /// An `AtomicRmw` or an `AtomicCas`.
 fn check_atomic_stmt(
     k: &KernelFn,
@@ -666,71 +792,8 @@ fn check_atomic_stmt(
     declared_here: &mut Vec<usize>,
 ) -> Result<(), KernelError> {
     match st {
-        Stmt::AtomicRmw {
-            op,
-            place,
-            value,
-            old,
-            order,
-            scope,
-        } => {
-            if matches!(place, Place::Multicast { .. }) {
-                let red = MulticastRed {
-                    op: *op,
-                    old: *old,
-                    order: *order,
-                    scope: *scope,
-                };
-                return check_multicast_red(k, place, value, red, sc);
-            }
-            let form = AtomicForm {
-                op: *op,
-                site: AtomicSite {
-                    old: *old,
-                    scope: *scope,
-                },
-            };
-            check_atomic(k, place, value, form, sc, declared_here)?;
-        }
-        Stmt::AtomicRmwL2 {
-            op,
-            place,
-            value,
-            old,
-            order,
-            scope,
-            ..
-        } => {
-            if !matches!(place, Place::Logical { .. } | Place::Raw { .. }) {
-                return Err(KernelError::AtomicUnsupported {
-                    what: "an AtomicRmwL2 on other than a buffer element",
-                });
-            }
-            let allowed = if old.is_some() {
-                matches!(
-                    order,
-                    MemoryOrder::Relaxed
-                        | MemoryOrder::Acquire
-                        | MemoryOrder::Release
-                        | MemoryOrder::AcqRel
-                )
-            } else {
-                matches!(order, MemoryOrder::Relaxed | MemoryOrder::Release)
-            };
-            if !allowed {
-                return Err(KernelError::AtomicUnsupported {
-                    what: "an AtomicRmwL2 with a memory order its form does not take",
-                });
-            }
-            let form = AtomicForm {
-                op: *op,
-                site: AtomicSite {
-                    old: *old,
-                    scope: *scope,
-                },
-            };
-            check_atomic(k, place, value, form, sc, declared_here)?;
-        }
+        Stmt::AtomicRmw { .. } => check_rmw(k, st, sc, declared_here)?,
+        Stmt::AtomicRmwL2 { .. } => check_rmw_l2(k, st, sc, declared_here)?,
         Stmt::AtomicCas {
             place,
             expected,
@@ -745,31 +808,7 @@ fn check_atomic_stmt(
             };
             check_cas(k, place, [expected, desired], site, sc, declared_here)?;
         }
-        Stmt::AtomicCasWeak {
-            place,
-            expected,
-            desired,
-            old,
-            stored,
-            failure,
-            scope,
-            ..
-        } => {
-            if !matches!(
-                failure,
-                MemoryOrder::Relaxed | MemoryOrder::Acquire | MemoryOrder::SeqCst
-            ) {
-                return Err(KernelError::AtomicUnsupported {
-                    what: "an AtomicCasWeak with a failure order other than Relaxed, Acquire or SeqCst",
-                });
-            }
-            let site = AtomicSite {
-                old: *old,
-                scope: *scope,
-            };
-            check_cas(k, place, [expected, desired], site, sc, declared_here)?;
-            declare(k, *stored, Ty::Scalar(ElementKind::Bool), sc, declared_here)?;
-        }
+        Stmt::AtomicCasWeak { .. } => check_cas_weak(k, st, sc, declared_here)?,
         _ => unreachable!("check_atomic_stmt is called for atomic statements only"),
     }
     Ok(())
