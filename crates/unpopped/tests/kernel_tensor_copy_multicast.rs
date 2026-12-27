@@ -156,7 +156,7 @@ fn the_effects_read_the_map_and_the_tensor_and_write_the_tile() {
 fn a_statement_without_the_defaulted_fields_still_loads() {
     let mut s = good();
     if let Stmt::CopyTensorMulticast { l2, .. } = &mut s {
-        *l2 = Some(L2Eviction::Last);
+        *l2 = Some(L2Eviction::Last.into());
     }
     let json = serde_json::to_value(&s).expect("serializes");
     let back: Stmt = serde_json::from_value(json.clone()).expect("loads");
