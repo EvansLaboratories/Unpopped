@@ -15,6 +15,54 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.167.6` — test
+
+Conformance round 45: a mutation pass over template deduction from a vector argument in `kernel_body/deduce_vector.rs` (U19). 16 mutants (1 does not compile); the existing suites killed none of the 15, and the new `kernel_body_deduce_vector_edges.rs` (3 tests: two arguments of one vector type deduce it, for the float, int, uint and half vectors of 2 and 4 lanes from a local, a vector-pointer element, an array element and a `make_` call; two of different vector types conflict by name; a scalar pointer element is not a vector) kills 7 (7/15). The 8 survivors are judged equivalent or unreachable, not proven: the double and bfloat16 spellings (no vector of them lifts under an F32 compute type), the allocation and element symbol arms and the identifier filter on a subscript base (reached through the same spelling by another route), and the pointer lane and struct guards (a scalar or struct pointer element deduces the same spelling elsewhere).
+
+---
+
+## `0.167.5` — test
+
+Conformance round 44: a mutation pass over local references in `kernel_body/references.rs` (U19). 16 mutants; the existing suites killed 5, and the new `kernel_body_reference_edges.rs` (3 tests: a `const bool&` binds a normalised copy; a `const` reference to a loop counter reads it and a plain one declines; a reference declared with a value declines) kills 3 more (8/16). The 8 survivors are judged equivalent or unreachable, not proven: the declarator-list guards (a declared-together value is refused by the declaration path that runs first), the identifier filter and the `__shared__` refusal (the shared declaration is refused earlier), the fixed-counter guard on a non-const reference (the same refusal comes from the referent lookup), the counter mark on a copy, and the rollback of locals after the type probe.
+
+---
+
+## `0.167.4` — feat: forward mode through the maximum and minimum reductions (U54)
+
+Forward-mode autodiff now differentiates a maximum or minimum reduction. A tie takes the tangent of the first lane holding the extreme, as the oracle does. Other non-linear collectives still refuse by name.
+
+---
+
+## `0.167.3` — feat: reverse mode through the sum reduction and the sum scans (U54)
+
+Reverse-mode autodiff now differentiates a top-level sum reduction and an inclusive or exclusive sum scan: the adjoint of a reduction is the reduction of the adjoints, and of a scan the total minus the shifted prefix. Every other collective, a collective in control flow and a kernel with a float Shared or Global allocation refuse by name.
+
+---
+
+## `0.167.2` — docs: a design note for the L2 cache policy value (ROADMAP U101 residue, proposal)
+
+`docs/design-l2-policy.md` proposes an `L2Policy` value (a priority, a fraction-based policy, a range-based policy) in place of the bare `L2Eviction` on the tensor-map copies, the atomic and the access mark, with the fraction stored as `f32` bits, and lists the questions that need a ruling. Docs only; no code.
+
+---
+
+## `0.167.1` — docs: a design note for the ThunderKittens complex MMA (proposal, no code)
+
+`docs/design-complex-mma.md` records the source (ThunderKittens, commit c581269a, MIT) a complex MMA follows (four real MMAs into two accumulators, one rounding per MMA), a recipe over existing `TileMma` statements that reproduces it (an exact sign flip of the imaginary `A` tile, then four MMAs), and the questions that need a ruling. Docs only.
+
+---
+
+## `0.167.0` — **BREAKING**: `Stmt::Prefetch`, the prefetch of one global element at L1 or L2 (ROADMAP U101)
+
+A new `Stmt` variant: `Prefetch { src, level }` with `PrefetchLevel::{L1, L2, L2EvictLast, L2EvictNormal}` (PTX ISA 9.5 9.7.10.16). A hint: the checker admits a readable global buffer element, the interpreter and cpu-c run it as nothing, and NVIDIA emitters lower it. A downstream `match` over `Stmt` needs an arm. `tests/kernel_prefetch.rs` has each rule beside the form that breaks it; a seeded mutant that drops the readable-buffer check fails it.
+
+---
+
+## `0.166.105` — test
+
+Conformance round 43: a mutation pass over `decltype` declarations in `kernel_body/decltype.rs` (U77). 11 mutants; the existing suites killed 6, and the new `kernel_body_decltype_edges.rs` (3 tests: a spaced `decltype( x )`, a float `decltype(auto)`, a parenthesised value anywhere in a declarator list declines) kills 3 more (9/11). The 2 survivors are judged equivalent, not proven: the `decltype((..))` prefix check (the inner text is not a local's name, so the lookup declines the same way) and the `__shared__` refusal (an earlier declaration check already refuses it).
+
+---
+
 ## `0.166.104` — test
 
 Conformance round 42: a mutation pass over `std::is_same` and `std::is_same_v` in `kernel_body/type_traits.rs` (U19). 26 mutants (2 do not compile); the one existing suite that touches it (`kernel_body_shared_tile`) killed 8 of 24, and the new `kernel_body_is_same_edges.rs` (3 tests: every spelling and alias gives the right constant; an unknown type, a pair of spellings of one element type and a template-id decline by name; text that is not an `is_same` is not read as one) kills 9 more (17/24). The 7 survivors are judged equivalent or unreachable, not proven: the nesting depth of `)` and the second `>` (a nested template argument list is balanced either way for the spellings a kernel writes), the outer trim, the last-versus-first `>` search, the whitespace normalisation of the second argument and its alias resolution when the first already agrees.
