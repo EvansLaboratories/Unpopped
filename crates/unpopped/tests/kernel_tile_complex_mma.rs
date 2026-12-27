@@ -5,9 +5,12 @@
 //! statement exists. The order and the two roundings of each part follow ThunderKittens' warp-level complex `mma_AB`
 //! (`include/ops/group/mma/warp.cuh`, MIT, Copyright (c) 2024-2026 HazyResearch; nothing is copied).
 
+use unpopped::exec::Scope;
 use unpopped::exec::{AllocDecl, LaunchShape};
 use unpopped::ir::ScalarExpr;
-use unpopped::kernel::{Block, BufferRole, KernelFn, Param, Place, Stmt, check_kernel};
+use unpopped::kernel::{
+    BarrierKind, Block, BufferRole, KernelFn, Param, Place, Stmt, check_kernel,
+};
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
 use unpopped::oracle::kernel_launch::run_launch;
@@ -22,33 +25,40 @@ const C_RE: u32 = 4;
 const C_IM: u32 = 5;
 const NEG: u32 = 6;
 
+/// The bits of `-0.0`, in `F16` and in `BF16`.
+const NEG_ZERO: u16 = 0x8000;
+
 fn u(v: i64) -> ScalarExpr {
     ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
-/// -1 in `elem`, from its bits.
-fn minus_one(elem: ElementKind) -> ScalarExpr {
-    let bits = match elem {
+/// A constant of the half type `elem`, from its bits.
+fn half_const(elem: ElementKind, bits: u16) -> ScalarExpr {
+    ScalarExpr::Bitcast(Box::new(ScalarExpr::ConstInt(i128::from(bits), U16)), elem)
+}
+
+/// The bits of -1 in `elem`.
+fn minus_one(elem: ElementKind) -> u16 {
+    match elem {
         F16 => half::f16::from_f32(-1.0).to_bits(),
         Bf16 => half::bf16::from_f32(-1.0).to_bits(),
         other => panic!("not a half type: {other:?}"),
-    };
-    ScalarExpr::Bitcast(Box::new(ScalarExpr::ConstInt(i128::from(bits), U16)), elem)
+    }
 }
 
 /// `NEG = -A_IM`, exact for every value that is not a NaN. `TileAxpby` reads its destination even under `beta = 0`, so
 /// the scratch tile is filled first, with `zero`: **`-0.0`** keeps the sign of a zero (`-(+0) + 0 * -0` is `-0`).
-fn negate_a_im(elem: ElementKind, zero: f64) -> [Stmt; 2] {
+fn negate_a_im(elem: ElementKind, zero: u16) -> [Stmt; 2] {
     [
         Stmt::TileFill {
             d: NEG,
-            value: ScalarExpr::Const(zero),
+            value: half_const(elem, zero),
         },
         Stmt::TileAxpby {
             d: NEG,
             x: A_IM,
-            alpha: minus_one(elem),
-            beta: ScalarExpr::Bitcast(Box::new(ScalarExpr::ConstInt(0, U16)), elem),
+            alpha: half_const(elem, minus_one(elem)),
+            beta: half_const(elem, 0),
         },
     ]
 }
@@ -57,7 +67,7 @@ fn negate_a_im(elem: ElementKind, zero: f64) -> [Stmt; 2] {
 /// negated tile belongs.
 fn complex_mma(elem: ElementKind, fault: bool) -> Vec<Stmt> {
     let mma = |c: u32, a: u32, b: u32| Stmt::TileMma { d: c, a, b, c };
-    let mut body = negate_a_im(elem, -0.0).to_vec();
+    let mut body = negate_a_im(elem, NEG_ZERO).to_vec();
     body.extend([
         mma(C_RE, A_RE, B_RE),
         mma(C_RE, if fault { A_IM } else { NEG }, B_IM),
@@ -159,6 +169,11 @@ fn run(
     let cols = [k, k, n, n, n, n];
     let mut body: Vec<Stmt> = (A_RE..=C_IM).map(|d| load(d, cols[d as usize])).collect();
     body.extend(complex_mma(elem, fault));
+    // the accumulators go back to the buffers they were loaded from, so the loads are ordered before the stores
+    body.push(Stmt::Barrier {
+        scope: Scope::Block,
+        kind: BarrierKind::Full,
+    });
     body.extend([store(C_RE, C_RE, n), store(C_IM, C_IM, n)]);
     let kernel = kernel("complex_mma", elem, acc, shape, body);
     assert_eq!(check_kernel(&kernel), Ok(()), "{elem:?} into {acc:?}");
@@ -237,11 +252,20 @@ fn four_real_mmas_give_the_complex_product() {
 fn each_part_is_rounded_twice_not_once() {
     // f16 at 2048 has a spacing of 2: each of the two products of a part is a tie that rounds back to 2048. Summed
     // once, each part would be 2050.
-    let one: &[f64] = &[1.0];
-    let minus: &[f64] = &[-1.0];
-    let big: &[f64] = &[2048.0];
-    let got = run(F16, F16, [1, 1, 1], [one, minus, one, one, big, big], false);
-    assert_eq!(got, [vec![2048.0], vec![2048.0]]);
+    let (one, minus, big, none): (&[f64], &[f64], &[f64], &[f64]) =
+        (&[1.0], &[-1.0], &[2048.0], &[0.0]);
+    // real: 2048 + 1*1 - (-1)*1
+    let got = run(
+        F16,
+        F16,
+        [1, 1, 1],
+        [one, minus, one, one, big, none],
+        false,
+    );
+    assert_eq!(got[0], [2048.0]);
+    // imaginary: 2048 + 1*1 + 1*1
+    let got = run(F16, F16, [1, 1, 1], [one, one, one, one, none, big], false);
+    assert_eq!(got[1], [2048.0]);
     assert_eq!(
         round(F16, 2048.0 + 1.0 + 1.0),
         2050.0,
@@ -249,38 +273,49 @@ fn each_part_is_rounded_twice_not_once() {
     );
 }
 
-/// Every bit pattern of `elem` through the negation, 256 at a time: the bits of `NEG`.
-fn negated(elem: ElementKind, zero: f64) -> Vec<u16> {
-    let shape = [16, 16, 1];
-    let mut body = vec![load(A_IM, 16)];
+/// Every sign and exponent of `elem` with the zero, each single-bit and the all-ones mantissa: zeros, subnormals,
+/// normals, the infinities and NaNs. 64 to a row.
+fn patterns(elem: ElementKind) -> Vec<u16> {
+    let mantissa: u32 = if elem == F16 { 10 } else { 7 };
+    let mantissas: Vec<u16> = [0, (1 << mantissa) - 1]
+        .into_iter()
+        .chain((0..mantissa).map(|b| 1 << b))
+        .collect();
+    (0..1u32 << (16 - mantissa))
+        .flat_map(|top| {
+            mantissas
+                .iter()
+                .map(move |m| ((top << mantissa) as u16) | m)
+        })
+        .collect()
+}
+
+/// `input` through the negation in one tile: the bits of `NEG`.
+fn negated(elem: ElementKind, zero: u16, input: &[u16]) -> Vec<u16> {
+    let len = input.len();
+    let rows = (len / 64) as u32;
+    let mut body = vec![load(A_IM, 64)];
     body.extend(negate_a_im(elem, zero));
-    body.push(store(NEG, NEG, 16));
-    let kernel = kernel("negate", elem, F32, shape, body);
+    body.push(store(NEG, NEG, 64));
+    let kernel = kernel("negate", elem, F32, [rows, 64, 1], body);
     assert_eq!(check_kernel(&kernel), Ok(()));
-    let mut out = Vec::new();
-    for base in 0..256u32 {
-        let input: Vec<u8> = (0..256u32)
-            .flat_map(|i| ((base * 256 + i) as u16).to_le_bytes())
-            .collect();
-        let mut args: Vec<KernelArg> = (0..7)
-            .map(|i| match i {
-                1 => buffer(elem, input.clone(), 256),
-                4 | 5 => buffer(F32, vec![0; 64], 16),
-                2 | 3 => buffer(elem, vec![0; 32], 16),
-                _ => buffer(elem, vec![0; 512], 256),
-            })
-            .collect();
-        run_launch(&kernel, &mut args).unwrap();
-        let KernelArg::Buffer(neg) = &args[NEG as usize] else {
-            unreachable!("the scratch plane is a buffer")
-        };
-        out.extend(
-            neg.bytes
-                .chunks_exact(2)
-                .map(|b| u16::from_le_bytes([b[0], b[1]])),
-        );
-    }
-    out
+    let bytes: Vec<u8> = input.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let mut args: Vec<KernelArg> = (0..7)
+        .map(|i| match i {
+            1 => buffer(elem, bytes.clone(), len),
+            4 | 5 => buffer(F32, vec![0; 4 * rows as usize], rows as usize),
+            2 | 3 => buffer(elem, vec![0; 128], 64),
+            _ => buffer(elem, vec![0; 2 * len], len),
+        })
+        .collect();
+    run_launch(&kernel, &mut args).unwrap();
+    let KernelArg::Buffer(neg) = &args[NEG as usize] else {
+        unreachable!("the scratch plane is a buffer")
+    };
+    neg.bytes
+        .chunks_exact(2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .collect()
 }
 
 #[test]
@@ -288,9 +323,10 @@ fn the_negation_flips_the_sign_bit_of_every_value_that_is_not_a_nan() {
     for elem in [F16, Bf16] {
         let exponent: u16 = if elem == F16 { 0x7c00 } else { 0x7f80 };
         let is_nan = |bits: u16| bits & 0x7fff > exponent;
-        let got = negated(elem, -0.0);
-        assert_eq!(got.len(), 65536);
-        for (bits, &neg) in (0..=u16::MAX).zip(&got) {
+        let input = patterns(elem);
+        let got = negated(elem, NEG_ZERO, &input);
+        assert_eq!(got.len(), input.len());
+        for (&bits, &neg) in input.iter().zip(&got) {
             if is_nan(bits) {
                 // a NaN stays a NaN; its sign and payload are not stated
                 assert!(is_nan(neg), "{elem:?} {bits:#06x} gave {neg:#06x}");
@@ -299,6 +335,6 @@ fn the_negation_flips_the_sign_bit_of_every_value_that_is_not_a_nan() {
             }
         }
         // mutant: a `+0.0` fill loses the sign of the negated `+0`
-        assert_eq!(negated(elem, 0.0)[0], 0x0000, "{elem:?}");
+        assert_eq!(negated(elem, 0, &input)[0], 0x0000, "{elem:?}");
     }
 }

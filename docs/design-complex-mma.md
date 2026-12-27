@@ -5,8 +5,8 @@ Union row ThunderKittens 20, "complex MMA"; ROADMAP U123; test `crates/unpopped/
 
 **The negation, as tested.** `TileAxpby` reads its destination even under `beta = 0`, so the scratch tile is filled first,
 with **`-0.0`**: a `+0.0` fill gives `+0` for the negation of `+0`. With the `-0.0` fill the reference interpreter flips the
-sign bit of every `F16` and `BF16` value that is not a NaN (all 65536 patterns of each); a NaN stays a NaN, and its sign and
-payload are not stated. A device that emits `TileAxpby` otherwise is compared as that statement's contract says.
+sign bit of `F16` and `BF16` values that are not NaNs (tested: every sign and exponent with the zero, each single-bit and the
+all-ones mantissa, so zeros, subnormals, normals and infinities); a NaN stays a NaN, and its sign and payload are not stated. A device that emits `TileAxpby` otherwise is compared as that statement's contract says.
 
 ## Source read
 
