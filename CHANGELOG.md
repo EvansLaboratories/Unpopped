@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.167.6` — test
+
+Conformance round 45: a mutation pass over template deduction from a vector argument in `kernel_body/deduce_vector.rs` (U19). 16 mutants (1 does not compile); the existing suites killed none of the 15, and the new `kernel_body_deduce_vector_edges.rs` (3 tests: two arguments of one vector type deduce it, for the float, int, uint and half vectors of 2 and 4 lanes from a local, a vector-pointer element, an array element and a `make_` call; two of different vector types conflict by name; a scalar pointer element is not a vector) kills 7 (7/15). The 8 survivors are judged equivalent or unreachable, not proven: the double and bfloat16 spellings (no vector of them lifts under an F32 compute type), the allocation and element symbol arms and the identifier filter on a subscript base (reached through the same spelling by another route), and the pointer lane and struct guards (a scalar or struct pointer element deduces the same spelling elsewhere).
+
+---
+
 ## `0.167.5` — test
 
 Conformance round 44: a mutation pass over local references in `kernel_body/references.rs` (U19). 16 mutants; the existing suites killed 5, and the new `kernel_body_reference_edges.rs` (3 tests: a `const bool&` binds a normalised copy; a `const` reference to a loop counter reads it and a plain one declines; a reference declared with a value declines) kills 3 more (8/16). The 8 survivors are judged equivalent or unreachable, not proven: the declarator-list guards (a declared-together value is refused by the declaration path that runs first), the identifier filter and the `__shared__` refusal (the shared declaration is refused earlier), the fixed-counter guard on a non-const reference (the same refusal comes from the referent lookup), the counter mark on a copy, and the rollback of locals after the type probe.
