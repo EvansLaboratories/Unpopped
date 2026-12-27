@@ -58,6 +58,109 @@ pub fn rr_role(o: OperandKey, last: u8) -> RrRole {
     }
 }
 
+/// A multi-output body reads only inputs and finite constants: no reduction result and no coordinate.
+fn check_multi_body(e: &ScalarExpr, n_inputs: u8, name: &str) {
+    match e {
+        ScalarExpr::Input(i) => assert!(
+            *i < n_inputs,
+            "OpDef '{name}': multi-output body Input({i}) >= n_inputs {n_inputs}"
+        ),
+        ScalarExpr::Const(v) => assert!(
+            v.is_finite(),
+            "OpDef '{name}': multi-output body Const must be finite, got {v}"
+        ),
+        ScalarExpr::Param(_) => {}
+        ScalarExpr::Reduced(s) => panic!(
+            "OpDef '{name}': multi-output body must not read Reduced({s}) — there \
+             is no reduction in an Elementwise multi-output op"
+        ),
+        ScalarExpr::Coord(d) => panic!(
+            "OpDef '{name}': multi-output body must not read Coord({d}) — v1 is \
+             elementwise-map only (a multi-output coordinate kernel is deferred)"
+        ),
+        ScalarExpr::CoordInt(d, _) => panic!(
+            "OpDef '{name}': multi-output body must not read CoordInt({d}) — v1 is                  elementwise-map only (a multi-output coordinate kernel is deferred)"
+        ),
+        ScalarExpr::ConstInt(..) | ScalarExpr::Local(_) | ScalarExpr::Exec(_) => {}
+        ScalarExpr::Unary(_, x) => check_multi_body(x, n_inputs, name),
+        ScalarExpr::Cast(x, _)
+        | ScalarExpr::Bitcast(x, _)
+        | ScalarExpr::Qualified(x, _)
+        | ScalarExpr::Extract(x, _)
+        | ScalarExpr::Field(x, _)
+        | ScalarExpr::BitcastPacked(x, ..) => check_multi_body(x, n_inputs, name),
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => {
+            for x in xs {
+                check_multi_body(x, n_inputs, name);
+            }
+        }
+        ScalarExpr::Add(a, b)
+        | ScalarExpr::Sub(a, b)
+        | ScalarExpr::Mul(a, b)
+        | ScalarExpr::Div(a, b)
+        | ScalarExpr::Binary(_, a, b) => {
+            check_multi_body(a, n_inputs, name);
+            check_multi_body(b, n_inputs, name);
+        }
+        ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
+            check_multi_body(c, n_inputs, name);
+            check_multi_body(a, n_inputs, name);
+            check_multi_body(b, n_inputs, name);
+        }
+    }
+}
+
+/// Output `j` of a multi-output op: not broadcast, not flipped, and either the key dtype or a U8 keep-mask under a comparison root.
+fn check_multi_output_operand(op: &OpDef, key: &StructureKey, j: usize, body: &ScalarExpr) {
+    let name = &op.name;
+    let n_inputs = op.n_inputs as usize;
+    let o = key.operands[n_inputs + j];
+    assert!(
+        o.bcast.is_empty(),
+        "OpDef '{name}': multi-output output {j} is broadcast (mask {:#04x}) — a \
+         stride-0 output aliases its own writes across iteration coordinates \
+         (a write race) and is not the full output shape",
+        o.bcast.0
+    );
+    assert!(
+        !o.flipped,
+        "OpDef '{name}': multi-output output {j} is flipped (negative stride) — \
+         a reversed output view is deferred"
+    );
+    // G1: resolve the authored per-output dtype (`out_dtype` for output 0,
+    // `extra_out_dtypes[j-1]` else; each `unwrap_or(key dtype)`).
+    let d_j = if j == 0 {
+        op.out_dtype.unwrap_or(key.dtype)
+    } else {
+        op.extra_out_dtypes
+            .get(j - 1)
+            .copied()
+            .flatten()
+            .unwrap_or(key.dtype)
+    };
+    if d_j != key.dtype {
+        // A HETERO output is a U8 keep-mask ONLY, and only when its body ROOT
+        // is a `Cmp*` predicate (the exact 0.0/1.0 the u8 store round-trips —
+        // the per-output analog of `assert_valid_out_dtype`'s Elementwise arm).
+        assert!(
+            d_j == ElementKind::U8,
+            "OpDef '{name}': multi-output output {j} declares hetero dtype \
+             {d_j:?} — the only legal per-output hetero dtype is U8 (a \
+             comparison-predicate keep-mask); a non-U8 / wider-than-compute \
+             side-output has no exact store conversion and is out of scope"
+        );
+        assert!(
+            matches!(body, ScalarExpr::Binary(bop, _, _) if bop.is_cmp()),
+            "OpDef '{name}': multi-output output {j} is U8 but its body ROOT is \
+             not a comparison (ScalarExpr::Binary with a Cmp* op) — only a \
+             predicate yields exactly 0.0/1.0, so any other body would truncate \
+             silently under the u8 store"
+        );
+    }
+}
+
 /// Validate a [`Access::RowReduce`] op at build time (AOT — RowReduce never crosses
 /// the JIT trust boundary, so a panic here is an author-error backstop, like
 /// `emit_reduction`'s asserts). Catches expression errors (a `Reduced(s)` not yet
@@ -191,63 +294,9 @@ pub(super) fn assert_valid_multi_output(op: &OpDef, key: &StructureKey) {
     );
 
     // Body legality — walk every output body.
-    fn check_body(e: &ScalarExpr, n_inputs: u8, name: &str) {
-        match e {
-            ScalarExpr::Input(i) => assert!(
-                *i < n_inputs,
-                "OpDef '{name}': multi-output body Input({i}) >= n_inputs {n_inputs}"
-            ),
-            ScalarExpr::Const(v) => assert!(
-                v.is_finite(),
-                "OpDef '{name}': multi-output body Const must be finite, got {v}"
-            ),
-            ScalarExpr::Param(_) => {}
-            ScalarExpr::Reduced(s) => panic!(
-                "OpDef '{name}': multi-output body must not read Reduced({s}) — there \
-                 is no reduction in an Elementwise multi-output op"
-            ),
-            ScalarExpr::Coord(d) => panic!(
-                "OpDef '{name}': multi-output body must not read Coord({d}) — v1 is \
-                 elementwise-map only (a multi-output coordinate kernel is deferred)"
-            ),
-            ScalarExpr::CoordInt(d, _) => panic!(
-                "OpDef '{name}': multi-output body must not read CoordInt({d}) — v1 is                  elementwise-map only (a multi-output coordinate kernel is deferred)"
-            ),
-            ScalarExpr::ConstInt(..) | ScalarExpr::Local(_) | ScalarExpr::Exec(_) => {}
-            ScalarExpr::Unary(_, x) => check_body(x, n_inputs, name),
-            ScalarExpr::Cast(x, _)
-            | ScalarExpr::Bitcast(x, _)
-            | ScalarExpr::Qualified(x, _)
-            | ScalarExpr::Extract(x, _)
-            | ScalarExpr::Field(x, _)
-            | ScalarExpr::BitcastPacked(x, ..) => check_body(x, n_inputs, name),
-            ScalarExpr::Pack(xs)
-            | ScalarExpr::Aggregate(xs)
-            | ScalarExpr::ExternPure { args: xs, .. } => {
-                for x in xs {
-                    check_body(x, n_inputs, name);
-                }
-            }
-            ScalarExpr::Add(a, b)
-            | ScalarExpr::Sub(a, b)
-            | ScalarExpr::Mul(a, b)
-            | ScalarExpr::Div(a, b)
-            | ScalarExpr::Binary(_, a, b) => {
-                check_body(a, n_inputs, name);
-                check_body(b, n_inputs, name);
-            }
-            ScalarExpr::Select(c, a, b)
-            | ScalarExpr::Fma(c, a, b)
-            | ScalarExpr::IntOp3(_, c, a, b) => {
-                check_body(c, n_inputs, name);
-                check_body(a, n_inputs, name);
-                check_body(b, n_inputs, name);
-            }
-        }
-    }
     let bodies = op.output_bodies();
     for &e in &bodies {
-        check_body(e, op.n_inputs, name);
+        check_multi_body(e, op.n_inputs, name);
     }
 
     // Output operands: the last n_outputs entries. Per output j we check (a) the
@@ -267,48 +316,6 @@ pub(super) fn assert_valid_multi_output(op: &OpDef, key: &StructureKey) {
     // author keys each hetero output's `OperandDesc` at the authored dtype (U8 for
     // a keep-mask). G1 (authored legality) + G5 (emitter backstop) hold regardless.
     for (j, &body) in bodies.iter().enumerate() {
-        let o = key.operands[n_inputs + j];
-        assert!(
-            o.bcast.is_empty(),
-            "OpDef '{name}': multi-output output {j} is broadcast (mask {:#04x}) — a \
-             stride-0 output aliases its own writes across iteration coordinates \
-             (a write race) and is not the full output shape",
-            o.bcast.0
-        );
-        assert!(
-            !o.flipped,
-            "OpDef '{name}': multi-output output {j} is flipped (negative stride) — \
-             a reversed output view is deferred"
-        );
-        // G1: resolve the authored per-output dtype (`out_dtype` for output 0,
-        // `extra_out_dtypes[j-1]` else; each `unwrap_or(key dtype)`).
-        let d_j = if j == 0 {
-            op.out_dtype.unwrap_or(key.dtype)
-        } else {
-            op.extra_out_dtypes
-                .get(j - 1)
-                .copied()
-                .flatten()
-                .unwrap_or(key.dtype)
-        };
-        if d_j != key.dtype {
-            // A HETERO output is a U8 keep-mask ONLY, and only when its body ROOT
-            // is a `Cmp*` predicate (the exact 0.0/1.0 the u8 store round-trips —
-            // the per-output analog of `assert_valid_out_dtype`'s Elementwise arm).
-            assert!(
-                d_j == ElementKind::U8,
-                "OpDef '{name}': multi-output output {j} declares hetero dtype \
-                 {d_j:?} — the only legal per-output hetero dtype is U8 (a \
-                 comparison-predicate keep-mask); a non-U8 / wider-than-compute \
-                 side-output has no exact store conversion and is out of scope"
-            );
-            assert!(
-                matches!(body, ScalarExpr::Binary(bop, _, _) if bop.is_cmp()),
-                "OpDef '{name}': multi-output output {j} is U8 but its body ROOT is \
-                 not a comparison (ScalarExpr::Binary with a Cmp* op) — only a \
-                 predicate yields exactly 0.0/1.0, so any other body would truncate \
-                 silently under the u8 store"
-            );
-        }
+        check_multi_output_operand(op, key, j, body);
     }
 }
