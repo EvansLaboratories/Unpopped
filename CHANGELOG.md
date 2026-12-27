@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.100` — feat: reverse mode admits an affine owner index across a barrier (U54)
+
+In a launch of one block of one dimension, a store to a float Shared or Global allocation at threadIdx.x times a nonzero constant plus a constant is admitted across barriers, as threadIdx.x alone is. An index two threads share, a zero stride and a non-affine index still refuse by name.
+
+---
+
 ## `0.166.99` — test
 
 Conformance round 41: a mutation pass over the file-scope constant arrays in `kernel_body/global_arrays.rs` (U19). 14 mutants (1 does not compile); the existing suites killed 5 of 13, and the new `kernel_body_global_arrays_edges.rs` (2 tests: an array whose initialiser cannot be built leaves the next array intact, with its own element type and without a stale boolean mark) kills 2 more (7/13). The 6 survivors are judged equivalent or unreachable, not proven: the launch requirement (every lift here has one), the allocation and hoisted-statement rollback (a failed build leaves nothing a later read can see), the array-kind and initialiser checks (a scalar or an uninitialised declarator fails the array build anyway) and the flush after a build with nothing pending.
