@@ -377,6 +377,7 @@ impl Emitter<'_> {
             | Stmt::ScheduleHint { .. }
             // a prefetch hint fills a cache the serial C does not have
             | Stmt::PrefetchBulk { .. }
+            | Stmt::Prefetch { .. }
             // serial C has no register file to divide
             | Stmt::RegisterBudget { .. }
             | Stmt::Fence { .. }
