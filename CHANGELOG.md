@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.88` — refactor: smaller coordinate plan check (U39 slice BL)
+
+The coordinate plan check hands its Coord and CoordInt leaves to named functions. The walk over the expression stays whole, and every refusal and its text is unchanged.
+
+---
+
 ## `0.166.87` — refactor: smaller optimizer rewrite rules (U39 slice BK)
 
 The optimizer rewrite pass takes one small function per node kind (add, sub, mul, div, neg, abs and relu). The rewrites and their order are unchanged.
