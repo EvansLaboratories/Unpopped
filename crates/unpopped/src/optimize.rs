@@ -645,6 +645,110 @@ fn saturate(eg: &mut EGraph, max_iters: usize, compute: Compute) {
     }
 }
 
+/// The cost of a binary op: the compare-select tier, the division class or the transcendental class.
+fn binary_weight(op: BinaryOp) -> u64 {
+    match op {
+        // Copysign/Nextafter are bit-manipulation ops; FmaxIeee/FminIeee are
+        // hardware min/max — all cheap, same tier as the Max/Min selects.
+        // The Cmp* predicates (increment 0b) are compare-selects too: one
+        // setp + one sel, the same tier as Max/Min. The increment-0c
+        // bitwise/shift ops are single ALU instructions and the logical
+        // ops a setp pair + sel — all the same compare-select tier.
+        BinaryOp::Max
+        | BinaryOp::Min
+        | BinaryOp::Copysign
+        | BinaryOp::Nextafter
+        | BinaryOp::FmaxIeee
+        | BinaryOp::FminIeee
+        | BinaryOp::CmpEq
+        | BinaryOp::CmpNe
+        | BinaryOp::CmpLt
+        | BinaryOp::CmpLe
+        | BinaryOp::CmpGt
+        | BinaryOp::CmpGe
+        | BinaryOp::BitAnd
+        | BinaryOp::BitOr
+        | BinaryOp::BitXor
+        | BinaryOp::Shl
+        | BinaryOp::Shr
+        | BinaryOp::LogicalAnd
+        | BinaryOp::LogicalOr
+        | BinaryOp::LogicalXor
+        // U44: a difference clamped at zero and an exact power-of-two scaling are single-instruction class
+        | BinaryOp::Fdim
+        | BinaryOp::Ldexp => 2,
+        BinaryOp::Rem | BinaryOp::RemTrunc | BinaryOp::RemIeee => 8, // division-class
+        BinaryOp::Pow
+        | BinaryOp::Atan2
+        | BinaryOp::Hypot
+        | BinaryOp::Rhypot
+        | BinaryOp::Jn
+        | BinaryOp::Yn => 16, // transcendental
+    }
+}
+
+/// The cost of a unary op: a single ALU instruction, a short sequence, a division-class op or a transcendental.
+fn unary_weight(op: UnaryOp) -> u64 {
+    match op {
+        UnaryOp::Neg
+        | UnaryOp::Abs
+        | UnaryOp::Relu
+        | UnaryOp::Popc
+        | UnaryOp::Clz
+        | UnaryOp::Brev => 1,
+        UnaryOp::Sqr
+        | UnaryOp::Floor
+        | UnaryOp::Ceil
+        | UnaryOp::Round
+        | UnaryOp::Sign
+        | UnaryOp::Step
+        | UnaryOp::Trunc
+        | UnaryOp::RoundAway => 2,
+        UnaryOp::Sqrt | UnaryOp::Rsqrt | UnaryOp::Recip => 8,
+        UnaryOp::Exp
+        | UnaryOp::Log
+        | UnaryOp::Tanh
+        | UnaryOp::Sigmoid
+        | UnaryOp::Erf
+        | UnaryOp::Gelu
+        | UnaryOp::Silu
+        | UnaryOp::Sin
+        | UnaryOp::Cos
+        | UnaryOp::Erfc
+        | UnaryOp::Exp2
+        | UnaryOp::Expm1
+        | UnaryOp::Log2
+        | UnaryOp::Log10
+        | UnaryOp::Log1p
+        | UnaryOp::Sinh
+        | UnaryOp::Cosh
+        | UnaryOp::Tan
+        | UnaryOp::Asin
+        | UnaryOp::Acos
+        | UnaryOp::Atan
+        | UnaryOp::Asinh
+        | UnaryOp::Acosh
+        | UnaryOp::Atanh
+        | UnaryOp::Cbrt
+        | UnaryOp::Lgamma
+        // U44: the CUDA libm set, transcendental class
+        | UnaryOp::Erfinv
+        | UnaryOp::Erfcinv
+        | UnaryOp::Erfcx
+        | UnaryOp::Normcdf
+        | UnaryOp::Normcdfinv
+        | UnaryOp::Tgamma
+        | UnaryOp::Sinpi
+        | UnaryOp::Cospi
+        | UnaryOp::J0
+        | UnaryOp::J1
+        | UnaryOp::Y0
+        | UnaryOp::Y1
+        | UnaryOp::CylBesselI0
+        | UnaryOp::CylBesselI1 => 16,
+    }
+}
+
 /// Relative op cost for extraction — division and transcendentals dominate.
 fn weight(n: &ENode) -> u64 {
     match n {
@@ -659,104 +763,10 @@ fn weight(n: &ENode) -> u64 {
         // One fused instruction, the same tier as a single Mul/Add.
         ENode::Fma(..) => 2,
         ENode::Div(..) => 8,
-        ENode::Binary(op, ..) => match op {
-            // Copysign/Nextafter are bit-manipulation ops; FmaxIeee/FminIeee are
-            // hardware min/max — all cheap, same tier as the Max/Min selects.
-            // The Cmp* predicates (increment 0b) are compare-selects too: one
-            // setp + one sel, the same tier as Max/Min. The increment-0c
-            // bitwise/shift ops are single ALU instructions and the logical
-            // ops a setp pair + sel — all the same compare-select tier.
-            BinaryOp::Max
-            | BinaryOp::Min
-            | BinaryOp::Copysign
-            | BinaryOp::Nextafter
-            | BinaryOp::FmaxIeee
-            | BinaryOp::FminIeee
-            | BinaryOp::CmpEq
-            | BinaryOp::CmpNe
-            | BinaryOp::CmpLt
-            | BinaryOp::CmpLe
-            | BinaryOp::CmpGt
-            | BinaryOp::CmpGe
-            | BinaryOp::BitAnd
-            | BinaryOp::BitOr
-            | BinaryOp::BitXor
-            | BinaryOp::Shl
-            | BinaryOp::Shr
-            | BinaryOp::LogicalAnd
-            | BinaryOp::LogicalOr
-            | BinaryOp::LogicalXor
-            // U44: a difference clamped at zero and an exact power-of-two scaling are single-instruction class
-            | BinaryOp::Fdim
-            | BinaryOp::Ldexp => 2,
-            BinaryOp::Rem | BinaryOp::RemTrunc | BinaryOp::RemIeee => 8, // division-class
-            BinaryOp::Pow
-            | BinaryOp::Atan2
-            | BinaryOp::Hypot
-            | BinaryOp::Rhypot
-            | BinaryOp::Jn
-            | BinaryOp::Yn => 16, // transcendental
-        },
+        ENode::Binary(op, ..) => binary_weight(*op),
         // Select is compare-select class (one setp+selp) — the Max/Min/Cmp* tier.
         ENode::Select(..) => 2,
-        ENode::Unary(op, _) => match op {
-            UnaryOp::Neg
-            | UnaryOp::Abs
-            | UnaryOp::Relu
-            | UnaryOp::Popc
-            | UnaryOp::Clz
-            | UnaryOp::Brev => 1,
-            UnaryOp::Sqr
-            | UnaryOp::Floor
-            | UnaryOp::Ceil
-            | UnaryOp::Round
-            | UnaryOp::Sign
-            | UnaryOp::Step
-            | UnaryOp::Trunc
-            | UnaryOp::RoundAway => 2,
-            UnaryOp::Sqrt | UnaryOp::Rsqrt | UnaryOp::Recip => 8,
-            UnaryOp::Exp
-            | UnaryOp::Log
-            | UnaryOp::Tanh
-            | UnaryOp::Sigmoid
-            | UnaryOp::Erf
-            | UnaryOp::Gelu
-            | UnaryOp::Silu
-            | UnaryOp::Sin
-            | UnaryOp::Cos
-            | UnaryOp::Erfc
-            | UnaryOp::Exp2
-            | UnaryOp::Expm1
-            | UnaryOp::Log2
-            | UnaryOp::Log10
-            | UnaryOp::Log1p
-            | UnaryOp::Sinh
-            | UnaryOp::Cosh
-            | UnaryOp::Tan
-            | UnaryOp::Asin
-            | UnaryOp::Acos
-            | UnaryOp::Atan
-            | UnaryOp::Asinh
-            | UnaryOp::Acosh
-            | UnaryOp::Atanh
-            | UnaryOp::Cbrt
-            | UnaryOp::Lgamma
-            // U44: the CUDA libm set, transcendental class
-            | UnaryOp::Erfinv
-            | UnaryOp::Erfcinv
-            | UnaryOp::Erfcx
-            | UnaryOp::Normcdf
-            | UnaryOp::Normcdfinv
-            | UnaryOp::Tgamma
-            | UnaryOp::Sinpi
-            | UnaryOp::Cospi
-            | UnaryOp::J0
-            | UnaryOp::J1
-            | UnaryOp::Y0
-            | UnaryOp::Y1
-            | UnaryOp::CylBesselI0
-            | UnaryOp::CylBesselI1 => 16,
-        },
+        ENode::Unary(op, _) => unary_weight(*op),
     }
 }
 
