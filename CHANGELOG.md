@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.167.10` — test
+
+Conformance round 49: a mutation pass over the `__shared__` struct lift in `shared_structs.rs` (U19). New `kernel_body_shared_structs_edges.rs` pins the declines for scalar, pointer, struct and vector array fields, non-name declarators, a launchless lift and oversize arrays, plus bool normalisation and per-block storage.
+
+---
+
 ## `0.167.9` — test
 
 Conformance round 48: a mutation pass over `auto` return deduction in `kernel_body/auto_return.rs` (U77). 22 mutants; the existing suite killed 11, and the new `kernel_body_auto_return_edges.rs` (6 tests: every integer width the deduction names; mixed operands take the arithmetic type; a nameless parameter is skipped without hiding the next one; a comment where the value should be counts as no value; a lambda inside keeps its own return type; a bare `return;` among valued ones declines) kills 7 more (18/22). The 4 survivors are judged equivalent or unreachable, not proven: the `f64` spelling (no double lifts under an F32 compute type), the empty-values guard (a `return;` already fails the walk first), the void-return arm for the same reason, and the pointer-declarator filter on a parameter (its name would carry the star and never match an identifier).
