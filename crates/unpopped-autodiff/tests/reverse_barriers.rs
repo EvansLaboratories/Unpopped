@@ -154,6 +154,53 @@ fn tiled_dot() -> Vec<Stmt> {
     ]
 }
 
+/// A double buffer: each thread stores `x[i] * w[i]`, reads its neighbour's element into a local, the tile is **overwritten**
+/// with the square of that local times `x[i]`, and `y[i] = tile[neighbour] * old`, where `old` is what the thread read before
+/// the overwrite. The adjoint of the old read must reach the first store, and the new value's adjoint the second.
+fn overwritten_tile() -> Vec<Stmt> {
+    vec![
+        Stmt::Load {
+            local: 0,
+            place: buffer_at(0, me()),
+        },
+        Stmt::Load {
+            local: 1,
+            place: buffer_at(1, me()),
+        },
+        Stmt::Store {
+            place: tile_at(me()),
+            value: mul(E::Local(0), E::Local(1)),
+        },
+        Stmt::barrier(Scope::Block),
+        Stmt::Let {
+            local: 4,
+            init: E::Binary(
+                BinaryOp::BitAnd,
+                Box::new(add(me(), word(1))),
+                Box::new(word(THREADS as i128 - 1)),
+            ),
+        },
+        Stmt::Load {
+            local: 2,
+            place: tile_at(E::Local(4)),
+        },
+        Stmt::barrier(Scope::Block),
+        Stmt::Store {
+            place: tile_at(me()),
+            value: mul(mul(E::Local(2), E::Local(2)), E::Local(0)),
+        },
+        Stmt::barrier(Scope::Block),
+        Stmt::Load {
+            local: 3,
+            place: tile_at(E::Local(4)),
+        },
+        Stmt::Store {
+            place: buffer_at(2, me()),
+            value: mul(E::Local(3), E::Local(2)),
+        },
+    ]
+}
+
 fn buffer(values: &[f64]) -> KernelArg {
     KernelArg::Buffer(TypedBuffer::from_f64_as(
         K::F64,
@@ -233,6 +280,11 @@ fn a_tile_read_by_every_thread_adds_every_reader_into_one_adjoint_element() {
     assert_matches_differences(&kernel(tiled_dot()));
 }
 
+#[test]
+fn a_tile_overwritten_after_it_was_read_has_the_gradient_of_finite_differences() {
+    assert_matches_differences(&kernel(overwritten_tile()));
+}
+
 fn refusal(k: &KernelFn) -> String {
     match reverse(k, &[0, 1, 2]) {
         Err(AutodiffError::Unsupported(what)) => what,
@@ -241,9 +293,9 @@ fn refusal(k: &KernelFn) -> String {
 }
 
 #[test]
-fn a_tile_loaded_before_the_barrier_that_stores_it_is_refused_by_name() {
+fn a_tile_loaded_in_the_phase_that_stores_it_is_refused_by_name() {
     let mut body = neighbour_product();
-    // Read the tile in the phase that also stores it.
+    // Read the tile in the phase that also stores it: a load and a store of one allocation share a phase.
     body.insert(
         3,
         Stmt::Load {
