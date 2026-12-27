@@ -1294,6 +1294,21 @@ impl CacheOperator {
     }
 }
 
+/// The cache level of a [`Stmt::Prefetch`], with the eviction priority of the L2 forms (PTX ISA 9.5 9.7.10.16). The
+/// eviction priority takes only `evict_last` and `evict_normal`, and only at L2.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PrefetchLevel {
+    /// `.L1`.
+    L1,
+    /// `.L2`.
+    L2,
+    /// `.L2::evict_last`.
+    L2EvictLast,
+    /// `.L2::evict_normal`.
+    L2EvictNormal,
+}
+
 /// The L2 eviction priority of a tensor-map copy (`Stmt::CopyTensor`, `Stmt::PrefetchTensor`, `Stmt::CopyTensorStore`;
 /// ROADMAP U101): a performance hint, never a meaning. An emitter builds it with `createpolicy.fractional` (PTX ISA 9.5)
 /// at fraction 1.0 and passes it as the `cache_policy` operand. The range-based policy, a fraction below 1.0, a chosen
@@ -3377,6 +3392,18 @@ pub enum Stmt {
         src: Place,
         /// How many consecutive elements.
         elems: u32,
+    },
+    /// Ask for the cache line holding one element of a global buffer to be brought into a cache level
+    /// (`prefetch.global.L1`, `prefetch.global.L2`, `prefetch.global.L2::evict_last`, `prefetch.global.L2::evict_normal`; PTX
+    /// ISA 9.5 9.7.10.16; ROADMAP U101). A hint: it changes no value and is never a fault, so the interpreter and
+    /// `unpopped-cpu-c` run it as nothing. **Only an NVIDIA emitter lowers it**; emitters for other manufacturers decline it by
+    /// name. The eviction-priority forms need `sm_80`. Not modelled: the `.L1::32B.valid_addr` form, `prefetchu` and
+    /// the tensor-map prefetch (a [`Stmt::PrefetchTensor`] is the tile form).
+    Prefetch {
+        /// The element whose line is fetched: a place of a readable global buffer.
+        src: Place,
+        /// The level, with the L2 eviction priority where PTX gives one.
+        level: PrefetchLevel,
     },
     /// Call another kernel of the same [`Module`]: `result = callee(args...)`. The callee is a
     /// [`KernelFn`] (PM ruling 2026-11-02 on `docs/options-u3-remainder.md`, R1a); `callee` indexes

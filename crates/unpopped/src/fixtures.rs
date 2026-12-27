@@ -212,6 +212,7 @@ variants! {
     CopyTensorMulticast { .. },
     PrefetchTensor { .. },
     PrefetchBulk { .. },
+    Prefetch { .. },
     CopyTensorStore { .. },
     GatherTensor { .. },
     ScatterTensor { .. },
@@ -2036,6 +2037,22 @@ fn prefetch_bulk() -> KernelFn {
     .with_launch(block32())
 }
 
+/// `Prefetch`: the line of one element of buffer 0 brought into L2 with the evict-last priority. A hint: the interpreter
+/// runs it as nothing.
+fn prefetch() -> KernelFn {
+    kernel(
+        "prefetch",
+        F32,
+        Some((F32, BufferRole::Read)),
+        &[],
+        vec![Stmt::Prefetch {
+            src: buf0(),
+            level: crate::kernel::PrefetchLevel::L2EvictLast,
+        }],
+    )
+    .with_launch(block32())
+}
+
 /// `GatherTensor`: four rows of the tensor of buffer 0, picked by the program, into `Shared`. Only an NVIDIA emitter
 /// lowers it.
 fn gather_tensor() -> KernelFn {
@@ -2577,6 +2594,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("CopyTensorMulticast", k(copy_tensor_multicast())),
         ("PrefetchTensor", k(prefetch_tensor())),
         ("PrefetchBulk", k(prefetch_bulk())),
+        ("Prefetch", k(prefetch())),
         ("CopyTensorStore", k(copy_tensor_store())),
         ("GatherTensor", k(gather_tensor())),
         ("ScatterTensor", k(scatter_tensor())),
@@ -2889,7 +2907,7 @@ pub fn needs(name: &str) -> &'static str {
         "CopyTensor" => "launch, shared tile, mbarrier, tensor map",
         "CopyTensorMulticast" => "launch, two-block cluster, shared tile, mbarrier, tensor map",
         "PrefetchTensor" => "launch, tensor map",
-        "PrefetchBulk" => "launch",
+        "PrefetchBulk" | "Prefetch" => "launch",
         "CopyTensorStore" | "ScatterTensor" => "launch, shared tile, tensor map",
         "GatherTensor" => "launch, shared tile, mbarrier, tensor map",
         "TensorMapReplace" | "TensorMapFence" => "launch, tensor map",
