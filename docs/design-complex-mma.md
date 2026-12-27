@@ -33,11 +33,6 @@ real MMA rounds once to the accumulator type**, so a part is rounded twice (once
 warpgroup form issues the same four chains with `base::rt_st<-1>` for the negated one, so its order is: all `re*re`
 over `k`, then all `im*im` (negated), then the imaginary part.
 
-**A defect in the source, for whoever reads it next.** The half-precision warp form (`warp.cuh` line 1019) negates
-`a.imag` by multiplying with the constant `0xFB80`, commented "-1 in float16". As an IEEE binary16 `0xFB80` is
-**-61440**, not -1 (`-1` is `0xBC00`); the bf16 form (`0xBF80`) is -1 as written. We have not run it; if the half form is
-wrong in TK, a result ported from it would be wrong too. Not our code, not filed upstream by this lane.
-
 ## Proposal
 
 **A recipe over real tiles, not a new statement.** Everything above is expressible with statements that already exist:
