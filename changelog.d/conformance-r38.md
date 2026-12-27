@@ -1,0 +1,3 @@
+kind: test
+---
+Conformance round 38: a mutation pass over the counted-loop write check in `kernel_body/loop_writes.rs` (U19). 23 mutants (one a no-op); the existing suites killed 1, and the new `kernel_body_loop_writes_edges.rs` (2 tests: a write to the bound or step hidden in a called function, a lambda or a method is refused, at the top of the body, in a branch, and in a nested loop; a call that writes something else lifts) kills 5 more (6/23). The 17 survivors are judged equivalent or unreachable, not proven: most of them need a write that the earlier source scan or the inliner already refuses by name, so the lowered-body check never decides the outcome.
