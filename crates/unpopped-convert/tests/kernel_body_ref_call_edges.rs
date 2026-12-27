@@ -18,6 +18,8 @@ const C: Frontend = Frontend::new("c", "void", &[], "out", "in", parse);
 
 const PRE: &str = "struct Row { int d[4]; int& operator()(int i) { return d[i]; } };\n\
     struct Cmt { int d[4]; int& operator()(int i) { /* c */ return d[i]; } };\n\
+    struct Dead { int d[4]; int& operator()(int i) { return d[i]; d[0] = 1; } };\n\
+    struct Bare { int d[4]; int& operator()(int i) { d[i]; } };\n\
     struct Odd { int d[4]; int& operator()(int i) { int j = i; return d[j]; } };\n\
     int& at(int* p, int i) { return p[i]; }\n\
     int& pick(int* p, int i) { return at(p, i); }\n\
@@ -112,4 +114,18 @@ fn a_body_that_is_not_one_return_declines_by_name() {
         format!("{e:?}").contains("not one `return <element>;`"),
         "{e:?}"
     );
+}
+
+#[test]
+fn a_body_with_dead_code_after_the_return_or_no_return_declines() {
+    for body in [
+        "Dead r; r(2) = 8; out[0] = r.d[2];",
+        "Bare r; r(2) = 8; out[0] = r.d[2];",
+    ] {
+        let e = run(body).expect_err(body);
+        assert!(
+            format!("{e:?}").contains("not one `return <element>;`"),
+            "{body}: {e:?}"
+        );
+    }
 }
