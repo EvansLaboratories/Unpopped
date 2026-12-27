@@ -15,6 +15,66 @@ use crate::ir::{ReduceOp, ScalarExpr};
 use crate::kernel::{CollectiveKind, KernelError, KernelFn, ParamKind, Stmt, VoteKind};
 use crate::types::{self, Ty};
 
+/// The scope a collective may run over: a Subgroup or a Block, a whole Warpgroup for a shuffle or broadcast only, a Cluster for a
+/// reduction, scan or broadcast only.
+fn check_collective_scope(
+    k: &KernelFn,
+    kind: &CollectiveKind,
+    scope: ExecScope,
+) -> Result<(), KernelError> {
+    match scope {
+        ExecScope::Subgroup | ExecScope::Block => {}
+        ExecScope::Warpgroup if whole_warpgroups(k, scope) => {
+            if !matches!(
+                kind,
+                CollectiveKind::Shuffle { .. } | CollectiveKind::Broadcast { .. }
+            ) {
+                return Err(refuse(
+                    "a Warpgroup collective other than Shuffle and Broadcast",
+                ));
+            }
+        }
+        ExecScope::Cluster if scope_ok(k, scope) => {
+            if !matches!(
+                kind,
+                CollectiveKind::Reduce(_)
+                    | CollectiveKind::Scan { .. }
+                    | CollectiveKind::Broadcast { .. }
+            ) {
+                return Err(refuse(
+                    "a Cluster collective other than Reduce, Scan and Broadcast",
+                ));
+            }
+        }
+        _ => return Err(KernelError::BadBarrierScope),
+    }
+    Ok(())
+}
+
+/// The collective's value: a numeric scalar, and not a half-precision one under a vote or match. Returns its element type.
+fn check_collective_value(
+    k: &KernelFn,
+    kind: &CollectiveKind,
+    value: &ScalarExpr,
+    sc: &mut Scope,
+) -> Result<ElementKind, KernelError> {
+    let Ty::Scalar(t) = check_expr(k, value, sc)? else {
+        return Err(refuse("a packed collective value"));
+    };
+    if !value_type(t) {
+        return Err(refuse(VALUE_TYPES));
+    }
+    if matches!(t, ElementKind::F16 | ElementKind::Bf16)
+        && matches!(
+            kind,
+            CollectiveKind::Vote(_) | CollectiveKind::MatchAny | CollectiveKind::MatchAll
+        )
+    {
+        return Err(refuse("a vote or match over a half-precision value"));
+    }
+    Ok(t)
+}
+
 /// Check a `Stmt::Collective` and declare its result local.
 pub(super) fn check_collective(
     k: &KernelFn,
@@ -34,46 +94,8 @@ pub(super) fn check_collective(
     if k.launch.is_none() {
         return Err(KernelError::ExecWithoutLaunch);
     }
-    match scope {
-        ExecScope::Subgroup | ExecScope::Block => {}
-        ExecScope::Warpgroup if whole_warpgroups(k, *scope) => {
-            if !matches!(
-                kind,
-                CollectiveKind::Shuffle { .. } | CollectiveKind::Broadcast { .. }
-            ) {
-                return Err(refuse(
-                    "a Warpgroup collective other than Shuffle and Broadcast",
-                ));
-            }
-        }
-        ExecScope::Cluster if scope_ok(k, *scope) => {
-            if !matches!(
-                kind,
-                CollectiveKind::Reduce(_)
-                    | CollectiveKind::Scan { .. }
-                    | CollectiveKind::Broadcast { .. }
-            ) {
-                return Err(refuse(
-                    "a Cluster collective other than Reduce, Scan and Broadcast",
-                ));
-            }
-        }
-        _ => return Err(KernelError::BadBarrierScope),
-    }
-    let Ty::Scalar(t) = check_expr(k, value, sc)? else {
-        return Err(refuse("a packed collective value"));
-    };
-    if !value_type(t) {
-        return Err(refuse(VALUE_TYPES));
-    }
-    if matches!(t, ElementKind::F16 | ElementKind::Bf16)
-        && matches!(
-            kind,
-            CollectiveKind::Vote(_) | CollectiveKind::MatchAny | CollectiveKind::MatchAll
-        )
-    {
-        return Err(refuse("a vote or match over a half-precision value"));
-    }
+    check_collective_scope(k, kind, *scope)?;
+    let t = check_collective_value(k, kind, value, sc)?;
     let result_ty = match kind {
         CollectiveKind::Shuffle { operand, .. } => lane_operand(k, operand, sc).map(|()| t)?,
         CollectiveKind::Broadcast { lane } => lane_operand(k, lane, sc).map(|()| t)?,
