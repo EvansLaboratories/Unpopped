@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.104` — test
+
+Conformance round 42: a mutation pass over `std::is_same` and `std::is_same_v` in `kernel_body/type_traits.rs` (U19). 26 mutants (2 do not compile); the one existing suite that touches it (`kernel_body_shared_tile`) killed 8 of 24, and the new `kernel_body_is_same_edges.rs` (3 tests: every spelling and alias gives the right constant; an unknown type, a pair of spellings of one element type and a template-id decline by name; text that is not an `is_same` is not read as one) kills 9 more (17/24). The 7 survivors are judged equivalent or unreachable, not proven: the nesting depth of `)` and the second `>` (a nested template argument list is balanced either way for the spellings a kernel writes), the outer trim, the last-versus-first `>` search, the whitespace normalisation of the second argument and its alias resolution when the first already agrees.
+
+---
+
 ## `0.166.103` — test: a tile converted by a copy pair into a transposing layout and back (ThunderKittens 2 and 38)
 
 A test that converts a 4x4 tile by copying it into a tile with the transposing layout and back: the converted tile reads back as the same logical values, its storage order is transposed, and the way back restores the plain order. No row status changes.
