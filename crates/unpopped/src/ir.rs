@@ -1941,70 +1941,31 @@ impl DagBuilder {
             ScalarExpr::ExternPure { .. } => {
                 panic!("an ExternPure is hoisted out of a kernel before any DAG is built")
             }
-            ScalarExpr::Add(a, b) => {
-                let (a, b) = (self.intern(a), self.intern(b));
-                DagNode::Add(a, b)
-            }
-            ScalarExpr::Sub(a, b) => {
-                let (a, b) = (self.intern(a), self.intern(b));
-                DagNode::Sub(a, b)
-            }
-            ScalarExpr::Mul(a, b) => {
-                let (a, b) = (self.intern(a), self.intern(b));
-                DagNode::Mul(a, b)
-            }
-            ScalarExpr::Div(a, b) => {
-                let (a, b) = (self.intern(a), self.intern(b));
-                DagNode::Div(a, b)
-            }
-            ScalarExpr::Unary(op, x) => {
-                let x = self.intern(x);
-                DagNode::Unary(*op, x)
-            }
-            ScalarExpr::Binary(op, a, b) => {
-                let (a, b) = (self.intern(a), self.intern(b));
-                DagNode::Binary(*op, a, b)
-            }
+            ScalarExpr::Add(a, b) => DagNode::Add(self.intern(a), self.intern(b)),
+            ScalarExpr::Sub(a, b) => DagNode::Sub(self.intern(a), self.intern(b)),
+            ScalarExpr::Mul(a, b) => DagNode::Mul(self.intern(a), self.intern(b)),
+            ScalarExpr::Div(a, b) => DagNode::Div(self.intern(a), self.intern(b)),
+            ScalarExpr::Unary(op, x) => DagNode::Unary(*op, self.intern(x)),
+            ScalarExpr::Binary(op, a, b) => DagNode::Binary(*op, self.intern(a), self.intern(b)),
             ScalarExpr::Select(c, a, b) => {
-                let (c, a, b) = (self.intern(c), self.intern(a), self.intern(b));
-                DagNode::Select(c, a, b)
+                DagNode::Select(self.intern(c), self.intern(a), self.intern(b))
             }
             ScalarExpr::Fma(a, b, c) => {
-                let (a, b, c) = (self.intern(a), self.intern(b), self.intern(c));
-                DagNode::Fma(a, b, c)
+                DagNode::Fma(self.intern(a), self.intern(b), self.intern(c))
             }
             ScalarExpr::IntOp3(op, a, b, c) => {
-                let (a, b, c) = (self.intern(a), self.intern(b), self.intern(c));
-                DagNode::IntOp3(*op, a, b, c)
+                DagNode::IntOp3(*op, self.intern(a), self.intern(b), self.intern(c))
             }
-            ScalarExpr::Cast(x, spec) => {
-                let x = self.intern(x);
-                DagNode::Cast(x, *spec)
-            }
-            ScalarExpr::Bitcast(x, to) => {
-                let x = self.intern(x);
-                DagNode::Bitcast(x, *to)
-            }
-            ScalarExpr::Qualified(x, n) => {
-                let x = self.intern(x);
-                DagNode::Qualified(x, *n)
-            }
+            ScalarExpr::Cast(x, spec) => DagNode::Cast(self.intern(x), *spec),
+            ScalarExpr::Bitcast(x, to) => DagNode::Bitcast(self.intern(x), *to),
+            ScalarExpr::Qualified(x, n) => DagNode::Qualified(self.intern(x), *n),
             ScalarExpr::Pack(xs) => DagNode::Pack(xs.iter().map(|x| self.intern(x)).collect()),
             ScalarExpr::Aggregate(xs) => {
                 DagNode::Aggregate(xs.iter().map(|x| self.intern(x)).collect())
             }
-            ScalarExpr::Field(x, i) => {
-                let x = self.intern(x);
-                DagNode::Field(x, *i)
-            }
-            ScalarExpr::Extract(x, i) => {
-                let x = self.intern(x);
-                DagNode::Extract(x, *i)
-            }
-            ScalarExpr::BitcastPacked(x, e, n) => {
-                let x = self.intern(x);
-                DagNode::BitcastPacked(x, *e, *n)
-            }
+            ScalarExpr::Field(x, i) => DagNode::Field(self.intern(x), *i),
+            ScalarExpr::Extract(x, i) => DagNode::Extract(self.intern(x), *i),
+            ScalarExpr::BitcastPacked(x, e, n) => DagNode::BitcastPacked(self.intern(x), *e, *n),
         };
         self.hashcons(node)
     }
