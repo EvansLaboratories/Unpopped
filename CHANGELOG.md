@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.93` — refactor: smaller tcgen05 matrix-multiply oracle (U39 slice BO)
+
+The oracle step for the tcgen05 matrix multiply takes its runnable check, destination columns, operand tiles, block scales, per-cell product and K choice as separate functions, run in the original order. Results and traps are unchanged.
+
+---
+
+## `0.166.92` — test
+
+Conformance round 38: a mutation pass over the counted-loop write check in `kernel_body/loop_writes.rs` (U19). 23 mutants (one a no-op); the existing suites killed 1, and the new `kernel_body_loop_writes_edges.rs` (2 tests: a write to the bound or step hidden in a called function, a lambda or a method is refused, at the top of the body, in a branch, and in a nested loop; a call that writes something else lifts) kills 5 more (6/23). The 17 survivors are judged equivalent or unreachable, not proven: most of them need a write that the earlier source scan or the inliner already refuses by name, so the lowered-body check never decides the outcome.
+
+---
+
 ## `0.166.91` — refactor: smaller wgmma kernel check (U39 slice BN)
 
 The warpgroup matrix-multiply check takes its shape rules, transposes, types, A operand and B tile with fragment as separate functions, called in the original order. Every refusal and its text are unchanged.

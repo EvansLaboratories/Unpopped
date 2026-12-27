@@ -306,71 +306,24 @@ impl Machine<'_> {
         Ok(out)
     }
 
-    /// Run a `Tcgen05Mma`: `D` of `n` columns from `d_col` of the tensor allocation `d`.
-    pub(super) fn tcgen05_mma(&mut self, st: &Stmt) -> Result<(), KernelTrap> {
+    /// The A and B operand tiles of a `Tcgen05Mma`: packed FP4, FP4 or a canonical tile, by the kind.
+    fn tcgen05_operands(
+        &mut self,
+        st: &Stmt,
+        (n, k): (usize, usize),
+        (packed, bt): (bool, &unpopped_vocab::ElementKind),
+    ) -> Result<(Vec<Vec<Val>>, Vec<Vec<Val>>), KernelTrap> {
         let Stmt::Tcgen05Mma {
-            n,
             a,
             b,
-            d,
-            d_col,
-            scale_d,
             a_layout,
             b_layout,
             m: rows,
-            d_lane,
             ab,
-            acc,
-            negate_a,
-            negate_b,
-            b_ty,
-            disable_output_lane,
-            block_scale,
-            a_tmem,
-            collector_a,
             ..
         } = st
         else {
-            unreachable!("tcgen05_mma is called for a Tcgen05Mma");
-        };
-        // `Some(Discard)` spells the instruction's default, so it runs as `None` does.
-        let usage = collector_a.is_some_and(|op| op != Tcgen05CollectorOp::Discard);
-        if a_tmem.is_some() || usage {
-            return Err(KernelTrap::Unsupported(
-                "tcgen05.mma with A in tensor memory or a .collector::a usage (NVIDIA only; the interpreter does not run it)",
-            ));
-        }
-        let (n, d) = (*n as usize, *d);
-        self.require_tmem(d)?;
-        let cols = self.tmem_columns(d);
-        let col0 = usize::try_from(self.wgmma_int(d_col)?)
-            .ok()
-            .filter(|c| c + n <= cols)
-            .ok_or(KernelTrap::AllocOutOfBounds { alloc: d })?;
-        let accumulate = self.wgmma_int(scale_d)? != 0;
-        let half_acc = *acc == unpopped_vocab::ElementKind::F16;
-        // negating A's or B's elements flips every product's sign; both cancel
-        let sign = if negate_a ^ negate_b { -1.0 } else { 1.0 };
-        // `.kind::f8f6f4` takes K = 32 per instruction, the 16-bit kinds 16, `.kind::tf32` 8 (PTX ISA 9.5 Table 50)
-        let bt = b_ty.unwrap_or(*ab);
-        let narrow = *ab == unpopped_vocab::ElementKind::F32;
-        let packed = matches!(
-            block_scale.as_ref().map(|s| s.kind),
-            Some(Tcgen05ScaleKind::Mxf4 | Tcgen05ScaleKind::Mxf4Nvf4)
-        );
-        let k = if let (true, Some(bs)) = (packed, block_scale) {
-            bs.k as usize
-        } else if narrow {
-            8
-        } else if matches!(
-            ab,
-            unpopped_vocab::ElementKind::F16
-                | unpopped_vocab::ElementKind::Bf16
-                | unpopped_vocab::ElementKind::S1Z4M11
-        ) {
-            16
-        } else {
-            32
+            unreachable!("tcgen05_operands is called for a Tcgen05Mma");
         };
         let fp4 = |t: &unpopped_vocab::ElementKind| *t == unpopped_vocab::ElementKind::F4E2M1;
         let a = if packed {
@@ -382,60 +335,155 @@ impl Machine<'_> {
         };
         let b = if packed {
             self.tcgen05_tile_f4_packed(b, n, k)?
-        } else if fp4(&bt) {
+        } else if fp4(bt) {
             self.tcgen05_tile_f4(b, n)?
         } else {
             self.tcgen05_tile(b, n, b_layout, k)?
         };
-        // block scaling: one scale per chunk of `K / vec` elements of a row of A and a column of B (PTX ISA 9.5 9.7.18.10.7)
-        let scales = match block_scale {
-            Some(bs) => Some((
-                self.tcgen05_scales(bs, true, *rows as usize)?,
+        Ok((a, b))
+    }
+
+    /// One cell of the product `D = A B + D`: the dot of row `m` of A and row `j` of B, with block scales, written to its lane.
+    fn tcgen05_cell(
+        &mut self,
+        run: &MmaRun,
+        (m, j): (usize, usize),
+        (arow, brow): (&[Val], &[Val]),
+    ) -> Result<(), KernelTrap> {
+        // PTX ISA 9.5 Layout D (m = 128): row r is lane r. Layout F (m = 64): rows 16w..16w+15 are in warp w's
+        // quadrant, in the half `d_lane` picks (Figures 221, 222)
+        let lane = if run.rows == 64 {
+            32 * (m / 16) + run.d_lane as usize + m % 16
+        } else {
+            m
+        };
+        if run.disable[lane / 32] >> (lane % 32) & 1 != 0 {
+            return Ok(());
+        }
+        let at = cell(lane * run.cols + run.col0 + j);
+        let c = if !run.accumulate {
+            0.0
+        } else if run.half_acc {
+            // the old D is a word whose low 16 bits are a binary16
+            let w = self.alloc_load(run.d, &at)?.f64() as u64;
+            f16_to_f64((w & 0xFFFF) as u16)
+        } else {
+            self.alloc_load(run.d, &at)?.f64()
+        };
+        // `tf32` operands are rounded before the product (`cvt.rna.tf32.f32`)
+        let operand = |v: &Val| if run.narrow { tf32(v.f64()) } else { v.f64() };
+        let sum = arow.iter().zip(brow).enumerate().fold(c, |s, (i, (x, y))| {
+            let scale = run
+                .scales
+                .as_ref()
+                .map_or(1.0, |(sa, sb, chunk)| sa[m][i / chunk] * sb[j][i / chunk]);
+            s + run.sign * scale * (operand(x) * operand(y))
+        });
+        let out = if run.acc == unpopped_vocab::ElementKind::I32 {
+            // exact in `f64`; the `.s32` accumulator wraps (this statement carries no saturate bit)
+            Val::Int(i128::from(sum as i64 as i32))
+        } else if run.half_acc {
+            let h = to_f16(sum) as f32;
+            Val::Int(i128::from(f32_to_f16_bits(h)))
+        } else {
+            Val::Float(f64::from(sum as f32))
+        };
+        self.alloc_store(run.d, &at, out)?;
+        Ok(())
+    }
+
+    /// The tensor columns of allocation `d` and the first column of `D`, which must fit `n` columns.
+    fn tcgen05_dest(
+        &mut self,
+        d: u32,
+        d_col: &ScalarExpr,
+        n: usize,
+    ) -> Result<(usize, usize), KernelTrap> {
+        self.require_tmem(d)?;
+        let cols = self.tmem_columns(d);
+        let col0 = usize::try_from(self.wgmma_int(d_col)?)
+            .ok()
+            .filter(|c| c + n <= cols)
+            .ok_or(KernelTrap::AllocOutOfBounds { alloc: d })?;
+        Ok((cols, col0))
+    }
+
+    /// Block scaling: one scale per chunk of `K / vec` elements of a row of A and a column of B (PTX ISA 9.5 9.7.18.10.7).
+    fn tcgen05_block_scales(
+        &mut self,
+        block_scale: &Option<Tcgen05BlockScale>,
+        (rows, n, k): (usize, usize, usize),
+    ) -> Result<Option<(Vec<Vec<f64>>, Vec<Vec<f64>>, usize)>, KernelTrap> {
+        match block_scale {
+            Some(bs) => Ok(Some((
+                self.tcgen05_scales(bs, true, rows)?,
                 self.tcgen05_scales(bs, false, n)?,
                 k / bs.vec as usize,
-            )),
-            None => None,
+            ))),
+            None => Ok(None),
+        }
+    }
+
+    /// Everything a `Tcgen05Mma` needs before its cells run: the shared run state and the A and B tiles.
+    fn tcgen05_prepare(&mut self, st: &Stmt) -> Result<(MmaRun, Tiles), KernelTrap> {
+        let Stmt::Tcgen05Mma {
+            n,
+            d,
+            d_col,
+            scale_d,
+            m: rows,
+            d_lane,
+            ab,
+            acc,
+            negate_a,
+            negate_b,
+            b_ty,
+            disable_output_lane,
+            block_scale,
+            ..
+        } = st
+        else {
+            unreachable!("tcgen05_mma is called for a Tcgen05Mma");
         };
+        require_runnable_mma(st)?;
+        let (n, d) = (*n as usize, *d);
+        let (cols, col0) = self.tcgen05_dest(d, d_col, n)?;
+        let accumulate = self.wgmma_int(scale_d)? != 0;
+        // negating A's or B's elements flips every product's sign; both cancel
+        let sign = if negate_a ^ negate_b { -1.0 } else { 1.0 };
+        // `.kind::f8f6f4` takes K = 32 per instruction, the 16-bit kinds 16, `.kind::tf32` 8 (PTX ISA 9.5 Table 50)
+        let bt = b_ty.unwrap_or(*ab);
+        let narrow = *ab == unpopped_vocab::ElementKind::F32;
+        let packed = matches!(
+            block_scale.as_ref().map(|s| s.kind),
+            Some(Tcgen05ScaleKind::Mxf4 | Tcgen05ScaleKind::Mxf4Nvf4)
+        );
+        let k = mma_k(ab, narrow, (packed, block_scale));
+        let (a, b) = self.tcgen05_operands(st, (n, k), (packed, &bt))?;
+        let scales = self.tcgen05_block_scales(block_scale, (*rows as usize, n, k))?;
+        let run = MmaRun {
+            d,
+            cols,
+            col0,
+            rows: *rows,
+            d_lane: *d_lane,
+            disable: *disable_output_lane,
+            accumulate,
+            half_acc: *acc == unpopped_vocab::ElementKind::F16,
+            sign,
+            narrow,
+            acc: *acc,
+            scales,
+        };
+        Ok((run, (a, b)))
+    }
+
+    /// Run a `Tcgen05Mma`: `D` of `n` columns from `d_col` of the tensor allocation `d`.
+    pub(super) fn tcgen05_mma(&mut self, st: &Stmt) -> Result<(), KernelTrap> {
+        let (run, (a, b)) = self.tcgen05_prepare(st)?;
         for (m, arow) in a.iter().enumerate() {
             for (j, brow) in b.iter().enumerate() {
-                // PTX ISA 9.5 Layout D (m = 128): row r is lane r. Layout F (m = 64): rows 16w..16w+15 are in warp w's
-                // quadrant, in the half `d_lane` picks (Figures 221, 222)
-                let lane = if *rows == 64 {
-                    32 * (m / 16) + *d_lane as usize + m % 16
-                } else {
-                    m
-                };
-                if disable_output_lane[lane / 32] >> (lane % 32) & 1 != 0 {
-                    continue;
-                }
-                let at = cell(lane * cols + col0 + j);
-                let c = if !accumulate {
-                    0.0
-                } else if half_acc {
-                    // the old D is a word whose low 16 bits are a binary16
-                    let w = self.alloc_load(d, &at)?.f64() as u64;
-                    f16_to_f64((w & 0xFFFF) as u16)
-                } else {
-                    self.alloc_load(d, &at)?.f64()
-                };
-                // `tf32` operands are rounded before the product (`cvt.rna.tf32.f32`)
-                let operand = |v: &Val| if narrow { tf32(v.f64()) } else { v.f64() };
-                let sum = arow.iter().zip(brow).enumerate().fold(c, |s, (i, (x, y))| {
-                    let scale = scales
-                        .as_ref()
-                        .map_or(1.0, |(sa, sb, chunk)| sa[m][i / chunk] * sb[j][i / chunk]);
-                    s + sign * scale * (operand(x) * operand(y))
-                });
-                let out = if *acc == unpopped_vocab::ElementKind::I32 {
-                    // exact in `f64`; the `.s32` accumulator wraps (this statement carries no saturate bit)
-                    Val::Int(i128::from(sum as i64 as i32))
-                } else if half_acc {
-                    let h = to_f16(sum) as f32;
-                    Val::Int(i128::from(f32_to_f16_bits(h)))
-                } else {
-                    Val::Float(f64::from(sum as f32))
-                };
-                self.alloc_store(d, &at, out)?;
+                self.tcgen05_cell(&run, (m, j), (arow, brow))?;
             }
         }
         Ok(())
@@ -872,6 +920,68 @@ fn decode_scale(ty: ElementKind, byte: u32) -> f64 {
         ElementKind::F8UE5M3 => crate::cast_ref::decode_ue5m3(u128::from(byte)),
         _ => crate::cast_ref::decode_e8m0(u128::from(byte)),
     }
+}
+
+/// K per instruction: the block-scale K for the packed kinds, 8 for `.kind::tf32`, 16 for the 16-bit kinds, else 32.
+fn mma_k(
+    ab: &unpopped_vocab::ElementKind,
+    narrow: bool,
+    (packed, block_scale): (bool, &Option<crate::kernel::Tcgen05BlockScale>),
+) -> usize {
+    if let (true, Some(bs)) = (packed, block_scale) {
+        bs.k as usize
+    } else if narrow {
+        8
+    } else if matches!(
+        ab,
+        unpopped_vocab::ElementKind::F16
+            | unpopped_vocab::ElementKind::Bf16
+            | unpopped_vocab::ElementKind::S1Z4M11
+    ) {
+        16
+    } else {
+        32
+    }
+}
+
+/// What every cell of one `Tcgen05Mma` shares: where `D` is, its lane layout, the accumulate mode, the operand rounding and the
+/// block scales.
+struct MmaRun {
+    d: u32,
+    cols: usize,
+    col0: usize,
+    rows: u32,
+    d_lane: u32,
+    disable: [u32; 4],
+    accumulate: bool,
+    half_acc: bool,
+    sign: f64,
+    narrow: bool,
+    acc: ElementKind,
+    scales: Option<(Vec<Vec<f64>>, Vec<Vec<f64>>, usize)>,
+}
+
+/// The A and B operand tiles of a `Tcgen05Mma`.
+type Tiles = (Vec<Vec<Val>>, Vec<Vec<Val>>);
+
+/// A `Tcgen05Mma` the interpreter runs: A from a Shared tile, no `.collector::a` usage.
+fn require_runnable_mma(st: &Stmt) -> Result<(), KernelTrap> {
+    let Stmt::Tcgen05Mma {
+        a_tmem,
+        collector_a,
+        ..
+    } = st
+    else {
+        unreachable!("require_runnable_mma is called for a Tcgen05Mma");
+    };
+    // `Some(Discard)` spells the instruction's default, so it runs as `None` does.
+    let usage = collector_a.is_some_and(|op| op != Tcgen05CollectorOp::Discard);
+    if a_tmem.is_some() || usage {
+        return Err(KernelTrap::Unsupported(
+            "tcgen05.mma with A in tensor memory or a .collector::a usage (NVIDIA only; the interpreter does not run it)",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
