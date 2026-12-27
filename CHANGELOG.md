@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.80` — test
+
+Conformance round 33: a mutation pass over the idiom recognizers (`read_hints` and the vector-width rule in `unpopped-convert/src/hints.rs`, #965). 24 mutants, one of which did not compile; the inline tests and the two integration files killed 14 of the 23 that ran. The new `hints_edges` test file kills the other 9: the smallest counted unroll (2), a count after another pragma (`#pragma omp 4`) that is not an unroll, a directive line (`#define V float4`) that states no vector width, a word with a leading underscore that is not a vector type, and every base type the vector rule names (`char`, `half`, `long`, `ulong`, `ushort` were each droppable unseen). One mutant, a word loop that never advances past an underscore, hangs the reader; the run counts a hang as a kill.
+
+---
+
 ## `0.166.79` — refactor: smaller expression-DAG interning (U39 slice BG)
 
 The expression-DAG interning match builds each node from its interned children in one expression, in the same left-to-right order. The DAGs it produces are unchanged.
