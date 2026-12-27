@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.65` — refactor: smaller atomic statement check (U39 slice AW)
+
+The atomic statement check takes one small function per atomic form (read-modify-write, L2 read-modify-write, weak compare-and-swap). Every refusal and its text are unchanged.
+
+---
+
 ## `0.166.64` — refactor: smaller kernel argument binding (U39 slice AV)
 
 The oracle kernel argument binder takes one small function per parameter kind (specialization constant, struct fields, pointer array, scalar). Every refusal and its text are unchanged.
