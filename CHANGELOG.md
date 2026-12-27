@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.167.11` — test
+
+Conformance round 50: a mutation pass over the buffer-role scan in `roles.rs` (U19). New `kernel_body_roles_edges.rs` pins that a write inside an if arm, an else arm, a counted loop or a while loop keeps a buffer ReadWrite, and that a layout-read buffer written by another route inside a while loop is refused.
+
+---
+
 ## `0.167.10` — test
 
 Conformance round 49: a mutation pass over the `__shared__` struct lift in `shared_structs.rs` (U19). New `kernel_body_shared_structs_edges.rs` pins the declines for scalar, pointer, struct and vector array fields, non-name declarators, a launchless lift and oversize arrays, plus bool normalisation and per-block storage.
