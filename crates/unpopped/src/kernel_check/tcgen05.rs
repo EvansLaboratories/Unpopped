@@ -507,18 +507,15 @@ fn descriptor_operands(op: &Stmt) -> Result<(&OperandLayout, &OperandLayout, boo
     }
 }
 
-/// The block-scaled operands (PTX ISA 9.5 9.7.18.10.7; see [`Tcgen05BlockScale`]).
-fn check_block_scale(
-    k: &KernelFn,
+/// Whether the block-scaled kind takes the operand types, the K, the scale vector length and the scale type.
+fn block_scale_facts(
     bs: &Tcgen05BlockScale,
     (ab, bt): (ElementKind, ElementKind),
-    (acc, m, negated, a_layout, b_layout): (ElementKind, u32, bool, &OperandLayout, &OperandLayout),
-    sc: &Scope,
-) -> Result<(), KernelError> {
+) -> (bool, bool, bool, bool) {
     let fp4 = |t: ElementKind| t == ElementKind::F4E2M1;
     let fp8 = |t: ElementKind| matches!(t, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
     let wide_k = matches!(bs.k, 64 | 96 | 128);
-    let (types_ok, k_ok, vec_ok, scale_ok) = match bs.kind {
+    match bs.kind {
         Tcgen05ScaleKind::Mxf8f6f4 => (
             (fp4(ab) || fp8(ab)) && (fp4(bt) || fp8(bt)),
             bs.k == 32,
@@ -540,7 +537,28 @@ fn check_block_scale(
                 ElementKind::F8E8M0 | ElementKind::F8UE4M3 | ElementKind::F8UE5M3
             ),
         ),
+    }
+}
+
+/// SFA_ID / SFB_ID by scales per row (PTX ISA 9.5 9.7.18.10.7.2 and .3 and their figures)
+fn scale_ids_ok(bs: &Tcgen05BlockScale) -> bool {
+    let id_ok = |id: u32| match bs.vec {
+        1 | 3 => id < 4,
+        2 | 6 => id == 0 || id == 2,
+        _ => id == 0,
     };
+    id_ok(bs.sfa_id) && id_ok(bs.sfb_id)
+}
+
+/// The block-scaled operands (PTX ISA 9.5 9.7.18.10.7; see [`Tcgen05BlockScale`]).
+fn check_block_scale(
+    k: &KernelFn,
+    bs: &Tcgen05BlockScale,
+    (ab, bt): (ElementKind, ElementKind),
+    (acc, m, negated, a_layout, b_layout): (ElementKind, u32, bool, &OperandLayout, &OperandLayout),
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let (types_ok, k_ok, vec_ok, scale_ok) = block_scale_facts(bs, (ab, bt));
     if !types_ok {
         return Err(refuse(
             "block-scaled operand types other than FP4 or 8-bit floats (.kind::mxf8f6f4) or FP4 (.kind::mxf4, .kind::mxf4nvf4)",
@@ -561,13 +579,7 @@ fn check_block_scale(
             "a scale type that PTX does not give the kind (ue8m0; ue4m3 and ue5m3 for mxf4nvf4 only)",
         ));
     }
-    // SFA_ID / SFB_ID by scales per row (PTX ISA 9.5 9.7.18.10.7.2 and .3 and their figures)
-    let id_ok = |id: u32| match bs.vec {
-        1 | 3 => id < 4,
-        2 | 6 => id == 0 || id == 2,
-        _ => id == 0,
-    };
-    if !id_ok(bs.sfa_id) || !id_ok(bs.sfb_id) {
+    if !scale_ids_ok(bs) {
         return Err(refuse(
             "a scale factor ID outside the range for the scale_vec (1 or 3: 0 to 3; 2 or 6: 0 or 2; 4 or 8: 0)",
         ));
