@@ -15,6 +15,54 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.167.8` — test
+
+Conformance round 47: a mutation pass over the half-precision atomic helper recogniser in `kernel_body/half_atomic.rs` (U19). 15 mutants; the existing suites killed 10, and the new `kernel_body_half_atomic_edges.rs` (4 tests: comments of every awkward shape and white space written into either helper still lift as the one atomic add; a comment before the parameters or after the last brace is dropped; near misses of either helper, and a changed constant hidden behind a comment, are not recognised) kills 4 more (14/15). The one survivor is judged equivalent, not proven: replacing the guarded `let ... else` on the callee's parameters and body with unwraps cannot change a call that reaches here, because the caller only passes a function definition.
+
+---
+
+## `0.167.7` — test
+
+Conformance round 46: a mutation pass over assignment through a call that returns a reference in `kernel_body/ref_call.rs` (U19). 16 mutants (one, moving a declaration, is a no-op); the existing suites killed 7, and the new `kernel_body_ref_call_edges.rs` (4 tests: a functor call stores to the returned element, with `=`, `+=`, `-=`, `*=` and `<<=`, two instances and a commented body; the right side runs before the call's arguments; a body that is not one `return` declines by name, including one with dead code after the return and one with no return) kills 3 more (10/16). The 6 survivors are judged equivalent or unreachable, not proven: the recursion guards (the walker's inlining depth stops a recursive body first), the push of the callee name, the identifier check on the callee (a non-identifier fails the symbol lookup), the name used in a message, and the reordered declaration.
+
+---
+
+## `0.167.6` — test
+
+Conformance round 45: a mutation pass over template deduction from a vector argument in `kernel_body/deduce_vector.rs` (U19). 16 mutants (1 does not compile); the existing suites killed none of the 15, and the new `kernel_body_deduce_vector_edges.rs` (3 tests: two arguments of one vector type deduce it, for the float, int, uint and half vectors of 2 and 4 lanes from a local, a vector-pointer element, an array element and a `make_` call; two of different vector types conflict by name; a scalar pointer element is not a vector) kills 7 (7/15). The 8 survivors are judged equivalent or unreachable, not proven: the double and bfloat16 spellings (no vector of them lifts under an F32 compute type), the allocation and element symbol arms and the identifier filter on a subscript base (reached through the same spelling by another route), and the pointer lane and struct guards (a scalar or struct pointer element deduces the same spelling elsewhere).
+
+---
+
+## `0.167.5` — test
+
+Conformance round 44: a mutation pass over local references in `kernel_body/references.rs` (U19). 16 mutants; the existing suites killed 5, and the new `kernel_body_reference_edges.rs` (3 tests: a `const bool&` binds a normalised copy; a `const` reference to a loop counter reads it and a plain one declines; a reference declared with a value declines) kills 3 more (8/16). The 8 survivors are judged equivalent or unreachable, not proven: the declarator-list guards (a declared-together value is refused by the declaration path that runs first), the identifier filter and the `__shared__` refusal (the shared declaration is refused earlier), the fixed-counter guard on a non-const reference (the same refusal comes from the referent lookup), the counter mark on a copy, and the rollback of locals after the type probe.
+
+---
+
+## `0.167.4` — feat: forward mode through the maximum and minimum reductions (U54)
+
+Forward-mode autodiff now differentiates a maximum or minimum reduction. A tie takes the tangent of the first lane holding the extreme, as the oracle does. Other non-linear collectives still refuse by name.
+
+---
+
+## `0.167.3` — feat: reverse mode through the sum reduction and the sum scans (U54)
+
+Reverse-mode autodiff now differentiates a top-level sum reduction and an inclusive or exclusive sum scan: the adjoint of a reduction is the reduction of the adjoints, and of a scan the total minus the shifted prefix. Every other collective, a collective in control flow and a kernel with a float Shared or Global allocation refuse by name.
+
+---
+
+## `0.167.2` — docs: a design note for the L2 cache policy value (ROADMAP U101 residue, proposal)
+
+`docs/design-l2-policy.md` proposes an `L2Policy` value (a priority, a fraction-based policy, a range-based policy) in place of the bare `L2Eviction` on the tensor-map copies, the atomic and the access mark, with the fraction stored as `f32` bits, and lists the questions that need a ruling. Docs only; no code.
+
+---
+
+## `0.167.1` — docs: a design note for the ThunderKittens complex MMA (proposal, no code)
+
+`docs/design-complex-mma.md` records the source (ThunderKittens, commit c581269a, MIT) a complex MMA follows (four real MMAs into two accumulators, one rounding per MMA), a recipe over existing `TileMma` statements that reproduces it (an exact sign flip of the imaginary `A` tile, then four MMAs), and the questions that need a ruling. Docs only.
+
+---
+
 ## `0.167.0` — **BREAKING**: `Stmt::Prefetch`, the prefetch of one global element at L1 or L2 (ROADMAP U101)
 
 A new `Stmt` variant: `Prefetch { src, level }` with `PrefetchLevel::{L1, L2, L2EvictLast, L2EvictNormal}` (PTX ISA 9.5 9.7.10.16). A hint: the checker admits a readable global buffer element, the interpreter and cpu-c run it as nothing, and NVIDIA emitters lower it. A downstream `match` over `Stmt` needs an arm. `tests/kernel_prefetch.rs` has each rule beside the form that breaks it; a seeded mutant that drops the readable-buffer check fails it.
