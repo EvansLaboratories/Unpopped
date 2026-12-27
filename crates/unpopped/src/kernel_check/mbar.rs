@@ -104,6 +104,23 @@ pub(super) fn check_prefetch_bulk(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result
     Ok(())
 }
 
+/// Check a `Stmt::Prefetch`: a readable global buffer element. Every level of `PrefetchLevel` is a form PTX lists.
+pub(super) fn check_prefetch(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::Prefetch { src, .. } = st else {
+        unreachable!("check_prefetch is called for a Prefetch");
+    };
+    let Place::Logical { buffer, .. } = src else {
+        return Err(refuse_bulk(
+            "a prefetch of a place that is not a global buffer element",
+        ));
+    };
+    let (_, role) = check_place(k, src, sc)?;
+    if !role.reads() {
+        return Err(KernelError::ReadFromWriteOnly { buffer: *buffer });
+    }
+    Ok(())
+}
+
 /// Check a `Stmt::CopyBulkStore`: a `Shared` source, a writable global destination of the same element type, and a size
 /// that is a multiple of 16 bytes.
 pub(super) fn check_copy_bulk_store(
