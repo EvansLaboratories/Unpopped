@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.66` — test
+
+Conformance round 30: a mutation pass over the `tcgen05.mma` A-in-tensor-memory checks (`check_a_tmem` and `check_a_columns` in `kernel_check/tcgen05.rs`, #952). 22 mutants; the existing suites killed 15. The new `kernel_tcgen05_a_tmem_edges` test file kills 5 more: an FP8 input, an `m` or `d_lane` refusal and a block-scaled refusal read by the tensor-memory rule's own message (the general checks after it say something close), a column that is not an integer, and a plain A that is not a shared tile. Two survivors are equivalent (a launch-sized tensor allocation is refused earlier as `AllocExtent`; the layout check on a tensor-memory A passes either way).
+
+---
+
 ## `0.166.65` — refactor: smaller atomic statement check (U39 slice AW)
 
 The atomic statement check takes one small function per atomic form (read-modify-write, L2 read-modify-write, weak compare-and-swap). Every refusal and its text are unchanged.
