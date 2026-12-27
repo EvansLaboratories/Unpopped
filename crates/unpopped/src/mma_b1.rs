@@ -12,9 +12,10 @@
 //! **How a 1-bit `TileMma` is lowered (ROADMAP U75).** Two shapes only: (1) the PTX `.b1` `.and.popc`/`.xor.popc` atom
 //! above, picked by [`b1_tile_atom`] when the tile shape is one the atom covers; (2) the scalar-word count,
 //! [`b1_word_popc_dot`]: pack each row of `A` and each column of `B` into `u32` words and sum one scalar `popc` of
-//! `a_word op b_word` per word pair (CUDA `__popc`, `popc.b32`), which the oracle now runs. Neither stores a per-field
-//! count in a packed register, and neither compares a count against a threshold. The packed/vector popc statement and the
-//! count-then-compare statement are held; no lowering spells them.
+//! `a_word op b_word` per word pair (CUDA `__popc`, `popc.b32`), which the oracle now runs. Neither compares a count
+//! against a threshold. A per-field count in a packed register is `UnaryOp::Popc` of a packed value (built, run by the
+//! oracle, `tests/kernel_popc_lanes.rs`). The count-then-compare statement and a vector `Clz` are held; no lowering
+//! spells them.
 
 use unpopped_vocab::ElementKind::{B1, I32};
 
