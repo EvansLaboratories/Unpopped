@@ -59,7 +59,7 @@ finite-difference differential of `tests/reverse_barriers.rs` on a double-buffer
   on a launch of more than one thread.
 - The refusal text: one test per refusal above, asserting the allocation's name appears.
 - A boundary pair: a kernel at exactly 256 entries per thread builds, one at 257 refuses by name.
-- Mutants, each required to turn a test red: skip the tape write; read the tape at the wrong counter; drop the reversed
+- Mutants, each required to turn a test red: skip the tape write; read the tape at a different entry; drop the reversed
   barrier; make the adjoint add non-atomic.
 
 ## Ask
