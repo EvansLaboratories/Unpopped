@@ -58,6 +58,25 @@ pub fn rr_role(o: OperandKey, last: u8) -> RrRole {
     }
 }
 
+/// The leaves a multi-output body may not read: a reduction result (there is no reduction in an elementwise multi-output op) and
+/// a coordinate (v1 is elementwise-map only).
+fn reject_multi_leaf(e: &ScalarExpr, name: &str) -> ! {
+    match e {
+        ScalarExpr::Reduced(s) => panic!(
+            "OpDef '{name}': multi-output body must not read Reduced({s}) — there \
+             is no reduction in an Elementwise multi-output op"
+        ),
+        ScalarExpr::Coord(d) => panic!(
+            "OpDef '{name}': multi-output body must not read Coord({d}) — v1 is \
+             elementwise-map only (a multi-output coordinate kernel is deferred)"
+        ),
+        ScalarExpr::CoordInt(d, _) => panic!(
+            "OpDef '{name}': multi-output body must not read CoordInt({d}) — v1 is                  elementwise-map only (a multi-output coordinate kernel is deferred)"
+        ),
+        _ => unreachable!("reject_multi_leaf is called for a reduction or coordinate leaf only"),
+    }
+}
+
 /// A multi-output body reads only inputs and finite constants: no reduction result and no coordinate.
 fn check_multi_body(e: &ScalarExpr, n_inputs: u8, name: &str) {
     match e {
@@ -70,17 +89,9 @@ fn check_multi_body(e: &ScalarExpr, n_inputs: u8, name: &str) {
             "OpDef '{name}': multi-output body Const must be finite, got {v}"
         ),
         ScalarExpr::Param(_) => {}
-        ScalarExpr::Reduced(s) => panic!(
-            "OpDef '{name}': multi-output body must not read Reduced({s}) — there \
-             is no reduction in an Elementwise multi-output op"
-        ),
-        ScalarExpr::Coord(d) => panic!(
-            "OpDef '{name}': multi-output body must not read Coord({d}) — v1 is \
-             elementwise-map only (a multi-output coordinate kernel is deferred)"
-        ),
-        ScalarExpr::CoordInt(d, _) => panic!(
-            "OpDef '{name}': multi-output body must not read CoordInt({d}) — v1 is                  elementwise-map only (a multi-output coordinate kernel is deferred)"
-        ),
+        ScalarExpr::Reduced(_) | ScalarExpr::Coord(_) | ScalarExpr::CoordInt(..) => {
+            reject_multi_leaf(e, name)
+        }
         ScalarExpr::ConstInt(..) | ScalarExpr::Local(_) | ScalarExpr::Exec(_) => {}
         ScalarExpr::Unary(_, x) => check_multi_body(x, n_inputs, name),
         ScalarExpr::Cast(x, _)
