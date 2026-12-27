@@ -19,17 +19,18 @@ const C: Frontend = Frontend::new("c", "void", &[], "out", "in", parse);
 
 const PRE: &str = "template <typename T> int same(T a, T b) { T c = a; T d = b; return 1; }\n";
 
-/// The `int` that `body` leaves in `out[0]`, or why it did not lift. `in` is a `float2` buffer.
+/// The `int` that `body` leaves in `out[0]`, or why it did not lift. `in` is a `float2` buffer and `sc` a `float` one.
 fn run(body: &str) -> Result<i32, KernelLiftError> {
     let kernel = lift_kernel_in(
         &C,
-        &format!("{PRE}void k(int* out, const float2* in) {{ {body} }}"),
+        &format!("{PRE}void k(int* out, const float2* in, const float* sc) {{ {body} }}"),
         "k",
         &LiftContext::new(LaunchShape::new([1, 1, 1], [1, 1, 1])),
     )?;
     let mut args = vec![
         KernelArg::Buffer(TypedBuffer::from_i32(&[1], &[0])),
         KernelArg::Buffer(TypedBuffer::from_f32(&[4], &[0.5, 1.0, 2.0, 4.0])),
+        KernelArg::Buffer(TypedBuffer::from_f32(&[2], &[0.5, 1.0])),
     ];
     run_launch(&kernel, &mut args).expect("runs");
     let KernelArg::Buffer(o) = &args[0] else {
@@ -80,5 +81,13 @@ fn two_arguments_of_different_vector_types_conflict() {
         "float2 v = in[0]; out[0] = same(in[0], make_int2(1, 2));",
         "int4 v = make_int4(1, 2, 3, 4); out[0] = same(v, make_int2(3, 4));",
         "uint2 v = make_uint2(1, 2); out[0] = same(v, make_float2(3.0f, 4.0f));",
+    ]);
+}
+
+#[test]
+fn a_scalar_pointer_element_is_not_a_vector() {
+    lifts(&[
+        "out[0] = same(sc[0], sc[1]);",
+        "float f = 1.5f; out[0] = same(sc[0], f);",
     ]);
 }
