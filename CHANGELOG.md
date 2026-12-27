@@ -15,6 +15,24 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.70` — docs: ROADMAP rows C6 (built, blocker gone), I4, I10, D4 and D5 re-read against baracuda 0.166.9; each names what it waits on
+
+Docs only. C6: `vec_width` is already parameterised by `CellFacts::vec_cap_bytes`, and the "baracuda #252" blocker was never a live one, so the row is closed. I4, I10, D4 and D5 were re-read against baracuda `origin/main` (0.166.9 crates published); each now names its blocker (baracuda-side code or a device run, or the missing `sm61` token), and none leaves work for this repo. Verified by reading the rows against `crates/baracuda-cuda-vocab`, `baracuda-cuda-emit/tests/fuzz.rs` and `structure_key.rs` at those refs.
+
+---
+
+## `0.166.69` — docs: ROADMAP U7/U75 name the review hold on the vector popcount and popc-then-compare lowerings
+
+The U7 and U75 rows said these lowerings were declined by name; they are held until reviewed, as the source guard on `UnaryOp::Clz` and the `mma_b1` module docs say. Docs only; no code change.
+
+---
+
+## `0.166.68` — refactor: smaller multi-output plan check (U39 slice AZ)
+
+The multi-output plan check takes its body walk and its per-output operand check as separate functions. Every refusal and its text are unchanged.
+
+---
+
 ## `0.166.67` — refactor: smaller output-dtype plan check (U39 slice AX)
 
 The output-dtype plan check hands its elementwise and reduction cases to small named functions. The match over the access kinds stays whole, and every refusal and its text is unchanged.
