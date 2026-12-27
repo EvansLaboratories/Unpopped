@@ -102,47 +102,64 @@ fn a_transposing_layout_converts_a_tile_with_a_plain_copy() {
     assert_ne!(want, plain);
 }
 
-/// 16 threads convert a tile as a copy pair. Tile 0 has the plain layout and holds `in`; tile 1 has the transposing layout
-/// `(4,4):(4,1)` and receives `tile1[t] = tile0[t]` (logical to logical); tile 2 has the plain layout and receives
-/// `tile2[t] = tile1[t]` (the conversion back). Output words `0..16`: tile 1 read at its logical indices; `16..32`: tile 1's
-/// storage words read raw; `32..48`: tile 2's storage words read raw.
-fn convert_and_back() -> Vec<u32> {
-    let transposing: AllocLayout = "(4,4):(4,1)".parse().expect("layout");
-    let tile = |name: &str| AllocDecl::new(name, MemorySpace::Shared, U32, Extent::Static(16));
-    let allocs = vec![tile("t0"), tile("t1").with_layout(transposing), tile("t2")];
-    let at = |alloc: u32| Place::Alloc {
+/// A `Shared` tile of 16 words.
+fn tile(name: &str) -> AllocDecl {
+    AllocDecl::new(name, MemorySpace::Shared, U32, Extent::Static(16))
+}
+
+/// Element `tid` of allocation `alloc`, at its logical index.
+fn at(alloc: u32) -> Place {
+    Place::Alloc {
         alloc,
         index: tid(),
-    };
-    let raw = |alloc: u32| Place::AllocRaw {
+    }
+}
+
+/// Storage word `tid` of allocation `alloc`, read raw.
+fn raw(alloc: u32) -> Place {
+    Place::AllocRaw {
         alloc,
         byte_offset: ScalarExpr::Mul(Box::new(tid()), Box::new(ScalarExpr::ConstInt(4, U32))),
         elem: U32,
-    };
-    let out = |base: i128| Place::Logical {
+    }
+}
+
+/// Output word `tid + base`.
+fn out(base: i128) -> Place {
+    Place::Logical {
         buffer: 1,
         coords: vec![ScalarExpr::Add(
             Box::new(tid()),
             Box::new(ScalarExpr::ConstInt(base, U32)),
         )],
-    };
-    let barrier = || Stmt::Barrier {
+    }
+}
+
+fn barrier() -> Stmt {
+    Stmt::Barrier {
         scope: Scope::Block,
         kind: BarrierKind::Full,
-    };
-    let copy = |local: u32, from: u32, to: u32| {
-        vec![
-            Stmt::Load {
-                local,
-                place: at(from),
-            },
-            Stmt::Store {
-                place: at(to),
-                value: ScalarExpr::Local(local),
-            },
-            barrier(),
-        ]
-    };
+    }
+}
+
+/// `to[tid] = from[tid]` through `local`, then a barrier.
+fn copy_pair(local: u32, from: u32, to: u32) -> Vec<Stmt> {
+    vec![
+        Stmt::Load {
+            local,
+            place: at(from),
+        },
+        Stmt::Store {
+            place: at(to),
+            value: ScalarExpr::Local(local),
+        },
+        barrier(),
+    ]
+}
+
+/// Tile 0 (plain) takes `in`; tile 1 (transposing) takes tile 0; tile 2 (plain) takes tile 1. Output words `0..16`: tile 1
+/// read at its logical indices; `16..32`: its storage words read raw; `32..48`: tile 2's storage words read raw.
+fn convert_and_back_body() -> Vec<Stmt> {
     let mut body = vec![
         Stmt::Load {
             local: 0,
@@ -154,8 +171,8 @@ fn convert_and_back() -> Vec<u32> {
         },
         barrier(),
     ];
-    body.extend(copy(1, 0, 1));
-    body.extend(copy(2, 1, 2));
+    body.extend(copy_pair(1, 0, 1));
+    body.extend(copy_pair(2, 1, 2));
     for (local, place, base) in [(3, at(1), 0), (4, raw(1), 16), (5, raw(2), 32)] {
         body.push(Stmt::Load { local, place });
         body.push(Stmt::Store {
@@ -163,6 +180,13 @@ fn convert_and_back() -> Vec<u32> {
             value: ScalarExpr::Local(local),
         });
     }
+    body
+}
+
+/// 16 threads convert a tile as a copy pair, into a tile with the transposing layout `(4,4):(4,1)` and back to a plain one.
+fn convert_and_back() -> Vec<u32> {
+    let transposing: AllocLayout = "(4,4):(4,1)".parse().expect("layout");
+    let allocs = vec![tile("t0"), tile("t1").with_layout(transposing), tile("t2")];
     let k = KernelFn::new(
         "convert_and_back",
         I32,
@@ -171,7 +195,7 @@ fn convert_and_back() -> Vec<u32> {
             Param::buffer("out", U32, BufferRole::Write, Some(1)),
         ],
         vec![LocalDecl::scalar(U32); 6],
-        Block(body),
+        Block(convert_and_back_body()),
     )
     .with_launch(LaunchShape::new([16, 1, 1], [1, 1, 1]))
     .with_allocs(allocs);
