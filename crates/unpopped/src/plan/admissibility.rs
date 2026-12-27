@@ -204,6 +204,124 @@ pub(crate) fn check_coord_admissibility(op: &OpDef, key: &StructureKey) -> Resul
     Ok(())
 }
 
+/// True when any body or epilogue of `op` holds a typed (Cast, Bitcast and the like) value at `dtype`.
+fn any_typed_expr(op: &OpDef, dtype: ElementKind, total_ints: bool) -> bool {
+    let beyond = (total_ints && is_int_dtype(dtype)).then_some(dtype);
+    let typed = |e: &ScalarExpr| crate::types::is_typed_beyond(e, beyond);
+    op.output_bodies().iter().any(|e| typed(e))
+        || match &op.access {
+            Access::RowReduce { stages, epilogue } => {
+                stages.iter().any(|s| typed(&s.pre)) || typed(epilogue)
+            }
+            Access::Contraction { epilogue, .. } => typed(epilogue),
+            Access::Reduction { post, .. } => typed(post),
+            Access::Scan { pre, post, .. } | Access::Window { pre, post, .. } => {
+                typed(pre) || typed(post)
+            }
+            _ => false,
+        }
+}
+
+/// Every expression of `op`: its output bodies and its stage, epilogue, pre and post expressions.
+fn all_body_exprs(op: &OpDef) -> Vec<&ScalarExpr> {
+    let mut all_exprs: Vec<&ScalarExpr> = op.output_bodies();
+    match &op.access {
+        Access::RowReduce { stages, epilogue } => {
+            all_exprs.extend(stages.iter().map(|s| &s.pre));
+            all_exprs.push(epilogue);
+        }
+        Access::Contraction { epilogue, .. } => all_exprs.push(epilogue),
+        Access::Reduction { post, .. } => all_exprs.push(post),
+        Access::Scan { pre, post, .. } | Access::Window { pre, post, .. } => {
+            all_exprs.push(pre);
+            all_exprs.push(post);
+        }
+        _ => {}
+    }
+    all_exprs
+}
+
+// Typed (non-compute) values only at the root or directly under a Cast/Bitcast,
+// except an INTEGER value, which `infer` already confines to the operators that
+// have an integer form (`Add`/`Sub`/`Mul`, `Select`, `Min`/`Max`, comparisons).
+fn walk_typed_ok(e: &ScalarExpr, compute: ElementKind, typed_ok: bool) -> Result<(), String> {
+    let ty = crate::types::infer(e, compute).map_err(|x| format!("{x:?}"))?;
+    if ty != compute && !typed_ok && !crate::types::is_cast_int(ty) {
+        return Err(format!(
+            "a value of type {ty:?} feeds an operator; v1 admits a non-compute-typed                  value only at the root or directly under a Cast/Bitcast"
+        ));
+    }
+    match e {
+        ScalarExpr::Cast(x, _)
+        | ScalarExpr::Bitcast(x, _)
+        | ScalarExpr::Qualified(x, _)
+        | ScalarExpr::Extract(x, _)
+        | ScalarExpr::Field(x, _)
+        | ScalarExpr::BitcastPacked(x, ..) => walk_typed_ok(x, compute, true),
+        ScalarExpr::Pack(xs)
+        | ScalarExpr::Aggregate(xs)
+        | ScalarExpr::ExternPure { args: xs, .. } => {
+            xs.iter().try_for_each(|x| walk_typed_ok(x, compute, true))
+        }
+        ScalarExpr::Unary(_, x) => walk_typed_ok(x, compute, false),
+        ScalarExpr::Add(a, b)
+        | ScalarExpr::Sub(a, b)
+        | ScalarExpr::Mul(a, b)
+        | ScalarExpr::Div(a, b)
+        | ScalarExpr::Binary(_, a, b) => {
+            walk_typed_ok(a, compute, false)?;
+            walk_typed_ok(b, compute, false)
+        }
+        ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
+            walk_typed_ok(c, compute, false)?;
+            walk_typed_ok(a, compute, false)?;
+            walk_typed_ok(b, compute, false)
+        }
+        ScalarExpr::Input(_)
+        | ScalarExpr::Const(_)
+        | ScalarExpr::Param(_)
+        | ScalarExpr::Reduced(_)
+        | ScalarExpr::Coord(_)
+        | ScalarExpr::CoordInt(..)
+        | ScalarExpr::ConstInt(..)
+        | ScalarExpr::Local(_)
+        | ScalarExpr::Exec(_) => Ok(()),
+    }
+}
+
+/// The form a typed op must have in v1: no kernel-layer leaf, no packed value, an elementwise access and a single output.
+fn check_typed_form(op: &OpDef) -> Result<(), PlanError> {
+    let in_cell = |detail: String| Err(PlanError::InadmissibleOpInCell { detail });
+    // Packed values are typed (section 9) but no emitter has a seam for them yet, so the
+    // gate declines the op honestly rather than let a lowering decline mid-kernel.
+    let all_exprs = all_body_exprs(op);
+    if all_exprs.iter().any(|e| crate::types::has_local(e)) {
+        return in_cell(format!(
+            "op '{}': Local and Exec are kernel-layer leaves (docs/ir-kernel-layer.md); an OpDef body must not contain one",
+            op.name
+        ));
+    }
+    if all_exprs.iter().any(|e| crate::types::has_packed(e)) {
+        return in_cell(format!(
+            "op '{}': Pack/Extract (packed values) have no lowering yet; miss honestly",
+            op.name
+        ));
+    }
+    if !matches!(op.access, Access::Elementwise) {
+        return in_cell(format!(
+            "op '{}': Cast/Bitcast are Elementwise-only in v1 (a typed reduction,              contraction, scan or window epilogue needs its own semantics); miss honestly",
+            op.name
+        ));
+    }
+    if op.output_bodies().len() != 1 {
+        return in_cell(format!(
+            "op '{}': Cast/Bitcast are single-output in v1; miss honestly",
+            op.name
+        ));
+    }
+    Ok(())
+}
+
 /// Increment-I1 typed-expression admissibility gate: [`ScalarExpr::Cast`] and
 /// [`ScalarExpr::Bitcast`], the first nodes whose type is not the compute dtype
 /// (`docs/ir-typed-expressions.md`). Runs at the top of [`try_build_plan`].
@@ -229,64 +347,10 @@ pub(crate) fn check_typed_admissibility_for(
     dtype: ElementKind,
     total_ints: bool,
 ) -> Result<(), PlanError> {
-    let beyond = (total_ints && is_int_dtype(dtype)).then_some(dtype);
-    let typed = |e: &ScalarExpr| crate::types::is_typed_beyond(e, beyond);
-    let any_typed = op.output_bodies().iter().any(|e| typed(e))
-        || match &op.access {
-            Access::RowReduce { stages, epilogue } => {
-                stages.iter().any(|s| typed(&s.pre)) || typed(epilogue)
-            }
-            Access::Contraction { epilogue, .. } => typed(epilogue),
-            Access::Reduction { post, .. } => typed(post),
-            Access::Scan { pre, post, .. } | Access::Window { pre, post, .. } => {
-                typed(pre) || typed(post)
-            }
-            _ => false,
-        };
-    if !any_typed {
+    if !any_typed_expr(op, dtype, total_ints) {
         return Ok(());
     }
-    let in_cell = |detail: String| Err(PlanError::InadmissibleOpInCell { detail });
-    // Packed values are typed (section 9) but no emitter has a seam for them yet, so the
-    // gate declines the op honestly rather than let a lowering decline mid-kernel.
-    let mut all_exprs: Vec<&ScalarExpr> = op.output_bodies();
-    match &op.access {
-        Access::RowReduce { stages, epilogue } => {
-            all_exprs.extend(stages.iter().map(|s| &s.pre));
-            all_exprs.push(epilogue);
-        }
-        Access::Contraction { epilogue, .. } => all_exprs.push(epilogue),
-        Access::Reduction { post, .. } => all_exprs.push(post),
-        Access::Scan { pre, post, .. } | Access::Window { pre, post, .. } => {
-            all_exprs.push(pre);
-            all_exprs.push(post);
-        }
-        _ => {}
-    }
-    if all_exprs.iter().any(|e| crate::types::has_local(e)) {
-        return in_cell(format!(
-            "op '{}': Local and Exec are kernel-layer leaves (docs/ir-kernel-layer.md); an OpDef body must not contain one",
-            op.name
-        ));
-    }
-    if all_exprs.iter().any(|e| crate::types::has_packed(e)) {
-        return in_cell(format!(
-            "op '{}': Pack/Extract (packed values) have no lowering yet; miss honestly",
-            op.name
-        ));
-    }
-    if !matches!(op.access, Access::Elementwise) {
-        return in_cell(format!(
-            "op '{}': Cast/Bitcast are Elementwise-only in v1 (a typed reduction,              contraction, scan or window epilogue needs its own semantics); miss honestly",
-            op.name
-        ));
-    }
-    if op.output_bodies().len() != 1 {
-        return in_cell(format!(
-            "op '{}': Cast/Bitcast are single-output in v1; miss honestly",
-            op.name
-        ));
-    }
+    check_typed_form(op)?;
     if !crate::types::is_cast_float(dtype) {
         return Err(PlanError::InadmissibleOpAtDtype {
             dtype,
@@ -314,56 +378,7 @@ pub(crate) fn check_typed_admissibility_for(
             op.name
         ));
     }
-    // Typed (non-compute) values only at the root or directly under a Cast/Bitcast,
-    // except an INTEGER value, which `infer` already confines to the operators that
-    // have an integer form (`Add`/`Sub`/`Mul`, `Select`, `Min`/`Max`, comparisons).
-    fn walk(e: &ScalarExpr, compute: ElementKind, typed_ok: bool) -> Result<(), String> {
-        let ty = crate::types::infer(e, compute).map_err(|x| format!("{x:?}"))?;
-        if ty != compute && !typed_ok && !crate::types::is_cast_int(ty) {
-            return Err(format!(
-                "a value of type {ty:?} feeds an operator; v1 admits a non-compute-typed                  value only at the root or directly under a Cast/Bitcast"
-            ));
-        }
-        match e {
-            ScalarExpr::Cast(x, _)
-            | ScalarExpr::Bitcast(x, _)
-            | ScalarExpr::Qualified(x, _)
-            | ScalarExpr::Extract(x, _)
-            | ScalarExpr::Field(x, _)
-            | ScalarExpr::BitcastPacked(x, ..) => walk(x, compute, true),
-            ScalarExpr::Pack(xs)
-            | ScalarExpr::Aggregate(xs)
-            | ScalarExpr::ExternPure { args: xs, .. } => {
-                xs.iter().try_for_each(|x| walk(x, compute, true))
-            }
-            ScalarExpr::Unary(_, x) => walk(x, compute, false),
-            ScalarExpr::Add(a, b)
-            | ScalarExpr::Sub(a, b)
-            | ScalarExpr::Mul(a, b)
-            | ScalarExpr::Div(a, b)
-            | ScalarExpr::Binary(_, a, b) => {
-                walk(a, compute, false)?;
-                walk(b, compute, false)
-            }
-            ScalarExpr::Select(c, a, b)
-            | ScalarExpr::Fma(c, a, b)
-            | ScalarExpr::IntOp3(_, c, a, b) => {
-                walk(c, compute, false)?;
-                walk(a, compute, false)?;
-                walk(b, compute, false)
-            }
-            ScalarExpr::Input(_)
-            | ScalarExpr::Const(_)
-            | ScalarExpr::Param(_)
-            | ScalarExpr::Reduced(_)
-            | ScalarExpr::Coord(_)
-            | ScalarExpr::CoordInt(..)
-            | ScalarExpr::ConstInt(..)
-            | ScalarExpr::Local(_)
-            | ScalarExpr::Exec(_) => Ok(()),
-        }
-    }
-    walk(&op.body, dtype, true).map_err(|why| PlanError::InadmissibleOpAtDtype {
+    walk_typed_ok(&op.body, dtype, true).map_err(|why| PlanError::InadmissibleOpAtDtype {
         dtype,
         detail: format!("op '{}': {why}", op.name),
     })

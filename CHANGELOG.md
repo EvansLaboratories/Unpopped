@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.71` — refactor: smaller typed-admissibility plan check (U39 slice BA)
+
+The typed-admissibility check hands its typed-value scan, its expression list, its form check and its typed-value walk to named functions. Every refusal and its text are unchanged.
+
+---
+
 ## `0.166.70` — docs: ROADMAP rows C6 (built, blocker gone), I4, I10, D4 and D5 re-read against baracuda 0.166.9; each names what it waits on
 
 Docs only. C6: `vec_width` is already parameterised by `CellFacts::vec_cap_bytes`, and the "baracuda #252" blocker was never a live one, so the row is closed. I4, I10, D4 and D5 were re-read against baracuda `origin/main` (0.166.9 crates published); each now names its blocker (baracuda-side code or a device run, or the missing `sm61` token), and none leaves work for this repo. Verified by reading the rows against `crates/baracuda-cuda-vocab`, `baracuda-cuda-emit/tests/fuzz.rs` and `structure_key.rs` at those refs.
