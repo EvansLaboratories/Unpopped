@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.166.79` — refactor: smaller expression-DAG interning (U39 slice BG)
+
+The expression-DAG interning match builds each node from its interned children in one expression, in the same left-to-right order. The DAGs it produces are unchanged.
+
+---
+
 ## `0.166.78` — refactor: smaller collective kernel check (U39 slice BF)
 
 The collective check hands its scope check and its value check to named functions. The result-type match stays whole, and every refusal and its text is unchanged.
