@@ -960,12 +960,47 @@ mod view_gate_validate {
     }
 
     #[test]
-    #[should_panic(expected = "rank-change")]
-    fn rank_change_reshape_rejected() {
-        // producer_rank 3 != iteration rank 2 — genuine rank-change emit (items
-        // 03/10), out of item-01 scope.
-        let op = relu().with_views(vec![View::Reshape { producer_rank: 3 }]);
-        let _ = build_plan(&op, &contig_2d_key());
+    fn rank_change_reshape_of_a_dense_producer_is_admitted_and_not_addressing() {
+        for producer_rank in [1, 3] {
+            let op = relu().with_views(vec![View::Reshape { producer_rank }]);
+            assert!(matches!(
+                build_plan(&op, &contig_2d_key()).schedule,
+                Schedule::Vectorized { .. }
+            ));
+        }
+    }
+
+    /// `relu` over a 2-D operand of `strides`, read through a reshape from rank 3.
+    fn reshape_from_rank_3(strides: [i64; 2]) {
+        let a = OperandDesc::new(2, &[128, 256], &strides, ElementKind::F32, 256);
+        let out = OperandDesc::new(2, &[128, 256], &[256, 1], ElementKind::F32, 256);
+        let key = structure_key(OpCategory::UnaryElementwise, &[a, out], ArchSku::Sm89);
+        let op = relu_t().with_views(vec![View::Reshape { producer_rank: 3 }]);
+        let _ = build_plan(&op, &key);
+    }
+
+    #[test]
+    #[should_panic(expected = "needs a dense producer")]
+    fn rank_change_reshape_of_a_strided_producer_rejected() {
+        reshape_from_rank_3([512, 2]);
+    }
+
+    #[test]
+    #[should_panic(expected = "needs a dense producer")]
+    fn rank_change_reshape_of_a_padded_producer_rejected() {
+        reshape_from_rank_3([300, 1]);
+    }
+
+    #[test]
+    #[should_panic(expected = "needs a dense producer")]
+    fn rank_change_reshape_of_a_reversed_producer_rejected() {
+        reshape_from_rank_3([256, -1]);
+    }
+
+    #[test]
+    #[should_panic(expected = "needs a dense producer")]
+    fn rank_change_reshape_of_a_broadcast_producer_rejected() {
+        reshape_from_rank_3([0, 1]);
     }
 
     #[test]

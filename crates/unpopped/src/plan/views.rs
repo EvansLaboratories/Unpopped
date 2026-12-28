@@ -2,6 +2,7 @@
 //! Section of the plan gate; split from `plan.rs` (ROADMAP U30). Paths unchanged.
 
 use super::*;
+use unpopped_vocab::Contiguity;
 
 /// Short tag for an [`Access`] variant, for the multi-output rejection message.
 pub(super) fn access_tag(a: &Access) -> &'static str {
@@ -22,7 +23,7 @@ pub(super) fn access_tag(a: &Access) -> &'static str {
 /// therefore forces the [`Schedule::Strided`] schedule and cannot be
 /// vectorized/packed. In v1 that is [`View::Permute`] (a transposed read, offset
 /// remap `c{d}·stride[perm[d]]`) and [`View::Broadcast`] (stride-0 axes — already
-/// non-contiguous). [`View::Identity`] and a same-rank [`View::Reshape`] (an
+/// non-contiguous). [`View::Identity`] and a [`View::Reshape`] the gate admits (an
 /// identity linear-index map) are NOT addressing: they read at the iteration
 /// coordinate exactly like a view-free operand, so an all-identity op stays
 /// byte-identical to a view-free one.
@@ -79,17 +80,28 @@ fn check_view(op: &OpDef, key: &StructureKey, (i, v): (usize, &View)) {
         }
         View::Layout { shape, .. } => check_layout_view(op, (i, o), (rank, shape.len())),
         View::Nested { axes } => check_nested_view(op, (i, o), (rank, axes.len())),
-        View::Reshape { producer_rank } => {
-            assert!(
-                *producer_rank == rank,
-                "OpDef '{name}': input {i} Reshape view producer_rank \
-                     ({producer_rank}) != iteration rank ({rank}) — a rank-change \
-                     reshape is genuine rank-change emit (items 03/10), out of \
-                     item-01 scope; v1 accepts only a same-rank (identity \
-                     linear-map) reshape"
-            );
-        }
+        View::Reshape { producer_rank } => check_reshape_view(op, (i, o), (rank, *producer_rank)),
     }
+}
+
+/// A `Reshape` view. A same-rank one is carried for keying. One that changes rank reads the producer in its own linear
+/// order, which is the iteration's only when the producer is dense: a `Contig` operand with no broadcast and no reversed axis.
+fn check_reshape_view(op: &OpDef, (i, o): (usize, OperandKey), (rank, producer_rank): (u8, u8)) {
+    let name = &op.name;
+    assert!(
+        producer_rank >= 1,
+        "OpDef '{name}': input {i} Reshape view has producer_rank 0"
+    );
+    assert!(
+        producer_rank == rank
+            || (o.contig == Contiguity::Contig && o.bcast.is_empty() && !o.flipped),
+        "OpDef '{name}': input {i} rank-change Reshape view (producer_rank {producer_rank}, iteration rank {rank}) \
+         needs a dense producer: a Contig operand with no broadcast and no reversed axis, got {:?} \
+         (broadcast {:#04x}, reversed {})",
+        o.contig,
+        o.bcast.0,
+        o.flipped
+    );
 }
 
 /// A `Layout` view: only on an elementwise op, no key broadcast, and one extent per iteration axis.
@@ -162,10 +174,9 @@ fn check_nested_view(op: &OpDef, (i, o): (usize, OperandKey), (rank, axes): (u8,
 ///    form of what the key already encodes (per the `View::Broadcast` doc) — a
 ///    view claiming a broadcast the key doesn't have would be a silent lie the
 ///    emitter ignores. Validate-only in v1: it changes no address math.
-/// 7. **`Reshape` scope**: v1 accepts only a `producer_rank == key.rank`
-///    (same-rank, identity linear-index map) reshape, carried for
-///    recognition/keying and emitted as identity address math. A rank-change
-///    reshape is genuine rank-change emit (items 03/10) and rejects here.
+/// 7. **`Reshape` scope**: a same-rank reshape is carried for recognition/keying.
+///    A rank-change reshape is admitted only for a dense producer (`Contig`, no
+///    broadcast, no reversed axis). Both are identity address math.
 pub(super) fn assert_valid_views(op: &OpDef, key: &StructureKey) {
     if op.views.is_empty() {
         return; // view-free — every pre-item-01 op, unchanged.

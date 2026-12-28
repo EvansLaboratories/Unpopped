@@ -186,6 +186,7 @@ variants! {
     ProxyFence { .. },
     ClusterProxyFence { .. },
     Wgmma { .. },
+    WgmmaSparse { .. },
     WgmmaFence,
     WgmmaCommit,
     WgmmaWait { .. },
@@ -1628,6 +1629,37 @@ fn wgmma() -> KernelFn {
     ])
 }
 
+/// `WgmmaSparse`: the `m64n8k32` `Bf16` -> `F32` sparse warpgroup MMA, `A` packed `64 x 16` and `B` `8 x 32`, both
+/// K-major `Canonical`. Needs a 128-thread launch, `Shared` tiles and a `Private` fragment. Only an NVIDIA emitter lowers
+/// it.
+fn wgmma_sparse() -> KernelFn {
+    let tile = |lbo, sbo| OperandLayout::Canonical {
+        major: Major::K,
+        swizzle: Swizzle::None,
+        lbo: Some(lbo),
+        sbo,
+    };
+    let mut k = wgmma();
+    let Some(mut op) = k.body.0.pop() else {
+        unreachable!("wgmma ends with its Wgmma");
+    };
+    if let Stmt::Wgmma {
+        a_layout, b_layout, ..
+    } = &mut op
+    {
+        *a_layout = tile(128, 256);
+        *b_layout = tile(128, 512);
+    }
+    k.body.0.push(Stmt::WgmmaSparse {
+        op: Box::new(op),
+        meta: u(0x4444_4444),
+        sel: 0,
+    });
+    k.allocs[1] = alloc("b", MemorySpace::Shared, BF16, 8 * 32);
+    k.name = "wgmma_sparse".into();
+    k
+}
+
 /// `WgmmaFence`: `wgmma.fence`. Needs a 128-thread launch.
 fn wgmma_fence() -> KernelFn {
     f32_kernel("wgmma_fence", &[], vec![Stmt::WgmmaFence]).with_launch(warpgroup())
@@ -2579,6 +2611,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("ProxyFence", k(proxy_fence())),
         ("ClusterProxyFence", k(cluster_proxy_fence())),
         ("Wgmma", k(wgmma())),
+        ("WgmmaSparse", k(wgmma_sparse())),
         ("WgmmaFence", k(wgmma_fence())),
         ("WgmmaCommit", k(wgmma_commit())),
         ("WgmmaWait", k(wgmma_wait())),
@@ -2924,7 +2957,7 @@ pub fn needs(name: &str) -> &'static str {
         "GatherTensor" => "launch, shared tile, mbarrier, tensor map",
         "TensorMapReplace" | "TensorMapFence" => "launch, tensor map",
         "TensorMapCopyFence" => "launch, shared array, tensor map",
-        "Wgmma" => "warpgroup launch, shared tiles, operand layouts",
+        "Wgmma" | "WgmmaSparse" => "warpgroup launch, shared tiles, operand layouts",
         "WgmmaFence" | "WgmmaCommit" | "WgmmaWait" => "warpgroup launch",
         "Tcgen05Mma" => "warpgroup launch, shared tiles, tensor memory, operand layouts",
         "Tcgen05MmaPair" => "warpgroup launch, two-block cluster, shared tiles, tensor memory",
@@ -2979,10 +3012,10 @@ mod tests {
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
         // `PtrCompare` one, U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
-        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `Prefetch` one (U101), `ImageQuery` one, `LoadLanes` and `StoreLanes`, `ActiveMask` one
+        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `Prefetch` one (U101), `ImageQuery` one, `WgmmaSparse` one, `LoadLanes` and `StoreLanes`, `ActiveMask` one
         assert_eq!(
             ALL.len(),
-            130,
+            131,
             "the Stmt variants this list was written for"
         );
     }

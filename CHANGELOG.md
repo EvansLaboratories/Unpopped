@@ -15,6 +15,43 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.170.3` — test
+
+Conformance round 75: a mutation pass over vectors in memory in `vecmem.rs` (U19). New `kernel_body_vecmem_edges.rs` pins a read at another vector type and which `&name` text moves a local to memory.
+
+---
+
+## `0.170.2` — refactor: smaller optimizer cost table (U39 slice AY)
+
+The optimizer cost function hands its binary and unary cases to two functions, each an exhaustive match over its op enum. Every cost is unchanged.
+
+---
+
+## `0.170.1` — feat
+
+The plan gate admits a `View::Reshape` that changes rank when its producer is dense (a `Contig` operand with no broadcast and no reversed axis), on `Elementwise` and `Contraction`; `view_to_layout` answers it for dense producer strides. Every other producer is still refused by name. (ROADMAP U124)
+
+---
+
+## `0.170.0` — **BREAKING**: `Stmt::WgmmaSparse`, the sparse warpgroup multiply (IR and checker)
+
+`Stmt::WgmmaSparse { op, meta, sel }` is `wgmma.mma_async.sp` (PTX ISA 9.5 9.7.17.6): the `Wgmma` in `op` with a
+structured-sparse `A`. `K` is twice the dense one (so is a `B` row), `A` is stored packed, `meta` is the thread's
+`.b32` metadata and `sel` the sparsity selector. `Stmt` is exhaustive, so a consumer's `match` needs a new arm.
+
+NVIDIA only: the interpreter and `unpopped-cpu-c` refuse it by name, and no emitter in this repository prints it.
+The fixture table gains `WgmmaSparse`. Verified by `tests/kernel_wgmma_sparse.rs`; there is no result to compare.
+
+---
+
+## `0.169.7` — test
+
+Conformance round 73: a mutation pass over element and address places in `places.rs` (U19). New `kernel_body_places_edges.rs` pins the subscripts and indices a place declines and the place and scope an atomic takes from how its address is written.
+
+Conformance round 74: a mutation pass over struct parameters in `struct_params.rs` (U19). New `kernel_body_struct_params_edges.rs` pins the declined field and subscript shapes, an out-of-range read of a double array field and a compound assignment to a whole struct.
+
+---
+
 ## `0.169.6` — a local array of vectors takes an initialiser list
 
 `const __half2 p[3] = {a, b, c};` declined; each element is now read as a vector value and stored lane by lane, and elements past
