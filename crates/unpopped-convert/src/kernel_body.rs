@@ -285,6 +285,7 @@ fn index_declarations<'s, 't>(w: &mut Walker<'s, 't>, root: Node<'t>, src: &'s s
     w.overloads = tree::overload_sets(root, src);
     w.structs = structs::collect_structs(root, src);
     w.methods = methods::collect_methods(root, src);
+    w.overloads.extend(methods::method_overloads(root, src));
     // a `static` member is a plain function under its qualified name: `S::load(p)` inlines like a free function
     for (key, f) in methods::static_members(&w.methods, src) {
         w.functions.entry(key).or_insert(f);

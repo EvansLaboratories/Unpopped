@@ -6,6 +6,7 @@ use super::*;
 /// Every function defined in the source, by name.
 pub(crate) fn all_functions<'t>(root: Node<'t>, src: &str) -> HashMap<String, Node<'t>> {
     let mut out = HashMap::new();
+    let mut members = Vec::new();
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         if n.kind() == "function_definition" {
@@ -13,18 +14,35 @@ pub(crate) fn all_functions<'t>(root: Node<'t>, src: &str) -> HashMap<String, No
                 .child_by_field_name("declarator")
                 .and_then(|d| d.child_by_field_name("declarator"));
             if let Some(i) = id.filter(|i| i.kind() == "identifier") {
-                out.insert(text(i, src).to_string(), n);
+                if in_struct(n) {
+                    members.push((text(i, src).to_string(), n));
+                } else {
+                    out.insert(text(i, src).to_string(), n);
+                }
             }
         }
         let mut c = n.walk();
         stack.extend(n.children(&mut c));
     }
+    // a member template (its name parses as a plain one) stands in only where no free function has the name
+    for (name, n) in members {
+        out.entry(name).or_insert(n);
+    }
     out
+}
+
+/// Whether `f` is a member function template.
+pub(super) fn in_struct(f: Node<'_>) -> bool {
+    f.parent()
+        .filter(|p| p.kind() == "template_declaration")
+        .and_then(|p| p.parent())
+        .is_some_and(|p| p.kind() == "field_declaration_list")
 }
 
 /// The definitions of every function name defined more than once (plain names only), in source order.
 pub(crate) fn overload_sets<'t>(root: Node<'t>, src: &str) -> HashMap<String, Vec<Node<'t>>> {
     let mut all: HashMap<String, Vec<Node<'t>>> = HashMap::new();
+    let mut members = Vec::new();
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         if n.kind() == "function_definition" {
@@ -32,11 +50,21 @@ pub(crate) fn overload_sets<'t>(root: Node<'t>, src: &str) -> HashMap<String, Ve
                 .child_by_field_name("declarator")
                 .and_then(|d| d.child_by_field_name("declarator"));
             if let Some(i) = id.filter(|i| i.kind() == "identifier") {
-                all.entry(text(i, src).to_string()).or_default().push(n);
+                if in_struct(n) {
+                    members.push((text(i, src).to_string(), n));
+                } else {
+                    all.entry(text(i, src).to_string()).or_default().push(n);
+                }
             }
         }
         let mut c = n.walk();
         stack.extend(n.children(&mut c));
+    }
+    let free: std::collections::HashSet<String> = all.keys().cloned().collect();
+    for (name, n) in members {
+        if !free.contains(&name) {
+            all.entry(name).or_default().push(n);
+        }
     }
     all.retain(|_, v| v.len() > 1);
     for v in all.values_mut() {
