@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.168.10` — Added
+
+Recipe tests for a block-scaled matrix product with `bf16` or `f16` operands, and with `e2m1` operands packed along the rows.
+
+---
+
 ## `0.168.9` — a helper overloaded on vector types is picked by the vector argument
 
 The kernel-body walker typed a vector argument (`x[0]` of a `__half2*`, a `float4` local) as nothing, so a helper with overloads
