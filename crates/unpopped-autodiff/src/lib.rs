@@ -8,6 +8,7 @@ mod custom;
 mod exits;
 mod expr;
 mod floats;
+mod folds;
 mod inline;
 mod loops;
 mod memory;
@@ -321,6 +322,35 @@ impl Tangents {
             } if self.local(*result).is_some() => {
                 out.push(s.clone());
                 self.extreme_collective(*op, value, (*result, *scope), body, out)?;
+                return Ok(());
+            }
+            Stmt::Collective {
+                kind: CollectiveKind::Reduce(ReduceOp::Prod),
+                value,
+                result,
+                scope,
+            } if self.local(*result).is_some() => {
+                out.push(s.clone());
+                if let Some(d) = self.local(*result) {
+                    self.product_collective(value, (*result, d, *scope), body, out)?;
+                }
+                return Ok(());
+            }
+            Stmt::Collective {
+                kind:
+                    CollectiveKind::Scan {
+                        op: op @ (ReduceOp::Max | ReduceOp::Min),
+                        exclusive,
+                    },
+                value,
+                result,
+                scope,
+            } if self.local(*result).is_some() => {
+                out.push(s.clone());
+                if let Some(d) = self.local(*result) {
+                    let kind = (*op, *exclusive);
+                    self.extreme_scan(kind, value, (*result, d, *scope), body, out)?;
+                }
                 return Ok(());
             }
             Stmt::Collective { kind, .. } => {
