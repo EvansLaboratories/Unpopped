@@ -720,6 +720,10 @@ impl<'a> Walk<'a> {
                 }
                 self.stmt(op);
             }
+            Stmt::WgmmaSparse { op, meta, .. } => {
+                self.pure_calls(meta);
+                self.stmt(op);
+            }
             Stmt::Tcgen05Shift { d, .. } => {
                 self.read_alloc(*d);
                 self.write_alloc(*d);

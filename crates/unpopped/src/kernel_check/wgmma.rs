@@ -94,12 +94,12 @@ fn check_descriptor_offsets(
 /// Every element of the tile lands inside the allocation (`len` elements, the tile starting at `start`) and no two share a place.
 fn check_tile_offsets(
     layout: &OperandLayout,
-    (rows, elem_bytes): (usize, usize),
+    (rows, row_len, elem_bytes): (usize, usize, usize),
     (start, len): (usize, usize),
 ) -> Result<(), &'static str> {
     let mut seen = std::collections::HashSet::new();
     for mn in 0..rows {
-        for kk in 0..(32 / elem_bytes) {
+        for kk in 0..row_len {
             let Some(off) = layout.element_offset_sized(mn, kk, elem_bytes) else {
                 return Err("an operand layout with no element offset");
             };
@@ -123,6 +123,26 @@ pub(super) fn check_layout(
     place: &Place,
     layout: &OperandLayout,
     rows: usize,
+    max_lbo: u32,
+    elem_bytes: usize,
+) -> Result<(), &'static str> {
+    // a dense tile row is 32 bytes
+    check_layout_rows(
+        k,
+        place,
+        layout,
+        (rows, 32 / elem_bytes),
+        max_lbo,
+        elem_bytes,
+    )
+}
+
+/// [`check_layout`] for a tile of `rows` rows of `row_len` elements.
+fn check_layout_rows(
+    k: &KernelFn,
+    place: &Place,
+    layout: &OperandLayout,
+    (rows, row_len): (usize, usize),
     max_lbo: u32,
     elem_bytes: usize,
 ) -> Result<(), &'static str> {
@@ -156,7 +176,7 @@ pub(super) fn check_layout(
     let Some(Extent::Static(len)) = k.allocs.get(*alloc as usize).map(|a| a.extent) else {
         return Err("a Canonical operand layout on an allocation without a static extent");
     };
-    check_tile_offsets(layout, (rows, elem_bytes), (start, len as usize))
+    check_tile_offsets(layout, (rows, row_len, elem_bytes), (start, len as usize))
 }
 
 /// Whether `layout` is a transposed (MN-major) one.
@@ -234,7 +254,7 @@ fn check_wgmma_transposes(st: &Stmt, narrow: bool) -> Result<(), KernelError> {
 }
 
 /// The shape rules of a warpgroup MMA: the n, the input type and its transposes, the A and B types, `satfinite` and the accumulator.
-fn check_wgmma_form(st: &Stmt) -> Result<(), KernelError> {
+fn check_wgmma_form(st: &Stmt, sparse: bool) -> Result<(), KernelError> {
     let Stmt::Wgmma {
         n,
         ab,
@@ -276,10 +296,13 @@ fn check_wgmma_form(st: &Stmt) -> Result<(), KernelError> {
         ));
     }
     check_wgmma_transposes(st, fp8 || tf32 || int8)?;
-    if int8 && !(*n <= 32 || (*n % 16 == 0 && *n <= 224)) {
-        return Err(refuse(
-            "an integer n that is not 8, 16, 24, 32 or a multiple of 16 from 48 to 224",
-        ));
+    let int_max = if sparse { 256 } else { 224 };
+    if int8 && !(*n <= 32 || (*n % 16 == 0 && *n <= int_max)) {
+        return Err(refuse(if sparse {
+            "an integer n of a sparse product that is not 8, 16, 24, 32 or a multiple of 16 from 48 to 256"
+        } else {
+            "an integer n that is not 8, 16, 24, 32 or a multiple of 16 from 48 to 224"
+        }));
     }
     check_wgmma_types(st)
 }
@@ -331,7 +354,7 @@ fn check_wgmma_b_and_fragment(
     k: &KernelFn,
     st: &Stmt,
     sc: &Scope,
-    elem_bytes: usize,
+    (elem_bytes, b_row_len): (usize, usize),
 ) -> Result<(), KernelError> {
     let Stmt::Wgmma {
         n,
@@ -349,11 +372,11 @@ fn check_wgmma_b_and_fragment(
     };
     let bt = b_ty.unwrap_or(*ab);
     check_tile(k, b, bt, sc)?;
-    check_layout(
+    check_layout_rows(
         k,
         b,
         b_layout,
-        *n as usize,
+        (*n as usize, b_row_len),
         MAX_DESCRIPTOR_OFFSET,
         elem_bytes,
     )
@@ -378,10 +401,58 @@ fn check_wgmma_b_and_fragment(
 
 /// Check a `Stmt::Wgmma`.
 pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    check_wgmma_as(k, st, sc, false)
+}
+
+/// Check a `Stmt::WgmmaSparse`: its `op` is a `Wgmma` admitted with a `B` row twice as long and `A` packed in the dense
+/// shape, the operands in memory are `Canonical`, the selector suits the type and the metadata is a `U32`.
+pub(super) fn check_wgmma_sparse(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::WgmmaSparse { op, meta, sel } = st else {
+        unreachable!("check_wgmma_sparse is called for a WgmmaSparse");
+    };
+    let Stmt::Wgmma {
+        ab,
+        a_layout,
+        b_layout,
+        a_regs,
+        ..
+    } = &**op
+    else {
+        return Err(refuse(
+            "a sparse product of a statement that is not a Wgmma",
+        ));
+    };
+    if *ab == ElementKind::B1 {
+        return Err(refuse("a sparse b1 product (there is no such form)"));
+    }
+    if (a_regs.is_none() && *a_layout == OperandLayout::RowMajor)
+        || *b_layout == OperandLayout::RowMajor
+    {
+        return Err(refuse(
+            "a sparse product with a row-major operand (the hardware needs a Canonical layout)",
+        ));
+    }
+    let max_sel = u32::from(matches!(
+        ab,
+        ElementKind::F16 | ElementKind::Bf16 | ElementKind::F32
+    ));
+    if *sel > max_sel {
+        return Err(refuse(
+            "a sparsity selector other than 0 or 1 for f16, bf16 and tf32, or other than 0 for the 8-bit types",
+        ));
+    }
+    check_wgmma_as(k, op, sc, true)?;
+    match check_expr(k, meta, sc)? {
+        Ty::Scalar(ElementKind::U32) => Ok(()),
+        _ => Err(refuse("sparsity metadata that is not a U32")),
+    }
+}
+
+fn check_wgmma_as(k: &KernelFn, st: &Stmt, sc: &Scope, sparse: bool) -> Result<(), KernelError> {
     check_launch(k)?;
-    check_wgmma_form(st)?;
+    check_wgmma_form(st, sparse)?;
     let Stmt::Wgmma { ab, .. } = st else {
-        unreachable!("check_wgmma is called for a Wgmma");
+        unreachable!("check_wgmma_as is called for a Wgmma");
     };
     let fp8 = matches!(ab, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
     let int8 = matches!(ab, ElementKind::I8 | ElementKind::U8);
@@ -395,5 +466,7 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
         (2, 8)
     };
     check_wgmma_a(k, st, sc, (elem_bytes, frag_len))?;
-    check_wgmma_b_and_fragment(k, st, sc, elem_bytes)
+    // a dense tile row of `B` is 32 bytes; the sparse form's `K` is twice the dense one
+    let b_row_len = if sparse { 64 } else { 32 } / elem_bytes;
+    check_wgmma_b_and_fragment(k, st, sc, (elem_bytes, b_row_len))
 }
