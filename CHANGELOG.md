@@ -15,6 +15,20 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.168.0` — **BREAKING**: an L2 cache policy value replaces the bare L2 priority
+
+ROADMAP U123. `tests/kernel_tile_complex_mma.rs`: four `TileMma` over real and imaginary tiles for `F16` and `BF16`, into
+`F32` and half accumulators, checked against a hand formula with a mutant, and the sign flip of the imaginary tile checked on
+every sign and exponent of each type. No new statement.
+
+ROADMAP U101. `Stmt::CopyTensor`, `CopyTensorMulticast`, `PrefetchTensor` and `CopyTensorStore` take
+`l2: Option<L2Policy>` (was `Option<L2Eviction>`); `Stmt::AtomicRmwL2` and `AccessMark::L2` take `L2Hint` (was
+`L2Eviction`). `L2Hint` is a priority or a caller-stated fraction (`L2Fraction`, in (0.0, 1.0]) with a chosen secondary
+priority; `L2Policy` is a hint or an address range. Migration: `Some(p)` becomes `Some(p.into())`, `l2: p` becomes
+`l2: p.into()`. A serialized priority changes shape and an old one does not load. NVIDIA only, as before.
+
+---
+
 ## `0.167.13` — test
 
 Conformance round 51: a mutation pass over the named-lambda lift in `lambdas.rs` (U19). New `kernel_body_lambdas_edges.rs` pins capture lists written with spaces, a lambda named like a source function, a lambda declared under one name in two scopes, and a lambda beside another declarator.
