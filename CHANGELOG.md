@@ -15,6 +15,57 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.168.8` — fix
+
+A bool field of a local array-of-structs element stored from an int now reads back as 1 for any nonzero value.
+
+Conformance round 64: a mutation pass over class template instantiation in `class_templates.rs` (U19). New `kernel_body_class_templates_edges.rs` pins integer type spellings, repeated pattern parameters, specialisation ranking, aliased arguments, redeclaration and out-of-class static members.
+
+Conformance round 65: a mutation pass over the `switch` rewrite in `switch.rs` (U19). New `kernel_body_switch_edges.rs` pins comments around cases, operator labels, nested switches, loop breaks inside a case, braced fall-through and the shapes left alone.
+
+---
+
+## `0.168.7` — docs: union rows closed by a recipe test, row by row
+
+Docs only, added by pm-assist from the PR description. CuTe rows 22, 31 and 47 and ThunderKittens rows 1, 2, 3, 38 and 39 are closed: each has a recipe test that fails on a mutant. The evidence notes and ROADMAP U6 now say so.
+
+---
+
+## `0.168.6` — test
+
+Conformance round 62: a mutation pass over file-scope constants, `sizeof`, constant sizes, null checks and dynamic shared memory in `globals.rs` (U19). New `kernel_body_globals_edges.rs` pins them against C's rules.
+
+Conformance round 63: a mutation pass over the 1-bit `mma.sync.aligned` lift in `asm_mma.rs` (U19). New `kernel_body_asm_mma_edges.rs` pins the register constraints, the operand counts, that `C` comes from its own registers and the `m8n8k128` atom.
+
+---
+
+## `0.168.5` — feat: autodiff through product scans, sorts, user combines, broadcasts and shuffles (U54)
+
+`unpopped_autodiff::forward` differentiates product scans and a `Block` sort, and keeps collectives with an integer
+result; `forward_module` differentiates `ReduceWith` and `ScanWith` over a `Block`. `reverse` differentiates a
+`Broadcast` and a `Block` `Shuffle` whose lane operand is a `U32` that reads no local.
+
+`unpopped_autodiff::forward` now differentiates a `Prod` reduction and the `Max` and `Min` scans, inclusive and
+exclusive, over a `Subgroup` or `Block`. A scan tie keeps the first lane, as the reduction does; a NaN extreme has a zero
+tangent. A product takes no division by a zero lane.
+
+---
+
+## `0.168.4` — refactor: smaller lift, checker and dependent-launch functions (U39 slice BK)
+
+Four functions are split into smaller private ones: `lift_elementwise`, the kernel lift's contraction check, the call
+argument check and the oracle's dependent launch. No behaviour change.
+
+---
+
+## `0.168.3` — test
+
+Conformance round 60: a mutation pass over the `cp.async` lift in `cpasync.rs` (U19). New `kernel_body_cpasync_edges.rs` pins the spellings of the shared address, the cache hints, the refused sizes, the predicate operand and the wait count.
+
+Conformance round 61: a mutation pass over the laid-out struct lift in `layout_structs.rs` (U19). New `kernel_body_layout_structs_edges.rs` pins that an index with a side effect runs once, that a member store through one declines, and that a scalar member with an array layout is not moved whole.
+
+---
+
 ## `0.168.2` — an exact `double` literal lifts in a `float` kernel (ROADMAP U19)
 
 `0.0`, `0.5`, `1.0` and every other value exact as an `f32` lift as that `f32` widened, so `(x + 1.0) - y` stays `double` arithmetic as in C; an inexact one (`0.1`) still declines. Verified on the oracle with per-operation rounding against a `float`-literal control.

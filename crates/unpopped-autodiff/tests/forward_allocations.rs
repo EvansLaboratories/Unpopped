@@ -238,12 +238,15 @@ fn the_tangent_of_a_sum_reduction_is_the_sum_of_the_tangents() {
     );
 }
 
+/// The product reduction goes through a `Shared` array as the sum does.
 #[test]
-fn another_reduction_is_refused() {
-    assert!(matches!(
-        forward(&summing(ReduceOp::Prod), &[0, 1]),
-        Err(AutodiffError::Unsupported(what)) if what.contains("Reduce(Prod)")
-    ));
+fn the_tangent_of_a_product_reduction_through_an_array_matches_a_difference() {
+    let k = summing(ReduceOp::Prod);
+    let d = forward(&k, &[0, 1]).expect("differentiable");
+    compare(
+        |args| run_launch(&k, args).expect("runs"),
+        |args| run_launch(&d, args).expect("the derivative runs"),
+    );
 }
 
 #[test]
