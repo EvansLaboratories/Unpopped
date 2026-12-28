@@ -349,6 +349,8 @@ fn collect_template_defs<'t>(
     let mut specs: HashMap<String, (Node<'t>, Node<'t>)> = HashMap::new();
     let mut calls: Vec<Node<'t>> = Vec::new();
     let mut members = HashMap::new();
+    // names with more than one primary template: which one a call means depends on its arguments, so none is instantiated here
+    let mut overloaded = Vec::new();
     let mut stack = vec![tree.root_node()];
     while let Some(n) = stack.pop() {
         match n.kind() {
@@ -367,8 +369,8 @@ fn collect_template_defs<'t>(
                         }
                     } else if let Some(owner) = owning_struct(n, src) {
                         members.insert((owner.to_string(), text(id, src).to_string()), n);
-                    } else {
-                        templates.insert(text(id, src).to_string(), n);
+                    } else if templates.insert(text(id, src).to_string(), n).is_some() {
+                        overloaded.push(text(id, src).to_string());
                     }
                     continue;
                 }
@@ -384,6 +386,9 @@ fn collect_template_defs<'t>(
         }
         let mut c = n.walk();
         stack.extend(n.children(&mut c));
+    }
+    for name in overloaded {
+        templates.remove(&name);
     }
     (templates, specs, calls, members)
 }
