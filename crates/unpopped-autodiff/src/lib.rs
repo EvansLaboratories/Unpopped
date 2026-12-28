@@ -4,15 +4,18 @@
 
 mod branches;
 mod calls;
+mod combine;
 mod custom;
 mod exits;
 mod expr;
 mod floats;
+mod folds;
 mod inline;
 mod loops;
 mod memory;
 mod phases;
 mod reverse;
+mod reverse_lanes;
 
 pub use calls::{forward_module, forward_module_with};
 pub use custom::CustomDerivative;
@@ -303,30 +306,7 @@ impl Tangents {
             Stmt::MaskedStore { place, value, mask } => {
                 self.store(place, value, Some(mask), out)?;
             }
-            Stmt::Collective {
-                kind:
-                    CollectiveKind::Reduce(ReduceOp::Sum)
-                    | CollectiveKind::Scan {
-                        op: ReduceOp::Sum, ..
-                    }
-                    | CollectiveKind::Broadcast { .. }
-                    | CollectiveKind::Shuffle { .. },
-                ..
-            } => self.linear_collective(s, out)?,
-            Stmt::Collective {
-                kind: CollectiveKind::Reduce(op @ (ReduceOp::Max | ReduceOp::Min)),
-                value,
-                result,
-                scope,
-            } if self.local(*result).is_some() => {
-                out.push(s.clone());
-                self.extreme_collective(*op, value, (*result, *scope), body, out)?;
-                return Ok(());
-            }
-            Stmt::Collective { kind, .. } => {
-                let what = format!("the collective {kind:?}");
-                return Err(AutodiffError::Unsupported(what));
-            }
+            Stmt::Collective { .. } => return self.collective_statement(s, body, out),
             // These are replaced by their derivative rather than preceded by it.
             Stmt::If { .. }
             | Stmt::For { .. }

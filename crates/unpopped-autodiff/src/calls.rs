@@ -14,7 +14,7 @@ use crate::{AutodiffError, Tangents, add_local, declare, variant_name};
 
 /// One function of the produced module.
 #[derive(Clone, PartialEq)]
-enum Wanted {
+pub(crate) enum Wanted {
     /// The derivative of a source function, with these parameters differentiated.
     Derivative(u32, Vec<usize>),
     /// A source function as it is: a custom derivative, or something one calls.
@@ -30,13 +30,13 @@ pub(crate) struct Variants<'a> {
 
 impl Variants<'_> {
     /// The function a call of `f` calls instead, if `f` has a custom forward derivative.
-    fn custom_forward(&mut self, f: u32) -> Option<u32> {
+    pub(crate) fn custom_forward(&mut self, f: u32) -> Option<u32> {
         let derivative = custom::forward_of(self.custom, f)?;
         Some(self.index(Wanted::Copy(derivative)))
     }
 
     /// The index of `key`, added if no call has asked for it yet.
-    fn index(&mut self, key: Wanted) -> u32 {
+    pub(crate) fn index(&mut self, key: Wanted) -> u32 {
         let found = self.wanted.iter().skip(1).position(|w| *w == key);
         let index = match found {
             Some(i) => i + 1,
