@@ -271,6 +271,7 @@ pub(super) const MAX_TYPE_ROUNDS: usize = 16;
 pub(super) struct Instances {
     pub(super) by_key: HashMap<String, String>,
     pub(super) text: String,
+    pub(super) classes: super::class_templates::ClassUses,
 }
 
 /// Rewrite every call with explicit template arguments (`helper<float, 4>(x)`) to a **plain function** that is the helper

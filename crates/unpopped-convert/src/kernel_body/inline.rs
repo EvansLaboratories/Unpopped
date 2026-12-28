@@ -474,7 +474,10 @@ impl<'s, 't> Walker<'s, 't> {
         arg: Node<'_>,
         out: &mut Vec<Stmt>,
     ) -> R<(String, Sym)> {
-        if let Some(sname) = self.struct_type_of(p) {
+        if let Some(sname) = self
+            .struct_type_of(p)
+            .or_else(|| self.instance_struct(p, arg))
+        {
             return self.bind_struct_argument(p, arg, &sname, out);
         }
         let Some(d) = p.child_by_field_name("declarator") else {
