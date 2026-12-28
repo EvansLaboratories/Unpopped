@@ -275,22 +275,7 @@ impl Cx<'_> {
         if size > MAX_MAP_ELEMENTS {
             return Err(TileValueError::TooManyElements { tile: dst });
         }
-        let mut used = BTreeSet::new();
-        inputs(value, &mut used);
-        let mut from = BTreeMap::new();
-        for &input in &used {
-            let tile = *args
-                .get(usize::from(input))
-                .ok_or(TileValueError::NoSuchOperand { input })?;
-            let view = self.source(tile, scope)?;
-            if view.layout.shape().leaves() != extents {
-                return Err(TileValueError::Shape { tile });
-            }
-            let elem = self
-                .elem_of(&view)
-                .ok_or(TileValueError::Mismatch { tile })?;
-            from.insert(input, (tile, view, elem));
-        }
+        let from = self.operand_views(args, value, &extents, scope)?;
         let index = |i: i64| ScalarExpr::ConstInt(i128::from(i), I32);
         let place = |tile: u32, view: &ViewDecl, i: i64| {
             view.place(&index(i)).ok_or(TileValueError::Algebra {
@@ -319,6 +304,33 @@ impl Cx<'_> {
             });
         }
         Ok(())
+    }
+
+    /// The view and element type of every operand `value` names, each with the extents `extents`.
+    fn operand_views(
+        &mut self,
+        args: &[u32],
+        value: &ScalarExpr,
+        extents: &[i64],
+        scope: &InScope,
+    ) -> Result<BTreeMap<u8, (u32, ViewDecl, ElementKind)>, TileValueError> {
+        let mut used = BTreeSet::new();
+        inputs(value, &mut used);
+        let mut from = BTreeMap::new();
+        for &input in &used {
+            let tile = *args
+                .get(usize::from(input))
+                .ok_or(TileValueError::NoSuchOperand { input })?;
+            let view = self.source(tile, scope)?;
+            if view.layout.shape().leaves() != extents {
+                return Err(TileValueError::Shape { tile });
+            }
+            let elem = self
+                .elem_of(&view)
+                .ok_or(TileValueError::Mismatch { tile })?;
+            from.insert(input, (tile, view, elem));
+        }
+        Ok(from)
     }
 
     fn element(&mut self, place: &mut Place, scope: &InScope) -> Result<(), TileValueError> {
