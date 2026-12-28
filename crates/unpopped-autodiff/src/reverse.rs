@@ -7,11 +7,14 @@
 //! that assignment, so every adjoint reads the values its statement read. The partial derivatives come from the forward
 //! rules, with the tangent of one local set to one, so the two modes share every formula.
 
+use crate::reverse_lanes::Taken;
 use std::collections::BTreeSet;
 
-use unpopped::ir::ScalarExpr as E;
+use unpopped::exec::{MemorySpace, Scope};
+use unpopped::ir::{ReduceOp, ScalarExpr as E};
 use unpopped::kernel::{
-    AtomicOp, Block, BufferRole, KernelFn, LocalDecl, Param, ParamKind, Place, Stmt, check_kernel,
+    AtomicOp, Block, BufferRole, CollectiveKind, KernelFn, LocalDecl, Param, ParamKind, Place,
+    Stmt, check_kernel,
 };
 use unpopped_vocab::ElementKind;
 
@@ -124,15 +127,66 @@ fn check_supported(k: &KernelFn, wrt: &[usize]) -> Result<(), AutodiffError> {
         return Err(unsupported("a function with a result"));
     }
     check_types(k, wrt)?;
-    check_block(&k.body, true)?;
+    let mut defs = vec![0; k.locals.len()];
+    count_definitions(&k.body, &mut defs);
+    check_block(&k.body, true, &defs)?;
+    check_collectives(k)?;
     crate::phases::check(k)
 }
 
-/// `top`: the statements of the kernel's own body, where a barrier is admitted (see `phases`).
-fn check_block(block: &Block, top: bool) -> Result<(), AutodiffError> {
+/// How many statements give each local a value.
+fn count_definitions(block: &Block, defs: &mut [u32]) {
+    for s in &block.0 {
+        match s {
+            Stmt::Let { local, .. }
+            | Stmt::Assign { local, .. }
+            | Stmt::Load { local, .. }
+            | Stmt::Collective { result: local, .. } => defs[*local as usize] += 1,
+            Stmt::If { then, els, .. } => {
+                count_definitions(then, defs);
+                count_definitions(els, defs);
+            }
+            Stmt::For { body, .. } | Stmt::While { body, .. } => count_definitions(body, defs),
+            _ => {}
+        }
+    }
+}
+
+/// A top-level collective is admitted in a kernel with no float `Shared` or `Global` allocation (a collective is a
+/// rendezvous, and what it orders between threads is not modelled by reverse mode).
+fn check_collectives(k: &KernelFn) -> Result<(), AutodiffError> {
+    if !k
+        .body
+        .0
+        .iter()
+        .any(|s| matches!(s, Stmt::Collective { .. }))
+    {
+        return Ok(());
+    }
+    let shared = k.allocs.iter().find(|a| {
+        matches!(a.space, MemorySpace::Shared | MemorySpace::Global) && !crate::is_integer(a.elem)
+    });
+    match shared {
+        Some(a) => Err(unsupported(format!(
+            "reverse mode of a collective in a kernel with the float allocation `{}` in shared or global memory",
+            a.name
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// `top`: the statements of the kernel's own body, where a barrier or a collective is admitted (see `phases`). `defs`: how
+/// many statements give each local a value.
+fn check_block(block: &Block, top: bool, defs: &[u32]) -> Result<(), AutodiffError> {
     for s in &block.0 {
         match s {
             Stmt::Barrier { .. } if top => {}
+            Stmt::Collective {
+                kind,
+                result,
+                scope,
+                ..
+            } => check_one_collective(kind, (*result, *scope), top, defs)?,
             Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Call { .. } | Stmt::Trap => {}
             Stmt::Load {
                 place: Place::Logical { .. } | Place::Alloc { .. },
@@ -143,15 +197,52 @@ fn check_block(block: &Block, top: bool) -> Result<(), AutodiffError> {
                 ..
             } => {}
             Stmt::If { then, els, .. } => {
-                check_block(then, false)?;
-                check_block(els, false)?;
+                check_block(then, false, defs)?;
+                check_block(els, false, defs)?;
             }
-            Stmt::For { body, .. } | Stmt::While { body, .. } => check_block(body, false)?,
+            Stmt::For { body, .. } | Stmt::While { body, .. } => check_block(body, false, defs)?,
             other => {
                 let what = format!("reverse mode of this {} statement", variant_name(other));
                 return Err(unsupported(what));
             }
         }
+    }
+    Ok(())
+}
+
+/// A collective reverse mode admits: a top-level sum reduction, sum scan, broadcast or block shuffle whose result local is
+/// assigned once.
+fn check_one_collective(
+    kind: &CollectiveKind,
+    (result, scope): (u32, Scope),
+    top: bool,
+    defs: &[u32],
+) -> Result<(), AutodiffError> {
+    let moves = matches!(
+        kind,
+        CollectiveKind::Broadcast { .. } | CollectiveKind::Shuffle { .. }
+    );
+    let sums = matches!(
+        kind,
+        CollectiveKind::Reduce(ReduceOp::Sum)
+            | CollectiveKind::Scan {
+                op: ReduceOp::Sum,
+                ..
+            }
+    );
+    if !(top && (moves || sums)) {
+        let place = if top { "" } else { " inside control flow" };
+        return Err(unsupported(format!(
+            "reverse mode of the collective {kind:?}{place}"
+        )));
+    }
+    if defs[result as usize] != 1 {
+        return Err(unsupported(
+            "reverse mode of a collective whose result local is assigned more than once",
+        ));
+    }
+    if moves {
+        crate::reverse_lanes::check(kind, scope)?;
     }
     Ok(())
 }
@@ -164,6 +255,41 @@ pub(crate) fn defined(s: &Stmt) -> Option<u32> {
         }
         _ => None,
     }
+}
+
+/// A collective over the adjoints `taken` of the lanes' results, its result in a new local.
+fn adjoint_collective(
+    kind: CollectiveKind,
+    (taken, elem): (u32, ElementKind),
+    scope: Scope,
+    (out, body): (&mut KernelFn, &mut Vec<Stmt>),
+) -> u32 {
+    let into = add_local(out, elem);
+    body.push(Stmt::Collective {
+        kind,
+        value: E::Local(taken),
+        result: into,
+        scope,
+    });
+    into
+}
+
+/// The adjoint of a sum scan: the total of the adjoints minus their shifted prefix.
+fn scan_adjoint(
+    exclusive: bool,
+    taken: (u32, ElementKind),
+    scope: Scope,
+    (out, body): (&mut KernelFn, &mut Vec<Stmt>),
+) -> u32 {
+    let total = CollectiveKind::Reduce(ReduceOp::Sum);
+    let total = adjoint_collective(total, taken, scope, (out, &mut *body));
+    let shifted = CollectiveKind::Scan {
+        op: ReduceOp::Sum,
+        exclusive: !exclusive,
+    };
+    let shifted = adjoint_collective(shifted, taken, scope, (out, &mut *body));
+    let difference = E::Sub(Box::new(E::Local(total)), Box::new(E::Local(shifted)));
+    bound(taken.1, difference, out, body)
 }
 
 /// A new local of type `elem`, set to `init`.
@@ -347,6 +473,63 @@ impl Reverse {
         }
     }
 
+    /// The adjoint of a collective whose result is linear in the contributed values. Lane `j` contributed `x_j`: for a sum
+    /// reduction every lane received `sum x`, so `x_j` gets the sum of the adjoints of every lane's result; for an
+    /// inclusive scan lane `i` received `sum_{j <= i} x_j`, so `x_j` gets the sum of the adjoints of lanes `i >= j`, which is
+    /// the total minus the exclusive prefix (an exclusive scan: the total minus the inclusive prefix). The order of the
+    /// additions is that of the collective, so a float gradient is within a tolerance of the unreordered one.
+    fn collective(
+        &mut self,
+        kind: &CollectiveKind,
+        value: &E,
+        (result, scope): (u32, Scope),
+        out: &mut KernelFn,
+        body: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
+        let Some(bar) = self.adjoints[result as usize] else {
+            return Ok(());
+        };
+        let elem = self.decls[result as usize].elem;
+        let taken = bound(elem, E::Local(bar), out, body);
+        body.push(Stmt::Assign {
+            local: bar,
+            value: self.rules.constant(0.0, elem),
+        });
+        let lanes_taken = Taken {
+            local: taken,
+            elem,
+            scope,
+        };
+        let pulled = match kind {
+            CollectiveKind::Reduce(ReduceOp::Sum) => adjoint_collective(
+                CollectiveKind::Reduce(ReduceOp::Sum),
+                (taken, elem),
+                scope,
+                (out, body),
+            ),
+            CollectiveKind::Scan {
+                op: ReduceOp::Sum,
+                exclusive,
+            } => scan_adjoint(*exclusive, (taken, elem), scope, (out, body)),
+            CollectiveKind::Broadcast { lane } => {
+                crate::reverse_lanes::broadcast(lane, lanes_taken, &self.rules, out, body)
+            }
+            CollectiveKind::Shuffle { mode, operand } => crate::reverse_lanes::shuffle(
+                (*mode, operand),
+                lanes_taken,
+                &self.rules,
+                out,
+                body,
+            )?,
+            other => {
+                return Err(unsupported(format!(
+                    "reverse mode of the collective {other:?}"
+                )));
+            }
+        };
+        self.propagate(value, (pulled, elem), body)
+    }
+
     /// The adjoint of one statement. `saved` is the value its local had before it.
     fn statement(
         &mut self,
@@ -362,6 +545,15 @@ impl Reverse {
         if let Stmt::Barrier { .. } = s {
             body.push(s.clone());
             return Ok(());
+        }
+        if let Stmt::Collective {
+            kind,
+            value,
+            result,
+            scope,
+        } = s
+        {
+            return self.collective(kind, value, (*result, *scope), out, body);
         }
         let Some(v) = defined(s) else {
             return Ok(());

@@ -15,6 +15,522 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.170.1` — feat
+
+The plan gate admits a `View::Reshape` that changes rank when its producer is dense (a `Contig` operand with no broadcast and no reversed axis), on `Elementwise` and `Contraction`; `view_to_layout` answers it for dense producer strides. Every other producer is still refused by name. (ROADMAP U124)
+
+---
+
+## `0.170.0` — **BREAKING**: `Stmt::WgmmaSparse`, the sparse warpgroup multiply (IR and checker)
+
+`Stmt::WgmmaSparse { op, meta, sel }` is `wgmma.mma_async.sp` (PTX ISA 9.5 9.7.17.6): the `Wgmma` in `op` with a
+structured-sparse `A`. `K` is twice the dense one (so is a `B` row), `A` is stored packed, `meta` is the thread's
+`.b32` metadata and `sel` the sparsity selector. `Stmt` is exhaustive, so a consumer's `match` needs a new arm.
+
+NVIDIA only: the interpreter and `unpopped-cpu-c` refuse it by name, and no emitter in this repository prints it.
+The fixture table gains `WgmmaSparse`. Verified by `tests/kernel_wgmma_sparse.rs`; there is no result to compare.
+
+---
+
+## `0.169.7` — test
+
+Conformance round 73: a mutation pass over element and address places in `places.rs` (U19). New `kernel_body_places_edges.rs` pins the subscripts and indices a place declines and the place and scope an atomic takes from how its address is written.
+
+Conformance round 74: a mutation pass over struct parameters in `struct_params.rs` (U19). New `kernel_body_struct_params_edges.rs` pins the declined field and subscript shapes, an out-of-range read of a double array field and a compound assignment to a whole struct.
+
+---
+
+## `0.169.6` — a local array of vectors takes an initialiser list
+
+`const __half2 p[3] = {a, b, c};` declined; each element is now read as a vector value and stored lane by lane, and elements past
+the list are zero (ROADMAP U19; `tests/kernel_body_vector_arrays.rs`). A list of scalars for a vector array still declines.
+
+---
+
+## `0.169.5` — docs
+
+Union row Mojo 39 (`LayoutTensor` operations) is closed by recipe tests in `kernel_c_recipes_mojo.rs`: tile, distribute, vectorize, slice, `copy_from` and the async copy to shared memory, each with a mutant.
+
+ROADMAP U124 and U125 record what is left of rank-changing `Reshape` and output views at the plan layer.
+
+---
+
+## `0.169.4` — test
+
+Conformance round 71: a mutation pass over the loop analysis in `loops_support.rs` (U19). New `kernel_body_loop_support_edges.rs` pins the routes by which a loop can change its bound, two references to distinct objects and loops counting down.
+
+A constant loop of exactly 64 trips now unrolls; it was declined as being longer than 64.
+
+Conformance round 72: a mutation pass over the constant-loop unroller in `unrolled.rs` (U19). New `kernel_body_unroll_edges.rs` pins the trip limit, decrements, update types, narrow counters and the loops left alone.
+
+---
+
+## `0.169.3` — `memcpy` writes a scalar local whose address is taken, and reads `sizeof x`
+
+A scalar local whose address is taken anywhere in the source is held in memory, and `memcpy(&h, &b, sizeof h)` into one declined
+with `not a scalar local`; it now writes it. The size written `sizeof h`, without parentheses, is read (ROADMAP U19;
+`tests/kernel_body_memcpy_locals.rs`).
+
+---
+
+## `0.169.2` — test
+
+Conformance round 69: a mutation pass over the surface write lift in `surface.rs` (U19). New `kernel_body_surface_edges.rs` pins the accepted ranks and texel types, parameter and coordinate spellings, value conversion and each named decline.
+
+Conformance round 70: a mutation pass over the texture read lift in `texture.rs` (U19). New `kernel_body_texture_edges.rs` pins the declined descriptions and parameter spellings, argument counts, integer coordinates, a spaced texel argument and narrow texels used in arithmetic.
+
+---
+
+## `0.169.1` — Added
+
+Recipe tests for `copy_if`, `clear`, `axpby` and `TiledCopy`, each with a mutant.
+
+---
+
+## `0.169.0` — **BREAKING**: `Stmt::ActiveMask`, the mask of the active lanes
+
+`Stmt::ActiveMask { result }` declares a `U32` mask of the warp lanes active where it stands (CUDA `__activemask()`). It
+is legal under divergent control. Only an NVIDIA emitter lowers it; the reference interpreter and `unpopped-cpu-c` refuse
+it by name. A match over `Stmt` needs the new arm.
+
+---
+
+## `0.168.11` — test
+
+Conformance round 66: a mutation pass over the union value read in `union_pun.rs` (U19). New `kernel_body_union_pun_edges.rs` pins a union that is not a template and the choice of union by name.
+
+Conformance round 67: a mutation pass over the scalar, literal and type-name helpers in `scalars.rs` (U19). New `kernel_body_scalars_edges.rs` pins literal typing, float literal precision, unsigned short promotion, global-scope type names and names that are not a type or a lane.
+
+Conformance round 68: a mutation pass over the template expander aliases and instances in `template_alias.rs` (U19). New `kernel_body_template_alias_edges.rs` pins which alias a name takes, member aliases picked by name, a default type after an explicit argument and a deduced type beside other template arguments.
+
+---
+
+## `0.168.10` — Added
+
+Recipe tests for a block-scaled matrix product with `bf16` or `f16` operands, and with `e2m1` operands packed along the rows.
+
+---
+
+## `0.168.9` — a helper overloaded on vector types is picked by the vector argument
+
+The kernel-body walker typed a vector argument (`x[0]` of a `__half2*`, a `float4` local) as nothing, so a helper with overloads
+on vector types (`hadd2(__half2, __half2)` beside `hadd2(__nv_bfloat162, __nv_bfloat162)`) declined with `no overload fits the
+arguments`. The argument now has its element type and lane count, and only a parameter written with a vector type of that shape
+takes it (ROADMAP U19; `tests/kernel_body_vector_overloads.rs`).
+
+---
+
+## `0.168.8` — fix
+
+A bool field of a local array-of-structs element stored from an int now reads back as 1 for any nonzero value.
+
+Conformance round 64: a mutation pass over class template instantiation in `class_templates.rs` (U19). New `kernel_body_class_templates_edges.rs` pins integer type spellings, repeated pattern parameters, specialisation ranking, aliased arguments, redeclaration and out-of-class static members.
+
+Conformance round 65: a mutation pass over the `switch` rewrite in `switch.rs` (U19). New `kernel_body_switch_edges.rs` pins comments around cases, operator labels, nested switches, loop breaks inside a case, braced fall-through and the shapes left alone.
+
+---
+
+## `0.168.7` — docs: union rows closed by a recipe test, row by row
+
+Docs only, added by pm-assist from the PR description. CuTe rows 22, 31 and 47 and ThunderKittens rows 1, 2, 3, 38 and 39 are closed: each has a recipe test that fails on a mutant. The evidence notes and ROADMAP U6 now say so.
+
+---
+
+## `0.168.6` — test
+
+Conformance round 62: a mutation pass over file-scope constants, `sizeof`, constant sizes, null checks and dynamic shared memory in `globals.rs` (U19). New `kernel_body_globals_edges.rs` pins them against C's rules.
+
+Conformance round 63: a mutation pass over the 1-bit `mma.sync.aligned` lift in `asm_mma.rs` (U19). New `kernel_body_asm_mma_edges.rs` pins the register constraints, the operand counts, that `C` comes from its own registers and the `m8n8k128` atom.
+
+---
+
+## `0.168.5` — feat: autodiff through product scans, sorts, user combines, broadcasts and shuffles (U54)
+
+`unpopped_autodiff::forward` differentiates product scans and a `Block` sort, and keeps collectives with an integer
+result; `forward_module` differentiates `ReduceWith` and `ScanWith` over a `Block`. `reverse` differentiates a
+`Broadcast` and a `Block` `Shuffle` whose lane operand is a `U32` that reads no local.
+
+`unpopped_autodiff::forward` now differentiates a `Prod` reduction and the `Max` and `Min` scans, inclusive and
+exclusive, over a `Subgroup` or `Block`. A scan tie keeps the first lane, as the reduction does; a NaN extreme has a zero
+tangent. A product takes no division by a zero lane.
+
+---
+
+## `0.168.4` — refactor: smaller lift, checker and dependent-launch functions (U39 slice BK)
+
+Four functions are split into smaller private ones: `lift_elementwise`, the kernel lift's contraction check, the call
+argument check and the oracle's dependent launch. No behaviour change.
+
+---
+
+## `0.168.3` — test
+
+Conformance round 60: a mutation pass over the `cp.async` lift in `cpasync.rs` (U19). New `kernel_body_cpasync_edges.rs` pins the spellings of the shared address, the cache hints, the refused sizes, the predicate operand and the wait count.
+
+Conformance round 61: a mutation pass over the laid-out struct lift in `layout_structs.rs` (U19). New `kernel_body_layout_structs_edges.rs` pins that an index with a side effect runs once, that a member store through one declines, and that a scalar member with an array layout is not moved whole.
+
+---
+
+## `0.168.2` — an exact `double` literal lifts in a `float` kernel (ROADMAP U19)
+
+`0.0`, `0.5`, `1.0` and every other value exact as an `f32` lift as that `f32` widened, so `(x + 1.0) - y` stays `double` arithmetic as in C; an inexact one (`0.1`) still declines. Verified on the oracle with per-operation rounding against a `float`-literal control.
+
+---
+
+## `0.168.1` — refactor: smaller oracle, checker, type and schedule functions (U39 slice BJ)
+
+Five functions are split into smaller private ones: the oracle's vector load and `wgmma` hand-over, the packed half of
+the operator typing rule, `check_schedule` and the allocation layout check. No behaviour change.
+
+---
+
+## `0.168.0` — **BREAKING**: an L2 cache policy value replaces the bare L2 priority
+
+ROADMAP U123. `tests/kernel_tile_complex_mma.rs`: four `TileMma` over real and imaginary tiles for `F16` and `BF16`, into
+`F32` and half accumulators, checked against a hand formula with a mutant, and the sign flip of the imaginary tile checked on
+every sign and exponent of each type. No new statement.
+
+ROADMAP U101. `Stmt::CopyTensor`, `CopyTensorMulticast`, `PrefetchTensor` and `CopyTensorStore` take
+`l2: Option<L2Policy>` (was `Option<L2Eviction>`); `Stmt::AtomicRmwL2` and `AccessMark::L2` take `L2Hint` (was
+`L2Eviction`). `L2Hint` is a priority or a caller-stated fraction (`L2Fraction`, in (0.0, 1.0]) with a chosen secondary
+priority; `L2Policy` is a hint or an address range. Migration: `Some(p)` becomes `Some(p.into())`, `l2: p` becomes
+`l2: p.into()`. A serialized priority changes shape and an old one does not load. NVIDIA only, as before.
+
+---
+
+## `0.167.13` — test
+
+Conformance round 51: a mutation pass over the named-lambda lift in `lambdas.rs` (U19). New `kernel_body_lambdas_edges.rs` pins capture lists written with spaces, a lambda named like a source function, a lambda declared under one name in two scopes, and a lambda beside another declarator.
+
+Conformance round 52: a mutation pass over the template-argument constant fold in `template_value.rs` (U77). New `kernel_body_template_value_edges.rs` pins `||`, `&&`, `<=` and `>=` as C reads them, `false` as zero, negative octal and hex literals, and a namespaced unsigned parameter read through its cast.
+
+Conformance round 53: a mutation pass over the `bool` bookkeeping in `bools.rs` (U19). New `kernel_body_bools_edges.rs` pins which `auto` initialisers deduce `bool` (parenthesised, comparison, negation and conditional forms), that a mixed conditional keeps its own type, a `bool*` parameter after a comment, and bool conversion from a float.
+
+Conformance round 55: a mutation pass over the walker tree helpers in `tree.rs` (U19). New `kernel_body_tree_edges.rs` pins a `const` and a `constexpr` file-scope constant with a spread-out type, a double-only kernel computing in double, and the named kernel picked when other functions follow it.
+
+Conformance round 56: a mutation pass over struct values through calls and operators in `struct_ops.rs` (U19). New `kernel_body_struct_ops_edges.rs` pins `auto` and `const auto` taking a struct from a call (through an alias or a template), an operator with a comment before its parameter, and an operator whose parameter is a pointer being refused by name.
+
+Conformance round 57: a mutation pass over the thread-scope `cuda::pipeline` declaration in `cuda_pipeline.rs` (U19). New `kernel_body_cuda_pipeline_edges.rs` pins an initialiser written with spaces, a pipeline pointer declining by name, and a type that only starts with `pipeline` not being taken as one.
+
+Conformance round 58: a mutation pass over vector values built from other vector values in `vector_values.rs` (U19). New `kernel_body_vector_values_edges.rs` pins a parenthesised vector, a helper that calls itself declining by name, a helper chain deeper than the inline limit declining, and a helper with a `volatile` parameter declining.
+
+Conformance round 59: a mutation pass over the half-precision atomic max, min and multiply call in `half_atomic_cas.rs` (U19). New `kernel_body_half_atomic_cas_edges.rs` pins a wrong argument count and a call on an element that is not a buffer's, each declining by name beside a control that lifts.
+
+---
+
+## `0.167.12` — refactor: smaller checker, optimizer, oracle and layout functions (U39 slice BI)
+
+Six functions are split into smaller private ones: the cluster store check, the integer operator gate, the k-best
+table, the local definition count, the oracle's mbarrier statement and `view_to_layout`. No behaviour change.
+
+---
+
+## `0.167.11` — test
+
+Conformance round 50: a mutation pass over the buffer-role scan in `roles.rs` (U19). New `kernel_body_roles_edges.rs` pins that a write inside an if arm, an else arm, a counted loop or a while loop keeps a buffer ReadWrite, and that a layout-read buffer written by another route inside a while loop is refused.
+
+---
+
+## `0.167.10` — test
+
+Conformance round 49: a mutation pass over the `__shared__` struct lift in `shared_structs.rs` (U19). New `kernel_body_shared_structs_edges.rs` pins the declines for scalar, pointer, struct and vector array fields, non-name declarators, a launchless lift and oversize arrays, plus bool normalisation and per-block storage.
+
+---
+
+## `0.167.9` — test
+
+Conformance round 48: a mutation pass over `auto` return deduction in `kernel_body/auto_return.rs` (U77). 22 mutants; the existing suite killed 11, and the new `kernel_body_auto_return_edges.rs` (6 tests: every integer width the deduction names; mixed operands take the arithmetic type; a nameless parameter is skipped without hiding the next one; a comment where the value should be counts as no value; a lambda inside keeps its own return type; a bare `return;` among valued ones declines) kills 7 more (18/22). The 4 survivors are judged equivalent or unreachable, not proven: the `f64` spelling (no double lifts under an F32 compute type), the empty-values guard (a `return;` already fails the walk first), the void-return arm for the same reason, and the pointer-declarator filter on a parameter (its name would carry the star and never match an identifier).
+
+---
+
+## `0.167.8` — test
+
+Conformance round 47: a mutation pass over the half-precision atomic helper recogniser in `kernel_body/half_atomic.rs` (U19). 15 mutants; the existing suites killed 10, and the new `kernel_body_half_atomic_edges.rs` (4 tests: comments of every awkward shape and white space written into either helper still lift as the one atomic add; a comment before the parameters or after the last brace is dropped; near misses of either helper, and a changed constant hidden behind a comment, are not recognised) kills 4 more (14/15). The one survivor is judged equivalent, not proven: replacing the guarded `let ... else` on the callee's parameters and body with unwraps cannot change a call that reaches here, because the caller only passes a function definition.
+
+---
+
+## `0.167.7` — test
+
+Conformance round 46: a mutation pass over assignment through a call that returns a reference in `kernel_body/ref_call.rs` (U19). 16 mutants (one, moving a declaration, is a no-op); the existing suites killed 7, and the new `kernel_body_ref_call_edges.rs` (4 tests: a functor call stores to the returned element, with `=`, `+=`, `-=`, `*=` and `<<=`, two instances and a commented body; the right side runs before the call's arguments; a body that is not one `return` declines by name, including one with dead code after the return and one with no return) kills 3 more (10/16). The 6 survivors are judged equivalent or unreachable, not proven: the recursion guards (the walker's inlining depth stops a recursive body first), the push of the callee name, the identifier check on the callee (a non-identifier fails the symbol lookup), the name used in a message, and the reordered declaration.
+
+---
+
+## `0.167.6` — test
+
+Conformance round 45: a mutation pass over template deduction from a vector argument in `kernel_body/deduce_vector.rs` (U19). 16 mutants (1 does not compile); the existing suites killed none of the 15, and the new `kernel_body_deduce_vector_edges.rs` (3 tests: two arguments of one vector type deduce it, for the float, int, uint and half vectors of 2 and 4 lanes from a local, a vector-pointer element, an array element and a `make_` call; two of different vector types conflict by name; a scalar pointer element is not a vector) kills 7 (7/15). The 8 survivors are judged equivalent or unreachable, not proven: the double and bfloat16 spellings (no vector of them lifts under an F32 compute type), the allocation and element symbol arms and the identifier filter on a subscript base (reached through the same spelling by another route), and the pointer lane and struct guards (a scalar or struct pointer element deduces the same spelling elsewhere).
+
+---
+
+## `0.167.5` — test
+
+Conformance round 44: a mutation pass over local references in `kernel_body/references.rs` (U19). 16 mutants; the existing suites killed 5, and the new `kernel_body_reference_edges.rs` (3 tests: a `const bool&` binds a normalised copy; a `const` reference to a loop counter reads it and a plain one declines; a reference declared with a value declines) kills 3 more (8/16). The 8 survivors are judged equivalent or unreachable, not proven: the declarator-list guards (a declared-together value is refused by the declaration path that runs first), the identifier filter and the `__shared__` refusal (the shared declaration is refused earlier), the fixed-counter guard on a non-const reference (the same refusal comes from the referent lookup), the counter mark on a copy, and the rollback of locals after the type probe.
+
+---
+
+## `0.167.4` — feat: forward mode through the maximum and minimum reductions (U54)
+
+Forward-mode autodiff now differentiates a maximum or minimum reduction. A tie takes the tangent of the first lane holding the extreme, as the oracle does. Other non-linear collectives still refuse by name.
+
+---
+
+## `0.167.3` — feat: reverse mode through the sum reduction and the sum scans (U54)
+
+Reverse-mode autodiff now differentiates a top-level sum reduction and an inclusive or exclusive sum scan: the adjoint of a reduction is the reduction of the adjoints, and of a scan the total minus the shifted prefix. Every other collective, a collective in control flow and a kernel with a float Shared or Global allocation refuse by name.
+
+---
+
+## `0.167.2` — docs: a design note for the L2 cache policy value (ROADMAP U101 residue, proposal)
+
+`docs/design-l2-policy.md` proposes an `L2Policy` value (a priority, a fraction-based policy, a range-based policy) in place of the bare `L2Eviction` on the tensor-map copies, the atomic and the access mark, with the fraction stored as `f32` bits, and lists the questions that need a ruling. Docs only; no code.
+
+---
+
+## `0.167.1` — docs: a design note for the ThunderKittens complex MMA (proposal, no code)
+
+`docs/design-complex-mma.md` records the source (ThunderKittens, commit c581269a, MIT) a complex MMA follows (four real MMAs into two accumulators, one rounding per MMA), a recipe over existing `TileMma` statements that reproduces it (an exact sign flip of the imaginary `A` tile, then four MMAs), and the questions that need a ruling. Docs only.
+
+---
+
+## `0.167.0` — **BREAKING**: `Stmt::Prefetch`, the prefetch of one global element at L1 or L2 (ROADMAP U101)
+
+A new `Stmt` variant: `Prefetch { src, level }` with `PrefetchLevel::{L1, L2, L2EvictLast, L2EvictNormal}` (PTX ISA 9.5 9.7.10.16). A hint: the checker admits a readable global buffer element, the interpreter and cpu-c run it as nothing, and NVIDIA emitters lower it. A downstream `match` over `Stmt` needs an arm. `tests/kernel_prefetch.rs` has each rule beside the form that breaks it; a seeded mutant that drops the readable-buffer check fails it.
+
+---
+
+## `0.166.105` — test
+
+Conformance round 43: a mutation pass over `decltype` declarations in `kernel_body/decltype.rs` (U77). 11 mutants; the existing suites killed 6, and the new `kernel_body_decltype_edges.rs` (3 tests: a spaced `decltype( x )`, a float `decltype(auto)`, a parenthesised value anywhere in a declarator list declines) kills 3 more (9/11). The 2 survivors are judged equivalent, not proven: the `decltype((..))` prefix check (the inner text is not a local's name, so the lookup declines the same way) and the `__shared__` refusal (an earlier declaration check already refuses it).
+
+---
+
+## `0.166.104` — test
+
+Conformance round 42: a mutation pass over `std::is_same` and `std::is_same_v` in `kernel_body/type_traits.rs` (U19). 26 mutants (2 do not compile); the one existing suite that touches it (`kernel_body_shared_tile`) killed 8 of 24, and the new `kernel_body_is_same_edges.rs` (3 tests: every spelling and alias gives the right constant; an unknown type, a pair of spellings of one element type and a template-id decline by name; text that is not an `is_same` is not read as one) kills 9 more (17/24). The 7 survivors are judged equivalent or unreachable, not proven: the nesting depth of `)` and the second `>` (a nested template argument list is balanced either way for the spellings a kernel writes), the outer trim, the last-versus-first `>` search, the whitespace normalisation of the second argument and its alias resolution when the first already agrees.
+
+---
+
+## `0.166.103` — test: a tile converted by a copy pair into a transposing layout and back (ThunderKittens 2 and 38)
+
+A test that converts a 4x4 tile by copying it into a tile with the transposing layout and back: the converted tile reads back as the same logical values, its storage order is transposed, and the way back restores the plain order. No row status changes.
+
+---
+
+## `0.166.102` — feat: the `.v2`, `.v4` and `.b128` forms of `Stmt::StoreAsyncCluster` (ROADMAP U92)
+
+`StoreAsyncCluster` takes a packed value of the destination's element type: two lanes of a 32- or 64-bit element, four of a 32-bit element, or any lanes that make 128 bits (PTX ISA 9.5 9.7.10.12). A combine has no vector form and is refused. Checker only; the interpreter and the other emitters refuse it by name. `tests/kernel_store_async_cluster_vec.rs` has each admitted shape beside the one that breaks the rule; two seeded mutants (a `.v4` of 64-bit lanes, a vector combine) fail it.
+
+---
+
+## `0.166.101` — feat: forward mode through the linear collectives (U54)
+
+Forward-mode autodiff now differentiates a sum scan (inclusive or exclusive), a broadcast and a shuffle as well as the sum reduction: the tangent is the same collective over the tangents. Every other collective still refuses, and the message now names its kind.
+
+---
+
+## `0.166.100` — feat: reverse mode admits an affine owner index across a barrier (U54)
+
+In a launch of one block of one dimension, a store to a float Shared or Global allocation at threadIdx.x times a nonzero constant plus a constant is admitted across barriers, as threadIdx.x alone is. An index two threads share, a zero stride and a non-affine index still refuse by name.
+
+---
+
+## `0.166.99` — test
+
+Conformance round 41: a mutation pass over the file-scope constant arrays in `kernel_body/global_arrays.rs` (U19). 14 mutants (1 does not compile); the existing suites killed 5 of 13, and the new `kernel_body_global_arrays_edges.rs` (2 tests: an array whose initialiser cannot be built leaves the next array intact, with its own element type and without a stale boolean mark) kills 2 more (7/13). The 6 survivors are judged equivalent or unreachable, not proven: the launch requirement (every lift here has one), the allocation and hoisted-statement rollback (a failed build leaves nothing a later read can see), the array-kind and initialiser checks (a scalar or an uninitialised declarator fails the array build anyway) and the flush after a build with nothing pending.
+
+---
+
+## `0.166.98` — test
+
+Conformance round 40: a mutation pass over explicit template calls in `kernel_body/explicit_call.rs` (U19). 15 mutants (2 do not compile); the existing suites killed 1 of 13, and the new `kernel_body_explicit_call_edges.rs` (3 tests: a namespace and spaces in the written name; a struct bound to a type parameter supplies its static members, and a second call does not see the first call's binding; an undefined template declines) kills 4 more (5/13). The 8 survivors are judged equivalent or unreachable, not proven: the struct-member binding survives any change to how its key is matched because a source's statics have unique short names, and the `<` guard, the `template_function` kind check and the argument trim are each repeated by an earlier check or by the parser.
+
+---
+
+## `0.166.97` — test
+
+Conformance round 39: a mutation pass over the word-address rounding in `kernel_body/word_address.rs` (U115). 27 mutants; the existing suite killed 9, and the new `kernel_body_word_address_edges.rs` (3 tests: every accepted spelling of the address conversion, the word mask and the half bit gives the same word; the half bit as a value; a zero alignment claim and `a | mask` decline) kills 10 more (19/27). The 8 survivors are judged equivalent or unreachable, not proven: the call-argument pattern (a one-argument cast is all the grammar allows), the identifier checks (a non-name fails the symbol lookup anyway), a no-op mutant, the commutative `&` operand order, and the mask and half constants and result type, which the oracle's values cannot tell apart at these offsets.
+
+---
+
+## `0.166.96` — feat: the per-field vector popcount, `Popc` of a packed value (ROADMAP U75)
+
+`UnaryOp::Popc` on a packed value counts each lane at the lane's own width and returns a packed value of the same lane type; the oracle runs it (`tests/kernel_popc_lanes.rs`, checked against a per-bit loop at 8 and 16 bits). cpu-c declines it by name. Other forms stay held until reviewed.
+
+---
+
+## `0.166.95` — feat: reverse mode admits an overwrite after a read across a barrier (U54 step 1)
+
+Reverse mode of a launch of one block of one dimension now admits a store to a float Shared or Global allocation after another thread read the same element, when no phase both stores and loads the allocation. The gradient matches finite differences on a double buffer without a tape. A phase that both stores and loads an allocation still refuses by name.
+
+---
+
+## `0.166.94` — docs: U54 option A tape design note, I1 and I5 rows closed
+
+A design note for reverse mode through barriers with overwrites: what a tape would keep, a proposed bound of 256 entries per thread and the refusal past it, and a first step that may need no tape. The ROADMAP closes the I1 and I5 rows.
+
+---
+
+## `0.166.93` — refactor: smaller tcgen05 matrix-multiply oracle (U39 slice BO)
+
+The oracle step for the tcgen05 matrix multiply takes its runnable check, destination columns, operand tiles, block scales, per-cell product and K choice as separate functions, run in the original order. Results and traps are unchanged.
+
+---
+
+## `0.166.92` — test
+
+Conformance round 38: a mutation pass over the counted-loop write check in `kernel_body/loop_writes.rs` (U19). 23 mutants (one a no-op); the existing suites killed 1, and the new `kernel_body_loop_writes_edges.rs` (2 tests: a write to the bound or step hidden in a called function, a lambda or a method is refused, at the top of the body, in a branch, and in a nested loop; a call that writes something else lifts) kills 5 more (6/23). The 17 survivors are judged equivalent or unreachable, not proven: most of them need a write that the earlier source scan or the inliner already refuses by name, so the lowered-body check never decides the outcome.
+
+---
+
+## `0.166.91` — refactor: smaller wgmma kernel check (U39 slice BN)
+
+The warpgroup matrix-multiply check takes its shape rules, transposes, types, A operand and B tile with fragment as separate functions, called in the original order. Every refusal and its text are unchanged.
+
+---
+
+## `0.166.90` — test
+
+Conformance round 37: a mutation pass over assignment-as-value, the comma operator and `may_write` in `kernel_body/effects.rs` (U19). 29 mutants; the existing suites killed 9, and the new `kernel_body_effects_edges.rs` (8 tests: a shift keeps its left value before a right operand that writes, by assignment, `++`, a nested write, a source function or a method; a call run for effect inside a comma; an assignment through an element alias) kills 7 more (16/29). The 13 survivors are judged equivalent or unreachable, not proven: the identifier-kind filter (a non-identifier target declines at the symbol lookup anyway), the bool flags (the target is read back already normalised), the lane-count arm, the named-cast exclusions (a cast's operand is walked either way, so the only difference is one extra hoisted local), the template-call and atomic arms, and the non-source-call default.
+
+---
+
+## `0.166.89` — refactor: smaller tcgen05 matrix check (U39 slice BM)
+
+The tcgen05 matrix-multiply check takes its integer form, its 4-bit layout, its accumulator, its tiles, its geometry and its block-scale part as separate functions, called in the same order. Every refusal and its text are unchanged.
+
+---
+
+## `0.166.88` — refactor: smaller coordinate plan check (U39 slice BL)
+
+The coordinate plan check hands its Coord and CoordInt leaves to named functions. The walk over the expression stays whole, and every refusal and its text is unchanged.
+
+---
+
+## `0.166.87` — refactor: smaller optimizer rewrite rules (U39 slice BK)
+
+The optimizer rewrite pass takes one small function per node kind (add, sub, mul, div, neg, abs and relu). The rewrites and their order are unchanged.
+
+---
+
+## `0.166.86` — refactor: smaller oracle fidelity comparison (U39 slice BJ)
+
+The oracle fidelity comparison takes one small function per comparison kind (bit-exact, integer, complex, float). The match over the fidelity stays whole, and every message and result is unchanged.
+
+---
+
+## `0.166.85` — test
+
+Conformance round 36: a mutation pass over the `++`/`--` lifts on elements, members and lanes (`increments.rs` in `unpopped-convert`). 27 mutants; the existing suites killed 15. The new `kernel_body_increment_edges` test file kills 7 more (22 of 27): a step through a reference alias, a member of a struct held in an array, a vector field of a struct, a `double` element, and the refusals read by the rule's own words (a `half` element is not a number, a `bool` member, a pointer-array element, a vector in memory). Five survivors are judged equivalent or unreachable, not proven: the lane count on a one-element allocation, the identifier and subscript guards on the pointer-array check (the later check refuses the same cases), the fixed-scalar guard on a member, and the narrow-operand size limit (a 2-byte step wraps the same either way).
+
+---
+
+## `0.166.84` — test
+
+Conformance round 35: a mutation pass over the `memcpy(&x, p, n)` scalar lift (`memcpy.rs` in `unpopped-convert`). 32 mutants, one of which did not compile; the existing `memcpy` suites killed 11 of the 31 that ran. The new `kernel_body_memcpy_edges` test file kills 10 more (21 of 31): the `std::memcpy` and `__builtin_memcpy` spellings, a fourth argument, a one-byte copy, a 2-byte `short` (with its own sign) and a 2-byte `half`, a destination that is a parameter, a destination that is not `&x` (`*p`, `&a[0]`, `p`), and a source pointer of another element type read a byte at a time. Ten survivors are judged equivalent or unreachable, not proven: a 16-byte arm (no 16-byte scalar exists), the sizeof-by-name and sizeof-by-operand arms (identical text for `&x`), a first-byte shift of zero, a no-op `.or(None)`, and the flush, width, bool and fixed-local guards whose cases decline at a later check either way.
+
+---
+
+## `0.166.83` — refactor: smaller emitter-reference integer reduction (U39 slice BI)
+
+The emitter reference integer reduction takes its identity and its fold step from two named functions. Every result and panic is unchanged.
+
+---
+
+## `0.166.82` — test
+
+Conformance round 34: a mutation pass over the address-of and pointer-offset lifts (`ptr_address_of`, `offset_by` and `scaled_by` in `kernel_body/pointer_ops.rs`). 24 mutants, one of which did not compile; the existing pointer suites killed 12 of the 23 that ran. The new `kernel_body_pointer_ops_edges` test file kills 6 more: the address of an element of a `float4*` moves whole vectors, a pointer to a scalar local reads and writes it at its own type, a float index in an address declines by name, an address with two subscripts declines by name, and a dereference is not read as an address. Five survivors are judged equivalent or unreachable, not proven: the identifier filter on an address-of argument (no other node kind names a vector allocation), the bool flag on a pointer to a bool local (the store normalises either way), one mutant that is a no-op by construction (`.or(None)`), and the two no-whole-byte-size arms (a sub-byte pointee is refused before an offset is taken).
+
+---
+
+## `0.166.81` — refactor: smaller cast legality check (U39 slice BH)
+
+The cast legality check hands the clamp-finite-only targets and the endpoint-kind saturation rule to named functions. Every refusal and its text are unchanged.
+
+---
+
+## `0.166.80` — test
+
+Conformance round 33: a mutation pass over the idiom recognizers (`read_hints` and the vector-width rule in `unpopped-convert/src/hints.rs`, #965). 24 mutants, one of which did not compile; the inline tests and the two integration files killed 14 of the 23 that ran. The new `hints_edges` test file kills the other 9: the smallest counted unroll (2), a count after another pragma (`#pragma omp 4`) that is not an unroll, a directive line (`#define V float4`) that states no vector width, a word with a leading underscore that is not a vector type, and every base type the vector rule names (`char`, `half`, `long`, `ulong`, `ushort` were each droppable unseen). One mutant, a word loop that never advances past an underscore, hangs the reader; the run counts a hang as a kill.
+
+---
+
+## `0.166.79` — refactor: smaller expression-DAG interning (U39 slice BG)
+
+The expression-DAG interning match builds each node from its interned children in one expression, in the same left-to-right order. The DAGs it produces are unchanged.
+
+---
+
+## `0.166.78` — refactor: smaller collective kernel check (U39 slice BF)
+
+The collective check hands its scope check and its value check to named functions. The result-type match stays whole, and every refusal and its text is unchanged.
+
+---
+
+## `0.166.77` — test
+
+Conformance round 32: a mutation pass over the oracle's integer index evaluation (`eval_int_op`, `int_val` and the `CoordInt` / `ConstInt` leaves in `oracle/expr_eval.rs`, #941). 18 mutants; the existing suites killed 5. The new `integer_index_edges` test file kills 9 more, at 1- and 2-byte widths and I32: `Min` and `Max` and each of the six comparisons are read through a `Select` so a swap changes a stored value, a narrow `CoordInt` is compared before any store can wrap it again (300 is 44 at U8, 200 is -56 at I8), a float `Select` condition is rounded to the compute dtype first, and a wrapped narrow sum compares as its wrapped value. Four survivors are judged equivalent, not proven: the type tag of an in-range `ConstInt` is never read back, a raw integer condition is zero exactly when its bits are, an unmasked `int_val` is masked again where it is read, and the compute-dtype wrap in `arith` is masked again at the store.
+
+---
+
+## `0.166.76` — refactor: smaller block-scale kernel check (U39 slice BE)
+
+The block-scaled matrix check hands its kind-by-kind facts and its scale-ID check to named functions. Every refusal and its text are unchanged.
+
+---
+
+## `0.166.75` — refactor: smaller oracle atomic step (U39 slice BD)
+
+The oracle atomic read-modify-write hands its integer form and its flush-to-zero f32 add to named functions. Every trap and result is unchanged.
+
+---
+
+## `0.166.74` — refactor: smaller oracle pointer-set step (U39 slice BC)
+
+The oracle pointer-set step takes one small method per pointer form that needs more than a line (byte view, entry pointer array, peer, kernel pointer array). Every trap and its text are unchanged.
+
+---
+
+## `0.166.73` — refactor: smaller qualified-admissibility plan check (U39 slice BB)
+
+The qualified-admissibility check hands its form check and its per-node check to named functions. Every refusal and its text are unchanged.
+
+---
+
+## `0.166.72` — test
+
+Conformance round 31: a mutation pass over the struct-pointer local lifts (`struct_pointer_local` and `layout_struct_read` in `layout_structs.rs`, `struct_pointer_declaration` in `layouts.rs`; #961). 19 mutants; the existing suites killed 9. The new `kernel_body_struct_pointer_decl_edges` test file kills 5 more: the offset is fixed where the pointer is declared, a pointer declared in a loop body stays in the loop's scope (and shadows an outer one only inside it), a pointer to a pointer or an array declarator declines by the rule's own words, and a pointer initialised from a non-pointer declines by name. Four survivors are judged equivalent, not proven: the lane count of the declared pointer is never read on the layout route, a flush before the offset is pinned has nothing pending there, a laid-out field of count 0 is refused by the layout check, and an element with a side effect already declines before the read.
+
+---
+
+## `0.166.71` — refactor: smaller typed-admissibility plan check (U39 slice BA)
+
+The typed-admissibility check hands its typed-value scan, its expression list, its form check and its typed-value walk to named functions. Every refusal and its text are unchanged.
+
+---
+
+## `0.166.70` — docs: ROADMAP rows C6 (built, blocker gone), I4, I10, D4 and D5 re-read against baracuda 0.166.9; each names what it waits on
+
+Docs only. C6: `vec_width` is already parameterised by `CellFacts::vec_cap_bytes`, and the "baracuda #252" blocker was never a live one, so the row is closed. I4, I10, D4 and D5 were re-read against baracuda `origin/main` (0.166.9 crates published); each now names its blocker (baracuda-side code or a device run, or the missing `sm61` token), and none leaves work for this repo. Verified by reading the rows against `crates/baracuda-cuda-vocab`, `baracuda-cuda-emit/tests/fuzz.rs` and `structure_key.rs` at those refs.
+
+---
+
+## `0.166.69` — docs: ROADMAP U7/U75 name the review hold on the vector popcount and popc-then-compare lowerings
+
+The U7 and U75 rows said these lowerings were declined by name; they are held until reviewed, as the source guard on `UnaryOp::Clz` and the `mma_b1` module docs say. Docs only; no code change.
+
+---
+
+## `0.166.68` — refactor: smaller multi-output plan check (U39 slice AZ)
+
+The multi-output plan check takes its body walk and its per-output operand check as separate functions. Every refusal and its text are unchanged.
+
+---
+
+## `0.166.67` — refactor: smaller output-dtype plan check (U39 slice AX)
+
+The output-dtype plan check hands its elementwise and reduction cases to small named functions. The match over the access kinds stays whole, and every refusal and its text is unchanged.
+
+---
+
 ## `0.166.66` — test
 
 Conformance round 30: a mutation pass over the `tcgen05.mma` A-in-tensor-memory checks (`check_a_tmem` and `check_a_columns` in `kernel_check/tcgen05.rs`, #952). 22 mutants; the existing suites killed 15. The new `kernel_tcgen05_a_tmem_edges` test file kills 5 more: an FP8 input, an `m` or `d_lane` refusal and a block-scaled refusal read by the tensor-memory rule's own message (the general checks after it say something close), a column that is not an integer, and a plain A that is not a shared tile. Two survivors are equivalent (a launch-sized tensor allocation is refused earlier as `AllocExtent`; the layout check on a tensor-memory A passes either way).

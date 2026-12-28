@@ -148,6 +148,9 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
         Stmt::MmaRawDescriptor { .. } => {
             Some("a matrix multiply given descriptor words (Stmt::MmaRawDescriptor)")
         }
+        Stmt::WgmmaSparse { .. } => {
+            Some("a sparse warpgroup multiply (Stmt::WgmmaSparse, wgmma.mma_async.sp)")
+        }
         Stmt::Tcgen05Shift { .. } => Some("tcgen05.shift (Stmt::Tcgen05Shift)"),
         Stmt::MbarCluster { .. } => {
             Some("an mbarrier operation on other blocks (Stmt::MbarCluster)")
@@ -187,6 +190,7 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
         Stmt::MaskedCollective { .. } => {
             Some("a collective with a member mask (Stmt::MaskedCollective)")
         }
+        Stmt::ActiveMask { .. } => Some("reading the active lane mask (Stmt::ActiveMask)"),
         Stmt::Barrier {
             kind: BarrierKind::ClusterArrive { .. } | BarrierKind::ClusterWait,
             ..

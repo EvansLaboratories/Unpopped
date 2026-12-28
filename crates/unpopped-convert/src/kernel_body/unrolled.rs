@@ -243,7 +243,7 @@ impl<'s, 't> Walker<'s, 't> {
                 .apply(wrap_to(update_ty, v))
                 .map(|x| wrap_to(ty, wrap_to(update_ty, x)));
             match next {
-                Some(x) if values.len() < MAX_TRIPS && x != v => v = x,
+                Some(x) if values.len() <= MAX_TRIPS && x != v => v = x,
                 _ => return self.endless_loop(n),
             }
         }

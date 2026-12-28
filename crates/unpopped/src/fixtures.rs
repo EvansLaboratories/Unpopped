@@ -26,9 +26,9 @@ use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AccessMark, AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg,
     CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter,
-    ImageQueryKind, KernelError, KernelFn, L1Eviction, L2Eviction, LaneRelation, LaunchStream,
-    LocalDecl, LocalGroup, Major, MbarClusterOp, MbarClusterTarget, MemoryOrder, Module,
-    OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase, PtrCompareOp, PtrExpr,
+    ImageQueryKind, KernelError, KernelFn, L1Eviction, L2Eviction, L2Hint, LaneRelation,
+    LaunchStream, LocalDecl, LocalGroup, Major, MbarClusterOp, MbarClusterTarget, MemoryOrder,
+    Module, OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase, PtrCompareOp, PtrExpr,
     ReleaseAsyncKind, SampleAddress, SampleFilter, Stmt, SurfaceBoundary, Swizzle, TargetBody,
     Tcgen05CpShape, TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
 };
@@ -186,6 +186,7 @@ variants! {
     ProxyFence { .. },
     ClusterProxyFence { .. },
     Wgmma { .. },
+    WgmmaSparse { .. },
     WgmmaFence,
     WgmmaCommit,
     WgmmaWait { .. },
@@ -212,6 +213,7 @@ variants! {
     CopyTensorMulticast { .. },
     PrefetchTensor { .. },
     PrefetchBulk { .. },
+    Prefetch { .. },
     CopyTensorStore { .. },
     GatherTensor { .. },
     ScatterTensor { .. },
@@ -231,6 +233,7 @@ variants! {
     CallTuple { .. },
     LaunchGrid { .. },
     ExternCall { .. },
+    ActiveMask { .. },
 }
 
 // ---- small constructors ----------------------------------------------------------------------------------------
@@ -672,7 +675,7 @@ fn atomic_rmw_l2() -> KernelFn {
             old: None,
             order: MemoryOrder::Relaxed,
             scope: Scope::Device,
-            l2: L2Eviction::Last,
+            l2: L2Hint::Priority(L2Eviction::Last),
         }],
     )
     .with_launch(block32())
@@ -1626,6 +1629,37 @@ fn wgmma() -> KernelFn {
     ])
 }
 
+/// `WgmmaSparse`: the `m64n8k32` `Bf16` -> `F32` sparse warpgroup MMA, `A` packed `64 x 16` and `B` `8 x 32`, both
+/// K-major `Canonical`. Needs a 128-thread launch, `Shared` tiles and a `Private` fragment. Only an NVIDIA emitter lowers
+/// it.
+fn wgmma_sparse() -> KernelFn {
+    let tile = |lbo, sbo| OperandLayout::Canonical {
+        major: Major::K,
+        swizzle: Swizzle::None,
+        lbo: Some(lbo),
+        sbo,
+    };
+    let mut k = wgmma();
+    let Some(mut op) = k.body.0.pop() else {
+        unreachable!("wgmma ends with its Wgmma");
+    };
+    if let Stmt::Wgmma {
+        a_layout, b_layout, ..
+    } = &mut op
+    {
+        *a_layout = tile(128, 256);
+        *b_layout = tile(128, 512);
+    }
+    k.body.0.push(Stmt::WgmmaSparse {
+        op: Box::new(op),
+        meta: u(0x4444_4444),
+        sel: 0,
+    });
+    k.allocs[1] = alloc("b", MemorySpace::Shared, BF16, 8 * 32);
+    k.name = "wgmma_sparse".into();
+    k
+}
+
 /// `WgmmaFence`: `wgmma.fence`. Needs a 128-thread launch.
 fn wgmma_fence() -> KernelFn {
     f32_kernel("wgmma_fence", &[], vec![Stmt::WgmmaFence]).with_launch(warpgroup())
@@ -1972,7 +2006,7 @@ fn copy_tensor() -> KernelFn {
             coords: vec![u(0)],
             bar: alloc_at(1, u(0)),
             im2col_offsets: vec![],
-            l2: Some(L2Eviction::Last),
+            l2: Some(L2Eviction::Last.into()),
         }])],
     )
     .with_allocs(vec![
@@ -2021,6 +2055,16 @@ fn prefetch_tensor() -> KernelFn {
     )
 }
 
+/// `ActiveMask`: each thread reads the mask of its warp's active lanes. Only an NVIDIA emitter lowers it.
+fn active_mask() -> KernelFn {
+    f32_kernel(
+        "active_mask",
+        &[ElementKind::U32],
+        vec![Stmt::ActiveMask { result: 0 }],
+    )
+    .with_launch(block32())
+}
+
 /// `PrefetchBulk`: four elements of buffer 0 brought into L2. A hint: the interpreter runs it as nothing.
 fn prefetch_bulk() -> KernelFn {
     kernel(
@@ -2031,6 +2075,22 @@ fn prefetch_bulk() -> KernelFn {
         vec![Stmt::PrefetchBulk {
             src: buf0(),
             elems: 4,
+        }],
+    )
+    .with_launch(block32())
+}
+
+/// `Prefetch`: the line of one element of buffer 0 brought into L2 with the evict-last priority. A hint: the interpreter
+/// runs it as nothing.
+fn prefetch() -> KernelFn {
+    kernel(
+        "prefetch",
+        F32,
+        Some((F32, BufferRole::Read)),
+        &[],
+        vec![Stmt::Prefetch {
+            src: buf0(),
+            level: crate::kernel::PrefetchLevel::L2EvictLast,
         }],
     )
     .with_launch(block32())
@@ -2551,6 +2611,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("ProxyFence", k(proxy_fence())),
         ("ClusterProxyFence", k(cluster_proxy_fence())),
         ("Wgmma", k(wgmma())),
+        ("WgmmaSparse", k(wgmma_sparse())),
         ("WgmmaFence", k(wgmma_fence())),
         ("WgmmaCommit", k(wgmma_commit())),
         ("WgmmaWait", k(wgmma_wait())),
@@ -2577,6 +2638,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("CopyTensorMulticast", k(copy_tensor_multicast())),
         ("PrefetchTensor", k(prefetch_tensor())),
         ("PrefetchBulk", k(prefetch_bulk())),
+        ("Prefetch", k(prefetch())),
         ("CopyTensorStore", k(copy_tensor_store())),
         ("GatherTensor", k(gather_tensor())),
         ("ScatterTensor", k(scatter_tensor())),
@@ -2596,6 +2658,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("CallTuple", call_tuple()),
         ("LaunchGrid", launch_grid()),
         ("ExternCall", extern_call()),
+        ("ActiveMask", k(active_mask())),
     ]
 }
 
@@ -2889,12 +2952,12 @@ pub fn needs(name: &str) -> &'static str {
         "CopyTensor" => "launch, shared tile, mbarrier, tensor map",
         "CopyTensorMulticast" => "launch, two-block cluster, shared tile, mbarrier, tensor map",
         "PrefetchTensor" => "launch, tensor map",
-        "PrefetchBulk" => "launch",
+        "PrefetchBulk" | "Prefetch" | "ActiveMask" => "launch",
         "CopyTensorStore" | "ScatterTensor" => "launch, shared tile, tensor map",
         "GatherTensor" => "launch, shared tile, mbarrier, tensor map",
         "TensorMapReplace" | "TensorMapFence" => "launch, tensor map",
         "TensorMapCopyFence" => "launch, shared array, tensor map",
-        "Wgmma" => "warpgroup launch, shared tiles, operand layouts",
+        "Wgmma" | "WgmmaSparse" => "warpgroup launch, shared tiles, operand layouts",
         "WgmmaFence" | "WgmmaCommit" | "WgmmaWait" => "warpgroup launch",
         "Tcgen05Mma" => "warpgroup launch, shared tiles, tensor memory, operand layouts",
         "Tcgen05MmaPair" => "warpgroup launch, two-block cluster, shared tiles, tensor memory",
@@ -2949,10 +3012,10 @@ mod tests {
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
         // `PtrCompare` one, U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
-        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `ImageQuery` one, `LoadLanes` and `StoreLanes`
+        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `Prefetch` one (U101), `ImageQuery` one, `WgmmaSparse` one, `LoadLanes` and `StoreLanes`, `ActiveMask` one
         assert_eq!(
             ALL.len(),
-            128,
+            131,
             "the Stmt variants this list was written for"
         );
     }

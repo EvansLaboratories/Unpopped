@@ -94,12 +94,12 @@ fn check_descriptor_offsets(
 /// Every element of the tile lands inside the allocation (`len` elements, the tile starting at `start`) and no two share a place.
 fn check_tile_offsets(
     layout: &OperandLayout,
-    (rows, elem_bytes): (usize, usize),
+    (rows, row_len, elem_bytes): (usize, usize, usize),
     (start, len): (usize, usize),
 ) -> Result<(), &'static str> {
     let mut seen = std::collections::HashSet::new();
     for mn in 0..rows {
-        for kk in 0..(32 / elem_bytes) {
+        for kk in 0..row_len {
             let Some(off) = layout.element_offset_sized(mn, kk, elem_bytes) else {
                 return Err("an operand layout with no element offset");
             };
@@ -123,6 +123,26 @@ pub(super) fn check_layout(
     place: &Place,
     layout: &OperandLayout,
     rows: usize,
+    max_lbo: u32,
+    elem_bytes: usize,
+) -> Result<(), &'static str> {
+    // a dense tile row is 32 bytes
+    check_layout_rows(
+        k,
+        place,
+        layout,
+        (rows, 32 / elem_bytes),
+        max_lbo,
+        elem_bytes,
+    )
+}
+
+/// [`check_layout`] for a tile of `rows` rows of `row_len` elements.
+fn check_layout_rows(
+    k: &KernelFn,
+    place: &Place,
+    layout: &OperandLayout,
+    (rows, row_len): (usize, usize),
     max_lbo: u32,
     elem_bytes: usize,
 ) -> Result<(), &'static str> {
@@ -156,7 +176,7 @@ pub(super) fn check_layout(
     let Some(Extent::Static(len)) = k.allocs.get(*alloc as usize).map(|a| a.extent) else {
         return Err("a Canonical operand layout on an allocation without a static extent");
     };
-    check_tile_offsets(layout, (rows, elem_bytes), (start, len as usize))
+    check_tile_offsets(layout, (rows, row_len, elem_bytes), (start, len as usize))
 }
 
 /// Whether `layout` is a transposed (MN-major) one.
@@ -170,26 +190,84 @@ pub(super) fn is_mn_major(layout: &OperandLayout) -> bool {
     )
 }
 
-/// Check a `Stmt::Wgmma`.
-pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+/// The A and B types (they differ only as s8 with u8 or e4m3 with e5m2), `satfinite` and the accumulator type.
+fn check_wgmma_types(st: &Stmt) -> Result<(), KernelError> {
+    let Stmt::Wgmma {
+        ab,
+        acc,
+        b_ty,
+        satfinite,
+        ..
+    } = st
+    else {
+        unreachable!("check_wgmma_types is called for a Wgmma");
+    };
+    let fp8 = matches!(ab, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
+    let int8 = matches!(ab, ElementKind::I8 | ElementKind::U8);
+    let b1 = *ab == ElementKind::B1;
+    let bt = b_ty.unwrap_or(*ab);
+    let b_fp8 = matches!(bt, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
+    let b_int8 = matches!(bt, ElementKind::I8 | ElementKind::U8);
+    if bt != *ab && !((fp8 && b_fp8) || (int8 && b_int8)) {
+        return Err(refuse(
+            "A and B types that differ other than s8 with u8 or e4m3 with e5m2",
+        ));
+    }
+    if *satfinite && !int8 {
+        return Err(refuse("satfinite on a floating-point product"));
+    }
+    // `.dtype` per input type (the same section's syntax)
+    let acc_ok = match ab {
+        _ if int8 || b1 => *acc == ElementKind::I32,
+        ElementKind::F16 => matches!(acc, ElementKind::F16 | ElementKind::F32),
+        _ if fp8 => matches!(acc, ElementKind::F16 | ElementKind::F32),
+        _ => *acc == ElementKind::F32,
+    };
+    if !acc_ok {
+        return Err(refuse(
+            "an accumulator type the input type does not take (f32; f16 for f16 and 8-bit float inputs; i32 for s8 and u8)",
+        ));
+    }
+    Ok(())
+}
+
+/// A transposed (MN-major) operand: not for the 8-bit, tf32 or integer inputs, nor with an f16 accumulator.
+fn check_wgmma_transposes(st: &Stmt, narrow: bool) -> Result<(), KernelError> {
+    let Stmt::Wgmma {
+        acc,
+        a_layout,
+        b_layout,
+        ..
+    } = st
+    else {
+        unreachable!("check_wgmma_transposes is called for a Wgmma");
+    };
+    if narrow && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
+        return Err(refuse("a transposed (MN-major) 8-bit or tf32 operand"));
+    }
+    if *acc == ElementKind::F16 && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
+        return Err(refuse(
+            "a transposed (MN-major) operand with an f16 accumulator",
+        ));
+    }
+    Ok(())
+}
+
+/// The shape rules of a warpgroup MMA: the n, the input type and its transposes, the A and B types, `satfinite` and the accumulator.
+fn check_wgmma_form(st: &Stmt, sparse: bool) -> Result<(), KernelError> {
     let Stmt::Wgmma {
         n,
         ab,
-        acc,
-        a,
-        b,
-        d,
-        scale_d,
         a_layout,
         b_layout,
         a_regs,
         b_ty,
         satfinite,
+        ..
     } = st
     else {
-        unreachable!("check_wgmma is called for a Wgmma");
+        unreachable!("check_wgmma_form is called for a Wgmma");
     };
-    check_launch(k)?;
     if *n == 0 || *n > 256 || *n % 8 != 0 {
         return Err(refuse("an n that is not a multiple of 8 from 8 to 256"));
     }
@@ -217,49 +295,35 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
             "a b1 product with A in registers, another B type, satfinite or a layout (row-major tiles only)",
         ));
     }
-    if (fp8 || tf32 || int8) && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
-        return Err(refuse("a transposed (MN-major) 8-bit or tf32 operand"));
+    check_wgmma_transposes(st, fp8 || tf32 || int8)?;
+    let int_max = if sparse { 256 } else { 224 };
+    if int8 && !(*n <= 32 || (*n % 16 == 0 && *n <= int_max)) {
+        return Err(refuse(if sparse {
+            "an integer n of a sparse product that is not 8, 16, 24, 32 or a multiple of 16 from 48 to 256"
+        } else {
+            "an integer n that is not 8, 16, 24, 32 or a multiple of 16 from 48 to 224"
+        }));
     }
-    if *acc == ElementKind::F16 && (is_mn_major(a_layout) || is_mn_major(b_layout)) {
-        return Err(refuse(
-            "a transposed (MN-major) operand with an f16 accumulator",
-        ));
-    }
-    if int8 && !(*n <= 32 || (*n % 16 == 0 && *n <= 224)) {
-        return Err(refuse(
-            "an integer n that is not 8, 16, 24, 32 or a multiple of 16 from 48 to 224",
-        ));
-    }
-    let bt = b_ty.unwrap_or(*ab);
-    let b_fp8 = matches!(bt, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
-    let b_int8 = matches!(bt, ElementKind::I8 | ElementKind::U8);
-    if bt != *ab && !((fp8 && b_fp8) || (int8 && b_int8)) {
-        return Err(refuse(
-            "A and B types that differ other than s8 with u8 or e4m3 with e5m2",
-        ));
-    }
-    if *satfinite && !int8 {
-        return Err(refuse("satfinite on a floating-point product"));
-    }
-    let (elem_bytes, frag_len) = if fp8 || int8 || b1 {
-        (1, 16)
-    } else if tf32 {
-        (4, 4)
-    } else {
-        (2, 8)
+    check_wgmma_types(st)
+}
+
+/// The A operand of a warpgroup MMA: a register fragment, or a Shared tile with its layout.
+fn check_wgmma_a(
+    k: &KernelFn,
+    st: &Stmt,
+    sc: &Scope,
+    (elem_bytes, frag_len): (usize, u32),
+) -> Result<(), KernelError> {
+    let Stmt::Wgmma {
+        ab,
+        a,
+        a_layout,
+        a_regs,
+        ..
+    } = st
+    else {
+        unreachable!("check_wgmma_a is called for a Wgmma");
     };
-    // `.dtype` per input type (the same section's syntax)
-    let acc_ok = match ab {
-        _ if int8 || b1 => *acc == ElementKind::I32,
-        ElementKind::F16 => matches!(acc, ElementKind::F16 | ElementKind::F32),
-        _ if fp8 => matches!(acc, ElementKind::F16 | ElementKind::F32),
-        _ => *acc == ElementKind::F32,
-    };
-    if !acc_ok {
-        return Err(refuse(
-            "an accumulator type the input type does not take (f32; f16 for f16 and 8-bit float inputs; i32 for s8 and u8)",
-        ));
-    }
     match a_regs {
         Some(f) => {
             // A in registers: a Private fragment of 8 input elements, no layout (it is not in memory)
@@ -282,12 +346,37 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
             check_layout(k, a, a_layout, 64, MAX_DESCRIPTOR_OFFSET, elem_bytes).map_err(refuse)?;
         }
     }
+    Ok(())
+}
+
+/// The B tile, the accumulator fragment and the scale of a warpgroup MMA.
+fn check_wgmma_b_and_fragment(
+    k: &KernelFn,
+    st: &Stmt,
+    sc: &Scope,
+    (elem_bytes, b_row_len): (usize, usize),
+) -> Result<(), KernelError> {
+    let Stmt::Wgmma {
+        n,
+        ab,
+        acc,
+        b,
+        d,
+        scale_d,
+        b_layout,
+        b_ty,
+        ..
+    } = st
+    else {
+        unreachable!("check_wgmma_b_and_fragment is called for a Wgmma");
+    };
+    let bt = b_ty.unwrap_or(*ab);
     check_tile(k, b, bt, sc)?;
-    check_layout(
+    check_layout_rows(
         k,
         b,
         b_layout,
-        *n as usize,
+        (*n as usize, b_row_len),
         MAX_DESCRIPTOR_OFFSET,
         elem_bytes,
     )
@@ -308,4 +397,76 @@ pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), Ker
         return Err(refuse("a scale_d that is not an integer"));
     }
     Ok(())
+}
+
+/// Check a `Stmt::Wgmma`.
+pub(super) fn check_wgmma(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    check_wgmma_as(k, st, sc, false)
+}
+
+/// Check a `Stmt::WgmmaSparse`: its `op` is a `Wgmma` admitted with a `B` row twice as long and `A` packed in the dense
+/// shape, the operands in memory are `Canonical`, the selector suits the type and the metadata is a `U32`.
+pub(super) fn check_wgmma_sparse(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::WgmmaSparse { op, meta, sel } = st else {
+        unreachable!("check_wgmma_sparse is called for a WgmmaSparse");
+    };
+    let Stmt::Wgmma {
+        ab,
+        a_layout,
+        b_layout,
+        a_regs,
+        ..
+    } = &**op
+    else {
+        return Err(refuse(
+            "a sparse product of a statement that is not a Wgmma",
+        ));
+    };
+    if *ab == ElementKind::B1 {
+        return Err(refuse("a sparse b1 product (there is no such form)"));
+    }
+    if (a_regs.is_none() && *a_layout == OperandLayout::RowMajor)
+        || *b_layout == OperandLayout::RowMajor
+    {
+        return Err(refuse(
+            "a sparse product with a row-major operand (the hardware needs a Canonical layout)",
+        ));
+    }
+    let max_sel = u32::from(matches!(
+        ab,
+        ElementKind::F16 | ElementKind::Bf16 | ElementKind::F32
+    ));
+    if *sel > max_sel {
+        return Err(refuse(
+            "a sparsity selector other than 0 or 1 for f16, bf16 and tf32, or other than 0 for the 8-bit types",
+        ));
+    }
+    check_wgmma_as(k, op, sc, true)?;
+    match check_expr(k, meta, sc)? {
+        Ty::Scalar(ElementKind::U32) => Ok(()),
+        _ => Err(refuse("sparsity metadata that is not a U32")),
+    }
+}
+
+fn check_wgmma_as(k: &KernelFn, st: &Stmt, sc: &Scope, sparse: bool) -> Result<(), KernelError> {
+    check_launch(k)?;
+    check_wgmma_form(st, sparse)?;
+    let Stmt::Wgmma { ab, .. } = st else {
+        unreachable!("check_wgmma_as is called for a Wgmma");
+    };
+    let fp8 = matches!(ab, ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2);
+    let int8 = matches!(ab, ElementKind::I8 | ElementKind::U8);
+    let b1 = *ab == ElementKind::B1;
+    let tf32 = *ab == ElementKind::F32;
+    let (elem_bytes, frag_len) = if fp8 || int8 || b1 {
+        (1, 16)
+    } else if tf32 {
+        (4, 4)
+    } else {
+        (2, 8)
+    };
+    check_wgmma_a(k, st, sc, (elem_bytes, frag_len))?;
+    // a dense tile row of `B` is 32 bytes; the sparse form's `K` is twice the dense one
+    let b_row_len = if sparse { 64 } else { 32 } / elem_bytes;
+    check_wgmma_b_and_fragment(k, st, sc, (elem_bytes, b_row_len))
 }

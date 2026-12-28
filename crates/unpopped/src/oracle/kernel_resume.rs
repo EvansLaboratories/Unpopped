@@ -241,6 +241,7 @@ impl<'a> Machine<'a> {
             | Stmt::Tcgen05Cp { .. }
             | Stmt::Tcgen05Shift { .. }
             | Stmt::MmaRawDescriptor { .. }
+            | Stmt::WgmmaSparse { .. }
             | Stmt::Tcgen05CommitMulticast { .. }
             | Stmt::Tcgen05Ld { .. }
             | Stmt::Tcgen05St { .. }
@@ -266,6 +267,7 @@ impl<'a> Machine<'a> {
             | Stmt::Trap
             | Stmt::Sleep { .. }
             | Stmt::ReadCounter { .. }
+            | Stmt::ActiveMask { .. }
             | Stmt::StreamKShare { .. }
             | Stmt::WorkRequest { .. }
             | Stmt::GridRegisters { .. }
@@ -274,6 +276,7 @@ impl<'a> Machine<'a> {
             | Stmt::OuterAccumulate { .. }
             | Stmt::ScheduleHint { .. }
             | Stmt::PrefetchBulk { .. }
+            | Stmt::Prefetch { .. }
             | Stmt::RegisterBudget { .. } => {
                 self.exec_simple(st)?;
             }

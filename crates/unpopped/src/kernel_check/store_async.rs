@@ -8,6 +8,7 @@ use super::mbar::{check_mbar, names_clusters};
 use super::{Scope, check_expr, check_place};
 use crate::kernel::{BufferRole, KernelError, KernelFn, Place, ReleaseAsyncKind, Stmt};
 use crate::types::{Ty, elem_bits};
+use unpopped_vocab::ElementKind;
 
 fn refuse(what: &'static str) -> KernelError {
     KernelError::MbarrierUnsupported { what }
@@ -128,14 +129,17 @@ pub(super) fn check_store_async_cluster(
         return Err(refuse("a destination that is not a ClusterPeer place"));
     }
     let (elem, _) = check_place(k, dst, sc)?;
-    if check_expr(k, value, sc)? != Ty::Scalar(elem) {
-        return Err(KernelError::TypeMismatch {
-            what: "a StoreAsyncCluster value and destination element type",
-        });
-    }
-    if !matches!(elem_bits(elem), 32 | 64) {
-        return Err(refuse("an element that is not 32 or 64 bits"));
-    }
+    // one element, or a packed value of the destination's element type: `.v2` and `.v4`, or the whole 128 bits (`.b128`)
+    let lanes = match check_expr(k, value, sc)? {
+        Ty::Scalar(e) if e == elem => 1,
+        Ty::Packed(e, n) if e == elem => n,
+        _ => {
+            return Err(KernelError::TypeMismatch {
+                what: "a StoreAsyncCluster value and destination element type",
+            });
+        }
+    };
+    check_cluster_value_form(elem, lanes, op.is_some())?;
     if op.is_some_and(|op| !cluster_reduction(op, elem)) {
         return Err(refuse(
             "a reduction that is not listed for this element type in another block",
@@ -149,4 +153,38 @@ pub(super) fn check_store_async_cluster(
         },
         sc,
     )
+}
+
+/// The element width of a one-element value, or the packed form of a `lanes`-element one. `reduces` says the store
+/// combines into the destination.
+fn check_cluster_value_form(
+    elem: ElementKind,
+    lanes: u8,
+    reduces: bool,
+) -> Result<(), KernelError> {
+    if lanes == 1 {
+        if !matches!(elem_bits(elem), 32 | 64) {
+            return Err(refuse("an element that is not 32 or 64 bits"));
+        }
+    } else {
+        // PTX ISA 9.5 9.7.10.12: `.v2` takes 32- and 64-bit types, `.v4` takes 32-bit types, and `.b128` is 128 bits of any
+        // type. The combine forms (`red.async`) have no vector form.
+        let bits = elem_bits(elem);
+        let form_ok = match lanes {
+            2 => matches!(bits, 32 | 64) || bits * 2 == 128,
+            4 => bits == 32 || bits * 4 == 128,
+            n => bits * usize::from(n) == 128,
+        };
+        if !form_ok {
+            return Err(refuse(
+                "a packed value that is not a .v2, a .v4 or a 128-bit store of this element type",
+            ));
+        }
+        if reduces {
+            return Err(refuse(
+                "a reduction of a packed value (red.async has no vector form)",
+            ));
+        }
+    }
+    Ok(())
 }

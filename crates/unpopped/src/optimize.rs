@@ -468,6 +468,156 @@ fn eval_binary(op: BinaryOp, x: f64, y: f64, compute: Compute) -> Option<f64> {
     })
 }
 
+/// The rewrites of one node: x + (-0) is x, and two constants fold.
+fn rule_add(eg: &mut EGraph, nid: Id, (a, b): (Id, Id), compute: Compute) -> bool {
+    let mut changed = false;
+    // x + (-0) -> x: bit-exact for EVERY x ((+0)+(-0) = +0,
+    // (-0)+(-0) = -0). x + (+0) is NOT an identity: (-0)+(+0) = +0
+    // under round-to-nearest, but the passthrough would keep -0.
+    // Gate by BITS — `== Some(0.0)` would match -0.0 too.
+    let neg_zero = Some((-0.0f64).to_bits());
+    if eg.class_const(b).map(f64::to_bits) == neg_zero {
+        changed |= eg.union(nid, a);
+    }
+    if eg.class_const(a).map(f64::to_bits) == neg_zero {
+        changed |= eg.union(nid, b);
+    }
+    if let (Some(x), Some(y)) = (eg.class_const(a), eg.class_const(b)) {
+        if !x.is_nan() && !y.is_nan() {
+            let c = eg.add(ENode::Const(compute.round(x + y).to_bits()));
+            changed |= eg.union(nid, c);
+        }
+    }
+    changed
+}
+
+/// The rewrites of one node: x - (+0) is x, and two constants fold.
+fn rule_sub(eg: &mut EGraph, nid: Id, (a, b): (Id, Id), compute: Compute) -> bool {
+    let mut changed = false;
+    // x - (+0) -> x: bit-exact for EVERY x ((-0)-(+0) = -0,
+    // (+0)-(+0) = +0). x - (-0) is NOT: (-0)-(-0) = +0, but the
+    // passthrough would keep -0. Gate by bits.
+    if eg.class_const(b).map(f64::to_bits) == Some(0.0f64.to_bits()) {
+        changed |= eg.union(nid, a);
+    }
+    if let (Some(x), Some(y)) = (eg.class_const(a), eg.class_const(b)) {
+        if !x.is_nan() && !y.is_nan() {
+            let c = eg.add(ENode::Const(compute.round(x - y).to_bits()));
+            changed |= eg.union(nid, c);
+        }
+    }
+    changed
+}
+
+/// The rewrites of one node: x * 1 is x, and two constants fold.
+fn rule_mul(eg: &mut EGraph, nid: Id, (a, b): (Id, Id), compute: Compute) -> bool {
+    let mut changed = false;
+    if eg.class_const(b) == Some(1.0) {
+        changed |= eg.union(nid, a);
+    }
+    if eg.class_const(a) == Some(1.0) {
+        changed |= eg.union(nid, b);
+    }
+    // NOTE: `x * 0 -> 0` is deliberately ABSENT — it is not
+    // value-preserving (NaN*0 = NaN, Inf*0 = NaN, and -x*0 = -0);
+    // folding it would silently change the bits a kernel computes.
+    // Two-const products fold below (0*0 included, exactly).
+    if let (Some(x), Some(y)) = (eg.class_const(a), eg.class_const(b)) {
+        if !x.is_nan() && !y.is_nan() {
+            let c = eg.add(ENode::Const(compute.round(x * y).to_bits()));
+            changed |= eg.union(nid, c);
+        }
+    }
+    changed
+}
+
+/// The rewrites of one node: x / 1 is x, x / 2^k is x * 2^-k, and two constants fold.
+fn rule_div(eg: &mut EGraph, nid: Id, (a, b): (Id, Id), compute: Compute) -> bool {
+    let mut changed = false;
+    if eg.class_const(b) == Some(1.0) {
+        changed |= eg.union(nid, a);
+    }
+    // x / 2^k  ->  x * 2^-k: bit-exact (an exact power-of-two
+    // reciprocal makes the true product equal the true quotient, so
+    // both round identically — incl. NaN/Inf/±0 propagation), and
+    // device FDIV is ~4x an FMUL (weights 8 vs 2 drive extraction).
+    if let Some(c) = eg.class_const(b) {
+        // Gated on the reciprocal being EXACT at the compute
+        // precision, not rounded to it. This introduces a new
+        // constant rather than folding an existing one, and
+        // rounding could turn an exact reciprocal into something
+        // else entirely: `2^-200` is exact in f64 and flushes to
+        // zero in f32, which would rewrite `x / 2^200` into
+        // `x * 0`. Skipping the rewrite where it is not exact costs
+        // one division and cannot be wrong.
+        if let Some(r) = exact_pow2_recip(c) {
+            if compute.round(r) == r {
+                let rc = eg.add(ENode::Const(r.to_bits()));
+                let m = eg.add(ENode::Mul(a, rc));
+                changed |= eg.union(nid, m);
+            }
+        }
+    }
+    if let (Some(x), Some(y)) = (eg.class_const(a), eg.class_const(b)) {
+        if y != 0.0 && !x.is_nan() && !y.is_nan() {
+            let c = eg.add(ENode::Const(compute.round(x / y).to_bits()));
+            changed |= eg.union(nid, c);
+        }
+    }
+    changed
+}
+
+/// The rewrites of one node: neg(neg(y)) is y, and a constant negates.
+fn rule_neg(eg: &mut EGraph, nid: Id, x: Id, compute: Compute) -> bool {
+    let mut changed = false;
+    // neg(neg(y)) -> y
+    let xc = eg.find(x);
+    let inner = eg.class_nodes.get(&xc).and_then(|ns| {
+        ns.iter().find_map(|n| match n {
+            ENode::Unary(UnaryOp::Neg, y) => Some(*y),
+            _ => None,
+        })
+    });
+    if let Some(y) = inner {
+        changed |= eg.union(nid, y);
+    }
+    if let Some(v) = eg.class_const(x) {
+        if !v.is_nan() {
+            let c = eg.add(ENode::Const(compute.round(-v).to_bits()));
+            changed |= eg.union(nid, c);
+        }
+    }
+    changed
+}
+
+/// The rewrites of one node: abs and relu are idempotent, abs(neg(y)) is abs(y), and a constant folds.
+fn rule_abs_relu(eg: &mut EGraph, nid: Id, (op, x): (UnaryOp, Id), compute: Compute) -> bool {
+    let mut changed = false;
+    // abs(abs(y)) -> abs(y) ; relu(relu(y)) -> relu(y): idempotent.
+    // abs(neg(y)) -> abs(y): |-y| == |y| bit-exactly (abs clears the
+    // sign bit either way; NaN payload untouched). relu(neg) is NOT
+    // an identity — do not generalize.
+    let xc = eg.find(x);
+    let inner = eg.class_nodes.get(&xc).and_then(|ns| {
+        ns.iter().find_map(|n| match n {
+            ENode::Unary(i, y) if *i == op => Some((op, *y)),
+            ENode::Unary(UnaryOp::Neg, y) if op == UnaryOp::Abs => Some((UnaryOp::Abs, *y)),
+            _ => None,
+        })
+    });
+    if let Some((outer, y)) = inner {
+        let collapsed = eg.add(ENode::Unary(outer, y));
+        changed |= eg.union(nid, collapsed);
+    }
+    if let Some(v) = eg.class_const(x) {
+        if let Some(r) = eval_unary(op, v) {
+            let c = eg.add(ENode::Const(compute.round(r).to_bits()));
+            changed |= eg.union(nid, c);
+        }
+    }
+    changed
+}
+
 /// One rewrite pass: recognize equivalent forms and `union` them in. Returns
 /// whether anything merged.
 fn rules(eg: &mut EGraph, compute: Compute) -> bool {
@@ -476,133 +626,13 @@ fn rules(eg: &mut EGraph, compute: Compute) -> bool {
     for node in snapshot {
         let nid = eg.add(node.clone());
         match node {
-            ENode::Add(a, b) => {
-                // x + (-0) -> x: bit-exact for EVERY x ((+0)+(-0) = +0,
-                // (-0)+(-0) = -0). x + (+0) is NOT an identity: (-0)+(+0) = +0
-                // under round-to-nearest, but the passthrough would keep -0.
-                // Gate by BITS — `== Some(0.0)` would match -0.0 too.
-                let neg_zero = Some((-0.0f64).to_bits());
-                if eg.class_const(b).map(f64::to_bits) == neg_zero {
-                    changed |= eg.union(nid, a);
-                }
-                if eg.class_const(a).map(f64::to_bits) == neg_zero {
-                    changed |= eg.union(nid, b);
-                }
-                if let (Some(x), Some(y)) = (eg.class_const(a), eg.class_const(b)) {
-                    if !x.is_nan() && !y.is_nan() {
-                        let c = eg.add(ENode::Const(compute.round(x + y).to_bits()));
-                        changed |= eg.union(nid, c);
-                    }
-                }
-            }
-            ENode::Sub(a, b) => {
-                // x - (+0) -> x: bit-exact for EVERY x ((-0)-(+0) = -0,
-                // (+0)-(+0) = +0). x - (-0) is NOT: (-0)-(-0) = +0, but the
-                // passthrough would keep -0. Gate by bits.
-                if eg.class_const(b).map(f64::to_bits) == Some(0.0f64.to_bits()) {
-                    changed |= eg.union(nid, a);
-                }
-                if let (Some(x), Some(y)) = (eg.class_const(a), eg.class_const(b)) {
-                    if !x.is_nan() && !y.is_nan() {
-                        let c = eg.add(ENode::Const(compute.round(x - y).to_bits()));
-                        changed |= eg.union(nid, c);
-                    }
-                }
-            }
-            ENode::Mul(a, b) => {
-                if eg.class_const(b) == Some(1.0) {
-                    changed |= eg.union(nid, a);
-                }
-                if eg.class_const(a) == Some(1.0) {
-                    changed |= eg.union(nid, b);
-                }
-                // NOTE: `x * 0 -> 0` is deliberately ABSENT — it is not
-                // value-preserving (NaN*0 = NaN, Inf*0 = NaN, and -x*0 = -0);
-                // folding it would silently change the bits a kernel computes.
-                // Two-const products fold below (0*0 included, exactly).
-                if let (Some(x), Some(y)) = (eg.class_const(a), eg.class_const(b)) {
-                    if !x.is_nan() && !y.is_nan() {
-                        let c = eg.add(ENode::Const(compute.round(x * y).to_bits()));
-                        changed |= eg.union(nid, c);
-                    }
-                }
-            }
-            ENode::Div(a, b) => {
-                if eg.class_const(b) == Some(1.0) {
-                    changed |= eg.union(nid, a);
-                }
-                // x / 2^k  ->  x * 2^-k: bit-exact (an exact power-of-two
-                // reciprocal makes the true product equal the true quotient, so
-                // both round identically — incl. NaN/Inf/±0 propagation), and
-                // device FDIV is ~4x an FMUL (weights 8 vs 2 drive extraction).
-                if let Some(c) = eg.class_const(b) {
-                    // Gated on the reciprocal being EXACT at the compute
-                    // precision, not rounded to it. This introduces a new
-                    // constant rather than folding an existing one, and
-                    // rounding could turn an exact reciprocal into something
-                    // else entirely: `2^-200` is exact in f64 and flushes to
-                    // zero in f32, which would rewrite `x / 2^200` into
-                    // `x * 0`. Skipping the rewrite where it is not exact costs
-                    // one division and cannot be wrong.
-                    if let Some(r) = exact_pow2_recip(c) {
-                        if compute.round(r) == r {
-                            let rc = eg.add(ENode::Const(r.to_bits()));
-                            let m = eg.add(ENode::Mul(a, rc));
-                            changed |= eg.union(nid, m);
-                        }
-                    }
-                }
-                if let (Some(x), Some(y)) = (eg.class_const(a), eg.class_const(b)) {
-                    if y != 0.0 && !x.is_nan() && !y.is_nan() {
-                        let c = eg.add(ENode::Const(compute.round(x / y).to_bits()));
-                        changed |= eg.union(nid, c);
-                    }
-                }
-            }
-            ENode::Unary(UnaryOp::Neg, x) => {
-                // neg(neg(y)) -> y
-                let xc = eg.find(x);
-                let inner = eg.class_nodes.get(&xc).and_then(|ns| {
-                    ns.iter().find_map(|n| match n {
-                        ENode::Unary(UnaryOp::Neg, y) => Some(*y),
-                        _ => None,
-                    })
-                });
-                if let Some(y) = inner {
-                    changed |= eg.union(nid, y);
-                }
-                if let Some(v) = eg.class_const(x) {
-                    if !v.is_nan() {
-                        let c = eg.add(ENode::Const(compute.round(-v).to_bits()));
-                        changed |= eg.union(nid, c);
-                    }
-                }
-            }
+            ENode::Add(a, b) => changed |= rule_add(eg, nid, (a, b), compute),
+            ENode::Sub(a, b) => changed |= rule_sub(eg, nid, (a, b), compute),
+            ENode::Mul(a, b) => changed |= rule_mul(eg, nid, (a, b), compute),
+            ENode::Div(a, b) => changed |= rule_div(eg, nid, (a, b), compute),
+            ENode::Unary(UnaryOp::Neg, x) => changed |= rule_neg(eg, nid, x, compute),
             ENode::Unary(op @ (UnaryOp::Abs | UnaryOp::Relu), x) => {
-                // abs(abs(y)) -> abs(y) ; relu(relu(y)) -> relu(y): idempotent.
-                // abs(neg(y)) -> abs(y): |-y| == |y| bit-exactly (abs clears the
-                // sign bit either way; NaN payload untouched). relu(neg) is NOT
-                // an identity — do not generalize.
-                let xc = eg.find(x);
-                let inner = eg.class_nodes.get(&xc).and_then(|ns| {
-                    ns.iter().find_map(|n| match n {
-                        ENode::Unary(i, y) if *i == op => Some((op, *y)),
-                        ENode::Unary(UnaryOp::Neg, y) if op == UnaryOp::Abs => {
-                            Some((UnaryOp::Abs, *y))
-                        }
-                        _ => None,
-                    })
-                });
-                if let Some((outer, y)) = inner {
-                    let collapsed = eg.add(ENode::Unary(outer, y));
-                    changed |= eg.union(nid, collapsed);
-                }
-                if let Some(v) = eg.class_const(x) {
-                    if let Some(r) = eval_unary(op, v) {
-                        let c = eg.add(ENode::Const(compute.round(r).to_bits()));
-                        changed |= eg.union(nid, c);
-                    }
-                }
+                changed |= rule_abs_relu(eg, nid, (op, x), compute);
             }
             ENode::Binary(op, a, b) => {
                 // max(x, x) = x ; min(x, x) = x. STRICTLY Max/Min — never the
@@ -1059,6 +1089,46 @@ fn kcands_equal(a: &[KCand], b: &[KCand]) -> bool {
             .all(|(x, y)| x.cost == y.cost && x.expr == y.expr)
 }
 
+/// Append to `merged` every form of e-node `n` built from the forms its children have in `table`; none when a child
+/// has no form yet.
+fn push_node_candidates(
+    eg: &EGraph,
+    table: &HashMap<Id, Vec<KCand>>,
+    n: &ENode,
+    merged: &mut Vec<KCand>,
+) {
+    let kids: Vec<Id> = children(n).iter().map(|&id| eg.find_imm(id)).collect();
+    // Every child must already have at least one form this round; a
+    // not-yet-populated child (or a cyclic self-reference on the
+    // first pass) simply defers this e-node to a later iteration.
+    let mut lists: Vec<Vec<KCand>> = Vec::with_capacity(kids.len());
+    let mut ready = true;
+    for &kid in &kids {
+        match table.get(&kid) {
+            Some(l) if !l.is_empty() => lists.push(l.clone()),
+            _ => {
+                ready = false;
+                break;
+            }
+        }
+    }
+    if !ready {
+        return;
+    }
+    for combo in cartesian(&lists) {
+        let mut cost = weight(n);
+        let mut child_exprs = Vec::with_capacity(combo.len());
+        for cand in &combo {
+            cost = cost.saturating_add(cand.cost);
+            child_exprs.push(cand.expr.clone());
+        }
+        merged.push(KCand {
+            cost,
+            expr: reconstruct(n, child_exprs),
+        });
+    }
+}
+
 /// Bottom-up bounded k-best table over the saturated e-graph: for every e-class,
 /// the ≤ `k` lowest-cost, structurally-distinct reconstructed forms, cheapest
 /// first. Relaxed to a fixpoint (a class's list only ever gains a cheaper /
@@ -1083,36 +1153,7 @@ fn kbest_table(eg: &EGraph, k: usize) -> HashMap<Id, Vec<KCand>> {
             let mut merged: Vec<KCand> = table.get(&c).cloned().unwrap_or_default();
             let before = merged.clone();
             for n in nodes {
-                let kids: Vec<Id> = children(n).iter().map(|&id| eg.find_imm(id)).collect();
-                // Every child must already have at least one form this round; a
-                // not-yet-populated child (or a cyclic self-reference on the
-                // first pass) simply defers this e-node to a later iteration.
-                let mut lists: Vec<Vec<KCand>> = Vec::with_capacity(kids.len());
-                let mut ready = true;
-                for &kid in &kids {
-                    match table.get(&kid) {
-                        Some(l) if !l.is_empty() => lists.push(l.clone()),
-                        _ => {
-                            ready = false;
-                            break;
-                        }
-                    }
-                }
-                if !ready {
-                    continue;
-                }
-                for combo in cartesian(&lists) {
-                    let mut cost = weight(n);
-                    let mut child_exprs = Vec::with_capacity(combo.len());
-                    for cand in &combo {
-                        cost = cost.saturating_add(cand.cost);
-                        child_exprs.push(cand.expr.clone());
-                    }
-                    merged.push(KCand {
-                        cost,
-                        expr: reconstruct(n, child_exprs),
-                    });
-                }
+                push_node_candidates(eg, &table, n, &mut merged);
             }
             // Cheapest first, deterministic tie-break, structurally distinct,
             // capped at k.

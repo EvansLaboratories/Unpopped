@@ -4,15 +4,18 @@
 
 mod branches;
 mod calls;
+mod combine;
 mod custom;
 mod exits;
 mod expr;
 mod floats;
+mod folds;
 mod inline;
 mod loops;
 mod memory;
 mod phases;
 mod reverse;
+mod reverse_lanes;
 
 pub use calls::{forward_module, forward_module_with};
 pub use custom::CustomDerivative;
@@ -21,7 +24,8 @@ pub use reverse::{reverse, reverse_bounded};
 
 use std::fmt;
 
-use unpopped::ir::{ReduceOp, ScalarExpr};
+use unpopped::exec::Scope;
+use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use unpopped::kernel::{
     Block, BufferRole, CollectiveKind, KernelError, KernelFn, LocalDecl, Module, Param, ParamKind,
     Place, Stmt, check_kernel,
@@ -302,10 +306,7 @@ impl Tangents {
             Stmt::MaskedStore { place, value, mask } => {
                 self.store(place, value, Some(mask), out)?;
             }
-            Stmt::Collective {
-                kind: CollectiveKind::Reduce(ReduceOp::Sum),
-                ..
-            } => self.sum_reduction(s, out)?,
+            Stmt::Collective { .. } => return self.collective_statement(s, body, out),
             // These are replaced by their derivative rather than preceded by it.
             Stmt::If { .. }
             | Stmt::For { .. }
@@ -363,8 +364,10 @@ impl Tangents {
         Ok(s)
     }
 
-    /// The sum of the tangents: the derivative of a sum reduction over the same group.
-    fn sum_reduction(&self, s: &Stmt, out: &mut Vec<Stmt>) -> Result<(), AutodiffError> {
+    /// The same collective over the tangents. A sum reduction, a sum scan (inclusive or exclusive), a broadcast and a
+    /// shuffle each give a lane a sum or a copy of values the lanes contributed, so a result is linear in them: its
+    /// tangent is that sum or copy of their tangents. The lane operand of a broadcast or a shuffle is not differentiated.
+    fn linear_collective(&self, s: &Stmt, out: &mut Vec<Stmt>) -> Result<(), AutodiffError> {
         let mut tangent = s.clone();
         let Stmt::Collective { value, result, .. } = &mut tangent else {
             return Ok(());
@@ -376,6 +379,82 @@ impl Tangents {
         *result = d;
         out.push(tangent);
         Ok(())
+    }
+
+    /// The tangent of a maximum or minimum reduction, which follows the oracle's rule that the first lane holding the
+    /// extreme wins a tie. After the reduction (so `result` is set) an exclusive scan of the same fold gives each lane the
+    /// extreme of the lanes before it; a lane is the winner when its value equals the result and the lanes before it are
+    /// strictly worse. The tangent is the sum reduction of the winner's tangent and zero from every other lane. A NaN lane
+    /// makes the result NaN and no lane the winner, so its tangent is zero.
+    fn extreme_collective(
+        &self,
+        op: ReduceOp,
+        value: &ScalarExpr,
+        (result, scope): (u32, Scope),
+        body: &mut Body<'_, '_>,
+        out: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
+        let Some(d) = self.local(result) else {
+            return Ok(());
+        };
+        let elem = body.locals[result as usize].elem;
+        let mut fresh = |elem: ElementKind| {
+            body.locals.push(LocalDecl::scalar(elem));
+            (body.locals.len() - 1) as u32
+        };
+        let before = fresh(elem);
+        let kept = fresh(elem);
+        out.push(Stmt::Collective {
+            kind: CollectiveKind::Scan {
+                op,
+                exclusive: true,
+            },
+            value: value.clone(),
+            result: before,
+            scope,
+        });
+        out.push(Stmt::Let {
+            local: kept,
+            init: self.winner_tangent(op, value, (result, before), elem)?,
+        });
+        out.push(Stmt::Collective {
+            kind: CollectiveKind::Reduce(ReduceOp::Sum),
+            value: ScalarExpr::Local(kept),
+            result: d,
+            scope,
+        });
+        Ok(())
+    }
+
+    /// The tangent of the lane's own value where it is the winner (equal to the result, the lanes before it `before`
+    /// strictly worse), and zero elsewhere.
+    fn winner_tangent(
+        &self,
+        op: ReduceOp,
+        value: &ScalarExpr,
+        (result, before): (u32, u32),
+        elem: ElementKind,
+    ) -> Result<ScalarExpr, AutodiffError> {
+        let worse = if op == ReduceOp::Max {
+            BinaryOp::CmpLt
+        } else {
+            BinaryOp::CmpGt
+        };
+        let compare = |op: BinaryOp, a: &ScalarExpr, b: &ScalarExpr| {
+            ScalarExpr::Binary(op, Box::new(a.clone()), Box::new(b.clone()))
+        };
+        let result_value = ScalarExpr::Local(result);
+        let zero = self.constant(0.0, elem);
+        let strictly_worse_before = ScalarExpr::Select(
+            Box::new(compare(worse, &ScalarExpr::Local(before), &result_value)),
+            Box::new(self.or_zero(value)?),
+            Box::new(zero.clone()),
+        );
+        Ok(ScalarExpr::Select(
+            Box::new(compare(BinaryOp::CmpEq, value, &result_value)),
+            Box::new(strictly_worse_before),
+            Box::new(zero),
+        ))
     }
 
     fn local(&self, local: u32) -> Option<u32> {

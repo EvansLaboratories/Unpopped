@@ -430,7 +430,7 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// [`Self::compound`] where the caller says whether the target is a `bool`.
-    fn compound_as(
+    pub(super) fn compound_as(
         &self,
         target: Typed,
         op: &str,

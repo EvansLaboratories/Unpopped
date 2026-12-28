@@ -31,7 +31,7 @@ use crate::ir::{BinaryOp, ScalarExpr};
 use crate::kernel::{
     AccessMark, AtomicOp, BarrierKind, Block, BufferRole, CallArg, GroupField, GroupKind,
     KernelError, KernelFn, LocalGroup, MemoryOrder, Param, ParamKind, Place, PrintPart, SpecValue,
-    Stmt,
+    Stmt, StructField,
 };
 use crate::kernel_extern::ExternSig;
 use crate::types::{self, Ty};
@@ -341,7 +341,20 @@ fn check_alloc_layout(
     if let Err(why) = check_layout_offsets(&l.layout, n) {
         return bad(why);
     }
-    let Some(sw) = l.swizzle else { return Ok(()) };
+    match l.swizzle {
+        Some(sw) => check_alloc_swizzle(a, alloc, sw, n),
+        None => Ok(()),
+    }
+}
+
+/// The swizzle rules of [`check_alloc_layout`], for an allocation of `n` elements.
+fn check_alloc_swizzle(
+    a: &crate::exec::AllocDecl,
+    alloc: u32,
+    sw: unpopped_vocab::layout_algebra::Swizzle,
+    n: u32,
+) -> Result<(), KernelError> {
+    let bad = |why: &'static str| Err(KernelError::AllocLayout { alloc, why });
     // swizzle rules: the element width must not be above the swizzle base, the period must divide the extent, and the base
     // address must be a multiple of the period (the pattern is anchored at address zero)
     let width = u32::try_from(types::elem_size(a.elem)).unwrap_or(0);
@@ -855,6 +868,13 @@ fn check_sync_stmt(
             }
         }
         Stmt::Collective { .. } => collective::check_collective(k, st, sc, declared_here)?,
+        // no control rule: reading the active lanes under a divergent branch is its purpose
+        Stmt::ActiveMask { result } => {
+            if k.launch.is_none() {
+                return Err(KernelError::ExecWithoutLaunch);
+            }
+            declare(k, *result, Ty::Scalar(ElementKind::U32), sc, declared_here)?;
+        }
         Stmt::MaskedSync { members } => participants::check_masked_sync(k, members, sc)?,
         Stmt::MaskedCollective { .. } => {
             participants::check_masked_collective(k, st, sc, declared_here)?;
@@ -871,6 +891,7 @@ fn check_sync_stmt(
         | Stmt::TileShape { .. }
         | Stmt::TileStore { .. } => tile::check_tile(k, st, sc)?,
         Stmt::Wgmma { .. } => wgmma::check_wgmma(k, st, sc)?,
+        Stmt::WgmmaSparse { .. } => wgmma::check_wgmma_sparse(k, st, sc)?,
         Stmt::WgmmaFence | Stmt::WgmmaCommit | Stmt::WgmmaWait { .. } => {}
         Stmt::GridDepWait | Stmt::GridDepLaunchDependents => {}
         Stmt::Tcgen05Mma { .. }
@@ -907,6 +928,7 @@ fn check_sync_stmt(
         }
         Stmt::CopyBulk { .. } => mbar::check_copy_bulk(k, st, sc)?,
         Stmt::PrefetchBulk { .. } => mbar::check_prefetch_bulk(k, st, sc)?,
+        Stmt::Prefetch { .. } => mbar::check_prefetch(k, st, sc)?,
         Stmt::CopyBulkMulticast { .. } => mbar::check_copy_bulk_multicast(k, st, sc)?,
         Stmt::MbarCluster { .. } => mbar::check_mbar_cluster(k, st, sc)?,
         Stmt::CopyUnpack { .. } => mbar::check_copy_unpack(k, st, sc)?,
@@ -1140,6 +1162,28 @@ fn check_group_arg(
     Ok(())
 }
 
+/// Scalar values passed for the struct parameter `i` with these `fields`.
+fn check_struct_arg(
+    k: &KernelFn,
+    i: usize,
+    (vals, fields): (&[ScalarExpr], &[StructField]),
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let bad = |what| Err(KernelError::CallArgMismatch { arg: i, what });
+    if fields.iter().any(|f| f.pointer.is_some()) {
+        return bad("a struct with a pointer field takes a group, not scalar values");
+    }
+    if vals.len() != fields.len() {
+        return bad("a struct argument with a different number of fields than its parameter");
+    }
+    for (e, f) in vals.iter().zip(fields) {
+        if check_expr(k, e, sc)? != Ty::Scalar(f.ty) {
+            return bad("a struct field of a different type than its parameter's field");
+        }
+    }
+    Ok(())
+}
+
 /// One argument against the parameter in its position.
 fn check_call_arg(
     k: &KernelFn,
@@ -1173,20 +1217,7 @@ fn check_call_arg(
             alloc_fits((*elem, *role, *rank), (d.elem, d.space)).map_or(Ok(()), bad)
         }
         (CallArg::Struct(vals), ParamKind::Struct { fields }) => {
-            if fields.iter().any(|f| f.pointer.is_some()) {
-                return bad("a struct with a pointer field takes a group, not scalar values");
-            }
-            if vals.len() != fields.len() {
-                return bad(
-                    "a struct argument with a different number of fields than its parameter",
-                );
-            }
-            for (e, f) in vals.iter().zip(fields) {
-                if check_expr(k, e, sc)? != Ty::Scalar(f.ty) {
-                    return bad("a struct field of a different type than its parameter's field");
-                }
-            }
-            Ok(())
+            check_struct_arg(k, i, (vals, fields), sc)
         }
         (
             CallArg::Ptr(l),
@@ -1394,11 +1425,13 @@ fn check_stmt(
         | Stmt::Fence { .. }
         | Stmt::ProxyFence { .. }
         | Stmt::Collective { .. }
+        | Stmt::ActiveMask { .. }
         | Stmt::MaskedSync { .. }
         | Stmt::MaskedCollective { .. }
         | Stmt::CollectiveTuple { .. }
         | Stmt::Mma { .. }
         | Stmt::Wgmma { .. }
+        | Stmt::WgmmaSparse { .. }
         | Stmt::WgmmaFence
         | Stmt::WgmmaCommit
         | Stmt::WgmmaWait { .. }
@@ -1439,6 +1472,7 @@ fn check_stmt(
         | Stmt::TileStore { .. }
         | Stmt::CopyBulk { .. }
         | Stmt::PrefetchBulk { .. }
+        | Stmt::Prefetch { .. }
         | Stmt::CopyBulkMulticast { .. }
         | Stmt::MbarCluster { .. }
         | Stmt::CopyUnpack { .. }

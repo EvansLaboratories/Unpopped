@@ -9,8 +9,14 @@ use super::pointer::{PtrVal, byte_size};
 use super::{Fixed, R, Sym, Walker, int_range, text};
 use tree_sitter::Node;
 use unpopped::ir::{BinaryOp, ScalarExpr};
-use unpopped::kernel::Stmt;
+use unpopped::kernel::{Place, Stmt};
 use unpopped_vocab::ElementKind as E;
+
+/// Where a `memcpy` between scalar locals writes.
+enum Target {
+    Local(u32),
+    Alloc(u32),
+}
 
 impl<'s, 't> Walker<'s, 't> {
     /// `memcpy(&x, src, n);` as a statement. `None` if the callee is not `memcpy`.
@@ -84,10 +90,16 @@ impl<'s, 't> Walker<'s, 't> {
         else {
             return Ok(false);
         };
-        let Some(Sym::Scalar(local, ty, Fixed::No)) = self.lookup(to) else {
-            return Ok(false);
+        // a local whose address is taken lives in a one-element allocation, at either end
+        let (target, ty) = match self.lookup(to) {
+            Some(Sym::Scalar(local, ty, Fixed::No)) if !self.bools.locals.contains(&local) => {
+                (Target::Local(local), ty)
+            }
+            Some(Sym::VecAlloc(alloc, ty, 1)) if !self.bools.allocs.contains(&alloc) => {
+                (Target::Alloc(alloc), ty)
+            }
+            _ => return Ok(false),
         };
-        // a local whose address is taken lives in a one-element allocation
         let (read, of) = match self.lookup(from) {
             Some(Sym::Scalar(source, of, _)) => (ScalarExpr::Local(source), of),
             Some(Sym::VecAlloc(alloc, of, 1)) if !self.bools.allocs.contains(&alloc) => {
@@ -96,10 +108,10 @@ impl<'s, 't> Walker<'s, 't> {
             _ => return Ok(false),
         };
         let bytes = byte_size(ty).filter(|b| byte_size(of) == Some(*b));
-        let (Some(bytes), false) = (bytes, self.bools.locals.contains(&local)) else {
+        let Some(bytes) = bytes else {
             return Ok(false);
         };
-        let stated = text(size, self.src).split_whitespace().collect::<String>();
+        let stated = self.stated_size(size);
         if !self.memcpy_size_ok(&stated, to, dst, bytes)
             && !self.memcpy_size_ok(&stated, from, src, bytes)
         {
@@ -117,7 +129,17 @@ impl<'s, 't> Walker<'s, 't> {
             ScalarExpr::Bitcast(Box::new(read), ty)
         };
         self.flush(out);
-        out.push(Stmt::Assign { local, value });
+        out.push(match target {
+            Target::Local(local) => Stmt::Assign { local, value },
+            Target::Alloc(alloc) => Stmt::Store {
+                place: Place::AllocRaw {
+                    alloc,
+                    byte_offset: ScalarExpr::ConstInt(0, E::I64),
+                    elem: ty,
+                },
+                value,
+            },
+        });
         Ok(true)
     }
 
@@ -131,6 +153,17 @@ impl<'s, 't> Walker<'s, 't> {
         .flatten()
         .filter(|a| a.kind() == "identifier")
         .map(|a| text(a, self.src))
+    }
+
+    /// The size argument as written, without spaces; `sizeof x` is written `sizeof(x)`.
+    fn stated_size(&self, size: Node<'_>) -> String {
+        let bare = |n: Node<'_>| text(n, self.src).split_whitespace().collect::<String>();
+        match size.child_by_field_name("value") {
+            Some(v) if size.kind() == "sizeof_expression" && v.kind() == "identifier" => {
+                format!("sizeof({})", bare(v))
+            }
+            _ => bare(size),
+        }
     }
 
     /// Whether the stated byte count is `sizeof` of the target (by name or by the written operand) or its literal size.
@@ -179,7 +212,7 @@ impl<'s, 't> Walker<'s, 't> {
                 format!("a `memcpy` into `{name}`, whose size is unknown"),
             );
         };
-        let stated = text(size, self.src).split_whitespace().collect::<String>();
+        let stated = self.stated_size(size);
         let ok = self.memcpy_size_ok(&stated, name, dst, bytes);
         if !ok {
             return self.not_yet(

@@ -77,6 +77,8 @@ const MAP_COPY_FENCE_REFUSAL: &str =
 /// Why the interpreter does not run a copy into tensor memory (ROADMAP U86).
 const RAW_DESCRIPTOR_REFUSAL: &str =
     "MmaRawDescriptor (a matrix multiply given descriptor words): only an NVIDIA emitter lowers it";
+const WGMMA_SPARSE_REFUSAL: &str =
+    "WgmmaSparse (wgmma.mma_async.sp): only an NVIDIA emitter lowers it";
 const CP_REFUSAL: &str = "Tcgen05Cp (tcgen05.cp): only an NVIDIA emitter lowers it";
 /// Why the interpreter does not run a commit that signals other blocks of a cluster (ROADMAP U95).
 const COMMIT_MULTICAST_REFUSAL: &str =
@@ -627,6 +629,7 @@ impl<'a> Machine<'a> {
             | Stmt::Trap
             | Stmt::Sleep { .. }
             | Stmt::ReadCounter { .. }
+            | Stmt::ActiveMask { .. }
             | Stmt::StreamKShare { .. }
             | Stmt::WorkRequest { .. }
             | Stmt::GridRegisters { .. }
@@ -635,6 +638,7 @@ impl<'a> Machine<'a> {
             | Stmt::OuterAccumulate { .. }
             | Stmt::ScheduleHint { .. }
             | Stmt::PrefetchBulk { .. }
+            | Stmt::Prefetch { .. }
             | Stmt::RegisterBudget { .. }
             | Stmt::Fence { .. } => {
                 self.exec_simple(st)?;
@@ -736,6 +740,9 @@ impl<'a> Machine<'a> {
             }
             Stmt::MmaRawDescriptor { .. } => {
                 return Err(KernelTrap::Unsupported(RAW_DESCRIPTOR_REFUSAL));
+            }
+            Stmt::WgmmaSparse { .. } => {
+                return Err(KernelTrap::Unsupported(WGMMA_SPARSE_REFUSAL));
             }
             Stmt::Tcgen05Mma { .. }
             | Stmt::Tcgen05Commit { .. }
@@ -963,6 +970,11 @@ impl<'a> Machine<'a> {
                 }
             }
             Stmt::Trap => return Err(KernelTrap::DeviceTrap),
+            Stmt::ActiveMask { .. } => {
+                return Err(KernelTrap::Unsupported(
+                    "Stmt::ActiveMask is lowered only by an NVIDIA emitter",
+                ));
+            }
             Stmt::ReadCounter { .. } => {
                 return Err(KernelTrap::Unsupported(
                     "Stmt::ReadCounter is lowered only by an NVIDIA emitter",
@@ -995,8 +1007,10 @@ impl<'a> Machine<'a> {
             // a scheduling hint has no meaning: nothing to do (ROADMAP U55)
             // neither has a value: a hint, and a register budget no result depends on
             // a prefetch is a hint: it fills no cache here and faults on nothing
-            Stmt::ScheduleHint { .. } | Stmt::PrefetchBulk { .. } | Stmt::RegisterBudget { .. } => {
-            }
+            Stmt::ScheduleHint { .. }
+            | Stmt::PrefetchBulk { .. }
+            | Stmt::Prefetch { .. }
+            | Stmt::RegisterBudget { .. } => {}
             Stmt::CopyAsync {
                 dst,
                 src,
@@ -1072,6 +1086,9 @@ impl<'a> Machine<'a> {
             }
             Stmt::MmaRawDescriptor { .. } => {
                 return Err(KernelTrap::Unsupported(RAW_DESCRIPTOR_REFUSAL));
+            }
+            Stmt::WgmmaSparse { .. } => {
+                return Err(KernelTrap::Unsupported(WGMMA_SPARSE_REFUSAL));
             }
             Stmt::Tcgen05Alloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, true)?,
             Stmt::Tcgen05Dealloc { d, ncols } => self.tcgen05_alloc(*d, *ncols, false)?,
@@ -2474,23 +2491,44 @@ impl<'a> Machine<'a> {
             }
             _ => {}
         }
-        let width = lane_width(elem)?;
-        let n = usize::from(lanes);
-        let mask = u128::MAX >> (128 - width);
-        let mut words = [0u128; 16];
-        if let Some((alloc, index)) = self.element_of_alloc(place) {
-            self.require_flat(alloc)?;
-            let at = self.alloc_index(alloc, index)?;
-            if at % n != 0 {
-                return Err(KernelTrap::UnalignedVectorAccess { lanes });
-            }
-            for (j, word) in words[..n].iter_mut().enumerate() {
-                let i = ScalarExpr::ConstInt((at + j) as i128, ElementKind::I64);
-                let raw = Self::element_bits(self.alloc_load(alloc, &i)?, elem)?;
-                *word = raw & mask;
-            }
-            return self.packed_val(&words[..n], elem);
+        let mask = u128::MAX >> (128 - lane_width(elem)?);
+        match self.element_of_alloc(place) {
+            Some(at) => self.load_packed_alloc(at, (elem, lanes), mask),
+            None => self.load_packed_buffer(place, (elem, lanes), mask),
         }
+    }
+
+    /// [`Self::load_packed`] of an allocation element.
+    fn load_packed_alloc(
+        &mut self,
+        (alloc, index): (u32, &ScalarExpr),
+        (elem, lanes): (ElementKind, u8),
+        mask: u128,
+    ) -> Result<Val, KernelTrap> {
+        let n = usize::from(lanes);
+        let mut words = [0u128; 16];
+        self.require_flat(alloc)?;
+        let at = self.alloc_index(alloc, index)?;
+        if at % n != 0 {
+            return Err(KernelTrap::UnalignedVectorAccess { lanes });
+        }
+        for (j, word) in words[..n].iter_mut().enumerate() {
+            let i = ScalarExpr::ConstInt((at + j) as i128, ElementKind::I64);
+            let raw = Self::element_bits(self.alloc_load(alloc, &i)?, elem)?;
+            *word = raw & mask;
+        }
+        self.packed_val(&words[..n], elem)
+    }
+
+    /// [`Self::load_packed`] of a buffer parameter.
+    fn load_packed_buffer(
+        &mut self,
+        place: &Place,
+        (elem, lanes): (ElementKind, u8),
+        mask: u128,
+    ) -> Result<Val, KernelTrap> {
+        let n = usize::from(lanes);
+        let mut words = [0u128; 16];
         let (b, off) = self.offset(place)?;
         if off % n != 0 {
             return Err(KernelTrap::UnalignedVectorAccess { lanes });
@@ -2787,6 +2825,61 @@ fn wide_atomic_bits(
     })
 }
 
+/// An atomic read-modify-write of an integer element: `old` as `t`, `new` as `new_ty`, the result wrapped to `t`.
+fn int_atomic(
+    op: AtomicOp,
+    (t, new_ty): (ElementKind, ElementKind),
+    old: u128,
+    new: u128,
+) -> Result<Val, KernelTrap> {
+    let (a, b) = (raw_to_i128(old, t), raw_to_i128(new, new_ty));
+    Ok(int_val(
+        match op {
+            AtomicOp::Add => wrap(t, a + b),
+            AtomicOp::Max => a.max(b),
+            AtomicOp::Min => a.min(b),
+            AtomicOp::And => a & b,
+            AtomicOp::Or => a | b,
+            AtomicOp::Xor => a ^ b,
+            AtomicOp::Exchange => b,
+            AtomicOp::AddFtz => {
+                return Err(KernelTrap::Unsupported("an AddFtz of integers"));
+            }
+            AtomicOp::Inc => {
+                if a >= b {
+                    0
+                } else {
+                    a + 1
+                }
+            }
+            AtomicOp::Dec => {
+                if a == 0 || a > b {
+                    b
+                } else {
+                    a - 1
+                }
+            }
+        },
+        t,
+    ))
+}
+
+/// The sum of two `f32` bit patterns with subnormal operands and result flushed to a signed zero.
+fn add_ftz_f32(old: u128, new: u128) -> Val {
+    let flush = |v: f32| {
+        if v.is_subnormal() {
+            0.0f32.copysign(v)
+        } else {
+            v
+        }
+    };
+    let of = |b: u128| flush(f32::from_bits(b as u32));
+    Val::Raw(
+        u128::from(flush(of(old) + of(new)).to_bits()),
+        ElementKind::F32,
+    )
+}
+
 /// `old (op) new` at the element type `t`, from the raw bits of both. Integers: `Add` wraps,
 /// `Max`/`Min` select, `And`/`Or`/`Xor` are the bitwise operations, `Exchange` takes the new value.
 /// `F16`/`Bf16` `Add`: the exact sum, rounded once to the element (ROADMAP U12b); `Exchange` moves the bits.
@@ -2819,17 +2912,7 @@ pub(super) fn atomic_apply(
             let sum = f32::from_bits(old as u32) + f32::from_bits(new as u32);
             Ok(Val::Raw(u128::from(sum.to_bits()), t))
         }
-        (ElementKind::F32, AtomicOp::AddFtz) => {
-            let flush = |v: f32| {
-                if v.is_subnormal() {
-                    0.0f32.copysign(v)
-                } else {
-                    v
-                }
-            };
-            let of = |b: u128| flush(f32::from_bits(b as u32));
-            Ok(Val::Raw(u128::from(flush(of(old) + of(new)).to_bits()), t))
-        }
+        (ElementKind::F32, AtomicOp::AddFtz) => Ok(add_ftz_f32(old, new)),
         (ElementKind::F64, AtomicOp::Add) => {
             let sum = f64::from_bits(old as u64) + f64::from_bits(new as u64);
             Ok(Val::Raw(u128::from(sum.to_bits()), t))
@@ -2838,38 +2921,7 @@ pub(super) fn atomic_apply(
             ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16,
             AtomicOp::Max | AtomicOp::Min,
         ) => Ok(Val::Raw(float_extremum(op, t, old, new), t)),
-        _ if types::int_range(t).is_some() => {
-            let (a, b) = (raw_to_i128(old, t), raw_to_i128(new, new_ty));
-            Ok(int_val(
-                match op {
-                    AtomicOp::Add => wrap(t, a + b),
-                    AtomicOp::Max => a.max(b),
-                    AtomicOp::Min => a.min(b),
-                    AtomicOp::And => a & b,
-                    AtomicOp::Or => a | b,
-                    AtomicOp::Xor => a ^ b,
-                    AtomicOp::Exchange => b,
-                    AtomicOp::AddFtz => {
-                        return Err(KernelTrap::Unsupported("an AddFtz of integers"));
-                    }
-                    AtomicOp::Inc => {
-                        if a >= b {
-                            0
-                        } else {
-                            a + 1
-                        }
-                    }
-                    AtomicOp::Dec => {
-                        if a == 0 || a > b {
-                            b
-                        } else {
-                            a - 1
-                        }
-                    }
-                },
-                t,
-            ))
-        }
+        _ if types::int_range(t).is_some() => int_atomic(op, (t, new_ty), old, new),
         _ => Err(KernelTrap::Unsupported("an atomic outside the v1 form")),
     }
 }

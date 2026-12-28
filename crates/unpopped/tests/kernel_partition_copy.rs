@@ -77,8 +77,8 @@ fn body() -> Vec<Stmt> {
     body
 }
 
-#[test]
-fn each_thread_moves_its_partition() {
+/// Run the copy. `as_source` reads the destination through the source's layout (the mutant).
+fn copied(as_source: bool) -> Vec<i32> {
     // the source holds a thread's two values 4 apart, the destination holds them side by side
     let copy = TiledCopy::exact(8, tv(4, 2, 1, 4), tv(4, 2, 2, 1)).expect("an exact fit");
     let row = Layout::col_major(IntTuple::ints([8])).expect("a layout");
@@ -99,10 +99,12 @@ fn each_thread_moves_its_partition() {
     .with_allocs(vec![shared("src"), shared("dst")]);
     // thread `t` starts at `t` in the source and at `2t` in the destination
     let double = ScalarExpr::Mul(Box::new(tid()), Box::new(c(2)));
-    k.views = vec![
-        ViewDecl::new("s", 0, src, tid()),
-        ViewDecl::new("d", 1, dst, double),
-    ];
+    let to = if as_source {
+        ViewDecl::new("d", 1, src.clone(), tid())
+    } else {
+        ViewDecl::new("d", 1, dst, double)
+    };
+    k.views = vec![ViewDecl::new("s", 0, src, tid()), to];
 
     let out = TypedBuffer::new(I32, vec![8], vec![1], vec![0; 32]);
     let mut args = [KernelArg::Buffer(out)];
@@ -110,12 +112,21 @@ fn each_thread_moves_its_partition() {
     let KernelArg::Buffer(b) = &args[0] else {
         unreachable!("a buffer")
     };
-    let got: Vec<i32> = b
-        .bytes
+    b.bytes
         .chunks(4)
         .map(|w| i32::from_le_bytes(w.try_into().expect("four bytes")))
-        .collect();
-    assert_eq!(got, [0, 4, 1, 5, 2, 6, 3, 7]);
+        .collect()
+}
+
+#[test]
+fn each_thread_moves_its_partition() {
+    let want = [0, 4, 1, 5, 2, 6, 3, 7];
+    assert_eq!(copied(false), want);
+    assert_ne!(
+        copied(true),
+        want,
+        "mutant: the source's layout on both sides"
+    );
 }
 
 #[test]

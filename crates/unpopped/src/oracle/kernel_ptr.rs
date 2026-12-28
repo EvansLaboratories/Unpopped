@@ -66,78 +66,113 @@ impl Machine<'_> {
         }
     }
 
+    /// A byte-offset view of a base: the offset must be a whole number of pointee elements.
+    fn byte_view_ptr(
+        &mut self,
+        local: u32,
+        base: &PtrBase,
+        byte_offset: &ScalarExpr,
+    ) -> Result<(PtrBase, i64), KernelTrap> {
+        Ok({
+            let bytes = self.ptr_int(byte_offset)?;
+            let size = self.pointee_size(local)?;
+            if bytes % size != 0 {
+                return Err(KernelTrap::MisalignedAccess {
+                    buffer: match base {
+                        PtrBase::Buffer(b) | PtrBase::Alloc(b) => *b,
+                        PtrBase::Peer { alloc, .. } => *alloc,
+                    },
+                    byte_offset: i128::from(bytes),
+                });
+            }
+            (*base, bytes / size)
+        })
+    }
+
+    /// One pointer of an entry pointer-array argument, by index.
+    fn array_arg_ptr(
+        &mut self,
+        array: &u32,
+        index: &ScalarExpr,
+    ) -> Result<(PtrBase, i64), KernelTrap> {
+        Ok({
+            let i = self.ptr_int(index)?;
+            if !self.bufmap.is_empty() {
+                return Err(KernelTrap::Unsupported(
+                    "a pointer array read inside a callee",
+                ));
+            }
+            let Some(KernelArg::PtrArray(v)) = self.args.get(self.dev_base() + *array as usize)
+            else {
+                return Err(KernelTrap::ArgMismatch(
+                    "a pointer array without its pointers",
+                ));
+            };
+            let (buffer, at) = usize::try_from(i)
+                .ok()
+                .and_then(|i| v.get(i))
+                .copied()
+                .ok_or(KernelTrap::Unsupported(
+                    "a pointer array index out of its length",
+                ))?;
+            (PtrBase::Buffer(buffer), at)
+        })
+    }
+
+    /// The same allocation on another block of the cluster, by rank.
+    fn peer_ptr(&mut self, from: &u32, rank: &ScalarExpr) -> Result<(PtrBase, i64), KernelTrap> {
+        Ok({
+            let (PtrBase::Alloc(alloc), at) = self.pointer(*from)? else {
+                return Err(KernelTrap::Unsupported(
+                    "a peer of a pointer that is not into a Shared allocation",
+                ));
+            };
+            let r = self.ptr_int(rank)?;
+            let rank = u32::try_from(r).map_err(|_| KernelTrap::ClusterRankOutOfRange {
+                rank: i128::from(r),
+            })?;
+            (PtrBase::Peer { alloc, rank }, at)
+        })
+    }
+
+    /// One element of a pointer array local to the kernel.
+    fn element_ptr(
+        &mut self,
+        array: &u32,
+        index: &ScalarExpr,
+    ) -> Result<(PtrBase, i64), KernelTrap> {
+        Ok({
+            let i = self.element_index(*array, index)?;
+            let stored = if self.k.shared_pointer_arrays.contains(array) {
+                self.shared_element(*array, i, AccessKind::Read)?
+            } else {
+                self.ptr_arrays[*array as usize][i]
+            };
+            stored.ok_or(KernelTrap::Unsupported(
+                "a pointer array element read before it is stored",
+            ))?
+        })
+    }
+
     /// Run a `SetPtr`. An offset out of the base's bounds is not an error until it is dereferenced.
     pub(super) fn set_ptr(&mut self, local: u32, value: &PtrExpr) -> Result<(), KernelTrap> {
         let (base, at) = match value {
             PtrExpr::Base { base, index } => (*base, self.ptr_int(index)?),
             PtrExpr::ByteView { base, byte_offset } => {
-                let bytes = self.ptr_int(byte_offset)?;
-                let size = self.pointee_size(local)?;
-                if bytes % size != 0 {
-                    return Err(KernelTrap::MisalignedAccess {
-                        buffer: match base {
-                            PtrBase::Buffer(b) | PtrBase::Alloc(b) => *b,
-                            PtrBase::Peer { alloc, .. } => *alloc,
-                        },
-                        byte_offset: i128::from(bytes),
-                    });
-                }
-                (*base, bytes / size)
+                self.byte_view_ptr(local, base, byte_offset)?
             }
-            PtrExpr::FromArray { array, index } => {
-                let i = self.ptr_int(index)?;
-                if !self.bufmap.is_empty() {
-                    return Err(KernelTrap::Unsupported(
-                        "a pointer array read inside a callee",
-                    ));
-                }
-                let Some(KernelArg::PtrArray(v)) = self.args.get(self.dev_base() + *array as usize)
-                else {
-                    return Err(KernelTrap::ArgMismatch(
-                        "a pointer array without its pointers",
-                    ));
-                };
-                let (buffer, at) = usize::try_from(i)
-                    .ok()
-                    .and_then(|i| v.get(i))
-                    .copied()
-                    .ok_or(KernelTrap::Unsupported(
-                        "a pointer array index out of its length",
-                    ))?;
-                (PtrBase::Buffer(buffer), at)
-            }
+            PtrExpr::FromArray { array, index } => self.array_arg_ptr(array, index)?,
             PtrExpr::Offset { from, by } => {
                 let (base, at) = self.pointer(*from)?;
                 let by = self.ptr_int(by)?;
                 (base, at.checked_add(by).ok_or_else(overflow)?)
             }
-            PtrExpr::Peer { from, rank } => {
-                let (PtrBase::Alloc(alloc), at) = self.pointer(*from)? else {
-                    return Err(KernelTrap::Unsupported(
-                        "a peer of a pointer that is not into a Shared allocation",
-                    ));
-                };
-                let r = self.ptr_int(rank)?;
-                let rank = u32::try_from(r).map_err(|_| KernelTrap::ClusterRankOutOfRange {
-                    rank: i128::from(r),
-                })?;
-                (PtrBase::Peer { alloc, rank }, at)
-            }
+            PtrExpr::Peer { from, rank } => self.peer_ptr(from, rank)?,
             PtrExpr::Select { cond, then, els } => {
                 let from = if self.truthy(cond)? { then } else { els };
                 self.pointer(*from)?
             }
-            PtrExpr::Element { array, index } => {
-                let i = self.element_index(*array, index)?;
-                let stored = if self.k.shared_pointer_arrays.contains(array) {
-                    self.shared_element(*array, i, AccessKind::Read)?
-                } else {
-                    self.ptr_arrays[*array as usize][i]
-                };
-                stored.ok_or(KernelTrap::Unsupported(
-                    "a pointer array element read before it is stored",
-                ))?
-            }
+            PtrExpr::Element { array, index } => self.element_ptr(array, index)?,
             PtrExpr::FromInt { value } => {
                 let address = self.ptr_int(value)?;
                 self.decode(local, address)?

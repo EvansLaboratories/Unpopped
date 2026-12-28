@@ -1249,12 +1249,12 @@ pub enum AccessMark {
     /// performance hint, never a meaning. A load or a store takes any of them. On a buffer only. An access carries this
     /// or a cache operator, not both.
     Evict(L1Eviction),
-    /// An L2 eviction priority the program supplies (PTX `.L2::cache_hint` with a 64-bit cache-policy operand; ROADMAP
-    /// U102): a performance hint, never a meaning. An emitter builds the policy with `createpolicy.fractional` at
-    /// fraction 1.0 from the [`L2Eviction`], as for the tensor-map copies. On a buffer element only (never a `Shared`
+    /// An L2 cache policy the program supplies (PTX `.L2::cache_hint` with a 64-bit cache-policy operand; ROADMAP
+    /// U102, U101): a performance hint, never a meaning. An emitter builds the policy with `createpolicy.fractional`
+    /// from the [`L2Hint`]. On a buffer element only (never a `Shared`
     /// one). An access carries this alone: it is not combined with a cache operator or an L1 priority, and the direct
     /// L2 qualifier of the 256-bit vector forms is not modelled. A [`Stmt::MarkedMaskedLoad`] does not take it.
-    L2(L2Eviction),
+    L2(L2Hint),
 }
 
 /// The cache operator of an [`AccessMark::Cache`] (PTX ISA 9.5 9.7.10.8 and .11).
@@ -1294,10 +1294,23 @@ impl CacheOperator {
     }
 }
 
-/// The L2 eviction priority of a tensor-map copy (`Stmt::CopyTensor`, `Stmt::PrefetchTensor`, `Stmt::CopyTensorStore`;
-/// ROADMAP U101): a performance hint, never a meaning. An emitter builds it with `createpolicy.fractional` (PTX ISA 9.5)
-/// at fraction 1.0 and passes it as the `cache_policy` operand. The range-based policy, a fraction below 1.0, a chosen
-/// secondary priority and the policy converted from a CUDA access property are not modelled.
+/// The cache level of a [`Stmt::Prefetch`], with the eviction priority of the L2 forms (PTX ISA 9.5 9.7.10.16). The
+/// eviction priority takes only `evict_last` and `evict_normal`, and only at L2.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PrefetchLevel {
+    /// `.L1`.
+    L1,
+    /// `.L2`.
+    L2,
+    /// `.L2::evict_last`.
+    L2EvictLast,
+    /// `.L2::evict_normal`.
+    L2EvictNormal,
+}
+
+/// An L2 eviction priority (ROADMAP U101): a performance hint, never a meaning. It is part of an [`L2Hint`] or an
+/// [`L2Policy`].
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum L2Eviction {
@@ -1309,6 +1322,107 @@ pub enum L2Eviction {
     First,
     /// `.L2::evict_last`.
     Last,
+}
+
+/// What the accesses that do not get the primary priority of an [`L2Hint::Fraction`] or an [`L2Policy::Range`] get: the
+/// two secondary priorities PTX allows (`createpolicy`, PTX ISA 9.5).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum L2Secondary {
+    /// `.evict_unchanged`.
+    Unchanged,
+    /// `.evict_first`.
+    First,
+}
+
+/// The share of accesses that get the primary priority of an [`L2Hint::Fraction`]: an `f32` in (0.0, 1.0], stored as its
+/// bits so that equality and hashing are exact. [`L2Fraction::new`] is the only way to make one, deserialization included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "u32", into = "u32")]
+pub struct L2Fraction(u32);
+
+impl L2Fraction {
+    /// `None` unless `fraction` is greater than 0.0 and at most 1.0 (so never a NaN or an infinity).
+    #[must_use]
+    pub fn new(fraction: f32) -> Option<Self> {
+        (fraction > 0.0 && fraction <= 1.0).then(|| Self(fraction.to_bits()))
+    }
+
+    /// The fraction.
+    #[must_use]
+    pub fn get(self) -> f32 {
+        f32::from_bits(self.0)
+    }
+}
+
+impl TryFrom<u32> for L2Fraction {
+    type Error = &'static str;
+
+    fn try_from(bits: u32) -> Result<Self, Self::Error> {
+        Self::new(f32::from_bits(bits)).ok_or("an L2 fraction is greater than 0.0 and at most 1.0")
+    }
+}
+
+impl From<L2Fraction> for u32 {
+    fn from(f: L2Fraction) -> Self {
+        f.0
+    }
+}
+
+/// An L2 cache policy that names no address: what a marked load or store ([`AccessMark::L2`]) and a
+/// [`Stmt::AtomicRmwL2`] take, and what an [`L2Policy::Hint`] holds. A performance hint, never a meaning.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum L2Hint {
+    /// Every access gets this priority: `createpolicy.fractional` at fraction 1.0 with the default secondary priority.
+    Priority(L2Eviction),
+    /// A `fraction` of the accesses get `primary` and the rest `secondary` (`createpolicy.fractional`).
+    Fraction {
+        /// The priority of that share.
+        primary: L2Eviction,
+        /// The priority of the rest.
+        secondary: L2Secondary,
+        /// The share that gets `primary`.
+        fraction: L2Fraction,
+    },
+}
+
+impl From<L2Eviction> for L2Hint {
+    fn from(p: L2Eviction) -> Self {
+        Self::Priority(p)
+    }
+}
+
+/// The L2 cache policy of a tensor-map copy (`Stmt::CopyTensor`, `Stmt::CopyTensorMulticast`, `Stmt::PrefetchTensor`,
+/// `Stmt::CopyTensorStore`; ROADMAP U101): a performance hint, never a meaning. An emitter builds the policy register with
+/// the matching `createpolicy` form (PTX ISA 9.5) and passes it as the `cache_policy` operand. The fabric-handle range
+/// and the policy converted from a CUDA access property are not modelled.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum L2Policy {
+    /// A policy that names no address.
+    Hint(L2Hint),
+    /// `createpolicy.range`: the addresses `[base, base + primary_bytes)`, the `total_bytes - primary_bytes` bytes after
+    /// them and the same number before `base` take `primary` or `secondary` as PTX ISA 9.5 gives them; outside those
+    /// ranges the priority is unspecified.
+    Range {
+        /// A global buffer element. Its address is taken; nothing is read from it.
+        base: Place,
+        /// The primary priority.
+        primary: L2Eviction,
+        /// The secondary priority.
+        secondary: L2Secondary,
+        /// The size of the range at `base`, in bytes. At most `total_bytes`.
+        primary_bytes: u32,
+        /// The size of the whole policy range, in bytes.
+        total_bytes: u32,
+    },
+}
+
+impl From<L2Eviction> for L2Policy {
+    fn from(p: L2Eviction) -> Self {
+        Self::Hint(L2Hint::Priority(p))
+    }
 }
 
 /// The L1 eviction priority of an [`AccessMark::Evict`] (`.L1::...`; PTX ISA 9.5 9.7.10.8 and .11).
@@ -1689,7 +1803,7 @@ pub enum Stmt {
         /// The scope the atomicity holds at: `Subgroup`, `Block`, `Device`, or `Cluster` in a launch that names cluster dimensions.
         scope: Scope,
     },
-    /// A [`Stmt::AtomicRmw`] with an L2 eviction priority the program supplies (`.L2::cache_hint`; see [`L2Eviction`]): a hint, never
+    /// A [`Stmt::AtomicRmw`] with an L2 cache policy the program supplies (`.L2::cache_hint`; see [`L2Hint`]): a hint, never
     /// a meaning. Every field is as `AtomicRmw`'s. The place is a buffer element (never a `Shared` or multicast one), `order` is
     /// `Relaxed`, `Acquire`, `Release` or `AcqRel` (a form that returns no old value takes `Relaxed` or `Release`). **NVIDIA only:**
     /// only an NVIDIA emitter lowers it; the interpreter and every other emitter refuse it by name. Nothing in the crate computes
@@ -1708,7 +1822,7 @@ pub enum Stmt {
         /// The scope the atomicity holds at.
         scope: Scope,
         /// The L2 eviction priority.
-        l2: L2Eviction,
+        l2: L2Hint,
     },
     /// Compare-and-exchange: if the element equals `expected`, set it to `desired`; `old` receives the
     /// value found either way. Checked (an integer element, `expected` and `desired` of its type) and run by the
@@ -2498,8 +2612,8 @@ pub enum Stmt {
     /// tiles are read when the statement executes (ordinary logged `Shared` reads, so they must be ordered after the
     /// stores that fill them); the result **lands at the [`Stmt::WgmmaWait`] that covers the group a
     /// [`Stmt::WgmmaCommit`] closed**, and an operation never committed is never waited for. Reading `d` before then
-    /// returns its old value and is **not** trapped. The input and accumulator types are on `ab` and `acc` below. Not
-    /// modelled: sparse operands. Register accesses are ordered by [`Stmt::WgmmaFence`].
+    /// returns its old value and is **not** trapped. The input and accumulator types are on `ab` and `acc` below. A sparse
+    /// `A` is [`Stmt::WgmmaSparse`], which wraps this statement. Register accesses are ordered by [`Stmt::WgmmaFence`].
     Wgmma {
         /// Columns of `B` and `D`: a multiple of 8, 8 to 256.
         n: u32,
@@ -2784,6 +2898,33 @@ pub enum Stmt {
         /// The descriptor word for `B`. A `U64` expression.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         b_desc: Option<ScalarExpr>,
+    },
+    /// `wgmma.mma_async.sp.sync.aligned` (PTX ISA 9.5 9.7.17.6; ROADMAP U7): the warpgroup multiply whose `A` is
+    /// **structured sparse**, half of each row being zeros that are not stored. `op` is a [`Stmt::Wgmma`] giving `n`, the
+    /// types, the accumulator fragment `d`, `scale_d`, the operands and their layouts, read with these differences:
+    ///
+    /// - **`K` is twice the dense `K` of the type**: 32 for `F16` and `Bf16` (2:4, two non-zeros in each group of four),
+    ///   16 for `tf32` (1:2), 64 for the 8-bit floats and `I8`/`U8` (2:4). `B` is `n x K`, so a `B` row is twice as long.
+    /// - **`A` is stored packed**, `64 x K/2`: only the non-zeros, in the tile shape, layouts and register fragment length
+    ///   of the dense `A` of `op`.
+    /// - An integer `n` also reaches 240 and 256. There is no `b1` form.
+    /// - An operand in memory needs a `Canonical` layout (the hardware has no row-major one, and nothing here runs this
+    ///   statement on the CPU).
+    ///
+    /// `meta` is this thread's `.b32` sparsity metadata (the positions of the non-zeros; a `U32` expression, which may
+    /// differ from thread to thread) and `sel` the sparsity selector: which pair of threads in each four supplies the
+    /// metadata, 0 or 1 for `F16`, `Bf16` and `tf32`, and 0 (every thread) for the 8-bit types. The ISA makes a metadata
+    /// value that names one position twice undefined behaviour; it is not checked.
+    ///
+    /// **NVIDIA only** (`sm_90a`): the interpreter and `unpopped-cpu-c` refuse it by name, and no emitter in this
+    /// repository prints it.
+    WgmmaSparse {
+        /// The multiply: a `Wgmma`.
+        op: Box<Stmt>,
+        /// The sparsity metadata register. A `U32` expression.
+        meta: ScalarExpr,
+        /// The sparsity selector.
+        sel: u32,
     },
     /// `tcgen05.shift.down` (ROADMAP U98): move the rows of an 8-column (32-byte) strip of **tensor memory** down by one
     /// row, issued by one thread for the 32 lanes from `lane` (PTX ISA 9.5 9.7.18.9.3: "the shifting of 32-byte elements
@@ -3077,7 +3218,7 @@ pub enum Stmt {
         /// An L2 eviction priority for the global memory the copy touches (the `cache_policy` operand with
         /// `.L2::cache_hint`; see [`L2Eviction`]). A hint: it changes no value.
         #[serde(default)]
-        l2: Option<L2Eviction>,
+        l2: Option<L2Policy>,
     },
     /// [`Stmt::CopyTensor`] with `.multicast::cluster`: the tile is copied to the same offset as `dst` in the shared
     /// memory of every block of the cluster that `cta_mask` names (bit `i` for cluster rank `i`), and the completion is
@@ -3103,7 +3244,7 @@ pub enum Stmt {
         im2col_offsets: Vec<ScalarExpr>,
         /// An L2 eviction priority, as in [`Stmt::CopyTensor`].
         #[serde(default)]
-        l2: Option<L2Eviction>,
+        l2: Option<L2Policy>,
         /// Which blocks of the cluster receive it: a `U32` expression.
         cta_mask: ScalarExpr,
         /// The 32-bit form (`false`, the default, is the 16-bit one).
@@ -3124,7 +3265,7 @@ pub enum Stmt {
         /// An L2 eviction priority for the global memory the prefetch touches (the `cache_policy` operand with
         /// `.L2::cache_hint`; see [`L2Eviction`]). A hint: it changes no value.
         #[serde(default)]
-        l2: Option<L2Eviction>,
+        l2: Option<L2Policy>,
     },
     /// A bulk copy of one tile from the `Shared` allocation place `src` into the tensor a tensor map describes, issued
     /// by one thread (`cp.async.bulk.tensor.{1d..5d}.global.shared::cta.bulk_group`, and with `reduce`
@@ -3152,7 +3293,7 @@ pub enum Stmt {
         /// An L2 eviction priority for the global memory the store touches (the `cache_policy` operand with
         /// `.L2::cache_hint`; see [`L2Eviction`]). A hint: it changes no value.
         #[serde(default)]
-        l2: Option<L2Eviction>,
+        l2: Option<L2Policy>,
     },
     /// A bulk copy of **four rows** of a two-dimensional tensor, picked by the program, into the `Shared` allocation place
     /// `dst`, issued by one thread and completing on an `mbarrier` as [`Stmt::CopyTensor`] does
@@ -3325,7 +3466,7 @@ pub enum Stmt {
     /// `U32`, `I32`; `Inc` and `Dec` take `U32`; `And`, `Or` and `Xor` take 32-bit integers.
     ///
     /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
-    /// emulation. Not modelled: the `.vec` and `.b128` forms. The release forms into global memory are [`Stmt::ReleaseAsyncGlobal`].
+    /// emulation. `value` may be a packed value of the destination's element type, stored to that many consecutive elements: two lanes of a 32- or 64-bit element (`.v2`), four of a 32-bit element (`.v4`), or any lanes that make 128 bits (`.b128`; PTX ISA 9.5 9.7.10.12, `.b128` from PTX 9.2). The destination must be aligned to the whole vector (PTX leaves a misaligned one undefined; the index is a run-time value, so the checker cannot see it), and the barrier receives the vector's size in bytes. A combine (`op`) takes one element only: `red.async` has no vector form. The release forms into global memory are [`Stmt::ReleaseAsyncGlobal`].
     StoreAsyncCluster {
         /// The destination element: a [`Place::ClusterPeer`].
         dst: Place,
@@ -3377,6 +3518,18 @@ pub enum Stmt {
         src: Place,
         /// How many consecutive elements.
         elems: u32,
+    },
+    /// Ask for the cache line holding one element of a global buffer to be brought into a cache level
+    /// (`prefetch.global.L1`, `prefetch.global.L2`, `prefetch.global.L2::evict_last`, `prefetch.global.L2::evict_normal`; PTX
+    /// ISA 9.5 9.7.10.16; ROADMAP U101). A hint: it changes no value and is never a fault, so the interpreter and
+    /// `unpopped-cpu-c` run it as nothing. **Only an NVIDIA emitter lowers it**; emitters for other manufacturers decline it by
+    /// name. The eviction-priority forms need `sm_80`. Not modelled: the `.L1::32B.valid_addr` form, `prefetchu` and
+    /// the tensor-map prefetch (a [`Stmt::PrefetchTensor`] is the tile form).
+    Prefetch {
+        /// The element whose line is fetched: a place of a readable global buffer.
+        src: Place,
+        /// The level, with the L2 eviction priority where PTX gives one.
+        level: PrefetchLevel,
     },
     /// Call another kernel of the same [`Module`]: `result = callee(args...)`. The callee is a
     /// [`KernelFn`] (PM ruling 2026-11-02 on `docs/options-u3-remainder.md`, R1a); `callee` indexes
@@ -3446,6 +3599,17 @@ pub enum Stmt {
         /// only a target body does, and an emitter for a target with no tensor memory declines it by name.
         #[serde(default)]
         places: Vec<Place>,
+    },
+    /// Declare `result` as a `U32` mask whose bit `i` is set when lane `i` of the warp is **active at this statement**
+    /// (CUDA `__activemask()`, PTX `activemask.b32`). It reads the set and does not wait for any lane, so unlike a
+    /// [`Stmt::Collective`] it is legal under divergent control, and lanes on another path are absent from the mask. It
+    /// depends on where it stands: a pass must not move it, merge it or hoist it.
+    ///
+    /// **NVIDIA only:** an NVIDIA emitter prints `__activemask()` itself, never a ballot of a constant true. The reference
+    /// interpreter and every other emitter refuse it by name.
+    ActiveMask {
+        /// The local this statement declares.
+        result: u32,
     },
 }
 

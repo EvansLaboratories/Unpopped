@@ -303,6 +303,11 @@ impl Emitter<'_> {
             }
             // no duration is promised, so the serial C does not wait
             Stmt::Sleep { .. } => {}
+            Stmt::ActiveMask { .. } => {
+                return Err(refuse(
+                    "Stmt::ActiveMask is lowered only by an NVIDIA emitter",
+                ));
+            }
             Stmt::ReadCounter { .. } => {
                 return Err(refuse(
                     "Stmt::ReadCounter is lowered only by an NVIDIA emitter",
@@ -377,6 +382,7 @@ impl Emitter<'_> {
             | Stmt::ScheduleHint { .. }
             // a prefetch hint fills a cache the serial C does not have
             | Stmt::PrefetchBulk { .. }
+            | Stmt::Prefetch { .. }
             // serial C has no register file to divide
             | Stmt::RegisterBudget { .. }
             | Stmt::Fence { .. }
@@ -484,6 +490,11 @@ impl Emitter<'_> {
             Stmt::MmaRawDescriptor { .. } => {
                 return Err(refuse(
                     "a matrix multiply given descriptor words (MmaRawDescriptor) is lowered by an NVIDIA emitter only",
+                ));
+            }
+            Stmt::WgmmaSparse { .. } => {
+                return Err(refuse(
+                    "a sparse warpgroup multiply (WgmmaSparse, wgmma.mma_async.sp) is lowered by an NVIDIA emitter only",
                 ));
             }
             Stmt::Tcgen05Shift { .. } => {

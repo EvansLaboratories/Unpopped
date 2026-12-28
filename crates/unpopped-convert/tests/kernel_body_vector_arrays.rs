@@ -62,16 +62,12 @@ fn a_runtime_index_and_a_shared_vector_array() {
 }
 
 #[test]
-fn an_initialiser_or_two_dimensions_still_decline() {
-    for src in [
-        "void k(float* out) { float4 d[2] = {make_float4(1.0f, 2.0f, 3.0f, 4.0f), make_float4(1.0f, 2.0f, 3.0f, 4.0f)}; out[0] = d[0].x; }",
-        "void k(float* out) { float4 d[2][2]; out[0] = 1.0f; }",
-    ] {
-        assert!(
-            matches!(lift(src), Err(KernelLiftError::NotYetLifted { .. })),
-            "{src}"
-        );
-    }
+fn two_dimensions_of_vectors_still_decline() {
+    let src = "void k(float* out) { float4 d[2][2]; out[0] = 1.0f; }";
+    assert!(matches!(
+        lift(src),
+        Err(KernelLiftError::NotYetLifted { .. })
+    ));
 }
 
 #[test]
@@ -101,4 +97,29 @@ fn copying_a_struct_that_holds_an_array_of_vectors_declines() {
         lift(src),
         Err(KernelLiftError::NotYetLifted { .. })
     ));
+}
+
+#[test]
+fn an_initialiser_list_stores_each_vector_and_zeroes_the_rest() {
+    let src = "void k(float* out, const float* in) { float2 w = make_float2(in[1], 6.0f); \
+        float2 d[3] = {make_float2(1.0f, in[0]), w}; \
+        out[0] = d[0].x; out[1] = d[0].y; out[2] = d[1].x; out[3] = d[1].y; out[4] = d[2].x + d[2].y; }";
+    assert_eq!(run(src, 5), vec![1.0, 10.0, 20.0, 6.0, 0.0]);
+    let unsized_ = "void k(float* out, const float* in) { float2 d[] = {make_float2(1.0f, 2.0f), make_float2(3.0f, 4.0f)}; \
+        float* f = (float*)d; out[0] = f[3]; out[1] = d[1].x; }";
+    assert_eq!(run(unsized_, 2), vec![4.0, 3.0]);
+}
+
+#[test]
+fn a_vector_array_initialiser_that_is_not_of_vectors_declines() {
+    for body in [
+        "float2 d[2] = {1.0f, 2.0f};",
+        "float2 d[1] = {make_float2(1.0f, 2.0f), make_float2(3.0f, 4.0f)};",
+    ] {
+        let src = format!("void k(float* out, const float* in) {{ {body} out[0] = d[0].x; }}");
+        assert!(
+            matches!(lift(&src), Err(KernelLiftError::NotYetLifted { .. })),
+            "{body}"
+        );
+    }
 }

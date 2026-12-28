@@ -293,6 +293,142 @@ pub(super) fn looser_than(band: Fidelity, entitled: Fidelity) -> bool {
     }
 }
 
+/// Equal bytes, or the first element whose bits differ.
+fn compare_bit_exact(expected: &TypedBuffer, actual: &TypedBuffer) -> Result<(), String> {
+    if expected.bytes != actual.bytes {
+        let sz = elem_size(expected.dtype);
+        for i in 0..(expected.bytes.len() / sz) {
+            let a = expected.bits_at(i);
+            let b = actual.bits_at(i);
+            if a != b {
+                return Err(format!(
+                    "bit-exact mismatch at element {i}: 0x{a:x} vs 0x{b:x}"
+                ));
+            }
+        }
+        return Err("byte-length mismatch".to_string());
+    }
+    Ok(())
+}
+
+/// Two integer buffers within the tolerance, compared exactly in `i128`.
+fn compare_int(
+    expected: &TypedBuffer,
+    actual: &TypedBuffer,
+    (rel, abs): (f64, f64),
+) -> Result<(), String> {
+    // An INTEGER dtype is compared exactly, in `i128`, whatever tolerance was
+    // requested. Not a special case for tidiness: routing integers through
+    // the `f64` projection means `Tolerant { rel: 0.0, abs: 0.0 }` reports
+    // `2^53` and `2^53 + 1` as EQUAL, because both round to the same `f64`.
+    // A comparator that cannot distinguish two distinct values of the dtype
+    // it was handed is not a comparator, and it fails in the silent
+    // direction — agreeing rather than complaining.
+    //
+    // The tolerance is still honoured, in integer units: integer arithmetic
+    // has no rounding, so `abs` here means a genuine allowed distance rather
+    // than an accumulated-error band, and `rel` scales against the larger
+    // magnitude exactly as it does for floats.
+    let ea = expected.to_i128_vec();
+    let ac = actual.to_i128_vec();
+    if ea.len() != ac.len() {
+        return Err(format!("length mismatch: {} vs {}", ea.len(), ac.len()));
+    }
+    for (i, (&e, &a)) in ea.iter().zip(ac.iter()).enumerate() {
+        if e == a {
+            continue;
+        }
+        let diff = (e - a).unsigned_abs();
+        let band = abs + rel * (e.unsigned_abs().max(a.unsigned_abs()) as f64);
+        // `band` is computed in f64 only as a WIDTH, never as a value —
+        // a lossy width still rejects a mismatch far outside it, whereas
+        // a lossy value silently equates distinct ones.
+        if band.is_finite() && (diff as f64) <= band {
+            continue;
+        }
+        return Err(format!(
+            "tolerance mismatch at element {i}: expected {e}, got {a} (|Δ|={diff})"
+        ));
+    }
+    Ok(())
+}
+
+/// Two complex buffers within the tolerance, component by component.
+fn compare_complex(
+    expected: &TypedBuffer,
+    actual: &TypedBuffer,
+    (rel, abs): (f64, f64),
+) -> Result<(), String> {
+    // Complex compares COMPONENT-WISE. A single magnitude tolerance would
+    // pass `(0, 5)` against `(5, 0)` — equal magnitude, orthogonal values —
+    // and complex has no ordering to fall back on, so magnitude is the only
+    // scalar available and it is not enough.
+    let ea = expected.to_complex_vec();
+    let ac = actual.to_complex_vec();
+    if ea.len() != ac.len() {
+        return Err(format!("length mismatch: {} vs {}", ea.len(), ac.len()));
+    }
+    for (i, (&(er, ei), &(ar, ai))) in ea.iter().zip(ac.iter()).enumerate() {
+        for (part, e, a) in [("re", er, ar), ("im", ei, ai)] {
+            if e == a || (e.is_nan() && a.is_nan()) {
+                continue;
+            }
+            if e.is_infinite() || a.is_infinite() {
+                return Err(format!(
+                    "infinity mismatch at element {i} ({part}): expected {e}, got {a}"
+                ));
+            }
+            let diff = (e - a).abs();
+            if diff <= abs + rel * e.abs().max(a.abs()) {
+                continue;
+            }
+            return Err(format!(
+                "tolerance mismatch at element {i} ({part}):                          expected {e}, got {a} (|Δ|={diff})"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Two buffers within the tolerance, through their `f64` projection.
+fn compare_float(
+    expected: &TypedBuffer,
+    actual: &TypedBuffer,
+    (rel, abs): (f64, f64),
+) -> Result<(), String> {
+    let ea = expected.to_f64_vec();
+    let ac = actual.to_f64_vec();
+    if ea.len() != ac.len() {
+        return Err(format!("length mismatch: {} vs {}", ea.len(), ac.len()));
+    }
+    for (i, (&e, &a)) in ea.iter().zip(ac.iter()).enumerate() {
+        if e.is_nan() && a.is_nan() {
+            continue;
+        }
+        if e == a {
+            continue; // covers ±0 and equal infinities
+        }
+        // A non-equal infinite expected/actual makes the relative band
+        // `rel * max(|e|,|a|)` infinite, which would swallow ANY mismatch
+        // (+inf vs -inf, inf vs finite, finite vs inf). An infinity only
+        // matches an exactly-equal one (handled just above) — otherwise
+        // reject, so an output overflowing to inf can't silently pass.
+        if e.is_infinite() || a.is_infinite() {
+            return Err(format!(
+                "infinity mismatch at element {i}: expected {e}, got {a}"
+            ));
+        }
+        let diff = (e - a).abs();
+        if diff <= abs + rel * e.abs().max(a.abs()) {
+            continue;
+        }
+        return Err(format!(
+            "tolerance mismatch at element {i}: expected {e}, got {a} (|Δ|={diff})"
+        ));
+    }
+    Ok(())
+}
+
 /// Compare `expected` against `actual` under `fidelity`. `Ok(())` if they match;
 /// `Err(msg)` naming the first mismatch otherwise.
 ///
@@ -311,123 +447,15 @@ pub fn compare(
         ));
     }
     match fidelity {
-        Fidelity::BitExact => {
-            if expected.bytes != actual.bytes {
-                let sz = elem_size(expected.dtype);
-                for i in 0..(expected.bytes.len() / sz) {
-                    let a = expected.bits_at(i);
-                    let b = actual.bits_at(i);
-                    if a != b {
-                        return Err(format!(
-                            "bit-exact mismatch at element {i}: 0x{a:x} vs 0x{b:x}"
-                        ));
-                    }
-                }
-                return Err("byte-length mismatch".to_string());
-            }
-            Ok(())
-        }
-        // An INTEGER dtype is compared exactly, in `i128`, whatever tolerance was
-        // requested. Not a special case for tidiness: routing integers through
-        // the `f64` projection means `Tolerant { rel: 0.0, abs: 0.0 }` reports
-        // `2^53` and `2^53 + 1` as EQUAL, because both round to the same `f64`.
-        // A comparator that cannot distinguish two distinct values of the dtype
-        // it was handed is not a comparator, and it fails in the silent
-        // direction — agreeing rather than complaining.
-        //
-        // The tolerance is still honoured, in integer units: integer arithmetic
-        // has no rounding, so `abs` here means a genuine allowed distance rather
-        // than an accumulated-error band, and `rel` scales against the larger
-        // magnitude exactly as it does for floats.
-        // Complex compares COMPONENT-WISE. A single magnitude tolerance would
-        // pass `(0, 5)` against `(5, 0)` — equal magnitude, orthogonal values —
-        // and complex has no ordering to fall back on, so magnitude is the only
-        // scalar available and it is not enough.
+        Fidelity::BitExact => compare_bit_exact(expected, actual),
         Fidelity::Tolerant { rel, abs }
             if is_complex(expected.dtype) && is_complex(actual.dtype) =>
         {
-            let ea = expected.to_complex_vec();
-            let ac = actual.to_complex_vec();
-            if ea.len() != ac.len() {
-                return Err(format!("length mismatch: {} vs {}", ea.len(), ac.len()));
-            }
-            for (i, (&(er, ei), &(ar, ai))) in ea.iter().zip(ac.iter()).enumerate() {
-                for (part, e, a) in [("re", er, ar), ("im", ei, ai)] {
-                    if e == a || (e.is_nan() && a.is_nan()) {
-                        continue;
-                    }
-                    if e.is_infinite() || a.is_infinite() {
-                        return Err(format!(
-                            "infinity mismatch at element {i} ({part}): expected {e}, got {a}"
-                        ));
-                    }
-                    let diff = (e - a).abs();
-                    if diff <= abs + rel * e.abs().max(a.abs()) {
-                        continue;
-                    }
-                    return Err(format!(
-                        "tolerance mismatch at element {i} ({part}):                          expected {e}, got {a} (|Δ|={diff})"
-                    ));
-                }
-            }
-            Ok(())
+            compare_complex(expected, actual, (rel, abs))
         }
         Fidelity::Tolerant { rel, abs } if is_int(expected.dtype) && is_int(actual.dtype) => {
-            let ea = expected.to_i128_vec();
-            let ac = actual.to_i128_vec();
-            if ea.len() != ac.len() {
-                return Err(format!("length mismatch: {} vs {}", ea.len(), ac.len()));
-            }
-            for (i, (&e, &a)) in ea.iter().zip(ac.iter()).enumerate() {
-                if e == a {
-                    continue;
-                }
-                let diff = (e - a).unsigned_abs();
-                let band = abs + rel * (e.unsigned_abs().max(a.unsigned_abs()) as f64);
-                // `band` is computed in f64 only as a WIDTH, never as a value —
-                // a lossy width still rejects a mismatch far outside it, whereas
-                // a lossy value silently equates distinct ones.
-                if band.is_finite() && (diff as f64) <= band {
-                    continue;
-                }
-                return Err(format!(
-                    "tolerance mismatch at element {i}: expected {e}, got {a} (|Δ|={diff})"
-                ));
-            }
-            Ok(())
+            compare_int(expected, actual, (rel, abs))
         }
-        Fidelity::Tolerant { rel, abs } => {
-            let ea = expected.to_f64_vec();
-            let ac = actual.to_f64_vec();
-            if ea.len() != ac.len() {
-                return Err(format!("length mismatch: {} vs {}", ea.len(), ac.len()));
-            }
-            for (i, (&e, &a)) in ea.iter().zip(ac.iter()).enumerate() {
-                if e.is_nan() && a.is_nan() {
-                    continue;
-                }
-                if e == a {
-                    continue; // covers ±0 and equal infinities
-                }
-                // A non-equal infinite expected/actual makes the relative band
-                // `rel * max(|e|,|a|)` infinite, which would swallow ANY mismatch
-                // (+inf vs -inf, inf vs finite, finite vs inf). An infinity only
-                // matches an exactly-equal one (handled just above) — otherwise
-                // reject, so an output overflowing to inf can't silently pass.
-                if e.is_infinite() || a.is_infinite() {
-                    return Err(format!(
-                        "infinity mismatch at element {i}: expected {e}, got {a}"
-                    ));
-                }
-                let diff = (e - a).abs();
-                if diff <= abs + rel * e.abs().max(a.abs()) {
-                    continue;
-                }
-                return Err(format!(
-                    "tolerance mismatch at element {i}: expected {e}, got {a} (|Δ|={diff})"
-                ));
-            }
-            Ok(())
-        }
+        Fidelity::Tolerant { rel, abs } => compare_float(expected, actual, (rel, abs)),
     }
 }
