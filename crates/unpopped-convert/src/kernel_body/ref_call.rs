@@ -81,12 +81,39 @@ impl<'s, 't> Walker<'s, 't> {
         let mut copies = Vec::new();
         let bound = self.bind_params((n, args), func, &name, Some(inst), &mut copies)?;
         self.hoisted.append(&mut copies);
-        self.inline_stack.push(name);
+        self.inline_stack.push(name.clone());
         let caller = std::mem::replace(&mut self.scopes, vec![bound]);
         let target = self.element_place(returned);
         self.scopes = caller;
         self.inline_stack.pop();
-        target
+        let (place, elem) = target.map_err(|e| match e {
+            KernelLiftError::NotYetLifted { construct, line } => KernelLiftError::NotYetLifted {
+                construct: format!("{construct}, returned by `{name}`,"),
+                line,
+            },
+            other => other,
+        })?;
+        if !self.returns_element(func, elem) {
+            return self.not_yet(
+                n,
+                format!("an index through `{name}`, whose return type is not the element's"),
+            );
+        }
+        Ok((place, elem))
+    }
+
+    /// Whether `func` is declared to return `elem` itself (by value or by reference), so that naming the returned element
+    /// converts nothing. `auto` takes the element's type.
+    fn returns_element(&self, func: Node<'t>, elem: E) -> bool {
+        let Some(ty) = func.child_by_field_name("type") else {
+            return false;
+        };
+        let written = self.resolve_alias_text(text(ty, self.src));
+        matches!(written.as_str(), "auto" | "decltype(auto)")
+            || vector_type(&written).map_or_else(
+                || self.ctype(&written).is_ok_and(|t| t == elem),
+                |(t, _)| t == elem,
+            )
     }
 
     /// The function a call to `callee` runs: the `operator()` of a struct instance, or a function this source defines.

@@ -69,3 +69,34 @@ fn a_struct_without_the_operator_declines_by_name() {
     let error = format!("{:?}", lift(src).expect_err("declines"));
     assert!(error.contains("no `operator[]`"), "{error}");
 }
+
+#[test]
+fn a_return_type_that_would_convert_the_element_declines_by_name() {
+    let src = "struct V { float d[4]; __device__ int operator[](int i) { return d[i]; } };\n\
+               void k(float* out, const float* in) { V v; v.d[1] = in[0]; out[0] = v[1]; }";
+    let error = format!("{:?}", lift(src).expect_err("declines"));
+    assert!(error.contains("return type"), "{error}");
+}
+
+#[test]
+fn a_return_of_something_that_is_no_element_names_the_operator() {
+    let src = "struct V { float d[4]; __device__ float operator[](int i) { return d[i] + 1.0f; } };\n\
+               void k(float* out, const float* in) { V v; v.d[1] = in[0]; out[0] = v[1]; }";
+    let error = format!("{:?}", lift(src).expect_err("declines"));
+    assert!(error.contains("returned by `V::operator[]`"), "{error}");
+}
+
+#[test]
+fn a_const_reference_or_auto_return_of_the_element_reads_it() {
+    for head in [
+        "const float& operator[](int i) const",
+        "auto operator[](int i)",
+        "float operator[](int i)",
+    ] {
+        let src = format!(
+            "struct V {{ float d[4]; __device__ {head} {{ return d[i]; }} }};\n\
+             void k(float* out, const float* in) {{ V v; v.d[1] = in[0]; out[0] = v[1]; }}"
+        );
+        assert_eq!(run(&src)[0], 1.5, "{head}");
+    }
+}
