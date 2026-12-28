@@ -157,7 +157,9 @@ fn kernel(atom: &MmaAtom) -> KernelFn {
         Block(body),
     )
     .with_allocs(allocs);
-    k.launch = Some(LaunchShape::new([32, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
+    k.launch = Some(
+        LaunchShape::new([atom.lanes(), 1, 1], [1, 1, 1]).with_subgroup(atom.lanes(), atom.lanes()),
+    );
     k
 }
 
@@ -189,28 +191,27 @@ fn f16_bits(x: f32) -> u16 {
     (sign | ((exp as u32) << 10) | (mant >> 13)) as u16
 }
 
+/// The bytes of the small multiple `v / 8` (or of `v` itself for an integer type) as `ty`.
+fn encode(ty: ElementKind, v: i32) -> Vec<u8> {
+    match ty {
+        ElementKind::I8 => (v as i8).to_le_bytes().to_vec(),
+        ElementKind::I32 => v.to_le_bytes().to_vec(),
+        ElementKind::F32 => (v as f32 * 0.125).to_le_bytes().to_vec(),
+        ElementKind::F64 => (f64::from(v) * 0.125).to_le_bytes().to_vec(),
+        ElementKind::F16 => f16_bits(v as f32 * 0.125).to_le_bytes().to_vec(),
+        ElementKind::Bf16 => ((v as f32 * 0.125).to_bits() >> 16).to_le_bytes()[..2].to_vec(),
+        other => panic!("no host encoder for {other:?}"),
+    }
+}
+
 fn buffer(ty: ElementKind, seed: u32, len: u32) -> TypedBuffer {
-    let bytes: Vec<u8> = (0..len)
-        .flat_map(|i| {
-            let v = val(seed, i);
-            match ty {
-                ElementKind::I8 => (v as i8).to_le_bytes().to_vec(),
-                ElementKind::I32 => v.to_le_bytes().to_vec(),
-                ElementKind::F32 => (v as f32 * 0.125).to_le_bytes().to_vec(),
-                ElementKind::F16 => f16_bits(v as f32 * 0.125).to_le_bytes().to_vec(),
-                ElementKind::Bf16 => {
-                    ((v as f32 * 0.125).to_bits() >> 16).to_le_bytes()[..2].to_vec()
-                }
-                other => panic!("no host encoder for {other:?}"),
-            }
-        })
-        .collect();
+    let bytes: Vec<u8> = (0..len).flat_map(|i| encode(ty, val(seed, i))).collect();
     TypedBuffer::new(ty, vec![i64::from(len)], vec![1], bytes)
 }
 
 fn args(atom: &MmaAtom) -> Vec<KernelArg> {
     let (ta, tb, tacc) = atom.dtypes();
-    let n = |w| 32 * atom.values(w);
+    let n = |w| atom.lanes() * atom.values(w);
     vec![
         KernelArg::Buffer(buffer(ta, 1, n(0))),
         KernelArg::Buffer(buffer(tb, 2, n(1))),
@@ -318,4 +319,53 @@ fn the_tf32_atom_agrees_with_the_oracle() {
         KernelArg::Buffer(buffer(ElementKind::F32, 0, n(2))),
     ];
     agree_launch("mma_tf32", &kernel(&atom), args);
+}
+
+/// The AMD atoms (ROADMAP U114): blocked ones (each block takes its own `A` columns), replicated inputs (every copy
+/// holds the same value here), and narrow accumulators (encoded once from the `double` sum). The `F16`/`Bf16` values
+/// are multiples of 0.125 with `|v| <= 0.5`, so every sum is exact and both sides round nothing but the last step.
+#[test]
+fn the_amd_atoms_agree_with_the_oracle() {
+    use unpopped::mma_amd::AmdArch;
+    for (tag, arch, name, wave) in [
+        ("amd_i8_blocked", AmdArch::Cdna1, "v_mfma_i32_32x32x4i8", 64),
+        (
+            "amd_f16_16b",
+            AmdArch::Cdna3,
+            "v_mfma_f32_4x4x4_16b_f16",
+            64,
+        ),
+        ("amd_f64_4b", AmdArch::Cdna2, "v_mfma_f64_4x4x4f64", 64),
+        ("amd_f16_acc", AmdArch::Rdna3, "v_wmma_f16_16x16x16_f16", 64),
+        (
+            "amd_bf16_acc",
+            AmdArch::Rdna4,
+            "v_wmma_bf16_16x16x16_bf16",
+            32,
+        ),
+    ] {
+        let atom = MmaAtom::amd(arch, name, wave).unwrap();
+        let mut a = args(&atom);
+        // replicated inputs: the lanes that hold one element must hand over one value
+        for which in 0..2 {
+            if atom.input_copies(which) > 1 {
+                let ty = [atom.dtypes().0, atom.dtypes().1][which];
+                a[which] = KernelArg::Buffer(replicated(&atom, which, ty));
+            }
+        }
+        agree_launch(tag, &kernel(&atom), a);
+    }
+}
+
+/// Operand `which` with each logical element's value chosen by its id, so every copy agrees.
+fn replicated(atom: &MmaAtom, which: usize, ty: ElementKind) -> TypedBuffer {
+    let mut bytes = Vec::new();
+    for lane in 0..atom.lanes() {
+        for v in 0..atom.values(which) {
+            let id = atom.id(which, lane, v).unwrap();
+            bytes.extend(encode(ty, val(1 + which as u32, id)));
+        }
+    }
+    let len = i64::from(atom.lanes() * atom.values(which));
+    TypedBuffer::new(ty, vec![len], vec![1], bytes)
 }

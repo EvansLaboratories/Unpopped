@@ -181,6 +181,10 @@ Dual-licensed under either of
 
 at your option.
 
+One generated file, `src/mma_amd_table.rs` (with its test data, `tests/data/amd_mma_hashes.txt`), is derived from
+AMD's [matrix instruction calculator](https://github.com/ROCm/amd_matrix_instruction_calculator) (MIT, Copyright
+(c) 2022-2025 Advanced Micro Devices, Inc.) and carries its copyright and permission notice.
+
 ## Deferred work
 
 [`docs/deferred.md`](../../docs/deferred.md) is the register of everything knowingly left undone — with the reasoning and the unblocking trigger for each. Several entries are deferred *because doing them naively is worse than not doing them*; that reasoning is not recoverable from the code.
