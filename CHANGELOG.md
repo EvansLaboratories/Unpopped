@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.170.1` — feat
+
+The plan gate admits a `View::Reshape` that changes rank when its producer is dense (a `Contig` operand with no broadcast and no reversed axis), on `Elementwise` and `Contraction`; `view_to_layout` answers it for dense producer strides. Every other producer is still refused by name. (ROADMAP U124)
+
+---
+
 ## `0.170.0` — **BREAKING**: `Stmt::WgmmaSparse`, the sparse warpgroup multiply (IR and checker)
 
 `Stmt::WgmmaSparse { op, meta, sel }` is `wgmma.mma_async.sp` (PTX ISA 9.5 9.7.17.6): the `Wgmma` in `op` with a
