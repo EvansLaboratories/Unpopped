@@ -108,6 +108,11 @@ impl<'s, 't> Walker<'s, 't> {
             );
         };
         let name = format!("{}::{mname}", this.sname);
+        // held aside while the overload is picked, which evaluates the arguments
+        let explicit = std::mem::take(&mut self.explicit_args);
+        let args = self.call_args(call);
+        let func = self.pick_method(call, &name, func, (&args, !explicit.is_empty()))?;
+        self.explicit_args = explicit;
         self.inline_function(call, func, &name, Some(this), out)
             .map(scalar_result)
     }
@@ -285,6 +290,9 @@ impl<'s, 't> Walker<'s, 't> {
             return Ok(None);
         }
         self.check_inlinable(call, func, name)?;
+        if this.is_some() {
+            self.check_member_template(call, func, name, &deduced)?;
+        }
         let bindings = deduced.bindings;
         self.pending_consts = deduced.constants;
         let saved_aliases = (!bindings.is_empty()).then(|| self.type_aliases.clone());
@@ -866,7 +874,7 @@ impl<'s, 't> Walker<'s, 't> {
 }
 
 /// The value of a call read as a scalar: a vector result is read by `vector_value`, and is discarded by a call statement.
-fn scalar_result(r: Option<Returned>) -> Option<(ScalarExpr, E)> {
+pub(super) fn scalar_result(r: Option<Returned>) -> Option<(ScalarExpr, E)> {
     match r {
         Some(Returned::Scalar(v, t)) => Some((v, t)),
         Some(Returned::Vector(_) | Returned::Struct(_)) | None => None,

@@ -342,10 +342,12 @@ fn collect_template_defs<'t>(
     HashMap<String, Node<'t>>,
     HashMap<String, (Node<'t>, Node<'t>)>,
     Vec<Node<'t>>,
+    MemberTemplates<'t>,
 ) {
     let mut templates: HashMap<String, Node<'t>> = HashMap::new();
     let mut specs: HashMap<String, (Node<'t>, Node<'t>)> = HashMap::new();
     let mut calls: Vec<Node<'t>> = Vec::new();
+    let mut members = HashMap::new();
     let mut stack = vec![tree.root_node()];
     while let Some(n) = stack.pop() {
         match n.kind() {
@@ -362,6 +364,8 @@ fn collect_template_defs<'t>(
                         if let Some(key) = specialisation_key(id, src) {
                             specs.insert(key, (n, id));
                         }
+                    } else if let Some(owner) = owning_struct(n, src) {
+                        members.insert((owner.to_string(), text(id, src).to_string()), n);
                     } else {
                         templates.insert(text(id, src).to_string(), n);
                     }
@@ -380,7 +384,40 @@ fn collect_template_defs<'t>(
         let mut c = n.walk();
         stack.extend(n.children(&mut c));
     }
-    (templates, specs, calls)
+    (templates, specs, calls, members)
+}
+
+/// Member templates by struct and name: they are not found under their names alone.
+type MemberTemplates<'t> = HashMap<(String, String), Node<'t>>;
+
+/// The struct whose body `n` is in.
+fn owning_struct<'s>(n: Node<'_>, src: &'s str) -> Option<&'s str> {
+    let mut up = n.parent();
+    while let Some(p) = up {
+        if p.kind() == "struct_specifier" {
+            return p.child_by_field_name("name").map(|i| text(i, src));
+        }
+        up = p.parent();
+    }
+    None
+}
+
+/// The member template a call of `helper` reaches, under the name its instances are keyed by: the one of the struct a qualified
+/// callee names, or of the struct whose body an unqualified call is in (a member hides a free template of its name).
+fn member_template<'t>(
+    (call, callee): (Node<'_>, Node<'_>),
+    helper: &str,
+    members: &MemberTemplates<'t>,
+    src: &str,
+) -> Option<(String, Node<'t>)> {
+    let owner = if callee.kind() == "qualified_identifier" {
+        let scope = text(callee.child_by_field_name("scope")?, src);
+        scope.rsplit("::").next()?
+    } else {
+        owning_struct(call, src)?
+    };
+    let def = *members.get(&(owner.to_string(), helper.to_string()))?;
+    Some((format!("{owner}__{helper}"), def))
 }
 
 /// Whether a call writing `given` arguments of `def` leaves types to be deduced while `helper` has an explicit
@@ -454,7 +491,7 @@ fn written_arguments(
 
 /// The call sites to rewrite this round, as `(start, end, instance name)`, in source order.
 fn call_edits(tree: &Tree, src: &str, inst: &mut Instances) -> Vec<(usize, usize, String)> {
-    let (templates, specs, calls) = collect_template_defs(tree, src);
+    let (templates, specs, calls, members) = collect_template_defs(tree, src);
     let (class_primary, class_specs) = collect_class_templates(tree, src);
     let mut edits = Vec::new();
     for call in calls {
@@ -482,12 +519,17 @@ fn call_edits(tree: &Tree, src: &str, inst: &mut Instances) -> Vec<(usize, usize
                 .and_then(|r| r.strip_suffix('>'))
                 .is_some_and(|args| undecidable(args.split(','), &given))
         });
-        let instance = match (specs.get(&key), templates.get(helper)) {
+        let member = member_template((call, f), helper, &members, src);
+        let found = match &member {
+            Some((keyed, def)) => Some((keyed.as_str(), *def)),
+            None => templates.get(helper).map(|def| (helper, *def)),
+        };
+        let instance = match (specs.get(&key), found) {
             (Some(&(def, id)), _) => specialisation_instance(src, def, id, &key, inst),
-            (None, Some(&def))
+            (None, Some((keyed, def)))
                 if !undecided && !may_specialise(src, def, helper, given.len(), &specs) =>
             {
-                instance_of(src, def, helper, &given, inst)
+                instance_of(src, def, keyed, &given, inst)
             }
             _ => None,
         };
@@ -495,8 +537,55 @@ fn call_edits(tree: &Tree, src: &str, inst: &mut Instances) -> Vec<(usize, usize
             edits.push((f.start_byte(), f.end_byte(), instance));
         }
     }
+    edits.extend(misread_member_calls(tree, src));
     edits.sort_by_key(|e| e.0);
     edits
+}
+
+/// `obj.f<3>(x)` of a member template parses as the comparisons `(obj.f < 3) > (x)`: the edits writing it `obj.template f<3>(x)`.
+fn misread_member_calls(tree: &Tree, src: &str) -> Vec<(usize, usize, String)> {
+    let mut members = Vec::new();
+    let mut greater = Vec::new();
+    let mut stack = vec![tree.root_node()];
+    let operator = |n: Node<'_>, op: &str| {
+        n.kind() == "binary_expression"
+            && n.child_by_field_name("operator")
+                .is_some_and(|o| text(o, src) == op)
+    };
+    while let Some(n) = stack.pop() {
+        if n.kind() == "field_declaration_list" {
+            let mut c = n.walk();
+            for t in n
+                .named_children(&mut c)
+                .filter(|t| t.kind() == "template_declaration")
+            {
+                let mut c = t.walk();
+                let name = t
+                    .named_children(&mut c)
+                    .find(|f| f.kind() == "function_definition")
+                    .and_then(|f| f.child_by_field_name("declarator"))
+                    .and_then(|d| d.child_by_field_name("declarator"));
+                members.extend(name.map(|i| text(i, src)));
+            }
+        }
+        if operator(n, ">")
+            && n.child_by_field_name("right")
+                .is_some_and(|r| r.kind() == "parenthesized_expression")
+        {
+            greater.push(n);
+        }
+        let mut c = n.walk();
+        stack.extend(n.children(&mut c));
+    }
+    greater
+        .into_iter()
+        .filter_map(|n| n.child_by_field_name("left").filter(|l| operator(*l, "<")))
+        .filter_map(|l| l.child_by_field_name("left"))
+        .filter(|f| f.kind() == "field_expression")
+        .filter_map(|f| f.child_by_field_name("field"))
+        .filter(|f| members.contains(&text(*f, src)))
+        .map(|f| (f.start_byte(), f.start_byte(), "template ".to_string()))
+        .collect()
 }
 
 /// The class template (a partial specialisation by best fixed-argument match, else the primary) for `class<given...>` and its
