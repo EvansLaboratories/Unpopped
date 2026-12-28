@@ -231,3 +231,18 @@ fn a_view_on_a_fused_bias_still_declines() {
         Err(LiftDecline::UnsupportedForm("a view on a fused bias"))
     );
 }
+
+#[test]
+fn a_rank_change_reshape_of_dense_factors_agrees() {
+    for producer_rank in [1, 3] {
+        let (lhs, rhs) = (
+            factor(None, 3, 5, false, lhs_value),
+            factor(None, 5, 4, false, rhs_value),
+        );
+        let view = View::Reshape { producer_rank };
+        let op = matmul(false, vec![view.clone(), view]);
+        let (want, got) = both(&op, &lhs, &rhs);
+        assert_eq!(got, want, "producer_rank={producer_rank}");
+        assert_eq!(want, both(&matmul(false, vec![]), &lhs, &rhs).0);
+    }
+}

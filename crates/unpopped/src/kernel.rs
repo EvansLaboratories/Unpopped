@@ -2612,8 +2612,8 @@ pub enum Stmt {
     /// tiles are read when the statement executes (ordinary logged `Shared` reads, so they must be ordered after the
     /// stores that fill them); the result **lands at the [`Stmt::WgmmaWait`] that covers the group a
     /// [`Stmt::WgmmaCommit`] closed**, and an operation never committed is never waited for. Reading `d` before then
-    /// returns its old value and is **not** trapped. The input and accumulator types are on `ab` and `acc` below. Not
-    /// modelled: sparse operands. Register accesses are ordered by [`Stmt::WgmmaFence`].
+    /// returns its old value and is **not** trapped. The input and accumulator types are on `ab` and `acc` below. A sparse
+    /// `A` is [`Stmt::WgmmaSparse`], which wraps this statement. Register accesses are ordered by [`Stmt::WgmmaFence`].
     Wgmma {
         /// Columns of `B` and `D`: a multiple of 8, 8 to 256.
         n: u32,
@@ -2898,6 +2898,33 @@ pub enum Stmt {
         /// The descriptor word for `B`. A `U64` expression.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         b_desc: Option<ScalarExpr>,
+    },
+    /// `wgmma.mma_async.sp.sync.aligned` (PTX ISA 9.5 9.7.17.6; ROADMAP U7): the warpgroup multiply whose `A` is
+    /// **structured sparse**, half of each row being zeros that are not stored. `op` is a [`Stmt::Wgmma`] giving `n`, the
+    /// types, the accumulator fragment `d`, `scale_d`, the operands and their layouts, read with these differences:
+    ///
+    /// - **`K` is twice the dense `K` of the type**: 32 for `F16` and `Bf16` (2:4, two non-zeros in each group of four),
+    ///   16 for `tf32` (1:2), 64 for the 8-bit floats and `I8`/`U8` (2:4). `B` is `n x K`, so a `B` row is twice as long.
+    /// - **`A` is stored packed**, `64 x K/2`: only the non-zeros, in the tile shape, layouts and register fragment length
+    ///   of the dense `A` of `op`.
+    /// - An integer `n` also reaches 240 and 256. There is no `b1` form.
+    /// - An operand in memory needs a `Canonical` layout (the hardware has no row-major one, and nothing here runs this
+    ///   statement on the CPU).
+    ///
+    /// `meta` is this thread's `.b32` sparsity metadata (the positions of the non-zeros; a `U32` expression, which may
+    /// differ from thread to thread) and `sel` the sparsity selector: which pair of threads in each four supplies the
+    /// metadata, 0 or 1 for `F16`, `Bf16` and `tf32`, and 0 (every thread) for the 8-bit types. The ISA makes a metadata
+    /// value that names one position twice undefined behaviour; it is not checked.
+    ///
+    /// **NVIDIA only** (`sm_90a`): the interpreter and `unpopped-cpu-c` refuse it by name, and no emitter in this
+    /// repository prints it.
+    WgmmaSparse {
+        /// The multiply: a `Wgmma`.
+        op: Box<Stmt>,
+        /// The sparsity metadata register. A `U32` expression.
+        meta: ScalarExpr,
+        /// The sparsity selector.
+        sel: u32,
     },
     /// `tcgen05.shift.down` (ROADMAP U98): move the rows of an 8-column (32-byte) strip of **tensor memory** down by one
     /// row, issued by one thread for the 32 lanes from `lane` (PTX ISA 9.5 9.7.18.9.3: "the shifting of 32-byte elements

@@ -69,7 +69,10 @@ impl std::fmt::Display for ViewLayoutError {
                     "Broadcast names axis {axis}, whose producer stride is not 0"
                 )
             }
-            Self::RankChangingReshape => write!(f, "rank-changing Reshape has no address math"),
+            Self::RankChangingReshape => write!(
+                f,
+                "rank-changing Reshape of a producer that is not dense has no address math"
+            ),
             Self::Layout(e) => write!(f, "layout algebra declined: {e}"),
         }
     }
@@ -108,6 +111,16 @@ fn self_strided_layout(view: &View, iter_shape: &[i64]) -> Result<Option<Layout>
     Ok(None)
 }
 
+/// Row-major packed over `shape` (an axis of extent 1 may have any stride).
+fn is_dense(shape: &[i64], strides: &[i64]) -> bool {
+    let mut next = 1i64;
+    shape.iter().zip(strides).rev().all(|(&n, &s)| {
+        let ok = n <= 1 || s == next;
+        next = next.saturating_mul(n);
+        ok
+    })
+}
+
 /// The layout of the producer reads `view` performs over `iter_shape`, given the
 /// producer's physical `producer_strides` (see the module docs for axis order).
 pub fn view_to_layout(
@@ -130,6 +143,8 @@ pub fn view_to_layout(
         View::Reshape { producer_rank } if usize::from(*producer_rank) == rank => {
             producer_strides.to_vec()
         }
+        // Another rank: the producer's own linear order is the iteration's only when it is dense.
+        View::Reshape { .. } if is_dense(iter_shape, producer_strides) => producer_strides.to_vec(),
         View::Reshape { .. } => return Err(ViewLayoutError::RankChangingReshape),
         View::Permute { perm } => {
             if !is_permutation(perm, rank) {

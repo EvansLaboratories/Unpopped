@@ -492,6 +492,11 @@ impl Emitter<'_> {
                     "a matrix multiply given descriptor words (MmaRawDescriptor) is lowered by an NVIDIA emitter only",
                 ));
             }
+            Stmt::WgmmaSparse { .. } => {
+                return Err(refuse(
+                    "a sparse warpgroup multiply (WgmmaSparse, wgmma.mma_async.sp) is lowered by an NVIDIA emitter only",
+                ));
+            }
             Stmt::Tcgen05Shift { .. } => {
                 return Err(refuse("tcgen05.shift (Tcgen05Shift) is not lowered here"));
             }
