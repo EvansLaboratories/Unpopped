@@ -15,6 +15,13 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.168.1` — refactor: smaller oracle, checker, type and schedule functions (U39 slice BJ)
+
+Five functions are split into smaller private ones: the oracle's vector load and `wgmma` hand-over, the packed half of
+the operator typing rule, `check_schedule` and the allocation layout check. No behaviour change.
+
+---
+
 ## `0.168.0` — **BREAKING**: an L2 cache policy value replaces the bare L2 priority
 
 ROADMAP U123. `tests/kernel_tile_complex_mma.rs`: four `TileMma` over real and imaginary tiles for `F16` and `BF16`, into
