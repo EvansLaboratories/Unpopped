@@ -21,14 +21,57 @@ fn u(v: i64) -> ScalarExpr {
     ScalarExpr::ConstInt(i128::from(v), U32)
 }
 
+/// Element `v` of this lane's `n` values, in a buffer holding every lane's in turn.
+fn lane(v: u32, n: u32) -> ScalarExpr {
+    ScalarExpr::Add(
+        Box::new(ScalarExpr::Mul(
+            Box::new(ScalarExpr::Local(0)),
+            Box::new(u(i64::from(n))),
+        )),
+        Box::new(u(i64::from(v))),
+    )
+}
+
+fn frag(alloc: u32, v: u32) -> Place {
+    Place::Alloc {
+        alloc,
+        index: u(i64::from(v)),
+    }
+}
+
+fn logical(buffer: u32, v: u32, n: u32) -> Place {
+    Place::Logical {
+        buffer,
+        coords: vec![lane(v, n)],
+    }
+}
+
+/// Copy `n` elements of type `ty` from `from` to `to`, each through a fresh local.
+fn copy(
+    ty: ElementKind,
+    n: u32,
+    from: impl Fn(u32) -> Place,
+    to: impl Fn(u32) -> Place,
+    locals: &mut Vec<LocalDecl>,
+    body: &mut Vec<Stmt>,
+) {
+    for v in 0..n {
+        let local = locals.len() as u32;
+        locals.push(LocalDecl::scalar(ty));
+        body.push(Stmt::Load {
+            local,
+            place: from(v),
+        });
+        body.push(Stmt::Store {
+            place: to(v),
+            value: ScalarExpr::Local(local),
+        });
+    }
+}
+
 fn kernel(atom: &MmaAtom) -> KernelFn {
     let (ta, tb, tacc) = atom.dtypes();
-    let vals = [
-        atom.values(0),
-        atom.values(1),
-        atom.values(2),
-        atom.values(2),
-    ];
+    let vals = [0, 1, 2, 2].map(|w| atom.values(w));
     let tys = [ta, tb, tacc, tacc];
     let allocs = (0..4)
         .map(|i| {
@@ -40,40 +83,15 @@ fn kernel(atom: &MmaAtom) -> KernelFn {
             )
         })
         .collect();
-    let lane = |v: u32, n: u32| {
-        ScalarExpr::Add(
-            Box::new(ScalarExpr::Mul(
-                Box::new(ScalarExpr::Local(0)),
-                Box::new(u(i64::from(n))),
-            )),
-            Box::new(u(i64::from(v))),
-        )
-    };
-    let frag = |alloc: u32, v: u32| Place::Alloc {
-        alloc,
-        index: u(i64::from(v)),
-    };
     let mut locals = vec![LocalDecl::scalar(U32)];
     let mut body = vec![Stmt::Let {
         local: 0,
         init: ScalarExpr::Exec(ExecId::ThreadIdx(0)),
     }];
     for which in 0..3u32 {
-        for v in 0..vals[which as usize] {
-            let local = locals.len() as u32;
-            locals.push(LocalDecl::scalar(tys[which as usize]));
-            body.push(Stmt::Load {
-                local,
-                place: Place::Logical {
-                    buffer: which,
-                    coords: vec![lane(v, vals[which as usize])],
-                },
-            });
-            body.push(Stmt::Store {
-                place: frag(which, v),
-                value: ScalarExpr::Local(local),
-            });
-        }
+        let (ty, n) = (tys[which as usize], vals[which as usize]);
+        let from = |v| logical(which, v, n);
+        copy(ty, n, from, |v| frag(which, v), &mut locals, &mut body);
     }
     body.push(Stmt::Mma {
         atom: atom.clone(),
@@ -83,21 +101,8 @@ fn kernel(atom: &MmaAtom) -> KernelFn {
         d: 3,
         extra: vec![],
     });
-    for v in 0..vals[3] {
-        let local = locals.len() as u32;
-        locals.push(LocalDecl::scalar(tacc));
-        body.push(Stmt::Load {
-            local,
-            place: frag(3, v),
-        });
-        body.push(Stmt::Store {
-            place: Place::Logical {
-                buffer: 3,
-                coords: vec![lane(v, vals[3])],
-            },
-            value: ScalarExpr::Local(local),
-        });
-    }
+    let to = |v| logical(3, v, vals[3]);
+    copy(tacc, vals[3], |v| frag(3, v), to, &mut locals, &mut body);
     let buffer = |name, ty, role| Param::buffer(name, ty, role, Some(1));
     KernelFn::new(
         "amd_mma",

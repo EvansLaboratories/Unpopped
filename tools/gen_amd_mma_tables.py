@@ -97,7 +97,8 @@ def fit(table):
             shape += 1
         while shape > 1 and (n // base) % shape:
             shape -= 1
-        assert shape > 1, "no mode"
+        if shape <= 1:
+            raise SystemExit("no mode")
         modes.append((shape, stride))
         base *= shape
     for idx, want in enumerate(table):
@@ -105,7 +106,8 @@ def fit(table):
         for s, d in modes:
             got += (q % s) * d
             q //= s
-        assert got == want, "not a strided layout"
+        if got != want:
+            raise SystemExit("not a strided layout")
     return modes
 
 
