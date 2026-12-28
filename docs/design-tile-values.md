@@ -18,6 +18,10 @@ A view is a name for a sub-tile whose origin is an expression read again at ever
 
 A fragment is a tile value in `Private` memory, or any tile. `Stmt::TileMap { dst, args, value }` computes `dst` elementwise from tiles of the same extents: `ScalarExpr::Input(n)` is the element of `args[n]`. It lowers to one scalar load per operand element and one store per element, all loads first, so an emitter writes plain source for its vendor compiler. No pass merges accesses or chooses a packing. At most 1024 elements. `unpopped-cpu-c` refuses the statement by name.
 
+## Tiled copy and MMA objects (CuTe 26, 30)
+
+`KernelFn::tiled_copies` declares a `(thread, value)` layout for each side of a copy, and `KernelFn::tiled_mmas` one for each operand of an `[M, N, K]` tile. `TileFrom::CopyPartition` and `TileFrom::MmaPartition` cut one thread's values as a tile. Both objects are exact: a copy holds every element once on each side, an MMA operand holds every element at least once. They say who holds what and name no multiply, launch shape or asynchronous copy. The copy itself is a `Stmt::TileMap` of `Input(0)` (CuTe 40), with the fill and `axpby` forms other expressions of the same statement.
+
 ## Lowering
 
 `KernelFn::resolve_aggregates` rewrites a bind into a `Let` of the tile's first element (an `I32`), and an element into the `Place::Alloc` or `Place::AllocRaw` it names. The checker, the interpreter and `unpopped-cpu-c` call it already, and an emitter that calls it needs no arm for tile values beyond a decline.
@@ -25,7 +29,7 @@ A fragment is a tile value in `Private` memory, or any tile. `Stmt::TileMap { ds
 ## Limits
 
 - Tiling and partitioning are exact: a tiler that does not divide its mode is refused. No statement or lowering carries a bounds guard, and no thread is idled.
-- No transpose of a value, no matrix multiply over tile values, and no `TiledMma` or `TiledCopy` object.
+- No transpose of a value and no matrix multiply over tile values.
 - `coord` and `thread` are linear numbers, the first mode's fastest, and are not range-checked: an element outside the allocation traps in the interpreter, one inside the allocation but outside the tile does not.
 - `Recast` widens only a tile whose origin is a constant; a tile bound by a statement has a run-time origin, so it narrows.
 - A tile is bound in the block of its uses or an enclosing one.
