@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.176.1` — feat
+
+The CUDA kernel-body lift deduces template parameters through a class-template parameter: a `vec_t<T, n>&` parameter taking a
+`vec_t<float, 128>` deduces `T` and `n`, and the parameter binds to the argument's instance struct.
+
+The CUDA kernel-body lift declines an index through an `operator[]` whose return type is not the element's (it would
+convert the value), and names the operator when its single return is not an element.
+
+---
+
 ## `0.176.0` — **BREAKING**: `Stmt::Tcgen05MmaPair` takes a `disable_output_lane` vector
 
 `Stmt::Tcgen05MmaPair` has a new field, `disable_output_lane: [u32; 8]`, the `disable-output-lane` vector of `.cta_group::2` (PTX ISA 9.5 9.7.18.10). All zero is the default and writes every lane; serialized kernels without the field still read. Code that builds the variant must name it. As the statement itself, it is checked and never interpreted: only an NVIDIA emitter lowers it. A mask that is not all zero is refused with `block_scale` and in a kernel that holds a `tcgen05.shift`.
