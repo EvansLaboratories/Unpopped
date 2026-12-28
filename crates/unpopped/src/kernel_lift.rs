@@ -102,6 +102,7 @@ pub fn lift_elementwise_opdef(
     dtype: ElementKind,
     rank: u8,
 ) -> Result<KernelFn, LiftDecline> {
+    refuse_output_view(op)?;
     check_liftable(op, dtype, rank)?;
     let r = u32::from(rank);
     let n = u32::from(op.n_inputs);
@@ -153,6 +154,7 @@ pub fn lift_elementwise_opdef_launched(
     block: u32,
     grid: u32,
 ) -> Result<KernelFn, LiftDecline> {
+    refuse_output_view(op)?;
     grid_stride_outermost(lift_elementwise_opdef(op, dtype, rank)?, block, grid)
 }
 
@@ -172,6 +174,7 @@ pub fn lift_window_opdef_launched(
     block: u32,
     grid: u32,
 ) -> Result<KernelFn, LiftDecline> {
+    refuse_output_view(op)?;
     grid_stride_outermost(lift_window_opdef(op, dtype, rank)?, block, grid)
 }
 
@@ -191,6 +194,7 @@ pub fn lift_gather_opdef_launched(
     block: u32,
     grid: u32,
 ) -> Result<KernelFn, LiftDecline> {
+    refuse_output_view(op)?;
     grid_stride_outermost(lift_gather_opdef(op, dtype, rank)?, block, grid)
 }
 
@@ -208,6 +212,7 @@ pub fn lift_im2col_opdef_launched(
     block: u32,
     grid: u32,
 ) -> Result<KernelFn, LiftDecline> {
+    refuse_output_view(op)?;
     grid_stride_outermost(lift_im2col_opdef(op, dtype)?, block, grid)
 }
 
@@ -226,6 +231,7 @@ pub fn lift_contraction_opdef_launched(
     block: u32,
     grid: u32,
 ) -> Result<KernelFn, LiftDecline> {
+    refuse_output_view(op)?;
     grid_stride_outermost(lift_contraction_opdef(op, dtype)?, block, grid)
 }
 
@@ -246,6 +252,7 @@ pub fn lift_row_sort_opdef_launched(
     block: u32,
     grid: u32,
 ) -> Result<KernelFn, LiftDecline> {
+    refuse_output_view(op)?;
     if rank < 2 {
         return Err(LiftDecline::UnsupportedForm(
             "a launched row sort needs a leading axis of rows to stride over",
@@ -313,6 +320,16 @@ fn elementwise_signature(
     let mut locals = vec![LocalDecl::scalar(ElementKind::I32); 2 * usize::from(rank)];
     locals.extend((0..n).map(|_| LocalDecl::scalar(dtype)));
     (params, locals)
+}
+
+/// Every lift refuses an output view: the kernel layer says a store through a layout as index arithmetic on a `Place`, and no
+/// lift writes one from [`OpDef::out_view`] yet.
+fn refuse_output_view(op: &OpDef) -> Result<(), LiftDecline> {
+    if op.out_view.is_identity() {
+        Ok(())
+    } else {
+        Err(LiftDecline::UnsupportedForm("an output view"))
+    }
 }
 
 fn check_liftable(op: &OpDef, dtype: ElementKind, rank: u8) -> Result<(), LiftDecline> {
@@ -458,6 +475,7 @@ pub fn lift_reduction_opdef(
     dtype: ElementKind,
     rank: u8,
 ) -> Result<KernelFn, LiftDecline> {
+    refuse_output_view(op)?;
     let (rop, axes, keepdim, post) = check_reduction(op, dtype, rank)?;
     let sh = ReductionShape::new(op.n_inputs, dtype, rank, axes);
     let mut body = Block(vec![
@@ -511,6 +529,7 @@ pub fn lift_reduction_opdef(
 ///
 /// A [`LiftDecline`].
 pub fn lift_scan_opdef(op: &OpDef, dtype: ElementKind, rank: u8) -> Result<KernelFn, LiftDecline> {
+    refuse_output_view(op)?;
     let (sop, reverse, exclusive, pre, post) = check_scan(op, dtype, rank, true)?;
     let mut scanned = AxisMask::EMPTY;
     scanned.set(scan_axis(op));
@@ -1215,6 +1234,7 @@ fn nan_arm(rop: ReduceOp, int: bool, (acc, val): (u32, u32), keep_going: Stmt) -
 ///
 /// A [`LiftDecline`].
 pub fn lift_contraction_opdef(op: &OpDef, dtype: ElementKind) -> Result<KernelFn, LiftDecline> {
+    refuse_output_view(op)?;
     lift_contraction_opdef_with(op, dtype, ContractionExtra::Bias)
 }
 
@@ -1242,6 +1262,7 @@ pub fn lift_contraction_opdef_with(
     dtype: ElementKind,
     extra: ContractionExtra,
 ) -> Result<KernelFn, LiftDecline> {
+    refuse_output_view(op)?;
     lift_contraction_opdef_with_c(op, dtype, extra, dtype)
 }
 
@@ -1258,6 +1279,7 @@ pub fn lift_contraction_opdef_with_c(
     extra: ContractionExtra,
     c_dtype: ElementKind,
 ) -> Result<KernelFn, LiftDecline> {
+    refuse_output_view(op)?;
     let (batched, epilogue) = check_contraction(op, dtype)?;
     if !matches!(
         c_dtype,

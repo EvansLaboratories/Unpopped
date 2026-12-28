@@ -37,6 +37,7 @@ pub fn lift_row_sort_opdef(
     dtype: ElementKind,
     rank: u8,
 ) -> Result<KernelFn, LiftDecline> {
+    super::refuse_output_view(op)?;
     let (order, out, limit) = check_row_sort(op, dtype, rank)?;
     let s = Sort::new(dtype, rank, order, out, limit);
     let mut row = s.row_body();

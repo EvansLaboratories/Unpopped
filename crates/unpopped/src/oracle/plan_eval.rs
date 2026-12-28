@@ -156,8 +156,28 @@ pub(super) fn alloc_output(
     let shape: Vec<i64> = od.shape[..rank].to_vec();
     let strides: Vec<i64> = od.strides[..rank].to_vec();
     let odt = plan.out_dtype_of(j);
-    let size = prod(&shape).max(0) as usize;
-    TypedBuffer::new(odt, shape, strides, vec![0u8; packed_bytes(odt, size)])
+    let (strides, size) = match plan.out_view {
+        View::Layout { stride, .. } => (stride.clone(), footprint(&shape, stride)),
+        _ => (strides, prod(&shape).max(0)),
+    };
+    TypedBuffer::new(
+        odt,
+        shape,
+        strides,
+        vec![0u8; packed_bytes(odt, size as usize)],
+    )
+}
+
+/// The elements an output view reaches: one past the last one stored, or none over an empty domain.
+fn footprint(shape: &[i64], stride: &[i64]) -> i64 {
+    if shape.contains(&0) {
+        return 0;
+    }
+    1 + shape
+        .iter()
+        .zip(stride)
+        .map(|(&e, &s)| (e - 1) * s)
+        .sum::<i64>()
 }
 
 // ===========================================================================
@@ -168,6 +188,14 @@ pub(super) fn alloc_output(
 /// (the output operand's shape, for the elementwise access it is admitted on). The
 /// structure key abstracts extents away, so this is where a mismatch is caught.
 pub(super) fn assert_layout_view_extents(plan: &KernelPlan<'_>, operands: &[OperandDesc]) {
+    if let Some(shape) = plan.out_view.declared_extents() {
+        let out = &operands[usize::from(plan.n_inputs)];
+        assert_eq!(
+            shape.as_slice(),
+            &out.shape[..out.rank as usize],
+            "oracle: output view extents differ from the iteration extents"
+        );
+    }
     for (k, v) in plan.views.iter().enumerate() {
         if let Some(shape) = v.declared_extents() {
             let out = &operands[plan.views.len()];
@@ -250,7 +278,9 @@ pub fn evaluate_onto(
                 && got.shape == want.shape
                 && got.strides == want.strides
                 && got.base_offset == 0
-                && got.bytes.len() == want.bytes.len(),
+                // through an output view the buffer is the tensor being sliced, so it may be longer than the slice reaches
+                && (got.bytes.len() == want.bytes.len()
+                    || (!plan.out_view.is_identity() && got.bytes.len() > want.bytes.len())),
             "oracle: evaluate_onto output {j} does not have the plan's dtype and layout"
         );
     }
@@ -545,11 +575,15 @@ impl ElemRun<'_, '_> {
     ) {
         let od = &self.operands[self.plan.n_inputs as usize + j];
         let rank = self.plan.key.rank as usize;
+        let strides = match self.plan.out_view {
+            View::Layout { stride, .. } => stride.as_slice(),
+            _ => &od.strides[..rank],
+        };
         let off: i64 = dst
             .iter()
             .enumerate()
             .take(rank)
-            .map(|(d, &c)| c * od.strides[d])
+            .map(|(d, &c)| c * strides[d])
             .sum();
         let odt = self.plan.out_dtype_of(j);
         let val = match combine {

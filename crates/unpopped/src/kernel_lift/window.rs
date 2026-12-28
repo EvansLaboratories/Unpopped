@@ -37,6 +37,7 @@ pub fn lift_window_opdef(
     dtype: ElementKind,
     rank: u8,
 ) -> Result<KernelFn, LiftDecline> {
+    super::refuse_output_view(op)?;
     let g = check_window(op, dtype, rank)?;
     let w = Win::new(op.n_inputs, dtype, rank, g.axis);
     let mut body = Block(vec![
@@ -102,6 +103,7 @@ pub fn lift_window_opdef_for_extents(
     k_in: i64,
     k_out: i64,
 ) -> Result<KernelFn, LiftDecline> {
+    super::refuse_output_view(op)?;
     let g = check_window(op, dtype, rank)?;
     crate::window_taps::check_window_taps(
         k_in,

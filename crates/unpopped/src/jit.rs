@@ -524,6 +524,7 @@ fn region_to_op(
         // synthesizes one.
         base_offsets: Vec::new(),
         out_base_offset: crate::ir::BaseOffset::Zero,
+        out_view: crate::ir::View::Identity,
     };
     // Reuse the AOT bind-set / elementwise validation, and keep the canonical
     // pattern (so synthesize derives it exactly once).

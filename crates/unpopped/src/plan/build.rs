@@ -46,7 +46,32 @@ pub fn try_build_plan<'a>(
     op: &'a OpDef,
     key: &'a StructureKey,
 ) -> Result<KernelPlan<'a>, PlanError> {
-    try_build_plan_with(op, key, (false, false, false))
+    try_build_plan_with(op, key, (false, false, false, false))
+}
+
+/// [`try_build_plan`] for a caller that has checked its backend stores through an output view ([`crate::ir::OpDef::out_view`]).
+/// [`try_build_plan`] itself refuses one, so a backend that would ignore it never receives it.
+///
+/// # Errors
+/// As [`try_build_plan`], except that an output view is not an error.
+pub fn try_build_plan_output_view<'a>(
+    op: &'a OpDef,
+    key: &'a StructureKey,
+) -> Result<KernelPlan<'a>, PlanError> {
+    try_build_plan_with(op, key, (false, false, false, true))
+}
+
+/// The refusal of an output view for a backend that has not said it stores through one.
+fn check_output_view_opt_in(op: &OpDef, output_views: bool) -> Result<(), PlanError> {
+    if op.out_view.is_identity() || output_views {
+        return Ok(());
+    }
+    Err(PlanError::InadmissibleOpInCell {
+        detail: format!(
+            "OpDef '{}' stores through an output view, and the backend does not declare output_views",
+            op.name
+        ),
+    })
 }
 
 /// [`try_build_plan`] for a caller that has checked its backend indexes K as a role set: a contraction may carry further
@@ -64,7 +89,7 @@ pub fn try_build_plan_multi_k<'a>(
         multi_k: true,
         ..RoleScope::default()
     };
-    try_build_plan_inner(op, key, (false, false, false), scope)
+    try_build_plan_inner(op, key, (false, false, false, false), scope)
 }
 
 /// [`try_build_plan`] for a caller that has checked its backend stores a contraction's epilogue in the op's output dtype: a float
@@ -83,7 +108,7 @@ pub fn try_build_plan_wide_out<'a>(
         wide_out: true,
         ..RoleScope::default()
     };
-    try_build_plan_inner(op, key, (false, false, false), scope)
+    try_build_plan_inner(op, key, (false, false, false, false), scope)
 }
 
 /// [`try_build_plan`] for a caller that has checked its backend indexes the batch as a role set: a contraction may carry several
@@ -101,7 +126,7 @@ pub fn try_build_plan_multi_batch<'a>(
         multi_batch: true,
         ..RoleScope::default()
     };
-    try_build_plan_inner(op, key, (false, false, false), scope)
+    try_build_plan_inner(op, key, (false, false, false, false), scope)
 }
 
 /// [`try_build_plan`] for a backend that declares [`Backend::total_integer_ops`](crate::backend::Backend::total_integer_ops): integer `Div`
@@ -124,6 +149,10 @@ pub trait IntegerOpsGate {
     fn declares_strided_scan(&self) -> bool {
         false
     }
+    /// The backend's `output_views` (ROADMAP U125): `false` unless it says it stores through an output view.
+    fn declares_output_views(&self) -> bool {
+        false
+    }
 }
 
 /// As [`try_build_plan`].
@@ -139,6 +168,7 @@ pub fn try_build_plan_for<'a, B: IntegerOpsGate + ?Sized>(
             backend.declares_total_integer_ops(),
             backend.declares_strided_row_reduce(),
             backend.declares_strided_scan(),
+            backend.declares_output_views(),
         ),
     )
 }
@@ -160,7 +190,7 @@ pub fn build_plan_for<'a, B: IntegerOpsGate + ?Sized>(
 pub(super) fn try_build_plan_with<'a>(
     op: &'a OpDef,
     key: &'a StructureKey,
-    gates: (bool, bool, bool),
+    gates: (bool, bool, bool, bool),
 ) -> Result<KernelPlan<'a>, PlanError> {
     try_build_plan_inner(op, key, gates, RoleScope::default())
 }
@@ -168,7 +198,7 @@ pub(super) fn try_build_plan_with<'a>(
 fn try_build_plan_inner<'a>(
     op: &'a OpDef,
     key: &'a StructureKey,
-    (total_ints, strided_rr, strided_scan): (bool, bool, bool),
+    (total_ints, strided_rr, strided_scan, output_views): (bool, bool, bool, bool),
     scope: RoleScope,
 ) -> Result<KernelPlan<'a>, PlanError> {
     check_dtype_is_a_compute_dtype(key.dtype)?;
@@ -197,6 +227,7 @@ fn try_build_plan_inner<'a>(
         validate_scan(op, key, axis, reverse, exclusive, strided_scan)?;
     }
     check_contraction(op, key, scope)?;
+    check_output_view_opt_in(op, output_views)?;
     Ok(build_plan_core(op, key, scope.wide_out))
 }
 
@@ -413,6 +444,7 @@ fn assemble_plan<'a>(op: &'a OpDef, key: &'a StructureKey, schedule: Schedule) -
         write_index: &op.write_index,
         base_offsets: &op.base_offsets,
         out_base_offset: op.out_base_offset,
+        out_view: &op.out_view,
     }
 }
 
@@ -435,6 +467,7 @@ pub(super) fn build_plan_core<'a>(
     assert_valid_multi_output(op, key);
     assert_valid_reduction_post(op);
     assert_valid_views(op, key);
+    assert_valid_out_view(op, key);
     assert_valid_gather(op, key);
     assert_valid_scatter(op, key);
     assert_valid_offsets(op, key);
