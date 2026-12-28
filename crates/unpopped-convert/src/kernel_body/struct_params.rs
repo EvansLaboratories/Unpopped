@@ -252,7 +252,8 @@ impl<'s, 't> Walker<'s, 't> {
             Some(ScalarExpr::Local(local))
         };
         let zero = self.zero_of(ty, lhs)?;
-        let value = self.compound(old.unwrap_or(zero), ty, op, (r, rt), lhs)?;
+        let boolean = self.is_bool_place(&place);
+        let value = self.compound_as((old.unwrap_or(zero), ty), op, (r, rt), boolean, lhs)?;
         self.flush(out);
         out.push(Stmt::Store { place, value });
         Ok(())
