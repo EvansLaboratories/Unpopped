@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.168.6` — test
+
+Conformance round 62: a mutation pass over file-scope constants, `sizeof`, constant sizes, null checks and dynamic shared memory in `globals.rs` (U19). New `kernel_body_globals_edges.rs` pins them against C's rules.
+
+Conformance round 63: a mutation pass over the 1-bit `mma.sync.aligned` lift in `asm_mma.rs` (U19). New `kernel_body_asm_mma_edges.rs` pins the register constraints, the operand counts, that `C` comes from its own registers and the `m8n8k128` atom.
+
+---
+
 ## `0.168.5` — feat: autodiff through product scans, sorts, user combines, broadcasts and shuffles (U54)
 
 `unpopped_autodiff::forward` differentiates product scans and a `Block` sort, and keeps collectives with an integer
