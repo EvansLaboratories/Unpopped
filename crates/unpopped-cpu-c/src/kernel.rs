@@ -291,6 +291,7 @@ impl Emitter<'_> {
             Stmt::Break | Stmt::Continue => self.escape(matches!(s, Stmt::Break))?,
             Stmt::Return => self.ret()?,
             Stmt::Trap => self.line("return 3;"),
+            Stmt::TileMap { .. } => return Err(refuse("Stmt::TileMap: a register fragment value")),
             Stmt::TileBind { .. } => {
                 return Err(refuse("a tile value: call KernelFn::resolve_aggregates first"));
             }
@@ -1016,6 +1017,10 @@ pub(crate) fn function_text(
     k: &KernelFn,
     (module, name, callee): (Option<&ModuleCtx<'_>>, &str, bool),
 ) -> Result<String, LowerError> {
+    // refused by name before the lowering would turn it into scalar statements
+    if unpopped::kernel_tile_value::has_tile_map(&k.body) {
+        return Err(refuse("Stmt::TileMap: a register fragment value"));
+    }
     let resolved = k.resolve_aggregates();
     let k = &*resolved;
     admit(k, module.is_some())?;

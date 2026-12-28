@@ -20,6 +20,22 @@ use crate::ir::ScalarExpr;
 use crate::kernel::{Block, KernelFn, LocalDecl, Place, Stmt};
 use crate::kernel_tile::TileDecl;
 use crate::kernel_view::ViewDecl;
+use crate::types::map_children;
+
+/// The most elements a [`Stmt::TileMap`] writes: it is one scalar load per operand element and one store per element.
+pub const MAX_MAP_ELEMENTS: i64 = 1024;
+
+/// Whether `body` holds a [`Stmt::TileMap`] at any depth: a backend that does not take register fragment values refuses the
+/// kernel before it lowers its tiles.
+#[must_use]
+pub fn has_tile_map(body: &Block) -> bool {
+    body.0.iter().any(|st| match st {
+        Stmt::TileMap { .. } => true,
+        Stmt::If { then, els, .. } => has_tile_map(then) || has_tile_map(els),
+        Stmt::For { body, .. } | Stmt::While { body, .. } => has_tile_map(body),
+        _ => false,
+    })
+}
 
 /// What a [`Stmt::TileBind`] binds its tile to. The tile's declared layout states the result's shape and strides: its leaf
 /// modes must be those of the layout the source gives, grouped as the declaration likes. Only offsets are known at run time.
@@ -121,6 +137,21 @@ pub enum TileValueError {
         /// The tile bound.
         tile: u32,
     },
+    /// An operand of a [`Stmt::TileMap`] does not have the extents of its destination.
+    Shape {
+        /// The operand.
+        tile: u32,
+    },
+    /// The expression of a [`Stmt::TileMap`] names an operand it does not have.
+    NoSuchOperand {
+        /// The `ScalarExpr::Input` index.
+        input: u8,
+    },
+    /// A [`Stmt::TileMap`] over more than [`MAX_MAP_ELEMENTS`] elements.
+    TooManyElements {
+        /// The destination.
+        tile: u32,
+    },
     /// The layout algebra refuses the slice, tiling, partition or recast: a tiling that is not exact among them.
     Algebra {
         /// The tile bound.
@@ -167,6 +198,7 @@ fn scan(b: &Block, bound: &mut BTreeSet<u32>, used: &mut bool) -> Result<(), Til
             Stmt::Load { place, .. } | Stmt::Store { place, .. } => {
                 *used |= matches!(place, Place::Tile { .. });
             }
+            Stmt::TileMap { .. } => *used = true,
             Stmt::If { then, els, .. } => {
                 scan(then, bound, used)?;
                 scan(els, bound, used)?;
@@ -191,8 +223,13 @@ type InScope = BTreeMap<u32, ViewDecl>;
 
 impl Cx<'_> {
     fn block(&mut self, b: &mut Block, scope: &mut InScope) -> Result<(), TileValueError> {
-        for st in &mut b.0 {
-            match st {
+        let mut out = Vec::with_capacity(b.0.len());
+        for mut st in std::mem::take(&mut b.0) {
+            match &mut st {
+                Stmt::TileMap { dst, args, value } => {
+                    self.map(*dst, args, value, scope, &mut out)?;
+                    continue;
+                }
                 Stmt::TileBind { tile, from } => {
                     let (view, origin) = self.bind(*tile, from, scope)?;
                     let local = u32::try_from(self.locals.len()).unwrap_or(u32::MAX);
@@ -200,7 +237,7 @@ impl Cx<'_> {
                     let mut view = view;
                     view.origin = ScalarExpr::Local(local);
                     scope.insert(*tile, view);
-                    *st = Stmt::Let {
+                    st = Stmt::Let {
                         local,
                         init: origin,
                     };
@@ -217,6 +254,69 @@ impl Cx<'_> {
                 }
                 _ => {}
             }
+            out.push(st);
+        }
+        b.0 = out;
+        Ok(())
+    }
+
+    /// Lower one [`Stmt::TileMap`]: every operand element is loaded before any element is stored.
+    fn map(
+        &mut self,
+        dst: u32,
+        args: &[u32],
+        value: &ScalarExpr,
+        scope: &InScope,
+        out: &mut Vec<Stmt>,
+    ) -> Result<(), TileValueError> {
+        let to = self.source(dst, scope)?;
+        let extents = to.layout.shape().leaves();
+        let size = to.layout.size();
+        if size > MAX_MAP_ELEMENTS {
+            return Err(TileValueError::TooManyElements { tile: dst });
+        }
+        let mut used = BTreeSet::new();
+        inputs(value, &mut used);
+        let mut from = BTreeMap::new();
+        for &input in &used {
+            let tile = *args
+                .get(usize::from(input))
+                .ok_or(TileValueError::NoSuchOperand { input })?;
+            let view = self.source(tile, scope)?;
+            if view.layout.shape().leaves() != extents {
+                return Err(TileValueError::Shape { tile });
+            }
+            let elem = self
+                .elem_of(&view)
+                .ok_or(TileValueError::Mismatch { tile })?;
+            from.insert(input, (tile, view, elem));
+        }
+        let index = |i: i64| ScalarExpr::ConstInt(i128::from(i), I32);
+        let place = |tile: u32, view: &ViewDecl, i: i64| {
+            view.place(&index(i)).ok_or(TileValueError::Algebra {
+                tile,
+                why: LayoutError::Overflow,
+            })
+        };
+        let mut read = Vec::new();
+        for i in 0..size {
+            let mut locals = BTreeMap::new();
+            for (&input, (tile, view, elem)) in &from {
+                let local = u32::try_from(self.locals.len()).unwrap_or(u32::MAX);
+                self.locals.push(LocalDecl::scalar(*elem));
+                out.push(Stmt::Load {
+                    local,
+                    place: place(*tile, view, i)?,
+                });
+                locals.insert(input, local);
+            }
+            read.push(locals);
+        }
+        for (i, locals) in (0..size).zip(&read) {
+            out.push(Stmt::Store {
+                place: place(dst, &to, i)?,
+                value: operands(value, locals),
+            });
         }
         Ok(())
     }
@@ -461,6 +561,27 @@ fn partition(
         layout,
         offset: Some(offset),
     })
+}
+
+/// The operand numbers `e` names.
+fn inputs(e: &ScalarExpr, out: &mut BTreeSet<u8>) {
+    if let ScalarExpr::Input(i) = e {
+        out.insert(*i);
+    }
+    let _ = map_children(e, &mut |c| {
+        inputs(c, out);
+        Ok::<_, ()>(c.clone())
+    });
+}
+
+/// `e` with each operand replaced by the local that holds its element.
+fn operands(e: &ScalarExpr, locals: &BTreeMap<u8, u32>) -> ScalarExpr {
+    if let ScalarExpr::Input(i) = e {
+        if let Some(&local) = locals.get(i) {
+            return ScalarExpr::Local(local);
+        }
+    }
+    map_children(e, &mut |c| Ok::<_, ()>(operands(c, locals))).unwrap_or_else(|()| e.clone())
 }
 
 fn zero() -> ScalarExpr {

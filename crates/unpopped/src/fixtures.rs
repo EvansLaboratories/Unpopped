@@ -235,6 +235,7 @@ variants! {
     ExternCall { .. },
     ActiveMask { .. },
     TileBind { .. },
+    TileMap { .. },
 }
 
 // ---- small constructors ----------------------------------------------------------------------------------------
@@ -2102,6 +2103,27 @@ fn tile_bind() -> KernelFn {
     k
 }
 
+/// `TileMap`: a register fragment of four elements, filled by thread 0 with ones.
+fn tile_map() -> KernelFn {
+    let mut k = f32_kernel(
+        "tile_map",
+        &[],
+        vec![on_thread0(vec![Stmt::TileMap {
+            dst: 0,
+            args: vec![],
+            value: c(1.0),
+        }])],
+    )
+    .with_launch(block32());
+    let layout = unpopped_vocab::layout_algebra::Layout::col_major(
+        unpopped_vocab::layout_algebra::IntTuple::ints([4]),
+    )
+    .expect("four elements");
+    let ty = crate::kernel_tile::TileTy::new(F32, MemorySpace::Private, layout);
+    k.tiles = vec![crate::kernel_tile::TileDecl::new("r", ty)];
+    k
+}
+
 /// `PrefetchBulk`: four elements of buffer 0 brought into L2. A hint: the interpreter runs it as nothing.
 fn prefetch_bulk() -> KernelFn {
     kernel(
@@ -2697,6 +2719,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("ExternCall", extern_call()),
         ("ActiveMask", k(active_mask())),
         ("TileBind", k(tile_bind())),
+        ("TileMap", k(tile_map())),
     ]
 }
 
@@ -2990,7 +3013,7 @@ pub fn needs(name: &str) -> &'static str {
         "CopyTensor" => "launch, shared tile, mbarrier, tensor map",
         "CopyTensorMulticast" => "launch, two-block cluster, shared tile, mbarrier, tensor map",
         "PrefetchTensor" => "launch, tensor map",
-        "PrefetchBulk" | "Prefetch" | "ActiveMask" | "TileBind" => "launch",
+        "PrefetchBulk" | "Prefetch" | "ActiveMask" | "TileBind" | "TileMap" => "launch",
         "CopyTensorStore" | "ScatterTensor" => "launch, shared tile, tensor map",
         "GatherTensor" => "launch, shared tile, mbarrier, tensor map",
         "TensorMapReplace" | "TensorMapFence" => "launch, tensor map",
@@ -3050,10 +3073,10 @@ mod tests {
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
         // `PtrCompare` one, U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
-        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `Prefetch` one (U101), `ImageQuery` one, `WgmmaSparse` one, `LoadLanes` and `StoreLanes`, `ActiveMask` one, `TileBind` one
+        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `Prefetch` one (U101), `ImageQuery` one, `WgmmaSparse` one, `LoadLanes` and `StoreLanes`, `ActiveMask` one, `TileBind` one, `TileMap` one
         assert_eq!(
             ALL.len(),
-            132,
+            133,
             "the Stmt variants this list was written for"
         );
     }
