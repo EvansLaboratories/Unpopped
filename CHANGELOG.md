@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.170.4` — test
+
+Recipe tests for `float8_e3m4` compute (union row Mojo 44): IEEE arithmetic through casts, and the finite-only reading of Mojo's docstring over a `u8` buffer (read, arithmetic and write, ties to even, saturating).
+
+---
+
 ## `0.170.3` — test
 
 Conformance round 75: a mutation pass over vectors in memory in `vecmem.rs` (U19). New `kernel_body_vecmem_edges.rs` pins a read at another vector type and which `&name` text moves a local to memory.

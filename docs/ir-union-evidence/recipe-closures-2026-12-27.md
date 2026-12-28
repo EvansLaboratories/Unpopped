@@ -50,3 +50,11 @@ Mojo 39 (`LayoutTensor` operations: tile, distribute, vectorize, slice, `copy_fr
 | slice | `kernel_c_recipes_mojo.rs::mojo_39_slice_at_a_static_and_a_runtime_coordinate` | the static column dropped |
 | `copy_from` | `kernel_c_recipes_mojo.rs::mojo_39_copy_from_converts_between_layouts` | the destination in the source's order |
 | async copy | `kernel_c_recipes_mojo.rs::mojo_39_async_copy_stages_a_tile_into_shared_memory` | the source stride |
+
+Mojo 44 (`float8_e3m4` compute), one line per part (2026-12-28). `F8E3M4` is the IEEE reading KISS ratified; Mojo's docstring reads the type finite-only, so both readings have a recipe:
+
+| Part | Test | Mutant (asserted to give a different result) |
+|---|---|---|
+| IEEE arithmetic | `kernel_e3m4_recipes.rs::mojo_44_arithmetic_on_the_ieee_element_through_casts` | `x * x + x` |
+| finite-only read and write | `kernel_e3m4_recipes.rs::mojo_44_every_finite_only_code_reads_as_its_value_and_writes_back` | the exponent bias |
+| finite-only arithmetic | `kernel_e3m4_recipes.rs::mojo_44_finite_only_arithmetic_rounds_ties_to_even_and_saturates` | `x * x + x` |
