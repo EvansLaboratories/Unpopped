@@ -55,14 +55,8 @@ pub fn run_dependent_launch(
         kernel: &resolved.1,
         ..dependent
     };
-    for k in [primary.kernel, dependent.kernel] {
-        check_kernel(k).map_err(KernelTrap::Malformed)?;
-        if k.launch.is_some_and(|l| l.devices != 1) {
-            return Err(KernelTrap::ArgMismatch(
-                "a dependent launch is on one device",
-            ));
-        }
-    }
+    check_one_device(primary.kernel)?;
+    check_one_device(dependent.kernel)?;
     check_shared(primary.kernel, dependent.kernel, shared)?;
     let options = (None, STEP_LIMIT, Leniency::default());
     let mut log = Log::new();
@@ -80,9 +74,7 @@ pub fn run_dependent_launch(
         let pair = shared.iter().find(|(p, _)| *p == b as usize)?;
         u32::try_from(pair.1).ok()
     });
-    for &(p, d) in shared {
-        std::mem::swap(&mut primary.args[p], &mut dependent.args[d]);
-    }
+    swap_shared(shared, primary.args, dependent.args);
     let ran = launch_logged(
         dependent.kernel,
         None,
@@ -90,10 +82,26 @@ pub fn run_dependent_launch(
         options,
         (&mut None, &mut log),
     );
-    for &(p, d) in shared {
-        std::mem::swap(&mut primary.args[p], &mut dependent.args[d]);
-    }
+    swap_shared(shared, primary.args, dependent.args);
     ran
+}
+
+/// A kernel of a dependent launch: well formed, and on one device.
+fn check_one_device(k: &KernelFn) -> Result<(), KernelTrap> {
+    check_kernel(k).map_err(KernelTrap::Malformed)?;
+    if k.launch.is_some_and(|l| l.devices != 1) {
+        return Err(KernelTrap::ArgMismatch(
+            "a dependent launch is on one device",
+        ));
+    }
+    Ok(())
+}
+
+/// Exchange each shared pair's two arguments; a second call puts them back.
+fn swap_shared(shared: &[(usize, usize)], primary: &mut [KernelArg], dependent: &mut [KernelArg]) {
+    for &(p, d) in shared {
+        std::mem::swap(&mut primary[p], &mut dependent[d]);
+    }
 }
 
 fn check_shared(

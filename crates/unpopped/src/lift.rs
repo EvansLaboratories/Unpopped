@@ -300,23 +300,7 @@ pub fn lift_elementwise(
     p.expect_end()?;
     let n_inputs = p.max_input.map_or(0, |m| m + 1);
     let op = OpDef::elementwise(name, n_inputs, dtypes, Expr(body));
-    // Validate the CALLER's dtype declaration against the body that was actually
-    // lifted. Both admissibility gates, the same pair `try_build_plan` runs —
-    // calling one of two is how a second, drifting copy of a rule begins.
-    for &dt in dtypes {
-        if let Err(e) = crate::plan::check_no_half_nextafter(&op, dt) {
-            return Err(LiftError::DtypeNotAdmissible {
-                dtype: dt,
-                detail: e.to_string(),
-            });
-        }
-        if let Err(e) = crate::plan::check_int_op_admissibility(&op, dt) {
-            return Err(LiftError::DtypeNotAdmissible {
-                dtype: dt,
-                detail: e.to_string(),
-            });
-        }
-    }
+    check_lifted_dtypes(&op, dtypes)?;
     Ok(Lifted {
         op,
         n_inputs,
@@ -324,6 +308,28 @@ pub fn lift_elementwise(
         resources: None,
         hints: Vec::new(),
     })
+}
+
+/// Refuse a caller's dtype that the lifted body does not admit.
+fn check_lifted_dtypes(op: &OpDef, dtypes: &[ElementKind]) -> Result<(), LiftError> {
+    // Validate the CALLER's dtype declaration against the body that was actually
+    // lifted. Both admissibility gates, the same pair `try_build_plan` runs —
+    // calling one of two is how a second, drifting copy of a rule begins.
+    for &dt in dtypes {
+        if let Err(e) = crate::plan::check_no_half_nextafter(op, dt) {
+            return Err(LiftError::DtypeNotAdmissible {
+                dtype: dt,
+                detail: e.to_string(),
+            });
+        }
+        if let Err(e) = crate::plan::check_int_op_admissibility(op, dt) {
+            return Err(LiftError::DtypeNotAdmissible {
+                dtype: dt,
+                detail: e.to_string(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Find the first `out[<idx>] = <rhs>;` store and return `(rhs, idx_var)`.
