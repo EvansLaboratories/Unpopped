@@ -7,6 +7,7 @@
 //! that assignment, so every adjoint reads the values its statement read. The partial derivatives come from the forward
 //! rules, with the tangent of one local set to one, so the two modes share every formula.
 
+use crate::reverse_lanes::Taken;
 use std::collections::BTreeSet;
 
 use unpopped::exec::{MemorySpace, Scope};
@@ -181,26 +182,11 @@ fn check_block(block: &Block, top: bool, defs: &[u32]) -> Result<(), AutodiffErr
         match s {
             Stmt::Barrier { .. } if top => {}
             Stmt::Collective {
-                kind:
-                    CollectiveKind::Reduce(ReduceOp::Sum)
-                    | CollectiveKind::Scan {
-                        op: ReduceOp::Sum, ..
-                    },
+                kind,
                 result,
+                scope,
                 ..
-            } if top => {
-                if defs[*result as usize] != 1 {
-                    return Err(unsupported(
-                        "reverse mode of a collective whose result local is assigned more than once",
-                    ));
-                }
-            }
-            Stmt::Collective { kind, .. } => {
-                let place = if top { "" } else { " inside control flow" };
-                return Err(unsupported(format!(
-                    "reverse mode of the collective {kind:?}{place}"
-                )));
-            }
+            } => check_one_collective(kind, (*result, *scope), top, defs)?,
             Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Call { .. } | Stmt::Trap => {}
             Stmt::Load {
                 place: Place::Logical { .. } | Place::Alloc { .. },
@@ -220,6 +206,43 @@ fn check_block(block: &Block, top: bool, defs: &[u32]) -> Result<(), AutodiffErr
                 return Err(unsupported(what));
             }
         }
+    }
+    Ok(())
+}
+
+/// A collective reverse mode admits: a top-level sum reduction, sum scan, broadcast or block shuffle whose result local is
+/// assigned once.
+fn check_one_collective(
+    kind: &CollectiveKind,
+    (result, scope): (u32, Scope),
+    top: bool,
+    defs: &[u32],
+) -> Result<(), AutodiffError> {
+    let moves = matches!(
+        kind,
+        CollectiveKind::Broadcast { .. } | CollectiveKind::Shuffle { .. }
+    );
+    let sums = matches!(
+        kind,
+        CollectiveKind::Reduce(ReduceOp::Sum)
+            | CollectiveKind::Scan {
+                op: ReduceOp::Sum,
+                ..
+            }
+    );
+    if !(top && (moves || sums)) {
+        let place = if top { "" } else { " inside control flow" };
+        return Err(unsupported(format!(
+            "reverse mode of the collective {kind:?}{place}"
+        )));
+    }
+    if defs[result as usize] != 1 {
+        return Err(unsupported(
+            "reverse mode of a collective whose result local is assigned more than once",
+        ));
+    }
+    if moves {
+        crate::reverse_lanes::check(kind, scope)?;
     }
     Ok(())
 }
@@ -249,6 +272,24 @@ fn adjoint_collective(
         scope,
     });
     into
+}
+
+/// The adjoint of a sum scan: the total of the adjoints minus their shifted prefix.
+fn scan_adjoint(
+    exclusive: bool,
+    taken: (u32, ElementKind),
+    scope: Scope,
+    (out, body): (&mut KernelFn, &mut Vec<Stmt>),
+) -> u32 {
+    let total = CollectiveKind::Reduce(ReduceOp::Sum);
+    let total = adjoint_collective(total, taken, scope, (out, &mut *body));
+    let shifted = CollectiveKind::Scan {
+        op: ReduceOp::Sum,
+        exclusive: !exclusive,
+    };
+    let shifted = adjoint_collective(shifted, taken, scope, (out, &mut *body));
+    let difference = E::Sub(Box::new(E::Local(total)), Box::new(E::Local(shifted)));
+    bound(taken.1, difference, out, body)
 }
 
 /// A new local of type `elem`, set to `init`.
@@ -454,23 +495,32 @@ impl Reverse {
             local: bar,
             value: self.rules.constant(0.0, elem),
         });
-        let mut over = |kind: CollectiveKind| {
-            adjoint_collective(kind, (taken, elem), scope, (out, &mut *body))
+        let lanes_taken = Taken {
+            local: taken,
+            elem,
+            scope,
         };
         let pulled = match kind {
-            CollectiveKind::Reduce(ReduceOp::Sum) => over(CollectiveKind::Reduce(ReduceOp::Sum)),
+            CollectiveKind::Reduce(ReduceOp::Sum) => adjoint_collective(
+                CollectiveKind::Reduce(ReduceOp::Sum),
+                (taken, elem),
+                scope,
+                (out, body),
+            ),
             CollectiveKind::Scan {
                 op: ReduceOp::Sum,
                 exclusive,
-            } => {
-                let total = over(CollectiveKind::Reduce(ReduceOp::Sum));
-                let shifted = over(CollectiveKind::Scan {
-                    op: ReduceOp::Sum,
-                    exclusive: !exclusive,
-                });
-                let difference = E::Sub(Box::new(E::Local(total)), Box::new(E::Local(shifted)));
-                bound(elem, difference, out, body)
+            } => scan_adjoint(*exclusive, (taken, elem), scope, (out, body)),
+            CollectiveKind::Broadcast { lane } => {
+                crate::reverse_lanes::broadcast(lane, lanes_taken, &self.rules, out, body)
             }
+            CollectiveKind::Shuffle { mode, operand } => crate::reverse_lanes::shuffle(
+                (*mode, operand),
+                lanes_taken,
+                &self.rules,
+                out,
+                body,
+            )?,
             other => {
                 return Err(unsupported(format!(
                     "reverse mode of the collective {other:?}"

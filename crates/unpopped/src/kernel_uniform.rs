@@ -1076,6 +1076,55 @@ fn const_int(e: &ScalarExpr) -> Option<i128> {
     }
 }
 
+/// Call `one` for each local that `st` itself defines, other than by `Let`, `If`, `For` or `While`.
+fn each_defined_local(st: &Stmt, mut one: impl FnMut(u32)) {
+    match st {
+        Stmt::Load { local, .. }
+        | Stmt::MarkedLoad { local, .. }
+        | Stmt::AtomicLoad { local, .. }
+        | Stmt::MaskedLoad { local, .. }
+        | Stmt::MarkedMaskedLoad { local, .. }
+        | Stmt::Sample { local, .. }
+        | Stmt::ImageQuery { local, .. }
+        | Stmt::BindlessLoad { local, .. }
+        | Stmt::Assign { local, .. }
+        | Stmt::MulticastLoadReduce { local, .. } => one(*local),
+        Stmt::Collective { result, .. }
+        | Stmt::MaskedCollective { result, .. }
+        | Stmt::ReadCounter { result, .. } => {
+            one(*result);
+        }
+        Stmt::StreamKShare { first, count, .. } => {
+            one(*first);
+            one(*count);
+        }
+        Stmt::WorkRequest { granted, block } => {
+            one(*granted);
+            block.iter().for_each(|l| one(*l));
+        }
+        Stmt::GridRegisters {
+            op: GridRegisterOp::Take { granted },
+            ..
+        } => one(*granted),
+        Stmt::LaneShuffle { results, .. }
+        | Stmt::CollectiveTuple { results, .. }
+        | Stmt::CallTuple { results, .. }
+        | Stmt::ExternCall { results, .. } => results.iter().for_each(|r| one(*r)),
+        Stmt::Call { result, .. } => result.as_slice().iter().for_each(|r| one(*r)),
+        Stmt::MbarTestWait { result, .. } => one(*result),
+        Stmt::AtomicRmw { old, .. }
+        | Stmt::AtomicRmwL2 { old, .. }
+        | Stmt::AtomicCas { old, .. } => old.iter().for_each(|l| one(*l)),
+        Stmt::AtomicCasWeak { old, stored, .. } => {
+            one(*stored);
+            if let Some(l) = old {
+                one(*l);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Count the statements that define each local, and keep the initialiser of the `Let` that defines one.
 fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a ScalarExpr>]) {
     let one = |l: u32, defs: &mut [u32]| defs[l as usize] += 1;
@@ -1084,52 +1133,6 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
             Stmt::Let { local, init } => {
                 one(*local, defs);
                 lets[*local as usize] = Some(init);
-            }
-            Stmt::Load { local, .. }
-            | Stmt::MarkedLoad { local, .. }
-            | Stmt::AtomicLoad { local, .. }
-            | Stmt::MaskedLoad { local, .. }
-            | Stmt::MarkedMaskedLoad { local, .. }
-            | Stmt::Sample { local, .. }
-            | Stmt::ImageQuery { local, .. }
-            | Stmt::BindlessLoad { local, .. }
-            | Stmt::Assign { local, .. }
-            | Stmt::MulticastLoadReduce { local, .. } => one(*local, defs),
-            Stmt::Collective { result, .. }
-            | Stmt::MaskedCollective { result, .. }
-            | Stmt::ReadCounter { result, .. } => {
-                one(*result, defs);
-            }
-            Stmt::StreamKShare { first, count, .. } => {
-                one(*first, defs);
-                one(*count, defs);
-            }
-            Stmt::WorkRequest { granted, block } => {
-                one(*granted, defs);
-                block.iter().for_each(|l| one(*l, defs));
-            }
-            Stmt::GridRegisters {
-                op: GridRegisterOp::Take { granted },
-                ..
-            } => one(*granted, defs),
-            Stmt::LaneShuffle { results, .. }
-            | Stmt::CollectiveTuple { results, .. }
-            | Stmt::CallTuple { results, .. }
-            | Stmt::ExternCall { results, .. } => results.iter().for_each(|r| one(*r, defs)),
-            Stmt::Call { result, .. } => result.as_slice().iter().for_each(|r| one(*r, defs)),
-            Stmt::MbarTestWait { result, .. } => one(*result, defs),
-            Stmt::AtomicRmw { old, .. }
-            | Stmt::AtomicRmwL2 { old, .. }
-            | Stmt::AtomicCas { old, .. } => {
-                if let Some(l) = old {
-                    one(*l, defs);
-                }
-            }
-            Stmt::AtomicCasWeak { old, stored, .. } => {
-                one(*stored, defs);
-                if let Some(l) = old {
-                    one(*l, defs);
-                }
             }
             Stmt::If { then, els, .. } => {
                 collect_defs(then, defs, lets);
@@ -1140,7 +1143,7 @@ fn collect_defs<'a>(b: &'a Block, defs: &mut [u32], lets: &mut [Option<&'a Scala
                 collect_defs(body, defs, lets);
             }
             Stmt::While { body, .. } => collect_defs(body, defs, lets),
-            _ => {}
+            _ => each_defined_local(st, |l| one(l, defs)),
         }
     }
 }

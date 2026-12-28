@@ -190,7 +190,7 @@ fn constructs_outside_the_spine_decline_by_name() {
         "void k(float* out, float x) { out[0] = frobnicate(x); }",
         "`frobnicate`",
     );
-    not_yet("void k(float* out) { out[0] = 1.0; }", "F64 literal");
+    not_yet("void k(float* out) { out[0] = 0.1; }", "F64 literal");
     not_yet(
         "void k(float* out, int n) { n = 3; out[0] = 1.0f; }",
         "parameter `n`",

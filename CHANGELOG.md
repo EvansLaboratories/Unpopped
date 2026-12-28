@@ -15,6 +15,93 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.168.5` — feat: autodiff through product scans, sorts, user combines, broadcasts and shuffles (U54)
+
+`unpopped_autodiff::forward` differentiates product scans and a `Block` sort, and keeps collectives with an integer
+result; `forward_module` differentiates `ReduceWith` and `ScanWith` over a `Block`. `reverse` differentiates a
+`Broadcast` and a `Block` `Shuffle` whose lane operand is a `U32` that reads no local.
+
+`unpopped_autodiff::forward` now differentiates a `Prod` reduction and the `Max` and `Min` scans, inclusive and
+exclusive, over a `Subgroup` or `Block`. A scan tie keeps the first lane, as the reduction does; a NaN extreme has a zero
+tangent. A product takes no division by a zero lane.
+
+---
+
+## `0.168.4` — refactor: smaller lift, checker and dependent-launch functions (U39 slice BK)
+
+Four functions are split into smaller private ones: `lift_elementwise`, the kernel lift's contraction check, the call
+argument check and the oracle's dependent launch. No behaviour change.
+
+---
+
+## `0.168.3` — test
+
+Conformance round 60: a mutation pass over the `cp.async` lift in `cpasync.rs` (U19). New `kernel_body_cpasync_edges.rs` pins the spellings of the shared address, the cache hints, the refused sizes, the predicate operand and the wait count.
+
+Conformance round 61: a mutation pass over the laid-out struct lift in `layout_structs.rs` (U19). New `kernel_body_layout_structs_edges.rs` pins that an index with a side effect runs once, that a member store through one declines, and that a scalar member with an array layout is not moved whole.
+
+---
+
+## `0.168.2` — an exact `double` literal lifts in a `float` kernel (ROADMAP U19)
+
+`0.0`, `0.5`, `1.0` and every other value exact as an `f32` lift as that `f32` widened, so `(x + 1.0) - y` stays `double` arithmetic as in C; an inexact one (`0.1`) still declines. Verified on the oracle with per-operation rounding against a `float`-literal control.
+
+---
+
+## `0.168.1` — refactor: smaller oracle, checker, type and schedule functions (U39 slice BJ)
+
+Five functions are split into smaller private ones: the oracle's vector load and `wgmma` hand-over, the packed half of
+the operator typing rule, `check_schedule` and the allocation layout check. No behaviour change.
+
+---
+
+## `0.168.0` — **BREAKING**: an L2 cache policy value replaces the bare L2 priority
+
+ROADMAP U123. `tests/kernel_tile_complex_mma.rs`: four `TileMma` over real and imaginary tiles for `F16` and `BF16`, into
+`F32` and half accumulators, checked against a hand formula with a mutant, and the sign flip of the imaginary tile checked on
+every sign and exponent of each type. No new statement.
+
+ROADMAP U101. `Stmt::CopyTensor`, `CopyTensorMulticast`, `PrefetchTensor` and `CopyTensorStore` take
+`l2: Option<L2Policy>` (was `Option<L2Eviction>`); `Stmt::AtomicRmwL2` and `AccessMark::L2` take `L2Hint` (was
+`L2Eviction`). `L2Hint` is a priority or a caller-stated fraction (`L2Fraction`, in (0.0, 1.0]) with a chosen secondary
+priority; `L2Policy` is a hint or an address range. Migration: `Some(p)` becomes `Some(p.into())`, `l2: p` becomes
+`l2: p.into()`. A serialized priority changes shape and an old one does not load. NVIDIA only, as before.
+
+---
+
+## `0.167.13` — test
+
+Conformance round 51: a mutation pass over the named-lambda lift in `lambdas.rs` (U19). New `kernel_body_lambdas_edges.rs` pins capture lists written with spaces, a lambda named like a source function, a lambda declared under one name in two scopes, and a lambda beside another declarator.
+
+Conformance round 52: a mutation pass over the template-argument constant fold in `template_value.rs` (U77). New `kernel_body_template_value_edges.rs` pins `||`, `&&`, `<=` and `>=` as C reads them, `false` as zero, negative octal and hex literals, and a namespaced unsigned parameter read through its cast.
+
+Conformance round 53: a mutation pass over the `bool` bookkeeping in `bools.rs` (U19). New `kernel_body_bools_edges.rs` pins which `auto` initialisers deduce `bool` (parenthesised, comparison, negation and conditional forms), that a mixed conditional keeps its own type, a `bool*` parameter after a comment, and bool conversion from a float.
+
+Conformance round 55: a mutation pass over the walker tree helpers in `tree.rs` (U19). New `kernel_body_tree_edges.rs` pins a `const` and a `constexpr` file-scope constant with a spread-out type, a double-only kernel computing in double, and the named kernel picked when other functions follow it.
+
+Conformance round 56: a mutation pass over struct values through calls and operators in `struct_ops.rs` (U19). New `kernel_body_struct_ops_edges.rs` pins `auto` and `const auto` taking a struct from a call (through an alias or a template), an operator with a comment before its parameter, and an operator whose parameter is a pointer being refused by name.
+
+Conformance round 57: a mutation pass over the thread-scope `cuda::pipeline` declaration in `cuda_pipeline.rs` (U19). New `kernel_body_cuda_pipeline_edges.rs` pins an initialiser written with spaces, a pipeline pointer declining by name, and a type that only starts with `pipeline` not being taken as one.
+
+Conformance round 58: a mutation pass over vector values built from other vector values in `vector_values.rs` (U19). New `kernel_body_vector_values_edges.rs` pins a parenthesised vector, a helper that calls itself declining by name, a helper chain deeper than the inline limit declining, and a helper with a `volatile` parameter declining.
+
+Conformance round 59: a mutation pass over the half-precision atomic max, min and multiply call in `half_atomic_cas.rs` (U19). New `kernel_body_half_atomic_cas_edges.rs` pins a wrong argument count and a call on an element that is not a buffer's, each declining by name beside a control that lifts.
+
+---
+
+## `0.167.12` — refactor: smaller checker, optimizer, oracle and layout functions (U39 slice BI)
+
+Six functions are split into smaller private ones: the cluster store check, the integer operator gate, the k-best
+table, the local definition count, the oracle's mbarrier statement and `view_to_layout`. No behaviour change.
+
+---
+
+## `0.167.11` — test
+
+Conformance round 50: a mutation pass over the buffer-role scan in `roles.rs` (U19). New `kernel_body_roles_edges.rs` pins that a write inside an if arm, an else arm, a counted loop or a while loop keeps a buffer ReadWrite, and that a layout-read buffer written by another route inside a while loop is refused.
+
+---
+
 ## `0.167.10` — test
 
 Conformance round 49: a mutation pass over the `__shared__` struct lift in `shared_structs.rs` (U19). New `kernel_body_shared_structs_edges.rs` pins the declines for scalar, pointer, struct and vector array fields, non-name declarators, a launchless lift and oversize arrays, plus bool normalisation and per-block storage.
