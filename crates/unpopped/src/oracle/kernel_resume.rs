@@ -266,6 +266,7 @@ impl<'a> Machine<'a> {
             | Stmt::Trap
             | Stmt::Sleep { .. }
             | Stmt::ReadCounter { .. }
+            | Stmt::ActiveMask { .. }
             | Stmt::StreamKShare { .. }
             | Stmt::WorkRequest { .. }
             | Stmt::GridRegisters { .. }

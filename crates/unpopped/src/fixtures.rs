@@ -232,6 +232,7 @@ variants! {
     CallTuple { .. },
     LaunchGrid { .. },
     ExternCall { .. },
+    ActiveMask { .. },
 }
 
 // ---- small constructors ----------------------------------------------------------------------------------------
@@ -2022,6 +2023,16 @@ fn prefetch_tensor() -> KernelFn {
     )
 }
 
+/// `ActiveMask`: each thread reads the mask of its warp's active lanes. Only an NVIDIA emitter lowers it.
+fn active_mask() -> KernelFn {
+    f32_kernel(
+        "active_mask",
+        &[ElementKind::U32],
+        vec![Stmt::ActiveMask { result: 0 }],
+    )
+    .with_launch(block32())
+}
+
 /// `PrefetchBulk`: four elements of buffer 0 brought into L2. A hint: the interpreter runs it as nothing.
 fn prefetch_bulk() -> KernelFn {
     kernel(
@@ -2614,6 +2625,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
         ("CallTuple", call_tuple()),
         ("LaunchGrid", launch_grid()),
         ("ExternCall", extern_call()),
+        ("ActiveMask", k(active_mask())),
     ]
 }
 
@@ -2907,7 +2919,7 @@ pub fn needs(name: &str) -> &'static str {
         "CopyTensor" => "launch, shared tile, mbarrier, tensor map",
         "CopyTensorMulticast" => "launch, two-block cluster, shared tile, mbarrier, tensor map",
         "PrefetchTensor" => "launch, tensor map",
-        "PrefetchBulk" | "Prefetch" => "launch",
+        "PrefetchBulk" | "Prefetch" | "ActiveMask" => "launch",
         "CopyTensorStore" | "ScatterTensor" => "launch, shared tile, tensor map",
         "GatherTensor" => "launch, shared tile, mbarrier, tensor map",
         "TensorMapReplace" | "TensorMapFence" => "launch, tensor map",
@@ -2967,10 +2979,10 @@ mod tests {
         assert_eq!(names, ALL);
         // the positive control: the enum has 96 variants on this base; U92 adds two, U98 and U99 one each,
         // `PtrCompare` one, U103 two more, U108 one, U52's whole-aggregate load one, U104 two, `TileShape` one and
-        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `Prefetch` one (U101), `ImageQuery` one, `LoadLanes` and `StoreLanes`
+        // `ClusterProxyFence` and `Tcgen05St` one each, `TileAxpby` one, `LaneShuffle` one, `Tcgen05Fence` and `MbarArriveDrop` one each, `PrefetchBulk` one, `Prefetch` one (U101), `ImageQuery` one, `LoadLanes` and `StoreLanes`, `ActiveMask` one
         assert_eq!(
             ALL.len(),
-            129,
+            130,
             "the Stmt variants this list was written for"
         );
     }

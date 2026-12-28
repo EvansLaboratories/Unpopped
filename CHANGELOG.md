@@ -15,6 +15,36 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.169.3` — `memcpy` writes a scalar local whose address is taken, and reads `sizeof x`
+
+A scalar local whose address is taken anywhere in the source is held in memory, and `memcpy(&h, &b, sizeof h)` into one declined
+with `not a scalar local`; it now writes it. The size written `sizeof h`, without parentheses, is read (ROADMAP U19;
+`tests/kernel_body_memcpy_locals.rs`).
+
+---
+
+## `0.169.2` — test
+
+Conformance round 69: a mutation pass over the surface write lift in `surface.rs` (U19). New `kernel_body_surface_edges.rs` pins the accepted ranks and texel types, parameter and coordinate spellings, value conversion and each named decline.
+
+Conformance round 70: a mutation pass over the texture read lift in `texture.rs` (U19). New `kernel_body_texture_edges.rs` pins the declined descriptions and parameter spellings, argument counts, integer coordinates, a spaced texel argument and narrow texels used in arithmetic.
+
+---
+
+## `0.169.1` — Added
+
+Recipe tests for `copy_if`, `clear`, `axpby` and `TiledCopy`, each with a mutant.
+
+---
+
+## `0.169.0` — **BREAKING**: `Stmt::ActiveMask`, the mask of the active lanes
+
+`Stmt::ActiveMask { result }` declares a `U32` mask of the warp lanes active where it stands (CUDA `__activemask()`). It
+is legal under divergent control. Only an NVIDIA emitter lowers it; the reference interpreter and `unpopped-cpu-c` refuse
+it by name. A match over `Stmt` needs the new arm.
+
+---
+
 ## `0.168.11` — test
 
 Conformance round 66: a mutation pass over the union value read in `union_pun.rs` (U19). New `kernel_body_union_pun_edges.rs` pins a union that is not a template and the choice of union by name.
