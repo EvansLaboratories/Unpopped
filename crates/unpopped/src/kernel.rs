@@ -4415,6 +4415,13 @@ pub struct KernelFn {
     /// none; an empty list is not serialized, so a kernel keeps its text and its revision hash.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tiles: Vec<crate::kernel_tile::TileDecl>,
+    /// Tiled copy objects, partitioned by [`crate::kernel_tile_value::TileFrom::CopyPartition`]. Empty for every kernel
+    /// written before them, which keeps its text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tiled_copies: Vec<crate::kernel_tile::TiledCopyDecl>,
+    /// Tiled MMA objects, partitioned by [`crate::kernel_tile_value::TileFrom::MmaPartition`]. Empty likewise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tiled_mmas: Vec<crate::kernel_tile::TiledMmaDecl>,
     /// The pointer arrays (locals declared with [`LocalDecl::pointer_array`]) that live in `Shared` memory, one per block, instead of
     /// one per thread: every thread of the block reads and writes the same elements, and an unordered pair of accesses (a write and
     /// another access) is a data race, as for any other `Shared` element (ROADMAP U19, `docs/design-pointer-group.md` piece 4a).
@@ -4687,6 +4694,8 @@ impl KernelFn {
             groups: Vec::new(),
             views: Vec::new(),
             tiles: Vec::new(),
+            tiled_copies: Vec::new(),
+            tiled_mmas: Vec::new(),
             shared_pointer_arrays: Vec::new(),
             max_depth: None,
             program_model: ProgramModel::ThreadSpmd,
