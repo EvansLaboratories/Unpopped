@@ -33,6 +33,7 @@ pub fn lift_row_reduce_opdef(
     dtype: ElementKind,
     rank: u8,
 ) -> Result<KernelFn, LiftDecline> {
+    super::refuse_output_view(op)?;
     let (stages, epilogue) = check_row_reduce(op, dtype, rank)?;
     let w = Row::new(op.n_inputs, dtype, rank, stages.len());
     let mut row: Vec<Stmt> = Vec::new();

@@ -261,6 +261,10 @@ pub struct KernelPlan<'a> {
     /// output address); [`crate::ir::BaseOffset::Runtime`] adds a `long long offo`
     /// launch arg bumped onto the output base at kernel entry.
     pub out_base_offset: BaseOffset,
+    /// The **output view** ([`crate::ir::OpDef::out_view`]). [`View::Identity`] for every op without one. A plan holds a
+    /// [`View::Layout`] only when the gate was told the caller's backend stores through it
+    /// ([`crate::backend::Backend::output_views`], or [`try_build_plan_output_view`]).
+    pub out_view: &'a View,
 }
 
 /// Whether to compute 16-bit floats (f16, bf16) with **native** 16-bit

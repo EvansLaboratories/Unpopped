@@ -741,6 +741,14 @@ pub trait Backend {
     fn strided_scan(&self) -> bool {
         false
     }
+    /// Whether this backend stores through an **output view** ([`OpDef::out_view`](crate::ir::OpDef::out_view), ROADMAP U125):
+    /// element `sum_d c[d] * stride[d]` of the output for coordinate `c`, the output operand's own strides unread, and the output's
+    /// base offset applied as without a view. The default is `false`: the plan gate refuses such an op (`InadmissibleOpInCell`),
+    /// because an emitter that ignored the view would write the wrong elements without a sign. Override to `true` only after the
+    /// backend's store reads [`KernelPlan::out_view`](crate::plan::KernelPlan::out_view).
+    fn output_views(&self) -> bool {
+        false
+    }
     /// Lower a kernel plan to source, or say why it cannot.
     ///
     /// # Errors
@@ -2425,5 +2433,8 @@ impl<B: Backend + ?Sized> crate::plan::IntegerOpsGate for B {
     }
     fn declares_strided_scan(&self) -> bool {
         self.strided_scan()
+    }
+    fn declares_output_views(&self) -> bool {
+        self.output_views()
     }
 }

@@ -38,7 +38,74 @@ pub fn view_is_addressing(v: &View) -> bool {
 /// ([`view_is_addressing`]). `false` for a view-free op (empty `views`) and for
 /// an all-`Identity`/same-rank-`Reshape` op — the byte-identical cases.
 pub(crate) fn op_has_addressing_view(op: &OpDef) -> bool {
-    op.views.iter().any(view_is_addressing)
+    op.views.iter().any(view_is_addressing) || !op.out_view.is_identity()
+}
+
+/// The output view (`OpDef::out_view`), checked against the op and the cell. A construction bug, so it panics like the input
+/// views do; whether a caller's backend stores through one is the plan gate's typed refusal instead.
+pub(super) fn assert_valid_out_view(op: &OpDef, key: &StructureKey) {
+    let name = &op.name;
+    let (shape, stride) = match &op.out_view {
+        View::Identity => return,
+        View::Layout { shape, stride } => (shape, stride),
+        other => panic!("OpDef '{name}': v1 admits only a Layout output view, got {other:?}"),
+    };
+    assert!(
+        matches!(op.access, Access::Elementwise),
+        "OpDef '{name}': an output view is admitted only on Access::Elementwise in v1, not on a {}-class op",
+        access_tag(&op.access)
+    );
+    assert!(
+        op.n_outputs() == 1,
+        "OpDef '{name}': an output view is single-output in v1, got {} outputs",
+        op.n_outputs()
+    );
+    assert!(
+        !op_has_scatter(op),
+        "OpDef '{name}': an output view and a scatter both decide the store address; v1 admits one of them"
+    );
+    assert!(
+        op.out_view.is_valid(key.rank),
+        "OpDef '{name}': output view {:?} is invalid for iteration rank {}",
+        op.out_view,
+        key.rank
+    );
+    let o = key.operands[usize::from(op.n_inputs)];
+    assert!(
+        o.bcast.is_empty() && !o.flipped,
+        "OpDef '{name}': an output view's strides are the truth for the output, so the output operand must carry no key \
+         broadcast and no reversed axis (broadcast {:#04x}, reversed {})",
+        o.bcast.0,
+        o.flipped
+    );
+    assert!(
+        writes_each_element_once(shape, stride),
+        "OpDef '{name}': output view (shape {shape:?}, stride {stride:?}) may store two coordinates at one element, or its \
+         footprint overflows i64; each axis of extent over 1 needs a stride at least the span of all finer-strided axes"
+    );
+}
+
+/// Sufficient for an injective store: taking the axes of extent over 1 from the smallest stride up, each stride clears every
+/// element the finer ones reach. Also requires the footprint to fit `i64`.
+fn writes_each_element_once(shape: &[i64], stride: &[i64]) -> bool {
+    let mut axes: Vec<(i64, i64)> = stride
+        .iter()
+        .zip(shape)
+        .filter(|&(_, &e)| e > 1)
+        .map(|(&s, &e)| (s, e))
+        .collect();
+    axes.sort_unstable();
+    let mut last = 0i64;
+    for (s, e) in axes {
+        if s <= last {
+            return false;
+        }
+        match (e - 1).checked_mul(s).and_then(|m| m.checked_add(last)) {
+            Some(reach) if reach < i64::MAX => last = reach,
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// One input's view against its operand key and the iteration rank.
