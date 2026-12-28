@@ -58,8 +58,7 @@ impl Tangents {
         };
         let x = e.let_(elem, value.clone());
         let dx = e.let_(elem, self.or_zero(&value)?);
-        let rank = inclusive_scan.then(|| e.rank());
-        let dacc = fold_lanes(&mut e, (derivative, elem), (x, dx), (lanes, rank));
+        let dacc = fold_lanes(&mut e, (derivative, elem), (x, dx), (lanes, inclusive_scan));
         e.out.push(Stmt::Let {
             local: d,
             init: dacc,
@@ -84,8 +83,9 @@ fn fold_lanes(
     e: &mut Emit<'_>,
     (derivative, elem): (u32, ElementKind),
     (x, dx): (ScalarExpr, ScalarExpr),
-    (lanes, rank): (ScalarExpr, Option<ScalarExpr>),
+    (lanes, scan): (ScalarExpr, bool),
 ) -> ScalarExpr {
+    let rank = scan.then(|| e.rank());
     let first = CollectiveKind::Broadcast { lane: index(0) };
     let acc = e.collective(elem, first.clone(), x.clone());
     let dacc = e.collective(elem, first, dx.clone());
