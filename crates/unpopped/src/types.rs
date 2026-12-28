@@ -898,6 +898,17 @@ fn operator_ty(
     let Some(lanes) = lanes else {
         return node_ty(e, compute, &elems, mode).map(Ty::Scalar);
     };
+    packed_operator_ty(e, compute, (&tys, &elems), lanes, mode)
+}
+
+/// [`operator_ty`] of a node with a packed operand of `lanes` lanes.
+fn packed_operator_ty(
+    e: &ScalarExpr,
+    compute: ElementKind,
+    (tys, elems): (&[Ty], &[ElementKind]),
+    lanes: u8,
+    mode: TyMode,
+) -> Result<Ty, TypeError> {
     let node = node_name(e);
     // A `Bitcast` of a packed value to a scalar of the same total bits; the inverse
     // (scalar to packed) is `BitcastPacked`.
@@ -925,7 +936,7 @@ fn operator_ty(
     {
         return Err(TypeError::PackedOperand { node });
     }
-    Ok(Ty::Packed(node_ty(e, compute, &elems, mode)?, lanes))
+    Ok(Ty::Packed(node_ty(e, compute, elems, mode)?, lanes))
 }
 
 /// Check that a `Bitcast` of `Packed(elem, lanes)` to the scalar `to` is defined: lane bits
