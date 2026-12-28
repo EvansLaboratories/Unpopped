@@ -120,8 +120,12 @@ impl<'s, 't> Walker<'s, 't> {
             "!=" if !methods.contains_key("operator!=") => ("operator==".to_string(), true),
             _ => (format!("operator{op}"), false),
         };
-        let func = *methods.get(&key)?;
-        Some(self.run_operator(n, func, (&left, &right), negate))
+        let first = *methods.get(&key)?;
+        let name = format!("{}::{key}", left.sname);
+        Some(
+            self.pick_method(n, &name, first, (&[r], false))
+                .and_then(|func| self.run_operator(n, func, (&left, &right), negate)),
+        )
     }
 
     fn struct_instance(&mut self, n: Node<'_>) -> R<Option<Rc<StructInst>>> {

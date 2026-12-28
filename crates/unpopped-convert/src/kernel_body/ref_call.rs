@@ -56,7 +56,7 @@ impl<'s, 't> Walker<'s, 't> {
         indices: Node<'_>,
     ) -> R<(Place, E)> {
         let name = format!("{}::operator[]", inst.sname);
-        let Some(&func) = self
+        let Some(&first) = self
             .methods
             .get(&inst.sname)
             .and_then(|m| m.get("operator[]"))
@@ -66,6 +66,9 @@ impl<'s, 't> Walker<'s, 't> {
                 format!("an index of `{}`, which has no `operator[]`", inst.sname),
             );
         };
+        let mut c = indices.walk();
+        let args: Vec<_> = indices.named_children(&mut c).collect();
+        let func = self.pick_method(n, &name, first, (&args, false))?;
         let Some(returned) = self.single_returned_place(func) else {
             return self.not_yet(
                 n,
@@ -75,8 +78,6 @@ impl<'s, 't> Walker<'s, 't> {
         if self.inline_stack.len() >= MAX_DEPTH || self.inline_stack.contains(&name) {
             return self.not_yet(n, format!("a recursive call to `{name}`"));
         }
-        let mut c = indices.walk();
-        let args: Vec<_> = indices.named_children(&mut c).collect();
         let mut copies = Vec::new();
         let bound = self.bind_params((n, args), func, &name, Some(inst), &mut copies)?;
         self.hoisted.append(&mut copies);
@@ -103,6 +104,8 @@ impl<'s, 't> Walker<'s, 't> {
                 .and_then(|m| m.get("operator()"))
         {
             let name = format!("{}::operator()", inst.sname);
+            let args = self.call_args(call);
+            let func = self.pick_method(call, &name, func, (&args, false))?;
             return Ok((func, Some(inst), name));
         }
         let name = self.short_callee(written);

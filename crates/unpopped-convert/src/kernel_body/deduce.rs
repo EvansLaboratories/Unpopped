@@ -125,6 +125,38 @@ impl<'s, 't> Walker<'s, 't> {
         }
     }
 
+    /// A member template runs only with every template parameter bound (an unbound one would read whatever the caller calls by
+    /// that name), and only when no explicit specialisation of the member could be the function C++ calls.
+    pub(super) fn check_member_template(
+        &self,
+        call: Node<'_>,
+        func: Node<'t>,
+        name: &str,
+        deduced: &Deduced<'t>,
+    ) -> R<()> {
+        if template_of(func).is_none() {
+            return Ok(());
+        }
+        let member = name.rsplit("::").next().unwrap_or(name);
+        if self
+            .root
+            .is_some_and(|r| super::methods::has_member_specialisation(r, self.src, member))
+        {
+            return self.not_yet(
+                call,
+                format!("`{name}`, which has an explicit specialisation"),
+            );
+        }
+        let bound = deduced.bindings.len() + deduced.constants.len();
+        match super::templates::params_of(func, self.src) {
+            Ok(Some((_, params))) if params.len() == bound => Ok(()),
+            _ => self.not_yet(
+                call,
+                format!("`{name}`, whose template parameters the call does not all bind"),
+            ),
+        }
+    }
+
     /// Binds each template parameter: from the written `<...>` where there is one, else deduced from the arguments.
     /// `None` when a parameter cannot be bound, so the call is not a template call this deduces.
     fn deduce_parameters(
@@ -317,7 +349,11 @@ impl<'s, 't> Walker<'s, 't> {
         while let Some(n) = stack.pop() {
             let mut c = n.walk();
             stack.extend(n.children(&mut c));
-            if n.kind() != "function_definition" || n == func {
+            // a member template and a free function of one name do not compete
+            if n.kind() != "function_definition"
+                || n == func
+                || super::tree::in_struct(n) != super::tree::in_struct(func)
+            {
                 continue;
             }
             let id = n
@@ -434,18 +470,32 @@ impl<'s, 't> Walker<'s, 't> {
         name: &str,
         first: Node<'t>,
     ) -> R<Node<'t>> {
-        let Some(set) = self.overloads.get(name).cloned() else {
+        let args = self.call_args(call);
+        self.pick_method(call, name, first, (&args, false))
+    }
+
+    /// [`Self::pick_overload`] with the arguments already in hand; `templates_only` when the call wrote `<...>`.
+    pub(super) fn pick_method(
+        &mut self,
+        call: Node<'_>,
+        name: &str,
+        first: Node<'t>,
+        (args, templates_only): (&[Node<'_>], bool),
+    ) -> R<Node<'t>> {
+        let Some(mut set) = self.overloads.get(name).cloned() else {
             return Ok(first);
         };
-        let args = self.call_args(call);
+        if templates_only {
+            set.retain(|def| template_of(*def).is_some());
+        }
         let mut fits = Vec::new();
         for def in set {
-            if formals_of(def).len() == args.len() && self.fits_pointers(def, &args)? {
+            if formals_of(def).len() == args.len() && self.fits_pointers(def, args)? {
                 fits.push(def);
             }
         }
         if fits.len() > 1 {
-            fits = self.exact_scalars(&args, fits)?;
+            fits = self.exact_scalars(args, fits)?;
         }
         match fits.as_slice() {
             [one] => Ok(*one),
