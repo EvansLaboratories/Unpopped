@@ -2802,9 +2802,14 @@ pub enum Stmt {
     /// `Tcgen05RelinquishPermit`, `Tcgen05Commit` and `Tcgen05CommitMulticast` with `.cta_group::2` as well. The launch must name cluster
     /// dimensions with an even number of blocks.
     ///
+    /// **Operands from tensor memory** (`a_tmem`, `block_scale`) are each block's own, as for [`Stmt::Tcgen05Mma`].
+    /// `a_tmem` is admitted at `m = 256` only, where each block holds 128 rows of `A` in the one-block layout; where `A`
+    /// sits for `m = 128` is not stated. `block_scale` takes `.kind::mxf8f6f4` at `K = 32` and the FP4 kinds at `K = 64`,
+    /// and at `K = 96` and 128 for `m = 256` (PTX ISA 9.5 Table 50).
+    ///
     /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
-    /// emulation, so no result of it is checked here. Not modelled: sparse and `.ws` forms, block scaling, the eight-word
-    /// `disable-output-lane` vector, tensor-memory `A`, and `K = 64` dense.
+    /// emulation, so no result of it is checked here. Not modelled: sparse and `.ws` forms, the eight-word
+    /// `disable-output-lane` vector, and `K = 64` dense.
     Tcgen05MmaPair {
         /// Columns of `B` and `D` across both blocks: a multiple of 16 from 16 to 256 (a multiple of 32 for 8-bit integer
         /// inputs and for an MN-major 8-bit `B`; PTX ISA 9.5 Tables 50 and 65).
@@ -2842,6 +2847,14 @@ pub enum Stmt {
         /// Negate every element of `B`.
         #[serde(default)]
         negate_b: bool,
+        /// This block's rows of `A` from its **tensor memory** (`[a-tmem]`), as [`Stmt::Tcgen05Mma`]'s `a_tmem`; `a`
+        /// is then `Place::Alloc { alloc: a_tmem.alloc, index: 0 }`. `m = 256` only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a_tmem: Option<Tcgen05ATmem>,
+        /// Block scaling, as [`Stmt::Tcgen05Mma`]'s `block_scale`: the scale factors of this block's share, in its own
+        /// tensor memory.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        block_scale: Option<Tcgen05BlockScale>,
     },
     /// `tcgen05.cp` (ROADMAP U86): an asynchronous copy from `Shared` memory into **tensor memory**, issued by one
     /// thread (PTX ISA 9.5 9.7.18.9.2). The source is the matrix the descriptor at `src` with `layout` names; the

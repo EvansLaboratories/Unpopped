@@ -47,6 +47,8 @@ fn product(rows: u32, cols: u32, input: ElementKind, allocs: Vec<AllocDecl>) -> 
                 b_layout: OperandLayout::RowMajor,
                 negate_a: false,
                 negate_b: false,
+                a_tmem: None,
+                block_scale: None,
             }]),
             els: Block(vec![]),
         }]),
