@@ -16,3 +16,26 @@ Each test below passed as written and failed when its main assertion was pointed
 | ThunderKittens 39 | `kernel_c_recipes_tiles.rs::tk_39_tile_move_in_the_fragment_layout_stored_transposed` | the second row pair at the wrong offset |
 
 Over the 477 applicable rows these eight move 7 rows from Partial and 1 from No to Yes. ThunderKittens 38 stays declined for an opaque `Tile` allocation, which has no element to index (`declines_an_element_swap_of_an_opaque_tile_by_name`).
+
+## Added after the first list
+
+| Row | Test | Mutants (each asserted to give a different result) |
+|---|---|---|
+| Triton 18 | `kernel_dot_scaled_recipes.rs::bf16_and_f16_operands_with_group_scales` | every `k` takes the first group's scale |
+| Triton 18 | `kernel_dot_scaled_recipes.rs::e2m1_operands_packed_along_the_rows` | read as if packed along `K`; every `k` takes the first group's scale |
+
+The row's open part was the `bf16` and `fp16` operand forms and the unpacked `k_pack`. Both are a scale multiply and an index over elements the IR already loads.
+
+CuTe 40 (`CopyAtom`/`TiledCopy`, `copy`, `copy_if`, `autovec_copy`, `axpby`/`fill`/`clear`), one line per part:
+
+| Part | Test | Mutant (asserted to give a different result) |
+|---|---|---|
+| copy atom, `copy` | `kernel_c_recipes_copy_atom.rs::a_row_atom_gives_each_thread_a_contiguous_run`, `::a_strided_atom_interleaves_two_threads_over_a_run` | layouts swapped; values step by one |
+| `TiledCopy` | `kernel_partition_copy.rs::each_thread_moves_its_partition` | the source's layout on both sides |
+| `copy_if` | `kernel_c_recipes_copy_parts.rs::cute_40_copy_if_writes_only_where_the_predicate_holds` | no predicate |
+| `autovec_copy` | `kernel_c_recipes_tiled.rs::cute_40_autovec_copy_width_comes_from_the_layouts` | a vector of 16 |
+| `fill` | `kernel_c_recipes_tiled.rs::cute_40_clear_fill_axpby` | fill skipped |
+| `clear` | `kernel_c_recipes_copy_parts.rs::cute_40_clear_zeroes_a_filled_tensor` | not cleared |
+| `axpby` | `kernel_c_recipes_copy_parts.rs::cute_40_axpby_scales_both_operands` | coefficients swapped |
+
+CuTe 17 stays open: it names a tensor value with an owning engine, which no recipe gives.

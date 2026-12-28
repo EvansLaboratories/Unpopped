@@ -868,6 +868,13 @@ fn check_sync_stmt(
             }
         }
         Stmt::Collective { .. } => collective::check_collective(k, st, sc, declared_here)?,
+        // no control rule: reading the active lanes under a divergent branch is its purpose
+        Stmt::ActiveMask { result } => {
+            if k.launch.is_none() {
+                return Err(KernelError::ExecWithoutLaunch);
+            }
+            declare(k, *result, Ty::Scalar(ElementKind::U32), sc, declared_here)?;
+        }
         Stmt::MaskedSync { members } => participants::check_masked_sync(k, members, sc)?,
         Stmt::MaskedCollective { .. } => {
             participants::check_masked_collective(k, st, sc, declared_here)?;
@@ -1417,6 +1424,7 @@ fn check_stmt(
         | Stmt::Fence { .. }
         | Stmt::ProxyFence { .. }
         | Stmt::Collective { .. }
+        | Stmt::ActiveMask { .. }
         | Stmt::MaskedSync { .. }
         | Stmt::MaskedCollective { .. }
         | Stmt::CollectiveTuple { .. }

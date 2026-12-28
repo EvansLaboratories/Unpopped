@@ -303,6 +303,11 @@ impl Emitter<'_> {
             }
             // no duration is promised, so the serial C does not wait
             Stmt::Sleep { .. } => {}
+            Stmt::ActiveMask { .. } => {
+                return Err(refuse(
+                    "Stmt::ActiveMask is lowered only by an NVIDIA emitter",
+                ));
+            }
             Stmt::ReadCounter { .. } => {
                 return Err(refuse(
                     "Stmt::ReadCounter is lowered only by an NVIDIA emitter",
