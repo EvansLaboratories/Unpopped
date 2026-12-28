@@ -252,6 +252,18 @@ impl<'s, 't> Walker<'s, 't> {
         self.params.push(Param::scalar(name.to_string(), ty, local));
         Ok(match self.param_values.remove(name) {
             Some(value) => self.bound_scalar(name, ty, value, at, prologue)?,
+            // a kernel that assigns its parameter changes its own copy, as in C++
+            None if self.assigned.contains(name) => {
+                let copy = self.new_local(ty);
+                if self.bools.locals.contains(&local) {
+                    self.bools.locals.insert(copy);
+                }
+                prologue.push(Stmt::Let {
+                    local: copy,
+                    init: ScalarExpr::Local(local),
+                });
+                Sym::Scalar(copy, ty, Fixed::No)
+            }
             None => Sym::Scalar(local, ty, Fixed::Param),
         })
     }
@@ -304,7 +316,12 @@ impl<'s, 't> Walker<'s, 't> {
         };
         let local = self.new_local(ty);
         prologue.push(Stmt::Let { local, init });
-        Ok(Sym::Scalar(local, ty, Fixed::Param))
+        let fixed = if self.assigned.contains(name) {
+            Fixed::No
+        } else {
+            Fixed::Param
+        };
+        Ok(Sym::Scalar(local, ty, fixed))
     }
 
     /// A CUDA vector passed by value: one `ParamKind::Struct` of the lanes `x`, `y`, `z`, `w` (laid out as the struct of
