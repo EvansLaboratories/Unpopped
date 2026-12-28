@@ -23,7 +23,12 @@ fn u(v: i64) -> ScalarExpr {
 
 fn kernel(atom: &MmaAtom) -> KernelFn {
     let (ta, tb, tacc) = atom.dtypes();
-    let vals = [atom.values(0), atom.values(1), atom.values(2), atom.values(2)];
+    let vals = [
+        atom.values(0),
+        atom.values(1),
+        atom.values(2),
+        atom.values(2),
+    ];
     let tys = [ta, tb, tacc, tacc];
     let allocs = (0..4)
         .map(|i| {
@@ -107,8 +112,7 @@ fn kernel(atom: &MmaAtom) -> KernelFn {
         Block(body),
     )
     .with_launch(
-        LaunchShape::new([atom.lanes(), 1, 1], [1, 1, 1])
-            .with_subgroup(atom.lanes(), atom.lanes()),
+        LaunchShape::new([atom.lanes(), 1, 1], [1, 1, 1]).with_subgroup(atom.lanes(), atom.lanes()),
     )
     .with_allocs(allocs)
 }

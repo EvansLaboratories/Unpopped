@@ -70,7 +70,11 @@ fn every_atom_holds_what_the_calculator_says() {
             .position(|e| e.0 == a && e.1 == name && e.2 == wave)
             .unwrap_or_else(|| panic!("{a:?} {name} wave {wave} has no expected table"));
         let want = expected.swap_remove(i).3;
-        assert_eq!(digest(&build(a, name, wave)), want, "{a:?} {name} wave {wave}");
+        assert_eq!(
+            digest(&build(a, name, wave)),
+            want,
+            "{a:?} {name} wave {wave}"
+        );
     }
 }
 
@@ -90,7 +94,10 @@ fn shapes_blocks_and_replicated_inputs() {
     assert_eq!(wave32.name(), "amd.rdna3.v_wmma_f32_16x16x16_f16.wave32");
     // every NVIDIA atom stays one block with one copy of each input
     let pt = MmaAtom::nvidia_m16n8k16_f16_f32();
-    assert_eq!((pt.blocks(), pt.input_copies(0), pt.input_copies(1)), (1, 1, 1));
+    assert_eq!(
+        (pt.blocks(), pt.input_copies(0), pt.input_copies(1)),
+        (1, 1, 1)
+    );
 }
 
 #[test]
