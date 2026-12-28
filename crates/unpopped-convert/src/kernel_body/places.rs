@@ -25,6 +25,9 @@ impl<'s, 't> Walker<'s, 't> {
         if matches!(sym, Some(Sym::ParamArray(..))) {
             return self.not_yet(arg, "an element of a struct parameter's array used as a place (a parameter is read-only)");
         }
+        if let Some(Sym::Struct(inst)) = &sym {
+            return self.struct_subscript_place(n, inst, idx);
+        }
         if let Some(Sym::Row(alloc, elem, base)) = sym {
             return self.row_place((alloc, elem, *base), idx);
         }
