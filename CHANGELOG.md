@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.168.3` — test
+
+Conformance round 60: a mutation pass over the `cp.async` lift in `cpasync.rs` (U19). New `kernel_body_cpasync_edges.rs` pins the spellings of the shared address, the cache hints, the refused sizes, the predicate operand and the wait count.
+
+Conformance round 61: a mutation pass over the laid-out struct lift in `layout_structs.rs` (U19). New `kernel_body_layout_structs_edges.rs` pins that an index with a side effect runs once, that a member store through one declines, and that a scalar member with an array layout is not moved whole.
+
+---
+
 ## `0.168.2` — an exact `double` literal lifts in a `float` kernel (ROADMAP U19)
 
 `0.0`, `0.5`, `1.0` and every other value exact as an `f32` lift as that `f32` widened, so `(x + 1.0) - y` stays `double` arithmetic as in C; an inexact one (`0.1`) still declines. Verified on the oracle with per-operation rounding against a `float`-literal control.
