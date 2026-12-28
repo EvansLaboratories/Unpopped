@@ -15,6 +15,22 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.174.0` — **BREAKING**: `Stmt::TileMap`, elementwise register fragment values
+
+`Stmt::TileMap` computes a tile value elementwise from tile values of the same extents (`ScalarExpr::Input(n)` is the element of the `n`th operand), all reads before all writes. `KernelFn::resolve_aggregates` lowers it to scalar loads and stores; `unpopped-cpu-c` refuses the statement by name, and an emitter needs a match arm.
+
+---
+
+## `0.173.2` — fix
+
+Inline-assembly `cp.async` with a predicate, or with a second instruction in the same template, is now declined instead of lifted.
+
+The enumerators of an unnamed `enum { A, B };` at file scope are now read; they were declined as unknown names. An unnamed enum inside a struct is still not read.
+
+Conformance round 77: a mutation pass over aliases, enums, traits and limit constants in `aliases.rs` (U19). New `kernel_body_aliases_edges.rs` pins enumerator operators, explicit specialisations found through aliases and the types of the C limits.
+
+---
+
 ## `0.173.1` — the half-precision atomic max, min and multiply helpers take `&p[i]`
 
 A call such as `atomic::max<__half>(&out[1], v)` declined with `an element that is not a buffer's`, because `&out[1]` on a

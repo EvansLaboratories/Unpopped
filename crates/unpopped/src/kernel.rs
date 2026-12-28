@@ -3641,6 +3641,18 @@ pub enum Stmt {
         /// What it is bound to.
         from: crate::kernel_tile_value::TileFrom,
     },
+    /// An elementwise operation over tile values, a register fragment among them: element `i` of `dst` becomes `value`
+    /// with [`ScalarExpr::Input`]`(n)` read as element `i` of `args[n]`. Every operand element is read before any element is
+    /// written. Lowered by [`KernelFn::resolve_aggregates`] to one scalar load and store per element
+    /// ([`crate::kernel_tile_value`]).
+    TileMap {
+        /// The tile written: an index into [`KernelFn::tiles`].
+        dst: u32,
+        /// The tiles read, each with the extents of `dst`.
+        args: Vec<u32>,
+        /// One element's value.
+        value: ScalarExpr,
+    },
 }
 
 /// The device stream a [`Stmt::LaunchGrid`] uses (CUDA Programming Guide v13.5, sections 4.21.2.4 and 5.7.4.8).

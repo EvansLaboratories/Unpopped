@@ -1300,6 +1300,11 @@ fn check_stmt(
                 crate::kernel_tile_value::TileValueError::NotBound { tile: *tile },
             ));
         }
+        Stmt::TileMap { dst, .. } => {
+            return Err(KernelError::TileValue(
+                crate::kernel_tile_value::TileValueError::NotBound { tile: *dst },
+            ));
+        }
         Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } => {
             return Err(KernelError::AggregateStatement {
                 why: "no such group, or not an aggregate with one leaf per local of it",
