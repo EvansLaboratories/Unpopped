@@ -7,8 +7,8 @@ use unpopped::effects::{Storage, effects};
 use unpopped::exec::LaunchShape;
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{
-    AccessMark, Block, BufferRole, KernelError, KernelFn, L2Eviction, LocalDecl, Param, Place,
-    Stmt, Unroll, check_kernel,
+    AccessMark, Block, BufferRole, KernelError, KernelFn, L2Eviction, L2Fraction, L2Hint,
+    L2Secondary, LocalDecl, Param, Place, Stmt, Unroll, check_kernel,
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::{KernelArg, KernelTrap, run_kernel};
@@ -74,7 +74,7 @@ const ALL: [L2Eviction; 4] = [
 #[test]
 fn every_priority_is_admitted_on_a_load_and_a_store_of_a_buffer_element() {
     for l2 in ALL {
-        let m = AccessMark::L2(l2);
+        let m = AccessMark::L2(L2Hint::Priority(l2));
         assert_eq!(check_kernel(&kernel(vec![load(m)])), Ok(()), "load {l2:?}");
         assert_eq!(
             check_kernel(&kernel(vec![store(m)])),
@@ -99,7 +99,7 @@ fn a_shared_element_and_a_masked_load_do_not_take_it() {
         place: at(),
         mask: cu(1),
         fill: cu(0),
-        mark: AccessMark::L2(L2Eviction::First),
+        mark: AccessMark::L2(L2Hint::Priority(L2Eviction::First)),
     }]);
     assert!(matches!(
         check_kernel(&masked),
@@ -118,7 +118,7 @@ fn a_shared_element_and_a_masked_load_do_not_take_it() {
 
 #[test]
 fn effects_see_the_access_also_under_a_branch_and_a_loop() {
-    let direct = store(AccessMark::L2(L2Eviction::Last));
+    let direct = store(AccessMark::L2(L2Hint::Priority(L2Eviction::Last)));
     let nested = Stmt::If {
         cond: cu(1),
         then: Block(vec![Stmt::For {
@@ -144,8 +144,8 @@ fn effects_see_the_access_also_under_a_branch_and_a_loop() {
 #[test]
 fn the_interpreter_refuses_it_by_name_alone_and_launched() {
     for st in [
-        load(AccessMark::L2(L2Eviction::Normal)),
-        store(AccessMark::L2(L2Eviction::Normal)),
+        load(AccessMark::L2(L2Hint::Priority(L2Eviction::Normal))),
+        store(AccessMark::L2(L2Hint::Priority(L2Eviction::Normal))),
     ] {
         let k = kernel(vec![st]);
         let mut alone = k.clone();
@@ -162,4 +162,14 @@ fn the_interpreter_refuses_it_by_name_alone_and_launched() {
     plain.launch = Some(LaunchShape::new([1, 1, 1], [1, 1, 1]));
     let r = run_launch(&plain, &mut args());
     assert_eq!(r, Ok(()), "{r:?}");
+}
+
+#[test]
+fn a_fraction_is_admitted_on_a_load_and_a_store() {
+    let m = AccessMark::L2(L2Hint::Fraction {
+        primary: L2Eviction::Last,
+        secondary: L2Secondary::First,
+        fraction: L2Fraction::new(0.5).unwrap(),
+    });
+    assert_eq!(check_kernel(&kernel(vec![load(m), store(m)])), Ok(()));
 }

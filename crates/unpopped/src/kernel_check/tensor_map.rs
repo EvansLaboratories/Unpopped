@@ -9,7 +9,7 @@ use super::{Scope, check_expr, check_place, scope_ok};
 use crate::exec::{MemorySpace, Scope as ExecScope};
 use crate::ir::ScalarExpr;
 use crate::kernel::{
-    AtomicOp, BufferRole, KernelError, KernelFn, ParamKind, Place, Stmt, TensorMapField,
+    AtomicOp, BufferRole, KernelError, KernelFn, L2Policy, ParamKind, Place, Stmt, TensorMapField,
 };
 use crate::types::{self, Ty, elem_bits};
 use unpopped_vocab::ElementKind;
@@ -30,8 +30,12 @@ pub(super) fn check_tensor_map(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<()
         Stmt::CopyTensor { .. } => check_load(k, st, sc),
         Stmt::CopyTensorMulticast { .. } => check_copy_tensor_multicast(k, st, sc),
         Stmt::PrefetchTensor {
-            src, map, coords, ..
+            src,
+            map,
+            coords,
+            l2,
         } => {
+            check_l2(k, l2.as_ref(), sc)?;
             if !check_tensor(k, *src, map, coords, sc)?.1.reads() {
                 return Err(KernelError::ReadFromWriteOnly { buffer: *src });
             }
@@ -63,6 +67,31 @@ pub(super) fn check_tensor_map(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<()
     }
 }
 
+/// The range form of a cache policy: a global buffer element as its base, and a first range no larger than the whole.
+fn check_l2(k: &KernelFn, l2: Option<&L2Policy>, sc: &Scope) -> Result<(), KernelError> {
+    let Some(L2Policy::Range {
+        base,
+        primary_bytes,
+        total_bytes,
+        ..
+    }) = l2
+    else {
+        return Ok(());
+    };
+    if !matches!(base, Place::Logical { .. } | Place::Raw { .. }) {
+        return Err(refuse(
+            "a cache-policy range whose base is not a global buffer element",
+        ));
+    }
+    check_place(k, base, sc)?;
+    if primary_bytes > total_bytes {
+        return Err(refuse(
+            "a cache-policy range whose primary size is larger than its total size",
+        ));
+    }
+    Ok(())
+}
+
 /// A `CopyTensor`: a readable tensor, a `Shared` destination of its element type and a barrier.
 fn check_load(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
     let Stmt::CopyTensor {
@@ -72,11 +101,12 @@ fn check_load(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
         coords,
         bar,
         im2col_offsets,
-        l2: _,
+        l2,
     } = st
     else {
         unreachable!("check_load is called for CopyTensor");
     };
+    check_l2(k, l2.as_ref(), sc)?;
     let (elem, role) = check_tensor(k, *src, map, coords, sc)?;
     if !im2col_offsets.is_empty() {
         check_im2col(k, coords, im2col_offsets, sc)?;
@@ -129,7 +159,7 @@ pub(super) fn check_copy_tensor_multicast(
             coords: coords.clone(),
             bar: bar.clone(),
             im2col_offsets: im2col_offsets.clone(),
-            l2: *l2,
+            l2: l2.clone(),
         },
         sc,
     )?;
@@ -149,11 +179,12 @@ fn check_store(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
         src,
         reduce,
         im2col,
-        l2: _,
+        l2,
     } = st
     else {
         unreachable!("check_store is called for CopyTensorStore");
     };
+    check_l2(k, l2.as_ref(), sc)?;
     let (elem, role) = check_tensor(k, *dst, map, coords, sc)?;
     if *im2col && coords.len() < 3 {
         return Err(refuse("an im2col tensor with fewer than three dimensions"));
