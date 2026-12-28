@@ -49,3 +49,37 @@ fn a_size_over_unsigned_constant_locals_is_the_c_value() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A size that comes from a `constexpr` function, directly or through a `constexpr` local.
+#[test]
+fn a_size_from_a_constexpr_function_is_the_c_value() {
+    let fns = "constexpr int ceildiv(int a, int b) { return (a + b - 1) / b; } \
+               constexpr int twice(int a) { int r = a; r += a; return r; }";
+    let mut wrong = Vec::new();
+    for (decls, size, want) in [
+        ("", "ceildiv(9, 4)", 3),
+        ("constexpr int n = ceildiv(512, 256);", "n", 2),
+        ("const int n = twice(ceildiv(7, 2));", "n + 1", 9),
+        ("constexpr int m = 4; constexpr int n = m * ceildiv(m, 3);", "n", 8),
+    ] {
+        for (last, in_bounds) in [(want - 1, true), (want, false)] {
+            let src = format!(
+                "{fns} void k(float* out) {{ {decls} float s[{size}]; s[{last}] = 1.0f; out[0] = s[{last}]; }}"
+            );
+            let ctx = LiftContext::new(LaunchShape::new([1, 1, 1], [1, 1, 1]));
+            let got = match lift_kernel_in(&C, &src, "k", &ctx) {
+                Err(e) => format!("declined {e:?}"),
+                Ok(k) => {
+                    let mut args = vec![KernelArg::Buffer(TypedBuffer::from_f32(&[1], &[9.0]))];
+                    match run_launch(&k, &mut args) {
+                        Ok(_) if in_bounds => continue,
+                        Err(_) if !in_bounds => continue,
+                        r => format!("{r:?}"),
+                    }
+                }
+            };
+            wrong.push(format!("{decls} {size} at {last}: {got}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

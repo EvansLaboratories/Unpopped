@@ -317,6 +317,8 @@ impl<'s, 't> Walker<'s, 't> {
             }
             return Ok(());
         }
+        // what an inlined `constexpr` call returned, read before its statements leave `hoisted`
+        let through_call = self.fold_after(&self.hoisted, &e);
         self.flush(out);
         let local = self.new_local(ty);
         if boolean {
@@ -332,7 +334,7 @@ impl<'s, 't> Walker<'s, 't> {
             && (0..n.child_count()).filter_map(|i| n.child(i)).any(|k| {
                 k.kind() == "type_qualifier" && matches!(text(k, self.src), "const" | "constexpr")
             })
-            && let Some(v) = self.launch_fold(&e)
+            && let Some(v) = self.launch_fold(&e).or(through_call)
         {
             self.known.insert(local, v);
         }
