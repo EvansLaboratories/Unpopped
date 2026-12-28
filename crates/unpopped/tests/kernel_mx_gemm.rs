@@ -13,7 +13,8 @@
 //! fail by value.
 //!
 //! **The NVFP4 form** (ROADMAP U47) is the same kernel with `F4E2M1` operands and one `F8UE4M3` scale per 16 elements of `K`,
-//! read through a `Cast` from an `F8UE4M3` buffer (`0x7F` is NaN). A per-tensor scale is not in the kernel.
+//! read through a `Cast` from an `F8UE4M3` buffer (`0x7F` is NaN), and one `F32` scale per tensor (buffer 5: `A`'s then `B`'s),
+//! applied to the accumulated sum.
 
 use unpopped::exec::{ExecId, LaunchShape};
 use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
@@ -79,7 +80,12 @@ enum Mutant {
     NoBScale,
     /// `B`'s scale is looked up by the row, not the column.
     BScaleByRow,
+    /// The per-tensor scales are not applied (NVFP4).
+    NoTensorScale,
 }
+
+/// The NVFP4 per-tensor scales of `A` and `B`.
+const TENSOR_SCALES: [f32; 2] = [0.5, 8.0];
 
 fn ci(v: usize) -> ScalarExpr {
     ScalarExpr::ConstInt(i128::from(v as i64), I32)
@@ -192,32 +198,61 @@ fn scale_block(s: Scheme, m: &ScalarExpr, n: &ScalarExpr, mutant: Mutant) -> Vec
     out
 }
 
-/// Buffers: 0 `a` `[M*K]`, 1 `b` `[N*K]` (column `n` contiguous), 2 `sfa` `[M*BLOCKS]`, 3 `sfb` `[N*BLOCKS]`, 4 `out`.
-/// Locals: 0 `acc`, 1 `kb`, 2 `j`, 3 the block's dot, 4 `x`, 5 `y`, 6 and 7 the two scale codes, 8 and 9 their bits.
+/// Store local 0, times the two per-tensor scales (locals 10, 11) under NVFP4.
+fn store_out(s: Scheme, at: ScalarExpr, mutant: Mutant) -> Vec<Stmt> {
+    let mut out = Vec::new();
+    let mut value = l(0);
+    if s == Scheme::Nvfp4 && mutant != Mutant::NoTensorScale {
+        out.extend([load(10, 5, ci(0)), load(11, 5, ci(1))]);
+        value = mul(mul(value, l(10)), l(11));
+    }
+    out.push(Stmt::Store {
+        place: flat(4, at),
+        value,
+    });
+    out
+}
+
+/// Buffers: 0 `a` `[M*K]`, 1 `b` `[N*K]` (column `n` contiguous), 2 `sfa` `[M*BLOCKS]`, 3 `sfb` `[N*BLOCKS]`, 4 `out`, and under NVFP4 5 the two tensor scales.
+/// Locals: 0 `acc`, 1 `kb`, 2 `j`, 3 the block's dot, 4 `x`, 5 `y`, 6 and 7 the two scale codes, 8 and 9 their bits, 10 and 11 the tensor scales.
 fn mx_gemm(s: Scheme, ak: ElementKind, bk: ElementKind, mutant: Mutant) -> KernelFn {
     let n = cast(ScalarExpr::Exec(ExecId::ThreadIdx(0)), I32);
     let m = cast(ScalarExpr::Exec(ExecId::ThreadIdx(1)), I32);
-    let params = vec![
+    let mut params = vec![
         Param::buffer("a", ak, BufferRole::Read, Some(1)),
         Param::buffer("b", bk, BufferRole::Read, Some(1)),
         Param::buffer("sfa", s.stored(), BufferRole::Read, Some(1)),
         Param::buffer("sfb", s.stored(), BufferRole::Read, Some(1)),
         Param::buffer("out", F32, BufferRole::ReadWrite, Some(1)),
     ];
-    let locals = [F32, I32, I32, F32, ak, bk, s.stored(), s.stored(), U32, U32]
-        .map(LocalDecl::scalar)
-        .to_vec();
-    let body = vec![
+    if s == Scheme::Nvfp4 {
+        params.push(Param::buffer("tsf", F32, BufferRole::Read, Some(1)));
+    }
+    let tail = store_out(s, add(mul(m.clone(), ci(N)), n.clone()), mutant);
+    let locals = [
+        F32,
+        I32,
+        I32,
+        F32,
+        ak,
+        bk,
+        s.stored(),
+        s.stored(),
+        U32,
+        U32,
+        F32,
+        F32,
+    ]
+    .map(LocalDecl::scalar)
+    .to_vec();
+    let mut body = vec![
         Stmt::Let {
             local: 0,
             init: ScalarExpr::Const(0.0),
         },
         counted(1, s.blocks(), scale_block(s, &m, &n, mutant)),
-        Stmt::Store {
-            place: flat(4, add(mul(m, ci(N)), n)),
-            value: l(0),
-        },
     ];
+    body.extend(tail);
     KernelFn::new("mx_gemm", F32, params, locals, Block(body))
         .with_launch(LaunchShape::new([N as u32, M as u32, 1], [1, 1, 1]))
 }
@@ -338,7 +373,11 @@ fn reference(c: &Case, ak: ElementKind, bk: ElementKind) -> Vec<f32> {
                         * element(bk, c.b[n * K + k])
                 })
                 .sum();
-            out.push(total as f32);
+            let tensor = match c.s {
+                Scheme::Mx => 1.0,
+                Scheme::Nvfp4 => TENSOR_SCALES.iter().map(|&s| f64::from(s)).product(),
+            };
+            out.push((total * tensor) as f32);
         }
     }
     out
@@ -374,6 +413,14 @@ fn run(c: &Case, ak: ElementKind, bk: ElementKind, mutant: Mutant) -> Vec<f32> {
             vec![0; M * N * 4],
         )),
     ];
+    if c.s == Scheme::Nvfp4 {
+        args.push(KernelArg::Buffer(TypedBuffer::new(
+            F32,
+            vec![2],
+            vec![1],
+            TENSOR_SCALES.iter().flat_map(|s| s.to_le_bytes()).collect(),
+        )));
+    }
     run_launch(&k, &mut args).expect("the oracle runs it");
     let KernelArg::Buffer(out) = &args[4] else {
         unreachable!("a buffer")
@@ -453,4 +500,12 @@ fn the_scale_mutants_fail_by_value() {
             );
         }
     }
+}
+
+#[test]
+fn the_tensor_scales_reach_every_output_element() {
+    let (s, ak, bk) = (Scheme::Nvfp4, F4E2M1, F4E2M1);
+    let c = case(s, ak, bk);
+    let want = reference(&c, ak, bk);
+    assert!(!same(&run(&c, ak, bk, Mutant::NoTensorScale), &want));
 }
