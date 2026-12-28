@@ -72,3 +72,9 @@ fn an_assigned_bool_parameter_stays_a_bool() {
     assert_eq!(run(&k, 1)[0], 0);
     assert_eq!(run(&k, 0)[0], 1);
 }
+
+#[test]
+fn an_update_of_a_parameter_used_as_a_value_takes_the_old_and_new_values() {
+    let src = "void k(int* out, int n) { out[0] = n++; out[1] = n; out[2] = --n; out[3] = n; }";
+    assert_eq!(run(&lift(src, &ctx()), 5)[..4], [5, 6, 5, 5]);
+}
