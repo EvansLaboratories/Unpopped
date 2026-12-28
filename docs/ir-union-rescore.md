@@ -38,7 +38,7 @@ CuTe 16, 43, 58; CUTLASS 54, 60, 63; Mojo 10, 34; ThunderKittens 26; Triton 5, 5
 | ThunderKittens 2, 38 | Partial | recipe | the same list |
 | ThunderKittens 3 | No | recipe | the same list |
 | Triton 18; CuTe 40; Mojo 39, 44 | Partial | recipe | the same list |
-| ThunderKittens 20 | No | recipe | the same list (`kernel_tile_complex_mma.rs`; the warpgroup complex forms have no test) |
+| ThunderKittens 20 | No | recipe | the same list (`kernel_tile_complex_mma.rs`). The survey row asks for "Complex mma" and cites `warpgroup.cuh`; the warpgroup forms have no test |
 | CuTe 17, 20; Mojo 38 | Partial | built (tile values) | the same list |
 | CUDA 9 | Partial | built | `kernel_prefetch.rs`, `kernel_tensor_copy.rs`, `kernel_marked_access_l2.rs` |
 | CUDA 29 | Partial | built | `kernel_active_mask.rs` (checker; the interpreter refuses) |
@@ -57,9 +57,22 @@ CuTe 16, 43, 58; CUTLASS 54, 60, 63; Mojo 10, 34; ThunderKittens 26; Triton 5, 5
 - **ThunderKittens** (4): 18, 35, 48, 58.
 - **Triton** (2): 19, 35.
 
-Seven of them have, as far as this measurement reads them, only held or declined forms left (CUDA 41, CuTe 34, CuTe 35,
-CUTLASS 70, Mojo 28, ThunderKittens 18, Triton 19). They are counted Partial: whether a held form is one "decided not to
-build" for this purpose has not been settled for them.
+### Rows with a held form
+
+A held form is one we have decided not to build while the hold stands; the holds are unchanged. A row counts Done under
+that rule only when nothing else in it is open.
+
+**Counted Done** (also in the table above): Mojo 27 (`wgmma`: sparse is built as IR and checker; the only form left is a
+tensor-memory operand, held, ROADMAP U7).
+
+**Counted Partial: a held or declined form and also a part that is merely unbuilt or waits on a source.**
+
+| Row | Held or declined, and by what | Also open |
+|---|---|---|
+| CUDA 41, CuTe 34, CUTLASS 70, Mojo 28, Triton 19, ThunderKittens 18 | `tcgen05.mma.sp` held (ROADMAP U7); `.ws` declined (PM ruling 2026-12-16, U117) | `.kind::mxf8f6f4` at K = 64 is refused until a source conflict is settled (U7); the two-block statement does not model K = 64 dense or its `disable-output-lane` vector (U85) |
+| CuTe 35 | `.ws` declined (U117); `.collector::b` held (U7) | the two-block statement does not model its `disable-output-lane` vector (U85) |
+
+If those other parts are judged not to belong to these seven rows, the totals are 452 Yes, 23 Partial and 2 No.
 
 ### Limits of this measurement
 
