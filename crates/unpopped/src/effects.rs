@@ -397,7 +397,7 @@ impl<'a> Walk<'a> {
         match st {
             Stmt::Trap => self.out.traps = true,
             // lowered by `resolve_aggregates` before this walk
-            Stmt::TileBind { .. } => {}
+            Stmt::TileBind { .. } | Stmt::TileMap { .. } => {}
             Stmt::Sleep { nanos } => self.pure_calls(nanos),
             Stmt::ReadCounter { .. } | Stmt::WorkRequest { .. } | Stmt::GridRegisters { .. } => {}
             Stmt::StreamKShare {

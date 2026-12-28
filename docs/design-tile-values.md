@@ -14,6 +14,10 @@ A view is a name for a sub-tile whose origin is an expression read again at ever
 - A tile that nothing binds owns its storage: a `Private` array of its own.
 - The declared layout of a bound tile must have the leaf modes (extents and strides) of the one the source gives; it says how they group. Offsets may be known only at run time; shapes are static.
 
+## Register fragment values (CuTe 20)
+
+A fragment is a tile value in `Private` memory, or any tile. `Stmt::TileMap { dst, args, value }` computes `dst` elementwise from tiles of the same extents: `ScalarExpr::Input(n)` is the element of `args[n]`. It lowers to one scalar load per operand element and one store per element, all loads first, so an emitter writes plain source for its vendor compiler. No pass merges accesses or chooses a packing. At most 1024 elements. `unpopped-cpu-c` refuses the statement by name.
+
 ## Lowering
 
 `KernelFn::resolve_aggregates` rewrites a bind into a `Let` of the tile's first element (an `I32`), and an element into the `Place::Alloc` or `Place::AllocRaw` it names. The checker, the interpreter and `unpopped-cpu-c` call it already, and an emitter that calls it needs no arm for tile values beyond a decline.

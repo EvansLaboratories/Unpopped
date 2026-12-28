@@ -620,6 +620,7 @@ impl Walk<'_> {
             // `check_block` refuses one that was not rewritten into scalar statements
             | Stmt::LetGroup { .. }
             | Stmt::TileBind { .. }
+            | Stmt::TileMap { .. }
             | Stmt::AssignGroup { .. }
             | Stmt::StoreAggregate { .. }
             | Stmt::LoadGroup { .. }

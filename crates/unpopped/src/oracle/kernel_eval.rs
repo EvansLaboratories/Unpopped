@@ -659,6 +659,7 @@ impl<'a> Machine<'a> {
             }
             Stmt::LetGroup { .. }
             | Stmt::TileBind { .. }
+            | Stmt::TileMap { .. }
             | Stmt::AssignGroup { .. }
             | Stmt::StoreAggregate { .. }
             | Stmt::LoadGroup { .. }
