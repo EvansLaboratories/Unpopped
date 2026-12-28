@@ -4,6 +4,7 @@
 
 mod branches;
 mod calls;
+mod combine;
 mod custom;
 mod exits;
 mod expr;
@@ -315,6 +316,10 @@ impl Tangents {
                     | CollectiveKind::Shuffle { .. },
                 ..
             } => self.linear_collective(s, out)?,
+            Stmt::Collective {
+                kind: CollectiveKind::ReduceWith { .. } | CollectiveKind::ScanWith { .. },
+                ..
+            } => return self.user_combine(s, body, out),
             // An integer result (a vote, a match, an integer fold or sort) has no tangent.
             Stmt::Collective { result, .. } if self.local(*result).is_none() => {}
             Stmt::Collective {
