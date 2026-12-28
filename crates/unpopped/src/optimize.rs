@@ -1079,6 +1079,46 @@ fn kcands_equal(a: &[KCand], b: &[KCand]) -> bool {
             .all(|(x, y)| x.cost == y.cost && x.expr == y.expr)
 }
 
+/// Append to `merged` every form of e-node `n` built from the forms its children have in `table`; none when a child
+/// has no form yet.
+fn push_node_candidates(
+    eg: &EGraph,
+    table: &HashMap<Id, Vec<KCand>>,
+    n: &ENode,
+    merged: &mut Vec<KCand>,
+) {
+    let kids: Vec<Id> = children(n).iter().map(|&id| eg.find_imm(id)).collect();
+    // Every child must already have at least one form this round; a
+    // not-yet-populated child (or a cyclic self-reference on the
+    // first pass) simply defers this e-node to a later iteration.
+    let mut lists: Vec<Vec<KCand>> = Vec::with_capacity(kids.len());
+    let mut ready = true;
+    for &kid in &kids {
+        match table.get(&kid) {
+            Some(l) if !l.is_empty() => lists.push(l.clone()),
+            _ => {
+                ready = false;
+                break;
+            }
+        }
+    }
+    if !ready {
+        return;
+    }
+    for combo in cartesian(&lists) {
+        let mut cost = weight(n);
+        let mut child_exprs = Vec::with_capacity(combo.len());
+        for cand in &combo {
+            cost = cost.saturating_add(cand.cost);
+            child_exprs.push(cand.expr.clone());
+        }
+        merged.push(KCand {
+            cost,
+            expr: reconstruct(n, child_exprs),
+        });
+    }
+}
+
 /// Bottom-up bounded k-best table over the saturated e-graph: for every e-class,
 /// the ≤ `k` lowest-cost, structurally-distinct reconstructed forms, cheapest
 /// first. Relaxed to a fixpoint (a class's list only ever gains a cheaper /
@@ -1103,36 +1143,7 @@ fn kbest_table(eg: &EGraph, k: usize) -> HashMap<Id, Vec<KCand>> {
             let mut merged: Vec<KCand> = table.get(&c).cloned().unwrap_or_default();
             let before = merged.clone();
             for n in nodes {
-                let kids: Vec<Id> = children(n).iter().map(|&id| eg.find_imm(id)).collect();
-                // Every child must already have at least one form this round; a
-                // not-yet-populated child (or a cyclic self-reference on the
-                // first pass) simply defers this e-node to a later iteration.
-                let mut lists: Vec<Vec<KCand>> = Vec::with_capacity(kids.len());
-                let mut ready = true;
-                for &kid in &kids {
-                    match table.get(&kid) {
-                        Some(l) if !l.is_empty() => lists.push(l.clone()),
-                        _ => {
-                            ready = false;
-                            break;
-                        }
-                    }
-                }
-                if !ready {
-                    continue;
-                }
-                for combo in cartesian(&lists) {
-                    let mut cost = weight(n);
-                    let mut child_exprs = Vec::with_capacity(combo.len());
-                    for cand in &combo {
-                        cost = cost.saturating_add(cand.cost);
-                        child_exprs.push(cand.expr.clone());
-                    }
-                    merged.push(KCand {
-                        cost,
-                        expr: reconstruct(n, child_exprs),
-                    });
-                }
+                push_node_candidates(eg, &table, n, &mut merged);
             }
             // Cheapest first, deterministic tie-break, structurally distinct,
             // capped at k.

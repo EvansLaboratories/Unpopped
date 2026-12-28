@@ -83,6 +83,31 @@ impl From<LayoutError> for ViewLayoutError {
     }
 }
 
+/// The layout of a view that carries its own strides (`Layout`, `Nested`); `None` for one that reads the producer's.
+fn self_strided_layout(view: &View, iter_shape: &[i64]) -> Result<Option<Layout>, ViewLayoutError> {
+    let rank = iter_shape.len();
+    // A `Layout` view carries its own strides and never consults the producer's.
+    if let View::Layout { shape, stride } = view {
+        if shape.len() != rank || stride.len() != rank {
+            return Err(ViewLayoutError::RankMismatch);
+        }
+        if shape.as_slice() != iter_shape {
+            return Err(ViewLayoutError::ExtentMismatch);
+        }
+        return Ok(Some(reversed_layout(shape, stride)?));
+    }
+    if let View::Nested { axes } = view {
+        if axes.len() != rank || axes.iter().any(Vec::is_empty) {
+            return Err(ViewLayoutError::RankMismatch);
+        }
+        if view.declared_extents().as_deref() != Some(iter_shape) {
+            return Err(ViewLayoutError::ExtentMismatch);
+        }
+        return Ok(Some(nested_layout(axes)?));
+    }
+    Ok(None)
+}
+
 /// The layout of the producer reads `view` performs over `iter_shape`, given the
 /// producer's physical `producer_strides` (see the module docs for axis order).
 pub fn view_to_layout(
@@ -94,24 +119,8 @@ pub fn view_to_layout(
     if rank == 0 || rank > 8 {
         return Err(ViewLayoutError::RankMismatch);
     }
-    // A `Layout` view carries its own strides and never consults the producer's.
-    if let View::Layout { shape, stride } = view {
-        if shape.len() != rank || stride.len() != rank {
-            return Err(ViewLayoutError::RankMismatch);
-        }
-        if shape.as_slice() != iter_shape {
-            return Err(ViewLayoutError::ExtentMismatch);
-        }
-        return Ok(reversed_layout(shape, stride)?);
-    }
-    if let View::Nested { axes } = view {
-        if axes.len() != rank || axes.iter().any(Vec::is_empty) {
-            return Err(ViewLayoutError::RankMismatch);
-        }
-        if view.declared_extents().as_deref() != Some(iter_shape) {
-            return Err(ViewLayoutError::ExtentMismatch);
-        }
-        return Ok(nested_layout(axes)?);
+    if let Some(layout) = self_strided_layout(view, iter_shape)? {
+        return Ok(layout);
     }
     if producer_strides.len() != rank {
         return Err(ViewLayoutError::RankMismatch);

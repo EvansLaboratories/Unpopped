@@ -15,6 +15,49 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.167.12` — refactor: smaller checker, optimizer, oracle and layout functions (U39 slice BI)
+
+Six functions are split into smaller private ones: the cluster store check, the integer operator gate, the k-best
+table, the local definition count, the oracle's mbarrier statement and `view_to_layout`. No behaviour change.
+
+---
+
+## `0.167.11` — test
+
+Conformance round 50: a mutation pass over the buffer-role scan in `roles.rs` (U19). New `kernel_body_roles_edges.rs` pins that a write inside an if arm, an else arm, a counted loop or a while loop keeps a buffer ReadWrite, and that a layout-read buffer written by another route inside a while loop is refused.
+
+---
+
+## `0.167.10` — test
+
+Conformance round 49: a mutation pass over the `__shared__` struct lift in `shared_structs.rs` (U19). New `kernel_body_shared_structs_edges.rs` pins the declines for scalar, pointer, struct and vector array fields, non-name declarators, a launchless lift and oversize arrays, plus bool normalisation and per-block storage.
+
+---
+
+## `0.167.9` — test
+
+Conformance round 48: a mutation pass over `auto` return deduction in `kernel_body/auto_return.rs` (U77). 22 mutants; the existing suite killed 11, and the new `kernel_body_auto_return_edges.rs` (6 tests: every integer width the deduction names; mixed operands take the arithmetic type; a nameless parameter is skipped without hiding the next one; a comment where the value should be counts as no value; a lambda inside keeps its own return type; a bare `return;` among valued ones declines) kills 7 more (18/22). The 4 survivors are judged equivalent or unreachable, not proven: the `f64` spelling (no double lifts under an F32 compute type), the empty-values guard (a `return;` already fails the walk first), the void-return arm for the same reason, and the pointer-declarator filter on a parameter (its name would carry the star and never match an identifier).
+
+---
+
+## `0.167.8` — test
+
+Conformance round 47: a mutation pass over the half-precision atomic helper recogniser in `kernel_body/half_atomic.rs` (U19). 15 mutants; the existing suites killed 10, and the new `kernel_body_half_atomic_edges.rs` (4 tests: comments of every awkward shape and white space written into either helper still lift as the one atomic add; a comment before the parameters or after the last brace is dropped; near misses of either helper, and a changed constant hidden behind a comment, are not recognised) kills 4 more (14/15). The one survivor is judged equivalent, not proven: replacing the guarded `let ... else` on the callee's parameters and body with unwraps cannot change a call that reaches here, because the caller only passes a function definition.
+
+---
+
+## `0.167.7` — test
+
+Conformance round 46: a mutation pass over assignment through a call that returns a reference in `kernel_body/ref_call.rs` (U19). 16 mutants (one, moving a declaration, is a no-op); the existing suites killed 7, and the new `kernel_body_ref_call_edges.rs` (4 tests: a functor call stores to the returned element, with `=`, `+=`, `-=`, `*=` and `<<=`, two instances and a commented body; the right side runs before the call's arguments; a body that is not one `return` declines by name, including one with dead code after the return and one with no return) kills 3 more (10/16). The 6 survivors are judged equivalent or unreachable, not proven: the recursion guards (the walker's inlining depth stops a recursive body first), the push of the callee name, the identifier check on the callee (a non-identifier fails the symbol lookup), the name used in a message, and the reordered declaration.
+
+---
+
+## `0.167.6` — test
+
+Conformance round 45: a mutation pass over template deduction from a vector argument in `kernel_body/deduce_vector.rs` (U19). 16 mutants (1 does not compile); the existing suites killed none of the 15, and the new `kernel_body_deduce_vector_edges.rs` (3 tests: two arguments of one vector type deduce it, for the float, int, uint and half vectors of 2 and 4 lanes from a local, a vector-pointer element, an array element and a `make_` call; two of different vector types conflict by name; a scalar pointer element is not a vector) kills 7 (7/15). The 8 survivors are judged equivalent or unreachable, not proven: the double and bfloat16 spellings (no vector of them lifts under an F32 compute type), the allocation and element symbol arms and the identifier filter on a subscript base (reached through the same spelling by another route), and the pointer lane and struct guards (a scalar or struct pointer element deduces the same spelling elsewhere).
+
+---
+
 ## `0.167.5` — test
 
 Conformance round 44: a mutation pass over local references in `kernel_body/references.rs` (U19). 16 mutants; the existing suites killed 5, and the new `kernel_body_reference_edges.rs` (3 tests: a `const bool&` binds a normalised copy; a `const` reference to a loop counter reads it and a plain one declines; a reference declared with a value declines) kills 3 more (8/16). The 8 survivors are judged equivalent or unreachable, not proven: the declarator-list guards (a declared-together value is refused by the declaration path that runs first), the identifier filter and the `__shared__` refusal (the shared declaration is refused earlier), the fixed-counter guard on a non-const reference (the same refusal comes from the referent lookup), the counter mark on a copy, and the rollback of locals after the type probe.
