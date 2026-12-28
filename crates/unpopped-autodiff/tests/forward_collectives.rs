@@ -259,12 +259,18 @@ fn a_tie_in_a_scan_keeps_the_first_lanes_tangent() {
 }
 
 #[test]
-fn a_sort_is_refused_by_name() {
-    let sort = CollectiveKind::Sort {
-        order: unpopped::ir::SortOrder::Asc,
-    };
-    let what = refusal(sort);
-    assert!(what.contains("Sort"), "{what}");
+fn the_tangent_of_a_product_scan_matches_a_difference() {
+    assert_tangent_matches(&kernel(scan(ReduceOp::Prod, false)));
+}
+
+/// Lane 0 receives the identity, a constant, and lane 1 lane 0's contribution.
+#[test]
+fn the_tangent_of_an_exclusive_product_scan_is_the_previous_lanes() {
+    let d = forward(&kernel(scan(ReduceOp::Prod, true)), &[0, 1]).expect("differentiable");
+    let got = after(&[&X, &[0.0; 2], &DIRECTION, &[0.0; 2]], |args| {
+        run_launch(&d, args).expect("the derivative runs");
+    });
+    assert_eq!(got[3], vec![0.0, slope(X[0]) * DIRECTION[0]]);
 }
 
 /// A NaN contribution makes the scan NaN from that lane on, and those lanes' tangents are zero, as the reduction's is.

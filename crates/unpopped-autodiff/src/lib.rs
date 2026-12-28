@@ -314,48 +314,16 @@ impl Tangents {
                     | CollectiveKind::Shuffle { .. },
                 ..
             } => self.linear_collective(s, out)?,
+            // An integer result (a vote, a match, an integer fold or sort) has no tangent.
+            Stmt::Collective { result, .. } if self.local(*result).is_none() => {}
             Stmt::Collective {
-                kind: CollectiveKind::Reduce(op @ (ReduceOp::Max | ReduceOp::Min)),
+                kind,
                 value,
                 result,
                 scope,
-            } if self.local(*result).is_some() => {
+            } => {
                 out.push(s.clone());
-                self.extreme_collective(*op, value, (*result, *scope), body, out)?;
-                return Ok(());
-            }
-            Stmt::Collective {
-                kind: CollectiveKind::Reduce(ReduceOp::Prod),
-                value,
-                result,
-                scope,
-            } if self.local(*result).is_some() => {
-                out.push(s.clone());
-                if let Some(d) = self.local(*result) {
-                    self.product_collective(value, (*result, d, *scope), body, out)?;
-                }
-                return Ok(());
-            }
-            Stmt::Collective {
-                kind:
-                    CollectiveKind::Scan {
-                        op: op @ (ReduceOp::Max | ReduceOp::Min),
-                        exclusive,
-                    },
-                value,
-                result,
-                scope,
-            } if self.local(*result).is_some() => {
-                out.push(s.clone());
-                if let Some(d) = self.local(*result) {
-                    let kind = (*op, *exclusive);
-                    self.extreme_scan(kind, value, (*result, d, *scope), body, out)?;
-                }
-                return Ok(());
-            }
-            Stmt::Collective { kind, .. } => {
-                let what = format!("the collective {kind:?}");
-                return Err(AutodiffError::Unsupported(what));
+                return self.other_collective(kind, value, (*result, *scope), body, out);
             }
             // These are replaced by their derivative rather than preceded by it.
             Stmt::If { .. }

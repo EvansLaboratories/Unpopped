@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Forward mode of the folds whose tangent is not the same fold of the tangents: the product reduction and the maximum and
-//! minimum scans. Both run further collectives after the original one, over the same scope.
+//! Forward mode of the collectives whose tangent is not the same collective over the tangents: the product folds, the
+//! maximum and minimum scans and the sort. Each runs further collectives after the original one, over the same scope.
 
 use unpopped::exec::Scope;
-use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr};
-use unpopped::kernel::{CollectiveKind, LocalDecl, ShuffleMode, Stmt};
+use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr, SortOrder};
+use unpopped::kernel::{Block, CollectiveKind, LocalDecl, ShuffleMode, Stmt, Unroll};
 use unpopped_vocab::ElementKind;
 
 use crate::calls::Body;
@@ -47,6 +47,16 @@ impl Emit<'_, '_, '_> {
         ScalarExpr::Local(result)
     }
 
+    /// This lane's index in the scope.
+    fn rank(&mut self) -> ScalarExpr {
+        let ones = self.let_(ElementKind::U32, index(1));
+        let kind = CollectiveKind::Scan {
+            op: ReduceOp::Sum,
+            exclusive: true,
+        };
+        self.collective(ElementKind::U32, kind, ones)
+    }
+
     fn sum(&mut self, elem: ElementKind, value: ScalarExpr) -> ScalarExpr {
         self.collective(elem, CollectiveKind::Reduce(ReduceOp::Sum), value)
     }
@@ -65,12 +75,47 @@ fn index(v: i128) -> ScalarExpr {
 }
 
 impl Tangents {
-    /// The tangent `d` of a product reduction of `value`: the sum over lanes of that lane's tangent times the product of the
-    /// other lanes. It is written so that no lane divides by zero: with no zero lane it is the product times the sum of
+    /// The tangent of the collective `kind`, after it, for the folds and the sort that need more than the same collective
+    /// over the tangents; any other collective is refused by name.
+    pub(crate) fn other_collective(
+        &self,
+        kind: &CollectiveKind,
+        value: &ScalarExpr,
+        (result, scope): (u32, Scope),
+        body: &mut Body<'_, '_>,
+        out: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
+        let Some(d) = self.local(result) else {
+            return Ok(());
+        };
+        let at = (result, d, scope);
+        match kind {
+            CollectiveKind::Reduce(ReduceOp::Prod) => self.product(None, value, at, body, out),
+            CollectiveKind::Scan {
+                op: ReduceOp::Prod,
+                exclusive,
+            } => self.product(Some(*exclusive), value, at, body, out),
+            CollectiveKind::Reduce(op @ (ReduceOp::Max | ReduceOp::Min)) => {
+                self.extreme_collective(*op, value, (result, scope), body, out)
+            }
+            CollectiveKind::Scan {
+                op: op @ (ReduceOp::Max | ReduceOp::Min),
+                exclusive,
+            } => self.extreme_scan((*op, *exclusive), value, at, body, out),
+            CollectiveKind::Sort { order } => self.sort(*order, value, at, body, out),
+            _ => Err(AutodiffError::Unsupported(format!(
+                "the collective {kind:?}"
+            ))),
+        }
+    }
+
+    /// The tangent `d` of a product of `value`, a reduction (`scan` is `None`) or a scan (exclusive or not): the sum over
+    /// the lanes folded of that lane's tangent times the product of the other lanes. It is written so that no lane divides by zero: with no zero lane it is the product times the sum of
     /// `dx / x`; with one, the product of the others times that lane's tangent; with more, zero. A lane so small that
     /// `dx / x` overflows, or an infinite lane, can give an infinite or NaN tangent where the exact one is finite.
-    pub(crate) fn product_collective(
+    fn product(
         &self,
+        scan: Option<bool>,
         value: &ScalarExpr,
         (result, d, scope): (u32, u32, Scope),
         body: &mut Body<'_, '_>,
@@ -81,19 +126,23 @@ impl Tangents {
         let (zero, one) = (self.constant(0.0, elem), self.constant(1.0, elem));
         let x = e.let_(elem, value.clone());
         let dx = e.let_(elem, self.or_zero(value)?);
+        let fold = |op| match scan {
+            None => CollectiveKind::Reduce(op),
+            Some(exclusive) => CollectiveKind::Scan { op, exclusive },
+        };
         let is_zero = binary(BinaryOp::CmpEq, &x, &zero);
         let zeros = e.let_(
             ElementKind::U32,
             select(is_zero.clone(), &index(1), &index(0)),
         );
-        let zeros = e.sum(ElementKind::U32, zeros);
+        let zeros = e.collective(ElementKind::U32, fold(ReduceOp::Sum), zeros);
         let factor = e.let_(elem, select(is_zero.clone(), &one, &x));
-        let rest = e.collective(elem, CollectiveKind::Reduce(ReduceOp::Prod), factor.clone());
+        let rest = e.collective(elem, fold(ReduceOp::Prod), factor.clone());
         let ratio = ScalarExpr::Div(Box::new(dx.clone()), Box::new(factor));
         let ratio = e.let_(elem, ratio);
-        let ratios = e.sum(elem, ratio);
+        let ratios = e.collective(elem, fold(ReduceOp::Sum), ratio);
         let at_zero = e.let_(elem, select(is_zero, &dx, &zero));
-        let at_zero = e.sum(elem, at_zero);
+        let at_zero = e.collective(elem, fold(ReduceOp::Sum), at_zero);
         let times = |a: &ScalarExpr, b: &ScalarExpr| {
             ScalarExpr::Mul(Box::new(a.clone()), Box::new(b.clone()))
         };
@@ -134,12 +183,7 @@ impl Tangents {
         let scan = |exclusive| CollectiveKind::Scan { op, exclusive };
         let with = e.collective(elem, scan(false), x.clone());
         let before = e.collective(elem, scan(true), x.clone());
-        let ones = e.let_(ElementKind::U32, index(1));
-        let rank_scan = CollectiveKind::Scan {
-            op: ReduceOp::Sum,
-            exclusive: true,
-        };
-        let rank = e.collective(ElementKind::U32, rank_scan, ones);
+        let rank = e.rank();
         let worse = if op == ReduceOp::Max {
             BinaryOp::CmpLt
         } else {
@@ -187,4 +231,88 @@ impl Tangents {
         });
         Ok(())
     }
+
+    /// The tangent `d` of a sort of `value` over a `Block`: that of the lane whose value the sort puts at this lane's index.
+    /// A loop over the lanes broadcasts each lane's value and tangent, and a reduction counts the lanes that sort before
+    /// it, by the sort's rule: `NaN` greatest, `-0.0` equal to `0.0`, equal keys in lane order. The loop's bound is the
+    /// launch's block size: a count read from a collective differs between lanes for the checker.
+    fn sort(
+        &self,
+        order: SortOrder,
+        value: &ScalarExpr,
+        (result, d, scope): (u32, u32, Scope),
+        body: &mut Body<'_, '_>,
+        out: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
+        let (Scope::Block, Some(launch)) = (scope, &body.source.launch) else {
+            return Err(AutodiffError::Unsupported(format!(
+                "a sort over {scope:?} scope or in a function with no launch"
+            )));
+        };
+        let lanes = index(launch.block.iter().map(|&n| i128::from(n)).product());
+        let elem = body.locals[result as usize].elem;
+        let mut e = Emit { body, out, scope };
+        let x = e.let_(elem, value.clone());
+        let dx = e.let_(elem, self.or_zero(value)?);
+        let rank = e.rank();
+        e.out.push(Stmt::Let {
+            local: d,
+            init: self.constant(0.0, elem),
+        });
+        let j = e.fresh(ElementKind::U32);
+        let mut inner = Vec::new();
+        {
+            let mut e = Emit {
+                body: &mut *e.body,
+                out: &mut inner,
+                scope,
+            };
+            let lane = ScalarExpr::Local(j);
+            let broadcast = |lane: &ScalarExpr| CollectiveKind::Broadcast { lane: lane.clone() };
+            let xj = e.collective(elem, broadcast(&lane), x.clone());
+            let dxj = e.collective(elem, broadcast(&lane), dx);
+            let precedes = sorts_before(order, (&x, &rank), (&xj, &lane));
+            let precedes = e.let_(ElementKind::U32, precedes);
+            let position = e.sum(ElementKind::U32, precedes);
+            let mine = binary(BinaryOp::CmpEq, &position, &rank);
+            e.out.push(Stmt::Assign {
+                local: d,
+                value: select(mine, &dxj, &ScalarExpr::Local(d)),
+            });
+        }
+        e.out.push(Stmt::For {
+            local: j,
+            start: index(0),
+            end: lanes,
+            step: index(1),
+            unroll: Unroll::default(),
+            body: Block(inner),
+        });
+        Ok(())
+    }
+}
+
+/// `1` when the key `a` of lane `i` sorts before the key `b` of lane `j` under `order`, else `0`.
+fn sorts_before(
+    order: SortOrder,
+    (a, i): (&ScalarExpr, &ScalarExpr),
+    (b, j): (&ScalarExpr, &ScalarExpr),
+) -> ScalarExpr {
+    let (first, second) = match order {
+        SortOrder::Asc => (a, b),
+        SortOrder::Desc => (b, a),
+    };
+    let flag = |c: ScalarExpr| select(c, &index(1), &index(0));
+    let nan = |v: &ScalarExpr| flag(binary(BinaryOp::CmpNe, v, v));
+    let by_lane = flag(binary(BinaryOp::CmpLt, i, j));
+    let by_value = select(
+        binary(BinaryOp::CmpLt, first, second),
+        &index(1),
+        &select(binary(BinaryOp::CmpGt, first, second), &index(0), &by_lane),
+    );
+    select(
+        binary(BinaryOp::CmpEq, &nan(a), &nan(b)),
+        &by_value,
+        &flag(binary(BinaryOp::CmpLt, &nan(first), &nan(second))),
+    )
 }
