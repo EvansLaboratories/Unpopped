@@ -68,6 +68,15 @@ impl<'s, 't> Walker<'s, 't> {
             return self.not_yet(e, "an asm copy of an unexpected shape");
         };
         let opcode = words[ci];
+        let Some(predicated) = cp_async_guarded(words, ci) else {
+            return self.not_yet(
+                e,
+                format!(
+                    "the asm template `{}`: only one copy, or one predicated by `setp.ne.b32 p, %k, 0; @p`, is read",
+                    words.join(" ")
+                ),
+            );
+        };
         let cache = if opcode.starts_with("cp.async.cg.") {
             CacheHint::Global
         } else {
@@ -79,7 +88,6 @@ impl<'s, 't> Walker<'s, 't> {
             .and_then(|s| s.trim_end_matches('B').parse::<u32>().ok());
         let rest = &words[ci + 1..];
         let copy = self.cp_async_copy(e, words, rest, ins, cache, l2)?;
-        let predicated = words.contains(&"@p") && words.contains(&"setp.ne.b32");
         if !predicated {
             out.append(&mut self.hoisted);
             out.push(copy);
@@ -354,6 +362,26 @@ impl<'s, 't> Walker<'s, 't> {
             Box::new(p),
             Box::new(zero),
         ))
+    }
+}
+
+/// Whether the one copy at `words[ci]` is predicated by `setp.ne.b32 p, %k, 0; @p`. `None` for a template holding anything else
+/// (the statement separators are gone from `words`, so the whole template is matched).
+fn cp_async_guarded(words: &[&str], ci: usize) -> Option<bool> {
+    let operand = |w: &&str| w.trim_matches(['[', ']']).starts_with('%');
+    let tail = words[ci + 1..].iter().filter(|w| **w != "}");
+    if !tail.clone().all(operand) || !(3..=4).contains(&tail.count()) {
+        return None;
+    }
+    let head: Vec<&str> = words[..ci].iter().copied().filter(|w| *w != "{").collect();
+    match head.as_slice() {
+        [] => Some(false),
+        [".reg", ".pred", p, "setp.ne.b32", q, k, "0", guard]
+            if p == q && operand(k) && guard.strip_prefix('@') == Some(*p) && *p == "p" =>
+        {
+            Some(true)
+        }
+        _ => None,
     }
 }
 
