@@ -1750,6 +1750,8 @@ fn tcgen05_mma_pair() -> KernelFn {
             b_layout: OperandLayout::RowMajor,
             negate_a: false,
             negate_b: false,
+            a_tmem: None,
+            block_scale: None,
         }])],
     )
     .with_launch(warpgroup())

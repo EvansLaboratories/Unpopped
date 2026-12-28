@@ -3,10 +3,12 @@
 //! breaks it beside one that is admitted, and the interpreter's refusal by name. Only an NVIDIA emitter lowers the
 //! statement, so there is no result to compare. The shapes are from PTX ISA 9.5 Tables 50 and 65.
 
+use unpopped::effects::effects;
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace};
 use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::{
-    Block, KernelError, KernelFn, Major, OperandLayout, Place, Stmt, Swizzle, check_kernel,
+    Block, KernelError, KernelFn, Major, OperandLayout, Place, Stmt, Swizzle, Tcgen05ATmem,
+    Tcgen05BlockScale, Tcgen05CpShape, Tcgen05ScaleKind, check_kernel,
 };
 use unpopped::oracle::kernel_eval::KernelTrap;
 use unpopped::oracle::kernel_launch::run_launch;
@@ -50,6 +52,8 @@ fn product(rows: u32, cols: u32, input: ElementKind, allocs: Vec<AllocDecl>) -> 
                 b_layout: OperandLayout::RowMajor,
                 negate_a: false,
                 negate_b: false,
+                a_tmem: None,
+                block_scale: None,
             }]),
             els: Block(vec![]),
         }]),
@@ -289,5 +293,159 @@ fn the_interpreter_refuses_it_by_name() {
             assert!(why.contains("Tcgen05MmaPair"), "{why}");
         }
         other => panic!("want a refusal by name, got {other:?}"),
+    }
+}
+
+/// `shaped(rows, 16)` with `A` from a tensor-memory allocation of `U32` words.
+fn tensor_a(rows: u32) -> KernelFn {
+    let mut k = shaped(rows, 16);
+    k.allocs
+        .push(decl("at", MemorySpace::Tensor, ElementKind::U32, 128 * 8));
+    let Stmt::Tcgen05MmaPair { a, a_tmem, .. } = statement(&mut k) else {
+        panic!("the product");
+    };
+    *a = at(3);
+    *a_tmem = Some(Tcgen05ATmem {
+        alloc: 3,
+        col: u(0),
+    });
+    k
+}
+
+#[test]
+fn a_comes_from_tensor_memory_at_m_256_only() {
+    assert_eq!(check_kernel(&tensor_a(256)), Ok(()));
+    assert_eq!(
+        refusal(&tensor_a(128)),
+        "a tensor-memory A in a two-block product with an m other than 256 (where A sits is not stated)"
+    );
+    // the one-block rules still apply to each block's share
+    let mut k = tensor_a(256);
+    k.allocs[3].elem = ElementKind::F32;
+    assert_eq!(
+        refusal(&k),
+        "a tensor-memory A in an allocation that is not U32 words"
+    );
+}
+
+/// A block-scaled product of `rows x 16` over `input` operands with the kind's scale factors in allocations 3 and 4.
+fn scaled(rows: u32, input: ElementKind, kind: Tcgen05ScaleKind, scale_k: u32) -> KernelFn {
+    use ElementKind::{F8E8M0, U8, U32};
+    let mut k = shaped(rows, 16);
+    let tile = if input == ElementKind::F4E2M1 {
+        U8
+    } else {
+        input
+    };
+    k.allocs[0].elem = tile;
+    k.allocs[1].elem = tile;
+    for name in ["sfa", "sfb"] {
+        k.allocs.push(decl(name, MemorySpace::Tensor, U32, 128 * 8));
+    }
+    let Stmt::Tcgen05MmaPair {
+        ab, block_scale, ..
+    } = statement(&mut k)
+    else {
+        panic!("the product");
+    };
+    *ab = input;
+    *block_scale = Some(Tcgen05BlockScale {
+        kind,
+        vec: if kind == Tcgen05ScaleKind::Mxf8f6f4 {
+            1
+        } else {
+            scale_k / 32
+        },
+        scale_ty: F8E8M0,
+        sfa: 3,
+        sfa_col: u(0),
+        sfa_id: 0,
+        sfb: 4,
+        sfb_col: u(0),
+        sfb_id: 0,
+        k: scale_k,
+        sfa_128_lane: false,
+    });
+    k
+}
+
+#[test]
+fn block_scaling_takes_the_two_block_shapes_of_the_table() {
+    use ElementKind::{F4E2M1, Fp8E4M3FN};
+    use Tcgen05ScaleKind::{Mxf4, Mxf4Nvf4, Mxf8f6f4};
+    for rows in [128, 256] {
+        assert_eq!(
+            check_kernel(&scaled(rows, Fp8E4M3FN, Mxf8f6f4, 32)),
+            Ok(()),
+            "m {rows}"
+        );
+        for kind in [Mxf4, Mxf4Nvf4] {
+            assert_eq!(
+                check_kernel(&scaled(rows, F4E2M1, kind, 64)),
+                Ok(()),
+                "m {rows} {kind:?}"
+            );
+        }
+    }
+    for scale_k in [96, 128] {
+        assert_eq!(check_kernel(&scaled(256, F4E2M1, Mxf4, scale_k)), Ok(()));
+        assert_eq!(
+            refusal(&scaled(128, F4E2M1, Mxf4, scale_k)),
+            "a two-block block-scaled K of 96 or 128 with an m other than 256"
+        );
+    }
+    // the one-block rules: `.kind::mxf8f6f4` is `K = 32`
+    assert!(
+        refusal(&scaled(256, Fp8E4M3FN, Mxf8f6f4, 64))
+            .starts_with("a K the block-scaled kind does not take")
+    );
+}
+
+#[test]
+fn a_block_scaled_product_takes_no_tensor_memory_a_and_reads_its_factors() {
+    let scaled_k = scaled(256, ElementKind::Fp8E4M3FN, Tcgen05ScaleKind::Mxf8f6f4, 32);
+    let mut both = scaled_k.clone();
+    let Stmt::Tcgen05MmaPair { a_tmem, .. } = statement(&mut both) else {
+        panic!("the product");
+    };
+    *a_tmem = Some(Tcgen05ATmem {
+        alloc: 3,
+        col: u(0),
+    });
+    assert_eq!(
+        refusal(&both),
+        "a tensor-memory A in a block-scaled product"
+    );
+    let plain = shaped(256, 16);
+    assert_ne!(effects(&scaled_k), effects(&plain), "the factors are read");
+}
+
+#[test]
+fn the_two_block_copy_takes_every_shape() {
+    use Tcgen05CpShape as S;
+    for shape in [
+        S::L128B256,
+        S::L128B128,
+        S::L4B256,
+        S::L64B128Pairs02And13,
+        S::L64B128Pairs01And23,
+        S::L32B128Warpx4,
+    ] {
+        let mut k = roomy();
+        *statement(&mut k) = Stmt::Tcgen05Cp {
+            shape,
+            unpack: None,
+            src: at(0),
+            layout: OperandLayout::Canonical {
+                major: Major::K,
+                swizzle: Swizzle::None,
+                lbo: Some(128),
+                sbo: 256,
+            },
+            d: 2,
+            d_col: u(0),
+            two_block: true,
+        };
+        assert_eq!(check_kernel(&k), Ok(()), "{shape:?}");
     }
 }
