@@ -50,10 +50,9 @@ fn whole(alloc_origin: i64) -> Stmt {
     }
 }
 
-/// Four threads over `m = 0..16`: tile 0 is the first `len` elements, tile 1 is what `from` cuts for thread `t`, and its
-/// `values` elements go to `out[t * values + i]`.
-fn kernel(tiles: Vec<TileDecl>, from: TileFrom, values: i64) -> KernelFn {
-    let mut body = vec![
+/// Fill `m` with `0..16`, four threads, and bind it whole as tile 0.
+fn fill() -> Vec<Stmt> {
+    vec![
         Stmt::For {
             local: 0,
             start: tid(),
@@ -70,8 +69,14 @@ fn kernel(tiles: Vec<TileDecl>, from: TileFrom, values: i64) -> KernelFn {
         },
         Stmt::barrier(Scope::Block),
         whole(0),
-        Stmt::TileBind { tile: 1, from },
-    ];
+    ]
+}
+
+/// Four threads over `m = 0..16`: tile 0 is the first `len` elements, tile 1 is what `from` cuts for thread `t`, and its
+/// `values` elements go to `out[t * values + i]`.
+fn kernel(tiles: Vec<TileDecl>, from: TileFrom, values: i64) -> KernelFn {
+    let mut body = fill();
+    body.push(Stmt::TileBind { tile: 1, from });
     for i in 0..values {
         let local = 1 + i as u32;
         let base = ScalarExpr::Mul(Box::new(tid()), Box::new(c(values)));

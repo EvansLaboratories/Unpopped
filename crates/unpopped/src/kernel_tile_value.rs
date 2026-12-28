@@ -110,6 +110,21 @@ pub enum TileFrom {
     },
 }
 
+impl TileFrom {
+    /// The tile this is cut from; `None` for an allocation.
+    fn source_tile(&self) -> Option<u32> {
+        match self {
+            Self::Alloc { .. } => None,
+            Self::Slice { tile, .. }
+            | Self::LocalTile { tile, .. }
+            | Self::Partition { tile, .. }
+            | Self::CopyPartition { tile, .. }
+            | Self::MmaPartition { tile, .. }
+            | Self::Recast { tile } => Some(*tile),
+        }
+    }
+}
+
 /// A side of a tiled copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CopySide {
@@ -513,42 +528,38 @@ impl Cx<'_> {
         scope: &InScope,
     ) -> Result<(ViewDecl, ScalarExpr), TileValueError> {
         let decl = self.decl(tile)?.clone();
-        let cut = match from {
-            TileFrom::Alloc { alloc, origin } => self.of_alloc(tile, &decl, *alloc, origin)?,
-            TileFrom::Slice { tile: of, at } => slice(tile, self.source(*of, scope)?, at)?,
-            TileFrom::LocalTile {
-                tile: of,
-                tilers,
-                coord,
-            } => local_tile(tile, self.source(*of, scope)?, tilers, coord)?,
-            TileFrom::Partition {
-                tile: of,
-                tilers,
-                thread,
-            } => partition(tile, self.source(*of, scope)?, tilers, thread)?,
-            TileFrom::CopyPartition {
-                tile: of,
-                copy,
-                side,
-                thread,
-            } => {
-                let src = self.source(*of, scope)?;
-                self.copy_partition(tile, src, (*copy, *side), thread)?
+        let src = from
+            .source_tile()
+            .map(|of| self.source(of, scope))
+            .transpose()?;
+        let cut = match (from, src) {
+            (TileFrom::Alloc { alloc, origin }, _) => self.of_alloc(tile, &decl, *alloc, origin),
+            (TileFrom::Slice { at, .. }, Some(src)) => slice(tile, src, at),
+            (TileFrom::LocalTile { tilers, coord, .. }, Some(src)) => {
+                local_tile(tile, src, tilers, coord)
             }
-            TileFrom::MmaPartition {
-                tile: of,
-                mma,
-                operand,
-                thread,
-            } => {
-                let src = self.source(*of, scope)?;
-                self.mma_partition(tile, src, (*mma, *operand), thread)?
+            (TileFrom::Partition { tilers, thread, .. }, Some(src)) => {
+                partition(tile, src, tilers, thread)
             }
-            TileFrom::Recast { tile: of } => {
-                let src = self.source(*of, scope)?;
-                self.recast(tile, &decl, src)?
-            }
-        };
+            (
+                TileFrom::CopyPartition {
+                    copy, side, thread, ..
+                },
+                Some(src),
+            ) => self.copy_partition(tile, src, (*copy, *side), thread),
+            (
+                TileFrom::MmaPartition {
+                    mma,
+                    operand,
+                    thread,
+                    ..
+                },
+                Some(src),
+            ) => self.mma_partition(tile, src, (*mma, *operand), thread),
+            (TileFrom::Recast { .. }, Some(src)) => self.recast(tile, &decl, src),
+            // every other form names a source tile
+            (_, None) => Err(TileValueError::NoSuchTile { tile }),
+        }?;
         self.fit(tile, &decl, cut)
     }
 
