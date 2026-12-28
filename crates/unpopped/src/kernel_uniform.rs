@@ -696,6 +696,7 @@ impl Walk<'_> {
             // `.sync.aligned`: the lanes of a subgroup execute it together
             | Stmt::TensorMapCopyFence { .. }
             | Stmt::Wgmma { .. }
+            | Stmt::WgmmaSparse { .. }
             | Stmt::MatrixLoad { .. }
             | Stmt::MatrixStore { .. } => {
                 if self.check && (div || *poisoned) {

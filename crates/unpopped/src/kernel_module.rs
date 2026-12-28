@@ -293,6 +293,7 @@ fn holds_barrier(b: &Block, externs: &[ExternDecl]) -> bool {
         | Stmt::CollectiveTuple { .. }
         | Stmt::Mma { .. }
         | Stmt::Wgmma { .. }
+        | Stmt::WgmmaSparse { .. }
         | Stmt::MatrixLoad { .. }
         | Stmt::MatrixStore { .. }
         | Stmt::TileLoad { .. }
