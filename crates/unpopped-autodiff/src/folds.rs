@@ -90,7 +90,7 @@ impl Tangents {
         let factor = e.let_(elem, select(is_zero.clone(), &one, &x));
         let rest = e.collective(elem, CollectiveKind::Reduce(ReduceOp::Prod), factor.clone());
         let ratio = ScalarExpr::Div(Box::new(dx.clone()), Box::new(factor));
-        let ratio = e.let_(elem, select(is_zero.clone(), &zero, &ratio));
+        let ratio = e.let_(elem, ratio);
         let ratios = e.sum(elem, ratio);
         let at_zero = e.let_(elem, select(is_zero, &dx, &zero));
         let at_zero = e.sum(elem, at_zero);
