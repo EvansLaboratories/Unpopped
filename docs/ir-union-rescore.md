@@ -1,5 +1,86 @@
 # The IR union, re-scored: where the seven surveys stand now
 
+## Seventh measurement (2026-12-28, `origin/main` `bf35630b`, plus the complex-MMA closure)
+
+**A dated measurement; docs only.** Same 519 survey rows and the same 42 n/a rows. Two rules of the project owner,
+both of 2026-12-27, are new since the sixth measurement: a row whose only open part is a form we decided not to build
+counts Done; and a row closes when a recipe (a kernel written with statements the IR already has) has a test that fails
+on a mutant, the row names no other open part, and the closure is listed row by row with the test name.
+
+### Counts
+
+| Survey | Rows | Yes | Partial | No | n/a | Index |
+|---|---|---|---|---|---|---|
+| CUDA | 95 | 85 | 5 | 0 | 5 | 97.2% |
+| CuTe | 66 | 57 | 7 | 0 | 2 | 94.5% |
+| CUTLASS | 96 | 85 | 5 | 1 | 5 | 96.2% |
+| Mojo | 73 | 59 | 4 | 0 | 10 | 96.8% |
+| Slang | 61 | 50 | 3 | 1 | 7 | 95.4% |
+| ThunderKittens | 58 | 51 | 4 | 0 | 3 | 96.4% |
+| Triton | 70 | 58 | 2 | 0 | 10 | 98.3% |
+| All | 519 | 445 | 30 | 2 | 42 | 96.4% |
+
+**Union coverage index (Yes + half Partial, over 477 applicable rows): 96.4%.** Yes alone: 93.3% (sixth: 83.9%).
+
+### Changes, row by row
+
+Each row below moved to Yes. 400 + 17 + 28 = 445.
+
+**17 rows, up to `8a6b07bf` (2026-12-27)**, read by code symbol and test name, not run: CUDA 21, 31, 76, 79;
+CuTe 16, 43, 58; CUTLASS 54, 60, 63; Mojo 10, 34; ThunderKittens 26; Triton 5, 58, 59, 60 (CUDA 31 by the recipe
+`tests/kernel_partition_recipes.rs`).
+
+**28 rows after `8a6b07bf`.** The test files named are in `crates/unpopped/tests/`; all of them passed at `bf35630b`.
+
+| Row | From | By | Evidence |
+|---|---|---|---|
+| CuTe 22, 31, 47; ThunderKittens 1, 39 | Partial | recipe | [`recipe-closures-2026-12-27.md`](ir-union-evidence/recipe-closures-2026-12-27.md) |
+| ThunderKittens 2, 38 | Partial | recipe | the same list |
+| ThunderKittens 3 | No | recipe | the same list |
+| Triton 18; CuTe 40; Mojo 39, 44 | Partial | recipe | the same list |
+| ThunderKittens 20 | No | recipe | the same list (`kernel_tile_complex_mma.rs`). The survey row asks for "Complex mma" and cites `warpgroup.cuh`; the warpgroup forms have no test |
+| CuTe 17, 20; Mojo 38 | Partial | built (tile values) | the same list |
+| CUDA 9 | Partial | built | `kernel_prefetch.rs`, `kernel_tensor_copy.rs`, `kernel_marked_access_l2.rs` |
+| CUDA 29 | Partial | built | `kernel_active_mask.rs` (checker; the interpreter refuses) |
+| CUDA 51 | Partial | built | `kernel_store_async_cluster_vec.rs` (checker; the interpreter refuses) |
+| CUDA 40; CuTe 33; Mojo 27; ThunderKittens 17 | Partial | built | `kernel_wgmma_sparse.rs` (checker; the interpreter refuses) |
+| CUDA 34; CuTe 50; Mojo 22; ThunderKittens 14 | Partial | decided not built | `elect` (ROADMAP U121); the fixed-lane form is `kernel_invoke_one.rs` |
+| ThunderKittens 59 | No | decided not built | the schedule language, parked 2026-10-24 |
+
+### Rows not Done (32)
+
+- **CUDA** (5): 7, 41, 44, 62, 81.
+- **CuTe** (7): 18, 34, 35, 39, 42, 45, 64.
+- **CUTLASS** (6): 3 (No), 4, 25, 31, 67, 70.
+- **Mojo** (4): 11, 28, 71, 72.
+- **Slang** (4): 8, 49, 50, 52 (No).
+- **ThunderKittens** (4): 18, 35, 48, 58.
+- **Triton** (2): 19, 35.
+
+### Rows with a held form
+
+A held form is one we have decided not to build while the hold stands; the holds are unchanged. A row counts Done under
+that rule only when nothing else in it is open.
+
+**Counted Done** (also in the table above): Mojo 27 (`wgmma`: sparse is built as IR and checker; the only form left is a
+tensor-memory operand, held, ROADMAP U7).
+
+**Counted Partial: a held or declined form and also a part that is merely unbuilt or waits on a source.**
+
+| Row | Held or declined, and by what | Also open |
+|---|---|---|
+| CUDA 41, CuTe 34, CUTLASS 70, Mojo 28, Triton 19, ThunderKittens 18 | `tcgen05.mma.sp` held (ROADMAP U7); `.ws` declined (PM ruling 2026-12-16, U117) | `.kind::mxf8f6f4` at K = 64 is refused until a source conflict is settled (U7); the two-block statement does not model K = 64 dense or its `disable-output-lane` vector (U85) |
+| CuTe 35 | `.ws` declined (U117); `.collector::b` held (U7) | the two-block statement does not model its `disable-output-lane` vector (U85) |
+
+If those other parts are judged not to belong to these seven rows, the totals are 452 Yes, 23 Partial and 2 No.
+
+### Limits of this measurement
+
+- The 400 rows that were already Yes at the sixth measurement are carried, not re-checked for downward moves.
+- The 32 open rows were not each re-read against the source at `bf35630b`: they are the rows open at `8a6b07bf`, less
+  the closures above.
+- "Passed" means the named test files ran green; mutants are as each test or the closure list states them.
+
 ## Sixth measurement (2026-12-20, `origin/main` `96216be1`)
 
 **A dated measurement; docs only, no code changed.** Same 519 survey rows, same Done rule as the fifth measurement, same 42 rows counted as n/a. Nothing was built or run.
