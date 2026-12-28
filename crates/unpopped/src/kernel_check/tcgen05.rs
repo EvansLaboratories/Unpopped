@@ -184,12 +184,16 @@ fn check_mma_block_scale(
         negate_a,
         negate_b,
         block_scale,
+        disable_output_lane,
         ..
     } = st
     else {
         unreachable!("check_mma_block_scale is called for a Tcgen05Mma");
     };
     if let Some(bs) = block_scale {
+        if *disable_output_lane != [0; 4] {
+            return Err(refuse(BLOCK_SCALED_MASK));
+        }
         check_block_scale(
             k,
             bs,
@@ -501,7 +505,46 @@ fn check_mma_pair(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError
     }
     check_pair_n_alignment(*n, (*ab, b_ty.unwrap_or(*ab)), b_layout)?;
     check_pair_tensor_operands(k, st, sc)?;
+    check_pair_output_mask(k, st)?;
     check_mma(k, &pair_share(st), sc)
+}
+
+/// A two-block `disable-output-lane` mask that is not all zero: not with block scaling, and not in a kernel that shifts
+/// tensor memory.
+fn check_pair_output_mask(k: &KernelFn, st: &Stmt) -> Result<(), KernelError> {
+    let Stmt::Tcgen05MmaPair {
+        block_scale,
+        disable_output_lane,
+        ..
+    } = st
+    else {
+        unreachable!("check_pair_output_mask is called for a Tcgen05MmaPair");
+    };
+    if *disable_output_lane == [0; 8] {
+        return Ok(());
+    }
+    if block_scale.is_some() {
+        return Err(refuse(BLOCK_SCALED_MASK));
+    }
+    if has_shift(&k.body.0) {
+        return Err(refuse(
+            "a two-block disable-output-lane mask in a kernel that holds a tcgen05.shift",
+        ));
+    }
+    Ok(())
+}
+
+/// PTX ISA 9.5 9.7.18.10.10.1: the block-scaled syntax of `tcgen05.mma` has no `disable-output-lane` operand.
+const BLOCK_SCALED_MASK: &str = "a block-scaled product with a disable-output-lane mask";
+
+/// Whether `body` holds a `tcgen05.shift` at any depth.
+fn has_shift(body: &[Stmt]) -> bool {
+    body.iter().any(|st| match st {
+        Stmt::Tcgen05Shift { .. } => true,
+        Stmt::If { then, els, .. } => has_shift(&then.0) || has_shift(&els.0),
+        Stmt::For { body, .. } | Stmt::While { body, .. } => has_shift(&body.0),
+        _ => false,
+    })
 }
 
 /// The `.cta_group` rules of a statement that takes two blocks (`two_block`) or one: a two-block one needs a launch

@@ -1754,6 +1754,7 @@ fn tcgen05_mma_pair() -> KernelFn {
             negate_b: false,
             a_tmem: None,
             block_scale: None,
+            disable_output_lane: [0; 8],
         }])],
     )
     .with_launch(warpgroup())

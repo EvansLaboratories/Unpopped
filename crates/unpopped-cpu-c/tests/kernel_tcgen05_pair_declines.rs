@@ -49,6 +49,7 @@ fn product(rows: u32, cols: u32, input: ElementKind, allocs: Vec<AllocDecl>) -> 
                 negate_b: false,
                 a_tmem: None,
                 block_scale: None,
+                disable_output_lane: [0; 8],
             }]),
             els: Block(vec![]),
         }]),

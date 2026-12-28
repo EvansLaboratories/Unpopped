@@ -2816,8 +2816,7 @@ pub enum Stmt {
     /// and at `K = 96` and 128 for `m = 256` (PTX ISA 9.5 Table 50).
     ///
     /// **Only an NVIDIA emitter lowers this.** The interpreter and every other emitter refuse it by name; there is no
-    /// emulation, so no result of it is checked here. Not modelled: sparse and `.ws` forms, the eight-word
-    /// `disable-output-lane` vector, and `K = 64` dense.
+    /// emulation, so no result of it is checked here. Not modelled: sparse and `.ws` forms, and `K = 64` dense.
     Tcgen05MmaPair {
         /// Columns of `B` and `D` across both blocks: a multiple of 16 from 16 to 256 (a multiple of 32 for 8-bit integer
         /// inputs and for an MN-major 8-bit `B`; PTX ISA 9.5 Tables 50 and 65).
@@ -2863,6 +2862,13 @@ pub enum Stmt {
         /// tensor memory.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         block_scale: Option<Tcgen05BlockScale>,
+        /// The `disable-output-lane` vector of `cta_group::2`, **eight** words (PTX ISA 9.5 9.7.18.10, `tcgen05.mma`):
+        /// bit 0 of element 0 is tensor-memory lane 0, and a set bit means that lane is not updated with `D`. The words are
+        /// handed to the instruction as they are; PTX does not say there which block's lanes elements 4 to 7 cover. All
+        /// zero (the default) writes every lane. A mask that is not all zero is refused with `block_scale` (the
+        /// block-scaled syntax has no such operand) and in a kernel that holds a [`Stmt::Tcgen05Shift`].
+        #[serde(default)]
+        disable_output_lane: [u32; 8],
     },
     /// `tcgen05.cp` (ROADMAP U86): an asynchronous copy from `Shared` memory into **tensor memory**, issued by one
     /// thread (PTX ISA 9.5 9.7.18.9.2). The source is the matrix the descriptor at `src` with `layout` names; the

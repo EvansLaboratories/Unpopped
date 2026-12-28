@@ -54,6 +54,7 @@ fn product(rows: u32, cols: u32, input: ElementKind, allocs: Vec<AllocDecl>) -> 
                 negate_b: false,
                 a_tmem: None,
                 block_scale: None,
+                disable_output_lane: [0; 8],
             }]),
             els: Block(vec![]),
         }]),
@@ -448,4 +449,92 @@ fn the_two_block_copy_takes_every_shape() {
         };
         assert_eq!(check_kernel(&k), Ok(()), "{shape:?}");
     }
+}
+
+/// Set the pair's `disable-output-lane` vector.
+fn masked(mut k: KernelFn, mask: [u32; 8]) -> KernelFn {
+    let Stmt::Tcgen05MmaPair {
+        disable_output_lane,
+        ..
+    } = statement(&mut k)
+    else {
+        panic!("the product");
+    };
+    *disable_output_lane = mask;
+    k
+}
+
+/// One set bit in each of the eight words in turn, so no word is ignored by a rule below.
+fn one_bit_masks() -> impl Iterator<Item = [u32; 8]> {
+    (0..8).map(|word| {
+        let mut mask = [0; 8];
+        mask[word] = 1 << word;
+        mask
+    })
+}
+
+#[test]
+fn an_output_lane_mask_is_admitted() {
+    for mask in one_bit_masks().chain([[u32::MAX; 8]]) {
+        assert_eq!(check_kernel(&masked(smallest(), mask)), Ok(()), "{mask:?}");
+    }
+}
+
+#[test]
+fn an_output_lane_mask_is_not_block_scaled() {
+    let k = scaled(128, ElementKind::Fp8E4M3FN, Tcgen05ScaleKind::Mxf8f6f4, 32);
+    assert_eq!(check_kernel(&k), Ok(()), "the control passes");
+    for mask in one_bit_masks() {
+        assert_eq!(
+            refusal(&masked(k.clone(), mask)),
+            "a block-scaled product with a disable-output-lane mask"
+        );
+    }
+}
+
+const MASKED_SHIFT: &str =
+    "a two-block disable-output-lane mask in a kernel that holds a tcgen05.shift";
+
+fn pair_shift() -> Stmt {
+    Stmt::Tcgen05Shift {
+        d: 2,
+        lane: u(0),
+        col: u(0),
+        two_block: true,
+    }
+}
+
+#[test]
+fn an_output_lane_mask_shares_no_kernel_with_a_nested_shift() {
+    // nested, so the search is not only of the top of the body
+    let mut k = smallest();
+    let Some(Stmt::If { cond, .. }) = k.body.0.last().cloned() else {
+        panic!("the product is inside thread 0's `if`");
+    };
+    let holder = Stmt::If {
+        cond,
+        then: Block(vec![]),
+        els: Block(vec![pair_shift()]),
+    };
+    // before the product, so `statement` still reads the product's `if`
+    k.body.0.insert(0, holder);
+    assert_eq!(check_kernel(&k), Ok(()), "no mask, so the shift may stay");
+    for mask in one_bit_masks() {
+        assert_eq!(refusal(&masked(k.clone(), mask)), MASKED_SHIFT);
+    }
+}
+
+#[test]
+fn an_output_lane_mask_shares_no_kernel_with_a_later_shift() {
+    let mut k = masked(smallest(), [0, 0, 0, 0, 0, 0, 0, 1]);
+    assert_eq!(check_kernel(&k), Ok(()), "the control passes");
+    k.body.0.push(pair_shift());
+    assert_eq!(refusal(&k), MASKED_SHIFT);
+    let mut unmasked = smallest();
+    unmasked.body.0.push(pair_shift());
+    assert_eq!(
+        check_kernel(&unmasked),
+        Ok(()),
+        "no mask, so the shift may stay"
+    );
 }

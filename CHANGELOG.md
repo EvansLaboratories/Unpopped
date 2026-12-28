@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.176.0` — **BREAKING**: `Stmt::Tcgen05MmaPair` takes a `disable_output_lane` vector
+
+`Stmt::Tcgen05MmaPair` has a new field, `disable_output_lane: [u32; 8]`, the `disable-output-lane` vector of `.cta_group::2` (PTX ISA 9.5 9.7.18.10). All zero is the default and writes every lane; serialized kernels without the field still read. Code that builds the variant must name it. As the statement itself, it is checked and never interpreted: only an NVIDIA emitter lowers it. A mask that is not all zero is refused with `block_scale` and in a kernel that holds a `tcgen05.shift`.
+
+**Breaking:** the checker refuses a `disable_output_lane` mask that is not all zero on a block-scaled `Stmt::Tcgen05Mma`: the block-scaled syntax of `tcgen05.mma` has no such operand.
+
+---
+
 ## `0.175.10` — test
 
 Conformance round 80: a mutation pass over expressions in `expressions.rs` (U19). New `kernel_body_expressions_edges.rs` pins null checks, decided `&&` and `||`, remainders, narrow and wide promotions, arms that read memory and braced scalars.
