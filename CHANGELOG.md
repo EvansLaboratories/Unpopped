@@ -15,6 +15,30 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.169.1` — Added
+
+Recipe tests for `copy_if`, `clear`, `axpby` and `TiledCopy`, each with a mutant.
+
+---
+
+## `0.169.0` — **BREAKING**: `Stmt::ActiveMask`, the mask of the active lanes
+
+`Stmt::ActiveMask { result }` declares a `U32` mask of the warp lanes active where it stands (CUDA `__activemask()`). It
+is legal under divergent control. Only an NVIDIA emitter lowers it; the reference interpreter and `unpopped-cpu-c` refuse
+it by name. A match over `Stmt` needs the new arm.
+
+---
+
+## `0.168.11` — test
+
+Conformance round 66: a mutation pass over the union value read in `union_pun.rs` (U19). New `kernel_body_union_pun_edges.rs` pins a union that is not a template and the choice of union by name.
+
+Conformance round 67: a mutation pass over the scalar, literal and type-name helpers in `scalars.rs` (U19). New `kernel_body_scalars_edges.rs` pins literal typing, float literal precision, unsigned short promotion, global-scope type names and names that are not a type or a lane.
+
+Conformance round 68: a mutation pass over the template expander aliases and instances in `template_alias.rs` (U19). New `kernel_body_template_alias_edges.rs` pins which alias a name takes, member aliases picked by name, a default type after an explicit argument and a deduced type beside other template arguments.
+
+---
+
 ## `0.168.10` — Added
 
 Recipe tests for a block-scaled matrix product with `bf16` or `f16` operands, and with `e2m1` operands packed along the rows.
