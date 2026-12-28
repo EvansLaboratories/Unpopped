@@ -481,6 +481,7 @@ impl<'s, 't> Walker<'s, 't> {
     fn exact_scalars(&mut self, args: &[Node<'_>], fits: Vec<Node<'t>>) -> R<Vec<Node<'t>>> {
         let mut types = Vec::new();
         let mut structs = Vec::new();
+        let mut vectors = Vec::new();
         for &a in args {
             if self.has_effects(a) {
                 return Ok(fits);
@@ -493,7 +494,10 @@ impl<'s, 't> Walker<'s, 't> {
                 })
                 .flatten();
             structs.push(sname.clone());
-            if sname.is_some() {
+            // a vector value (`__half2`, `float4`) is typed by its element type and lane count
+            let shape = self.vector_shape_of(a);
+            vectors.push(shape);
+            if sname.is_some() || shape.is_some() {
                 types.push(None);
                 continue;
             }
@@ -508,14 +512,14 @@ impl<'s, 't> Walker<'s, 't> {
             .partition(|def| template_of(*def).is_some());
         let exact: Vec<_> = plain
             .into_iter()
-            .filter(|def| self.matches_exactly(*def, (&types, &structs)))
+            .filter(|def| self.matches_exactly(*def, (&types, &structs, &vectors)))
             .collect();
         if !exact.is_empty() {
             return Ok(exact);
         }
         Ok(templates
             .into_iter()
-            .filter(|def| self.matches_exactly(*def, (&types, &structs)))
+            .filter(|def| self.matches_exactly(*def, (&types, &structs, &vectors)))
             .collect())
     }
 
@@ -525,7 +529,7 @@ impl<'s, 't> Walker<'s, 't> {
     fn matches_exactly(
         &mut self,
         def: Node<'_>,
-        (types, structs): (&[Option<E>], &[Option<String>]),
+        (types, structs, vectors): (&[Option<E>], &[Option<String>], &[Option<(E, u8)>]),
     ) -> bool {
         let generic = template_of(def).map_or_else(Vec::new, |t| self.type_parameters(t));
         let mut deduced: HashMap<&str, E> = HashMap::new();
@@ -534,10 +538,15 @@ impl<'s, 't> Walker<'s, 't> {
             .iter()
             .zip(types)
             .zip(structs)
-            .all(|((p, at), st)| {
+            .zip(vectors)
+            .all(|(((p, at), st), shape)| {
                 let d = p.child_by_field_name("declarator");
                 if d.is_some_and(|d| d.kind() == "pointer_declarator") {
                     return true;
+                }
+                // a vector is taken only by a parameter written with a vector type of its shape
+                if shape.is_some() {
+                    return self.vector_parameter(*p) == *shape;
                 }
                 let written = p.child_by_field_name("type");
                 if let Some(name) =

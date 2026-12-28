@@ -36,6 +36,11 @@ impl<'s, 't> Walker<'s, 't> {
         let value = n
             .child_by_field_name("declarator")?
             .child_by_field_name("value")?;
+        self.vector_shape_of(value)
+    }
+
+    /// The vector shape of `value`, under the limits of [`Self::auto_vector_shape`].
+    pub(super) fn vector_shape_of(&mut self, value: Node<'_>) -> Option<(E, u8)> {
         match value.kind() {
             "identifier" => match self.lookup(text(value, self.src))? {
                 Sym::Vector(_, e, k) | Sym::VecAlloc(_, e, k) | Sym::VecElement(_, e, k) => {
