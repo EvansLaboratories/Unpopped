@@ -69,8 +69,8 @@ tensor-memory operand, held, ROADMAP U7).
 
 | Row | Held or declined, and by what | Also open |
 |---|---|---|
-| CUDA 41, CuTe 34, CUTLASS 70, Mojo 28, Triton 19, ThunderKittens 18 | `tcgen05.mma.sp` held (ROADMAP U7); `.ws` declined (PM ruling 2026-12-16, U117) | `.kind::mxf8f6f4` at K = 64 is refused until a source conflict is settled (U7); the two-block statement does not model K = 64 dense or its `disable-output-lane` vector (U85) |
-| CuTe 35 | `.ws` declined (U117); `.collector::b` held (U7) | the two-block statement does not model its `disable-output-lane` vector (U85) |
+| CUDA 41, CuTe 34, CUTLASS 70, Mojo 28, Triton 19, ThunderKittens 18 | `tcgen05.mma.sp` held (ROADMAP U7); `.ws` declined (PM ruling 2026-12-16, U117) | `.kind::mxf8f6f4` at K = 64 is refused until a source conflict is settled (U7); the two-block statement does not model K = 64 dense (U85) |
+| CuTe 35 | `.ws` declined (U117); `.collector::b` held (U7) | the two-block `disable-output-lane` vector is built (U85), checked only |
 
 If those other parts are judged not to belong to these seven rows, the totals are 452 Yes, 23 Partial and 2 No.
 
