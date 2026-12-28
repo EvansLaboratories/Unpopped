@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.172.1` — test
+
+Conformance round 76: a mutation pass over inlining in `inline.rs` (U19). New `kernel_body_inline_edges.rs` pins what an inlined call leaves in its caller, unread arguments, trailing return types and lanes a vector does not have.
+
+---
+
 ## `0.172.0` — **BREAKING**: `OpDef::out_view`, an output view (`write_slice`) at the plan layer
 
 `OpDef` and `KernelPlan` gain `out_view` (`OpDef::with_output_view`): a `View::Layout` stores iteration coordinate `c` at element `sum_d c[d] * stride[d]` of the output, and the oracle writes through it (`evaluate_onto` keeps the elements outside the slice). v1 admits it on a single-output `Elementwise` op without a scatter, with a layout that writes no element twice. The plan gate refuses it by name unless the caller's backend declares the new `Backend::output_views` (default `false`), so an existing emitter never receives one; `try_build_plan_output_view` is the direct entry. No contract or recipe is offered, the shape rule is `NotDerivable`, and every kernel lift declines it. (ROADMAP U125)
