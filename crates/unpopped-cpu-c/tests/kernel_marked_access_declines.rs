@@ -122,7 +122,7 @@ fn an_atomic_with_an_l2_priority_declines_by_name() {
         old: None,
         order: MemoryOrder::Relaxed,
         scope: Scope::Device,
-        l2: L2Eviction::First,
+        l2: L2Eviction::First.into(),
     };
     let k = kernel(st);
     assert_eq!(check_kernel(&k), Ok(()));

@@ -1,7 +1,15 @@
 # L2 cache policy values (ROADMAP U101 residue): a design note
 
-Status: **proposal, no code** (pm-kernels 2026-12-27: write the policy design note; the change itself is Breaking and
-gets its own PR after a ruling). Source: PTX ISA 9.5 9.7.10.21 `createpolicy` (public PDF, text read outside every repo).
+Status: **built** (pm-kernels ruled on the four questions below, 2026-12-27). Source: PTX ISA 9.5 9.7.10.21
+`createpolicy` (public PDF, text read outside every repo).
+
+**As built** (it differs from the proposal's sketch in one respect): the four forms are two types, so that a range cannot be
+written where it was ruled out. `L2Hint` (`Copy`: `Priority`, `Fraction`) is what `AccessMark::L2` and `Stmt::AtomicRmwL2`
+take; `L2Policy` (`Hint(L2Hint)`, `Range`) is what the tensor-map copies take. The fraction is `L2Fraction`, validated by its
+constructor and by deserialization, so the checker has no fraction rule. `createpolicy.range.fabric` and `.cvt` are not
+modelled. No pass chooses a value: every one is written by the caller.
+
+The rest of this note is the proposal as it was ruled on; "today" means before the change.
 
 ## Where a policy is used today
 
@@ -63,4 +71,5 @@ enum L2Secondary { Unchanged, First }                       // the two PTX allow
 3. A `Range` on the tensor-map copies only first, with the access mark taking `Priority` and `Fraction` only?
 4. `createpolicy.range.fabric` and `.cvt`: out of scope here; confirm.
 
-No code until the ruling.
+Rulings (2026-12-27): 1, one change for the four statements and the mark; 2, `f32` bits; 3, `Range` on the tensor-map copies
+only; 4, both out of scope.
