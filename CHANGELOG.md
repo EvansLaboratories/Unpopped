@@ -15,6 +15,18 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.175.4` — test
+
+Conformance round 78: a mutation pass over local declarations in `declarations.rs` (U19). New `kernel_body_declarations_edges.rs` pins declined storage classes, a `__shared__ bool`, a word address in a signed variable and brace lists with comments or nothing in them.
+
+---
+
+## `0.175.3` — docs: recipe-closure scoring note on the 2026-12-13 re-score
+
+`docs/ir-union-evidence/rescore-2026-12-13.md` now points at `recipe-closures-2026-12-27.md` for the rows that list closes. Documentation only.
+
+---
+
 ## `0.175.2` — AMD matrix atoms (`mfma`, `wmma`) as `MmaAtom` data
 
 `MmaAtom::amd` and `MmaAtom::amd_int` (module `mma_amd`) build the dense `v_mfma_*` (CDNA 1-3) and `v_wmma_*`
