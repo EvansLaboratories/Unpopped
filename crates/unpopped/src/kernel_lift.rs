@@ -1325,17 +1325,7 @@ fn check_contraction(
     if !matches!(dtype, ElementKind::F32 | ElementKind::F64) {
         return Err(LiftDecline::UnsupportedForm("a non-float contraction"));
     }
-    let epilogue = if matches!(epilogue, ScalarExpr::Reduced(0)) {
-        None
-    } else {
-        post::check_post(epilogue, 1)?;
-        if post::reads_input_outside(epilogue, 2, op.n_inputs) {
-            return Err(LiftDecline::UnsupportedLeaf(
-                "an Input in a contraction epilogue",
-            ));
-        }
-        Some(epilogue)
-    };
+    let epilogue = contraction_epilogue(epilogue, op.n_inputs)?;
     // each operand's roles in any order (its major-ness): the loads place every counter by its role
     let batched = axes.lhs.contains(&AxisRole::Batch);
     let canonical = if batched {
@@ -1362,6 +1352,23 @@ fn check_contraction(
         return Err(LiftDecline::UnsupportedForm("a view on a fused bias"));
     }
     Ok((batched, epilogue))
+}
+
+/// A contraction's epilogue: `None` for the bare reduced value, else the checked expression.
+fn contraction_epilogue(
+    epilogue: &ScalarExpr,
+    n_inputs: u8,
+) -> Result<Option<&ScalarExpr>, LiftDecline> {
+    if matches!(epilogue, ScalarExpr::Reduced(0)) {
+        return Ok(None);
+    }
+    post::check_post(epilogue, 1)?;
+    if post::reads_input_outside(epilogue, 2, n_inputs) {
+        return Err(LiftDecline::UnsupportedLeaf(
+            "an Input in a contraction epilogue",
+        ));
+    }
+    Ok(Some(epilogue))
 }
 
 /// Local ids of a lifted contraction: extents `0..axes` in the order `[B,] M, N, K`, counters

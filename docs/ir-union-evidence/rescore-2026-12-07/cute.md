@@ -11,7 +11,7 @@ Measured at 68131f94, read-only; nothing was built or run. A status rests on a c
 
 Up: 16 rows (10 Partial to Yes: 3, 6, 7, 10, 11, 12, 15, 32, 48, 66; 1 No to Yes: 38; 5 No to Partial: 17, 23, 24, 27, 57). Down: none. The cited tests of the earlier Yes rows (1, 2, 4, 5, 8, 9, 29, 37, 41, 54, 60) were found (test names, or the test files for row 60).
 
-Scoring note: a recipe (index arithmetic over a `Layout`) does not by itself make a tile or partition row Yes, because the 2026-11-26 ruling asks for a tile value in the IR. A row moved on a new vocabulary function or IR field, with the recipe test as the oracle run.
+Scoring note (replaced 2026-12-27): a row closes on a recipe when the recipe's test fails on a mutant and the row names no other open part; the closed rows are listed in [`../recipe-closures-2026-12-27.md`](../recipe-closures-2026-12-27.md). The statuses below were measured under the earlier rule, which did not count a recipe.
 
 ## Changed rows
 

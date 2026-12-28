@@ -68,7 +68,7 @@ Blockers: READY 14 (1, 3, 6, 8, 12, 17, 18, 19, 20, 39, 40, 42, 43, 54); REVIEW 
 ## Judgement calls
 
 - Rows 5 and 7 score the allocation (with alignment, layout, alloc/dealloc) as enough, with no tile value type. A strict reading keeps both Partial (25 Yes, 25 Partial).
-- Rows 1, 2, 3, 6, 38, 39: recipe tests do not raise a status, because the ruling of 2026-11-26 asks for a tile value in the IR.
+- Rows 1, 2, 3, 38, 39: closed on their recipe tests by the ruling of 2026-12-27 ([`../recipe-closures-2026-12-27.md`](../recipe-closures-2026-12-27.md)). The statuses below were measured under the earlier rule, which did not count a recipe.
 - Row 16: Yes covers the operations the survey row names; fp16 accumulate, integer and sparse inputs are not modelled.
 - Rows 13 and 27 keep their earlier lenient Yes.
 - Test names and files were confirmed; most test bodies were not read.
