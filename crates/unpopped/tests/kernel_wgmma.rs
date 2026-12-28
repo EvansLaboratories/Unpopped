@@ -1790,3 +1790,44 @@ fn the_checker_limits_mixed_operand_types_and_satfinite() {
         ));
     }
 }
+
+/// `kernel(Opt::plain(8))` with its one product (`scale_d` 0) followed by an accumulating one before the wait, in the same
+/// commit group or in its own, and with or without the store that initialises `d`.
+fn chained(own_group: bool, initialised: bool) -> KernelFn {
+    let mut k = kernel(Opt::plain(8));
+    let body = &mut k.body.0;
+    let at = body
+        .iter()
+        .position(|s| matches!(s, Stmt::Wgmma { .. }))
+        .expect("the product");
+    let mut second = body[at].clone();
+    let Stmt::Wgmma { scale_d, .. } = &mut second else {
+        unreachable!("the product");
+    };
+    *scale_d = u(1);
+    let after = if own_group { at + 2 } else { at + 1 };
+    body.insert(after, second);
+    if own_group {
+        body.insert(after + 1, Stmt::WgmmaCommit);
+    }
+    if !initialised {
+        // the initialising loop sits before the `WgmmaFence`
+        body.remove(at - 2);
+    }
+    k
+}
+
+/// PTX ISA 9.5 9.7.17.7.1: several `wgmma`s of one shape accumulate into the same registers with no fence between them.
+#[test]
+fn products_chained_before_one_wait_add_up() {
+    let want: Vec<f32> = expected(8, false).iter().map(|v| 2.0 * v).collect();
+    for own_group in [false, true] {
+        for initialised in [false, true] {
+            assert_eq!(
+                run(&chained(own_group, initialised), 8),
+                Ok(want.clone()),
+                "own group {own_group}, initialised {initialised}"
+            );
+        }
+    }
+}

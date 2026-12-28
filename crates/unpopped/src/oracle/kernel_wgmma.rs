@@ -61,7 +61,7 @@ pub(super) struct WgmmaContribution {
     /// Rows of `B` this thread read: `(row, elements)`.
     pub(super) b_rows: Vec<(usize, Vec<Val>)>,
     pub(super) scale_d: bool,
-    /// The thread's current accumulator fragment (empty when `scale_d` is 0).
+    /// The accumulator fragment this product adds to (empty when `scale_d` is 0).
     pub(super) c: Vec<Val>,
     /// The `Private` allocation `D` lands in.
     pub(super) d: u32,
@@ -298,11 +298,6 @@ impl Machine<'_> {
         let (a_row, a_frag) = self.wgmma_a(a, *a_regs, t, a_layout, k)?;
         let b_rows = self.wgmma_b_rows(b, (t, n), b_layout, k)?;
         let scale_d = self.wgmma_int(scale_d)? != 0;
-        let c = if scale_d {
-            self.private_all(*d)?
-        } else {
-            Vec::new()
-        };
         Ok(WgmmaContribution {
             n,
             acc: *acc,
@@ -312,7 +307,8 @@ impl Machine<'_> {
             a_frag,
             b_rows,
             scale_d,
-            c,
+            // filled at delivery, where this thread's in-flight results are known
+            c: Vec::new(),
             d: *d,
         })
     }
