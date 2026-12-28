@@ -68,6 +68,15 @@ ThunderKittens 20 (complex MMA), 2026-12-28:
 Pointing the test's main assertion at the mutant makes it fail. The warpgroup complex forms are the same four chains over
 `Stmt::Wgmma` (`docs/design-complex-mma.md`) and have no test.
 
+Triton 35 (`float8e4b15` storage, cast and compute), one line per part (2026-12-28). `F8E4M3B15` is reserved, so the bytes
+are a `u8` buffer:
+
+| Part | Test | Mutant (asserted to give a different result) |
+|---|---|---|
+| storage and read | `kernel_e4m3b15_recipes.rs::triton_35_every_byte_reads_as_its_value_and_writes_back` | the exponent bias of the other E4M3 |
+| compute | `kernel_e4m3b15_recipes.rs::triton_35_arithmetic_rounds_ties_to_even_and_saturates` | `x * x + x` |
+| cast from `f32` | `kernel_e4m3b15_recipes.rs::triton_35_a_cast_from_f32_reaches_ties_and_subnormals` | truncation below `2^-14` |
+
 ## Closed by tile values (2026-12-28)
 
 `TileDecl` / `Stmt::TileBind` / `Stmt::TileMap` (`docs/design-tile-values.md`). Each mutant is asserted to give a different result.
