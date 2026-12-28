@@ -104,3 +104,15 @@ fn a_specialisation_the_deduced_size_could_pick_declines() {
         "specialisation",
     );
 }
+
+#[test]
+fn another_class_template_with_the_same_arguments_deduces_nothing() {
+    // the first argument is a `vec_t`, not an `arr_t`, so its 4 is no deduction to conflict with the second's 2
+    let decls = "template <typename T, int n> struct arr_t { float data[n]; };\n\
+        template <int n> void f(arr_t<float, n>& v, vec_t<float, n>& w) { v.data[0] = w.data[0]; }";
+    declines(
+        decls,
+        "vec_t<float, 4> a; vec_t<float, 2> b; b.data[0] = 1.0f; f(a, b);",
+        "`arr_t<float, n>`",
+    );
+}
