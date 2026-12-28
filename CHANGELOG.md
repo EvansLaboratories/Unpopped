@@ -15,6 +15,16 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.169.4` — test
+
+Conformance round 71: a mutation pass over the loop analysis in `loops_support.rs` (U19). New `kernel_body_loop_support_edges.rs` pins the routes by which a loop can change its bound, two references to distinct objects and loops counting down.
+
+A constant loop of exactly 64 trips now unrolls; it was declined as being longer than 64.
+
+Conformance round 72: a mutation pass over the constant-loop unroller in `unrolled.rs` (U19). New `kernel_body_unroll_edges.rs` pins the trip limit, decrements, update types, narrow counters and the loops left alone.
+
+---
+
 ## `0.169.3` — `memcpy` writes a scalar local whose address is taken, and reads `sizeof x`
 
 A scalar local whose address is taken anywhere in the source is held in memory, and `memcpy(&h, &b, sizeof h)` into one declined
