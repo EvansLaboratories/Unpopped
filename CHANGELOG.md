@@ -15,6 +15,25 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.168.9` — a helper overloaded on vector types is picked by the vector argument
+
+The kernel-body walker typed a vector argument (`x[0]` of a `__half2*`, a `float4` local) as nothing, so a helper with overloads
+on vector types (`hadd2(__half2, __half2)` beside `hadd2(__nv_bfloat162, __nv_bfloat162)`) declined with `no overload fits the
+arguments`. The argument now has its element type and lane count, and only a parameter written with a vector type of that shape
+takes it (ROADMAP U19; `tests/kernel_body_vector_overloads.rs`).
+
+---
+
+## `0.168.8` — fix
+
+A bool field of a local array-of-structs element stored from an int now reads back as 1 for any nonzero value.
+
+Conformance round 64: a mutation pass over class template instantiation in `class_templates.rs` (U19). New `kernel_body_class_templates_edges.rs` pins integer type spellings, repeated pattern parameters, specialisation ranking, aliased arguments, redeclaration and out-of-class static members.
+
+Conformance round 65: a mutation pass over the `switch` rewrite in `switch.rs` (U19). New `kernel_body_switch_edges.rs` pins comments around cases, operator labels, nested switches, loop breaks inside a case, braced fall-through and the shapes left alone.
+
+---
+
 ## `0.168.7` — docs: union rows closed by a recipe test, row by row
 
 Docs only, added by pm-assist from the PR description. CuTe rows 22, 31 and 47 and ThunderKittens rows 1, 2, 3, 38 and 39 are closed: each has a recipe test that fails on a mutant. The evidence notes and ROADMAP U6 now say so.
