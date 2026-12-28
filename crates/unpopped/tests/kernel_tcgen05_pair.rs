@@ -492,60 +492,49 @@ fn an_output_lane_mask_is_not_block_scaled() {
     }
 }
 
-#[test]
-fn an_output_lane_mask_shares_no_kernel_with_a_shift() {
-    let shift = Stmt::Tcgen05Shift {
+const MASKED_SHIFT: &str =
+    "a two-block disable-output-lane mask in a kernel that holds a tcgen05.shift";
+
+fn pair_shift() -> Stmt {
+    Stmt::Tcgen05Shift {
         d: 2,
         lane: u(0),
         col: u(0),
         two_block: true,
-    };
-    let mut beside = smallest();
-    beside.body.0.push(shift.clone());
+    }
+}
+
+#[test]
+fn an_output_lane_mask_shares_no_kernel_with_a_nested_shift() {
     // nested, so the search is not only of the top of the body
-    let mut nested = smallest();
-    let Some(Stmt::If { cond, .. }) = nested.body.0.last().cloned() else {
+    let mut k = smallest();
+    let Some(Stmt::If { cond, .. }) = k.body.0.last().cloned() else {
         panic!("the product is inside thread 0's `if`");
     };
-    nested.body.0.insert(
-        0,
-        Stmt::If {
-            cond,
-            then: Block(vec![]),
-            els: Block(vec![shift]),
-        },
-    );
-    // `statement` reads the last `if`, which is still the product's
-    assert_eq!(
-        check_kernel(&nested),
-        Ok(()),
-        "no mask, so the shift may stay"
-    );
+    let holder = Stmt::If {
+        cond,
+        then: Block(vec![]),
+        els: Block(vec![pair_shift()]),
+    };
+    // before the product, so `statement` still reads the product's `if`
+    k.body.0.insert(0, holder);
+    assert_eq!(check_kernel(&k), Ok(()), "no mask, so the shift may stay");
     for mask in one_bit_masks() {
-        assert_eq!(
-            refusal(&masked(nested.clone(), mask)),
-            "a two-block disable-output-lane mask in a kernel that holds a tcgen05.shift"
-        );
+        assert_eq!(refusal(&masked(k.clone(), mask)), MASKED_SHIFT);
     }
+}
+
+#[test]
+fn an_output_lane_mask_shares_no_kernel_with_a_later_shift() {
+    let mut k = masked(smallest(), [0, 0, 0, 0, 0, 0, 0, 1]);
+    assert_eq!(check_kernel(&k), Ok(()), "the control passes");
+    k.body.0.push(pair_shift());
+    assert_eq!(refusal(&k), MASKED_SHIFT);
+    let mut unmasked = smallest();
+    unmasked.body.0.push(pair_shift());
     assert_eq!(
-        check_kernel(&beside),
+        check_kernel(&unmasked),
         Ok(()),
         "no mask, so the shift may stay"
-    );
-    // the shift is now the last statement, so the mask is set through the `if` before it
-    let Some(Stmt::If { then, .. }) = beside.body.0.iter_mut().rev().nth(1) else {
-        panic!("the product is before the shift");
-    };
-    let Stmt::Tcgen05MmaPair {
-        disable_output_lane,
-        ..
-    } = &mut then.0[0]
-    else {
-        panic!("the product");
-    };
-    disable_output_lane[7] = 1;
-    assert_eq!(
-        refusal(&beside),
-        "a two-block disable-output-lane mask in a kernel that holds a tcgen05.shift"
     );
 }
