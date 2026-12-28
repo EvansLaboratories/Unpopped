@@ -12,6 +12,14 @@ use crate::folds::{Emit, binary, block_lanes, over_lanes, select};
 use crate::reverse::unsupported;
 use crate::{AutodiffError, Tangents};
 
+/// The local holding the adjoint of a collective's result, with its type and the collective's scope.
+#[derive(Clone, Copy)]
+pub(crate) struct Taken {
+    pub(crate) local: u32,
+    pub(crate) elem: ElementKind,
+    pub(crate) scope: Scope,
+}
+
 /// Admit a broadcast or shuffle whose lane operand is a `U32` that reads no local: the reverse sweep evaluates it again,
 /// where a local may hold another value. A shuffle also needs a `Block` scope, whose lane count the launch states.
 pub(crate) fn check(kind: &CollectiveKind, scope: Scope) -> Result<(), AutodiffError> {
@@ -36,18 +44,19 @@ pub(crate) fn check(kind: &CollectiveKind, scope: Scope) -> Result<(), AutodiffE
 /// The adjoint of a broadcast from `lane`: that lane receives the sum of every lane's adjoint, the others zero.
 pub(crate) fn broadcast(
     lane: &ScalarExpr,
-    (taken, elem, scope): (u32, ElementKind, Scope),
+    taken: Taken,
     rules: &Tangents,
     out: &mut KernelFn,
     body: &mut Vec<Stmt>,
 ) -> u32 {
+    let elem = taken.elem;
     let mut e = Emit {
         locals: &mut out.locals,
         out: body,
-        scope,
+        scope: taken.scope,
     };
     let rank = e.rank();
-    let total = e.sum(elem, ScalarExpr::Local(taken));
+    let total = e.sum(elem, ScalarExpr::Local(taken.local));
     let zero = rules.constant(0.0, elem);
     let mine = select(binary(BinaryOp::CmpEq, &rank, lane), &total, &zero);
     let pulled = e.fresh(elem);
@@ -62,11 +71,12 @@ pub(crate) fn broadcast(
 /// of those that read from it.
 pub(crate) fn shuffle(
     (mode, operand): (ShuffleMode, &ScalarExpr),
-    (taken, elem, scope): (u32, ElementKind, Scope),
+    taken: Taken,
     rules: &Tangents,
     out: &mut KernelFn,
     body: &mut Vec<Stmt>,
 ) -> Result<u32, AutodiffError> {
+    let elem = taken.elem;
     let Some(lanes) = block_lanes(out) else {
         return Err(unsupported(
             "reverse mode of a shuffle in a function with no launch",
@@ -76,7 +86,7 @@ pub(crate) fn shuffle(
     let mut e = Emit {
         locals: &mut out.locals,
         out: body,
-        scope,
+        scope: taken.scope,
     };
     let rank = e.rank();
     let Some(source) = source_lane(mode, &rank, operand, &lanes) else {
@@ -96,9 +106,9 @@ pub(crate) fn shuffle(
         let mut e = Emit {
             locals: &mut *e.locals,
             out: &mut inner,
-            scope,
+            scope: taken.scope,
         };
-        gather_step(&mut e, (source, taken, elem), (&rank, pulled), j);
+        gather_step(&mut e, taken, source, &rank, (pulled, j));
     }
     e.out.push(over_lanes(j, 0, lanes, inner));
     Ok(pulled)
@@ -107,15 +117,17 @@ pub(crate) fn shuffle(
 /// One step of the shuffle's loop: add lane `j`'s adjoint to `pulled` when that lane read from this one.
 fn gather_step(
     e: &mut Emit<'_>,
-    (source, taken, elem): (ScalarExpr, u32, ElementKind),
-    (rank, pulled): (&ScalarExpr, u32),
-    j: u32,
+    taken: Taken,
+    source: ScalarExpr,
+    rank: &ScalarExpr,
+    (pulled, j): (u32, u32),
 ) {
+    let elem = taken.elem;
     let broadcast = CollectiveKind::Broadcast {
         lane: ScalarExpr::Local(j),
     };
     let from = e.collective(ElementKind::U32, broadcast.clone(), source);
-    let adjoint = e.collective(elem, broadcast, ScalarExpr::Local(taken));
+    let adjoint = e.collective(elem, broadcast, ScalarExpr::Local(taken.local));
     let so_far = ScalarExpr::Local(pulled);
     let sum = ScalarExpr::Add(Box::new(so_far.clone()), Box::new(adjoint));
     e.out.push(Stmt::Assign {

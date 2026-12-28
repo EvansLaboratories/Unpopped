@@ -7,6 +7,7 @@
 //! that assignment, so every adjoint reads the values its statement read. The partial derivatives come from the forward
 //! rules, with the tangent of one local set to one, so the two modes share every formula.
 
+use crate::reverse_lanes::Taken;
 use std::collections::BTreeSet;
 
 use unpopped::exec::{MemorySpace, Scope};
@@ -494,6 +495,11 @@ impl Reverse {
             local: bar,
             value: self.rules.constant(0.0, elem),
         });
+        let lanes_taken = Taken {
+            local: taken,
+            elem,
+            scope,
+        };
         let pulled = match kind {
             CollectiveKind::Reduce(ReduceOp::Sum) => adjoint_collective(
                 CollectiveKind::Reduce(ReduceOp::Sum),
@@ -506,11 +512,11 @@ impl Reverse {
                 exclusive,
             } => scan_adjoint(*exclusive, (taken, elem), scope, (out, body)),
             CollectiveKind::Broadcast { lane } => {
-                crate::reverse_lanes::broadcast(lane, (taken, elem, scope), &self.rules, out, body)
+                crate::reverse_lanes::broadcast(lane, lanes_taken, &self.rules, out, body)
             }
             CollectiveKind::Shuffle { mode, operand } => crate::reverse_lanes::shuffle(
                 (*mode, operand),
-                (taken, elem, scope),
+                lanes_taken,
                 &self.rules,
                 out,
                 body,

@@ -74,6 +74,14 @@ pub(crate) fn index(v: i128) -> ScalarExpr {
     ScalarExpr::ConstInt(v, ElementKind::U32)
 }
 
+/// The local a collective gave its result, the local its tangent goes in, and its scope.
+#[derive(Clone, Copy)]
+pub(crate) struct Target {
+    pub(crate) result: u32,
+    pub(crate) d: u32,
+    pub(crate) scope: Scope,
+}
+
 impl Tangents {
     /// A collective and its tangent. The linear ones are the same collective over the tangents, emitted before it; the
     /// others are computed after it.
@@ -130,7 +138,7 @@ impl Tangents {
         let Some(d) = self.local(result) else {
             return Ok(());
         };
-        let at = (result, d, scope);
+        let at = Target { result, d, scope };
         match kind {
             CollectiveKind::Reduce(ReduceOp::Prod) => self.product(None, value, at, body, out),
             CollectiveKind::Scan {
@@ -159,21 +167,21 @@ impl Tangents {
         &self,
         scan: Option<bool>,
         value: &ScalarExpr,
-        (result, d, scope): (u32, u32, Scope),
+        at: Target,
         body: &mut Body<'_, '_>,
         out: &mut Vec<Stmt>,
     ) -> Result<(), AutodiffError> {
-        let elem = body.locals[result as usize].elem;
+        let elem = body.locals[at.result as usize].elem;
         let mut e = Emit {
             locals: &mut body.locals,
             out,
-            scope,
+            scope: at.scope,
         };
         let (zero, one) = (self.constant(0.0, elem), self.constant(1.0, elem));
         let x = e.let_(elem, value.clone());
         let dx = e.let_(elem, self.or_zero(value)?);
         let [zeros, rest, ratios, at_zero] =
-            product_folds(&mut e, scan, elem, (&x, &dx), (&zero, &one));
+            product_folds(&mut e, scan, elem, &[x, dx, zero.clone(), one]);
         let times = |a: &ScalarExpr, b: &ScalarExpr| {
             ScalarExpr::Mul(Box::new(a.clone()), Box::new(b.clone()))
         };
@@ -188,7 +196,7 @@ impl Tangents {
             &one_zero,
         );
         e.out.push(Stmt::Let {
-            local: d,
+            local: at.d,
             init: tangent,
         });
         Ok(())
@@ -202,15 +210,15 @@ impl Tangents {
         &self,
         (op, exclusive): (ReduceOp, bool),
         value: &ScalarExpr,
-        (result, d, scope): (u32, u32, Scope),
+        at: Target,
         body: &mut Body<'_, '_>,
         out: &mut Vec<Stmt>,
     ) -> Result<(), AutodiffError> {
-        let elem = body.locals[result as usize].elem;
+        let elem = body.locals[at.result as usize].elem;
         let mut e = Emit {
             locals: &mut body.locals,
             out,
-            scope,
+            scope: at.scope,
         };
         let zero = self.constant(0.0, elem);
         let x = e.let_(elem, value.clone());
@@ -241,7 +249,7 @@ impl Tangents {
         let not_nan = binary(BinaryOp::CmpEq, &received, &received);
         let tangent = select(none, &zero, &select(not_nan, &fetched, &zero));
         e.out.push(Stmt::Let {
-            local: d,
+            local: at.d,
             init: tangent,
         });
         Ok(())
@@ -255,26 +263,28 @@ impl Tangents {
         &self,
         order: SortOrder,
         value: &ScalarExpr,
-        (result, d, scope): (u32, u32, Scope),
+        at: Target,
         body: &mut Body<'_, '_>,
         out: &mut Vec<Stmt>,
     ) -> Result<(), AutodiffError> {
-        let (Scope::Block, Some(lanes)) = (scope, block_lanes(body.source)) else {
+        let (Scope::Block, Some(lanes)) = (at.scope, block_lanes(body.source)) else {
             return Err(AutodiffError::Unsupported(format!(
-                "a sort over {scope:?} scope or in a function with no launch"
+                "a sort over {:?} scope or in a function with no launch",
+                at.scope
             )));
         };
-        let elem = body.locals[result as usize].elem;
+        let elem = body.locals[at.result as usize].elem;
         let mut e = Emit {
             locals: &mut body.locals,
             out,
-            scope,
+            scope: at.scope,
         };
         let x = e.let_(elem, value.clone());
         let dx = e.let_(elem, self.or_zero(value)?);
         let rank = e.rank();
+        let keys = Keys { x, dx, rank };
         e.out.push(Stmt::Let {
-            local: d,
+            local: at.d,
             init: self.constant(0.0, elem),
         });
         let j = e.fresh(ElementKind::U32);
@@ -283,14 +293,9 @@ impl Tangents {
             let mut e = Emit {
                 locals: &mut *e.locals,
                 out: &mut inner,
-                scope,
+                scope: at.scope,
             };
-            sort_step(
-                &mut e,
-                order,
-                (&x, dx, &rank),
-                (ScalarExpr::Local(j), d, elem),
-            );
+            sort_step(&mut e, order, &keys, ScalarExpr::Local(j), (at.d, elem));
         }
         e.out.push(over_lanes(j, 0, lanes, inner));
         Ok(())
@@ -333,9 +338,9 @@ fn product_folds(
     e: &mut Emit<'_>,
     scan: Option<bool>,
     elem: ElementKind,
-    (x, dx): (&ScalarExpr, &ScalarExpr),
-    (zero, one): (&ScalarExpr, &ScalarExpr),
+    operands: &[ScalarExpr; 4],
 ) -> [ScalarExpr; 4] {
+    let [x, dx, zero, one] = operands;
     let fold = |op| match scan {
         None => CollectiveKind::Reduce(op),
         Some(exclusive) => CollectiveKind::Scan { op, exclusive },
@@ -374,17 +379,26 @@ pub(crate) fn over_lanes(j: u32, start: i128, lanes: ScalarExpr, body: Vec<Stmt>
     }
 }
 
+/// A sorting lane's key, its tangent and its index.
+struct Keys {
+    x: ScalarExpr,
+    dx: ScalarExpr,
+    rank: ScalarExpr,
+}
+
 /// One step of the sort's loop: count the lanes that sort before lane `lane`, and take that lane's tangent when the count
 /// is this lane's index `rank`.
 fn sort_step(
     e: &mut Emit<'_>,
     order: SortOrder,
-    (x, dx, rank): (&ScalarExpr, ScalarExpr, &ScalarExpr),
-    (lane, d, elem): (ScalarExpr, u32, ElementKind),
+    keys: &Keys,
+    lane: ScalarExpr,
+    (d, elem): (u32, ElementKind),
 ) {
+    let Keys { x, dx, rank } = keys;
     let broadcast = |lane: &ScalarExpr| CollectiveKind::Broadcast { lane: lane.clone() };
     let xj = e.collective(elem, broadcast(&lane), x.clone());
-    let dxj = e.collective(elem, broadcast(&lane), dx);
+    let dxj = e.collective(elem, broadcast(&lane), dx.clone());
     let precedes = sorts_before(order, (x, rank), (&xj, &lane));
     let precedes = e.let_(ElementKind::U32, precedes);
     let position = e.sum(ElementKind::U32, precedes);
