@@ -8,6 +8,7 @@ use super::mbar::{check_mbar, names_clusters};
 use super::{Scope, check_expr, check_place};
 use crate::kernel::{BufferRole, KernelError, KernelFn, Place, ReleaseAsyncKind, Stmt};
 use crate::types::{Ty, elem_bits};
+use unpopped_vocab::ElementKind;
 
 fn refuse(what: &'static str) -> KernelError {
     KernelError::MbarrierUnsupported { what }
@@ -138,6 +139,29 @@ pub(super) fn check_store_async_cluster(
             });
         }
     };
+    check_cluster_value_form(elem, lanes, op.is_some())?;
+    if op.is_some_and(|op| !cluster_reduction(op, elem)) {
+        return Err(refuse(
+            "a reduction that is not listed for this element type in another block",
+        ));
+    }
+    check_mbar(
+        k,
+        &Stmt::MbarArrive {
+            bar: bar.clone(),
+            tx: None,
+        },
+        sc,
+    )
+}
+
+/// The element width of a one-element value, or the packed form of a `lanes`-element one. `reduces` says the store
+/// combines into the destination.
+fn check_cluster_value_form(
+    elem: ElementKind,
+    lanes: u8,
+    reduces: bool,
+) -> Result<(), KernelError> {
     if lanes == 1 {
         if !matches!(elem_bits(elem), 32 | 64) {
             return Err(refuse("an element that is not 32 or 64 bits"));
@@ -156,23 +180,11 @@ pub(super) fn check_store_async_cluster(
                 "a packed value that is not a .v2, a .v4 or a 128-bit store of this element type",
             ));
         }
-        if op.is_some() {
+        if reduces {
             return Err(refuse(
                 "a reduction of a packed value (red.async has no vector form)",
             ));
         }
     }
-    if op.is_some_and(|op| !cluster_reduction(op, elem)) {
-        return Err(refuse(
-            "a reduction that is not listed for this element type in another block",
-        ));
-    }
-    check_mbar(
-        k,
-        &Stmt::MbarArrive {
-            bar: bar.clone(),
-            tx: None,
-        },
-        sc,
-    )
+    Ok(())
 }

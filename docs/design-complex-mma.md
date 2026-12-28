@@ -1,7 +1,12 @@
 # Complex MMA (ThunderKittens row 20): what the source does and a proposal
 
-Status: **proposal, no code** (pm-kernels 2026-12-27: write the note, then wait for a ruling). Row: union row ThunderKittens 20,
-"complex MMA". It had no ROADMAP row before this note.
+Status: **recipe built** (pm-kernels 2026-12-27: the recipe over real tiles, no new statement; warpgroup forms later).
+Union row ThunderKittens 20, "complex MMA"; ROADMAP U123; test `crates/unpopped/tests/kernel_tile_complex_mma.rs`.
+
+**The negation, as tested.** `TileAxpby` reads its destination even under `beta = 0`, so the scratch tile is filled first,
+with **`-0.0`**: a `+0.0` fill gives `+0` for the negation of `+0`. With the `-0.0` fill the reference interpreter flips the
+sign bit of `F16` and `BF16` values that are not NaNs (tested: every sign and exponent with the zero, each single-bit and the
+all-ones mantissa, so zeros, subnormals, normals and infinities); a NaN stays a NaN, and its sign and payload are not stated. A device that emits `TileAxpby` otherwise is compared as that statement's contract says.
 
 ## Source read
 
@@ -52,7 +57,7 @@ be an invention. The cost: the recipe is a helper that builds a statement list, 
 Supported by the existing `TileMma` rules (`kernel_check/tile.rs`): operands F16 or BF16 with an F32 accumulator, or F16
 or BF16 operands with the same half accumulator (the `crt_hf` form).
 
-## Open questions for a ruling (none decided here)
+## Open questions, as ruled (2026-12-27: the recipe; two real tiles; warpgroup forms later)
 
 1. **Recipe or statement?** The proposal is the recipe. A statement would be needed only if a target has a native complex
    multiply-accumulate (none known; no PTX source) or if a complex-aware checker is wanted.
@@ -65,4 +70,4 @@ or BF16 operands with the same half accumulator (the `crt_hf` form).
 
 ## Not in scope
 
-No sparse, `.ws`, collector, tensor-memory-operand or other held form. No code until the ruling.
+No sparse, `.ws`, collector, tensor-memory-operand or other held form.

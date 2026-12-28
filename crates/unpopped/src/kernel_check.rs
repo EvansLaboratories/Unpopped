@@ -341,7 +341,20 @@ fn check_alloc_layout(
     if let Err(why) = check_layout_offsets(&l.layout, n) {
         return bad(why);
     }
-    let Some(sw) = l.swizzle else { return Ok(()) };
+    match l.swizzle {
+        Some(sw) => check_alloc_swizzle(a, alloc, sw, n),
+        None => Ok(()),
+    }
+}
+
+/// The swizzle rules of [`check_alloc_layout`], for an allocation of `n` elements.
+fn check_alloc_swizzle(
+    a: &crate::exec::AllocDecl,
+    alloc: u32,
+    sw: unpopped_vocab::layout_algebra::Swizzle,
+    n: u32,
+) -> Result<(), KernelError> {
+    let bad = |why: &'static str| Err(KernelError::AllocLayout { alloc, why });
     // swizzle rules: the element width must not be above the swizzle base, the period must divide the extent, and the base
     // address must be a multiple of the period (the pattern is anchored at address zero)
     let width = u32::try_from(types::elem_size(a.elem)).unwrap_or(0);

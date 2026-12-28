@@ -47,7 +47,7 @@ fn rmw(old: Option<u32>, order: MemoryOrder, l2: L2Eviction) -> Stmt {
         old,
         order,
         scope: Scope::Device,
-        l2,
+        l2: l2.into(),
     }
 }
 

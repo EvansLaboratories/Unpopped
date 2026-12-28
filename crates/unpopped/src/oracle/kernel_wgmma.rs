@@ -219,7 +219,56 @@ pub(super) fn compute(lanes: &[WgmmaContribution]) -> Result<Vec<Vec<Val>>, Kern
         .collect())
 }
 
+/// The number of elements a `wgmma` thread's A row holds for the operand type `ab`.
+fn wgmma_k(ab: ElementKind) -> usize {
+    match ab {
+        ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2 | ElementKind::I8 | ElementKind::U8 => K_FP8,
+        ElementKind::F32 => K_TF32,
+        ElementKind::B1 => K_B1,
+        _ => K,
+    }
+}
+
 impl Machine<'_> {
+    /// Thread `t`'s A operand: the fragment in the `a_regs` allocation, or else row `t` of the `Shared` tile `a`.
+    #[allow(clippy::type_complexity)]
+    fn wgmma_a(
+        &mut self,
+        a: &Place,
+        a_regs: Option<u32>,
+        t: usize,
+        layout: &OperandLayout,
+        k: usize,
+    ) -> Result<(Option<Vec<Val>>, Option<Vec<Val>>), KernelTrap> {
+        let a_frag = match a_regs {
+            Some(f) => Some(self.private_all(f)?),
+            None => None,
+        };
+        let a_row = if a_frag.is_none() && t < M {
+            Some(self.wgmma_row(a, t, layout, (k, ReadMark::Wgmma))?)
+        } else {
+            None
+        };
+        Ok((a_row, a_frag))
+    }
+
+    /// The rows of B that thread `t` of a warpgroup hands over, below `n`.
+    fn wgmma_b_rows(
+        &mut self,
+        b: &Place,
+        (t, n): (usize, usize),
+        layout: &OperandLayout,
+        k: usize,
+    ) -> Result<Vec<(usize, Vec<Val>)>, KernelTrap> {
+        let mut rows = Vec::new();
+        for row in [t, t + WARPGROUP] {
+            if row < n {
+                rows.push((row, self.wgmma_row(b, row, layout, (k, ReadMark::Wgmma))?));
+            }
+        }
+        Ok(rows)
+    }
+
     /// This thread's hand-over for the `Stmt::Wgmma` `st`.
     pub(super) fn wgmma_contribution(
         &mut self,
@@ -244,30 +293,10 @@ impl Machine<'_> {
         };
         let t = self.exec_val(ExecId::ThreadIdx(0))? as usize % WARPGROUP;
         let n = *n as usize;
-        let k = match ab {
-            ElementKind::Fp8E4M3FN | ElementKind::Fp8E5M2 | ElementKind::I8 | ElementKind::U8 => {
-                K_FP8
-            }
-            ElementKind::F32 => K_TF32,
-            ElementKind::B1 => K_B1,
-            _ => K,
-        };
+        let k = wgmma_k(*ab);
         self.require_wgmma_fence(*d, *a_regs, (n as u32, k))?;
-        let a_frag = match a_regs {
-            Some(f) => Some(self.private_all(*f)?),
-            None => None,
-        };
-        let a_row = if a_frag.is_none() && t < M {
-            Some(self.wgmma_row(a, t, a_layout, (k, ReadMark::Wgmma))?)
-        } else {
-            None
-        };
-        let mut b_rows = Vec::new();
-        for row in [t, t + WARPGROUP] {
-            if row < n {
-                b_rows.push((row, self.wgmma_row(b, row, b_layout, (k, ReadMark::Wgmma))?));
-            }
-        }
+        let (a_row, a_frag) = self.wgmma_a(a, *a_regs, t, a_layout, k)?;
+        let b_rows = self.wgmma_b_rows(b, (t, n), b_layout, k)?;
         let scale_d = self.wgmma_int(scale_d)? != 0;
         let c = if scale_d {
             self.private_all(*d)?

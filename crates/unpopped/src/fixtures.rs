@@ -26,9 +26,9 @@ use crate::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use crate::kernel::{
     AccessMark, AggregateMember, AtomicOp, Block, BodyText, BufferRole, CacheHint, CallArg,
     CollectiveKind, Effects, ExternDecl, GridRegisterOp, GroupKind, HardwareCounter,
-    ImageQueryKind, KernelError, KernelFn, L1Eviction, L2Eviction, LaneRelation, LaunchStream,
-    LocalDecl, LocalGroup, Major, MbarClusterOp, MbarClusterTarget, MemoryOrder, Module,
-    OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase, PtrCompareOp, PtrExpr,
+    ImageQueryKind, KernelError, KernelFn, L1Eviction, L2Eviction, L2Hint, LaneRelation,
+    LaunchStream, LocalDecl, LocalGroup, Major, MbarClusterOp, MbarClusterTarget, MemoryOrder,
+    Module, OperandLayout, Param, ParamKind, Place, PrintPart, PtrBase, PtrCompareOp, PtrExpr,
     ReleaseAsyncKind, SampleAddress, SampleFilter, Stmt, SurfaceBoundary, Swizzle, TargetBody,
     Tcgen05CpShape, TensorMapField, TileShapeOp, TmemShape, Unroll, check_kernel,
 };
@@ -673,7 +673,7 @@ fn atomic_rmw_l2() -> KernelFn {
             old: None,
             order: MemoryOrder::Relaxed,
             scope: Scope::Device,
-            l2: L2Eviction::Last,
+            l2: L2Hint::Priority(L2Eviction::Last),
         }],
     )
     .with_launch(block32())
@@ -1973,7 +1973,7 @@ fn copy_tensor() -> KernelFn {
             coords: vec![u(0)],
             bar: alloc_at(1, u(0)),
             im2col_offsets: vec![],
-            l2: Some(L2Eviction::Last),
+            l2: Some(L2Eviction::Last.into()),
         }])],
     )
     .with_allocs(vec![

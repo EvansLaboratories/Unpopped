@@ -15,6 +15,108 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.168.2` — an exact `double` literal lifts in a `float` kernel (ROADMAP U19)
+
+`0.0`, `0.5`, `1.0` and every other value exact as an `f32` lift as that `f32` widened, so `(x + 1.0) - y` stays `double` arithmetic as in C; an inexact one (`0.1`) still declines. Verified on the oracle with per-operation rounding against a `float`-literal control.
+
+---
+
+## `0.168.1` — refactor: smaller oracle, checker, type and schedule functions (U39 slice BJ)
+
+Five functions are split into smaller private ones: the oracle's vector load and `wgmma` hand-over, the packed half of
+the operator typing rule, `check_schedule` and the allocation layout check. No behaviour change.
+
+---
+
+## `0.168.0` — **BREAKING**: an L2 cache policy value replaces the bare L2 priority
+
+ROADMAP U123. `tests/kernel_tile_complex_mma.rs`: four `TileMma` over real and imaginary tiles for `F16` and `BF16`, into
+`F32` and half accumulators, checked against a hand formula with a mutant, and the sign flip of the imaginary tile checked on
+every sign and exponent of each type. No new statement.
+
+ROADMAP U101. `Stmt::CopyTensor`, `CopyTensorMulticast`, `PrefetchTensor` and `CopyTensorStore` take
+`l2: Option<L2Policy>` (was `Option<L2Eviction>`); `Stmt::AtomicRmwL2` and `AccessMark::L2` take `L2Hint` (was
+`L2Eviction`). `L2Hint` is a priority or a caller-stated fraction (`L2Fraction`, in (0.0, 1.0]) with a chosen secondary
+priority; `L2Policy` is a hint or an address range. Migration: `Some(p)` becomes `Some(p.into())`, `l2: p` becomes
+`l2: p.into()`. A serialized priority changes shape and an old one does not load. NVIDIA only, as before.
+
+---
+
+## `0.167.13` — test
+
+Conformance round 51: a mutation pass over the named-lambda lift in `lambdas.rs` (U19). New `kernel_body_lambdas_edges.rs` pins capture lists written with spaces, a lambda named like a source function, a lambda declared under one name in two scopes, and a lambda beside another declarator.
+
+Conformance round 52: a mutation pass over the template-argument constant fold in `template_value.rs` (U77). New `kernel_body_template_value_edges.rs` pins `||`, `&&`, `<=` and `>=` as C reads them, `false` as zero, negative octal and hex literals, and a namespaced unsigned parameter read through its cast.
+
+Conformance round 53: a mutation pass over the `bool` bookkeeping in `bools.rs` (U19). New `kernel_body_bools_edges.rs` pins which `auto` initialisers deduce `bool` (parenthesised, comparison, negation and conditional forms), that a mixed conditional keeps its own type, a `bool*` parameter after a comment, and bool conversion from a float.
+
+Conformance round 55: a mutation pass over the walker tree helpers in `tree.rs` (U19). New `kernel_body_tree_edges.rs` pins a `const` and a `constexpr` file-scope constant with a spread-out type, a double-only kernel computing in double, and the named kernel picked when other functions follow it.
+
+Conformance round 56: a mutation pass over struct values through calls and operators in `struct_ops.rs` (U19). New `kernel_body_struct_ops_edges.rs` pins `auto` and `const auto` taking a struct from a call (through an alias or a template), an operator with a comment before its parameter, and an operator whose parameter is a pointer being refused by name.
+
+Conformance round 57: a mutation pass over the thread-scope `cuda::pipeline` declaration in `cuda_pipeline.rs` (U19). New `kernel_body_cuda_pipeline_edges.rs` pins an initialiser written with spaces, a pipeline pointer declining by name, and a type that only starts with `pipeline` not being taken as one.
+
+Conformance round 58: a mutation pass over vector values built from other vector values in `vector_values.rs` (U19). New `kernel_body_vector_values_edges.rs` pins a parenthesised vector, a helper that calls itself declining by name, a helper chain deeper than the inline limit declining, and a helper with a `volatile` parameter declining.
+
+Conformance round 59: a mutation pass over the half-precision atomic max, min and multiply call in `half_atomic_cas.rs` (U19). New `kernel_body_half_atomic_cas_edges.rs` pins a wrong argument count and a call on an element that is not a buffer's, each declining by name beside a control that lifts.
+
+---
+
+## `0.167.12` — refactor: smaller checker, optimizer, oracle and layout functions (U39 slice BI)
+
+Six functions are split into smaller private ones: the cluster store check, the integer operator gate, the k-best
+table, the local definition count, the oracle's mbarrier statement and `view_to_layout`. No behaviour change.
+
+---
+
+## `0.167.11` — test
+
+Conformance round 50: a mutation pass over the buffer-role scan in `roles.rs` (U19). New `kernel_body_roles_edges.rs` pins that a write inside an if arm, an else arm, a counted loop or a while loop keeps a buffer ReadWrite, and that a layout-read buffer written by another route inside a while loop is refused.
+
+---
+
+## `0.167.10` — test
+
+Conformance round 49: a mutation pass over the `__shared__` struct lift in `shared_structs.rs` (U19). New `kernel_body_shared_structs_edges.rs` pins the declines for scalar, pointer, struct and vector array fields, non-name declarators, a launchless lift and oversize arrays, plus bool normalisation and per-block storage.
+
+---
+
+## `0.167.9` — test
+
+Conformance round 48: a mutation pass over `auto` return deduction in `kernel_body/auto_return.rs` (U77). 22 mutants; the existing suite killed 11, and the new `kernel_body_auto_return_edges.rs` (6 tests: every integer width the deduction names; mixed operands take the arithmetic type; a nameless parameter is skipped without hiding the next one; a comment where the value should be counts as no value; a lambda inside keeps its own return type; a bare `return;` among valued ones declines) kills 7 more (18/22). The 4 survivors are judged equivalent or unreachable, not proven: the `f64` spelling (no double lifts under an F32 compute type), the empty-values guard (a `return;` already fails the walk first), the void-return arm for the same reason, and the pointer-declarator filter on a parameter (its name would carry the star and never match an identifier).
+
+---
+
+## `0.167.8` — test
+
+Conformance round 47: a mutation pass over the half-precision atomic helper recogniser in `kernel_body/half_atomic.rs` (U19). 15 mutants; the existing suites killed 10, and the new `kernel_body_half_atomic_edges.rs` (4 tests: comments of every awkward shape and white space written into either helper still lift as the one atomic add; a comment before the parameters or after the last brace is dropped; near misses of either helper, and a changed constant hidden behind a comment, are not recognised) kills 4 more (14/15). The one survivor is judged equivalent, not proven: replacing the guarded `let ... else` on the callee's parameters and body with unwraps cannot change a call that reaches here, because the caller only passes a function definition.
+
+---
+
+## `0.167.7` — test
+
+Conformance round 46: a mutation pass over assignment through a call that returns a reference in `kernel_body/ref_call.rs` (U19). 16 mutants (one, moving a declaration, is a no-op); the existing suites killed 7, and the new `kernel_body_ref_call_edges.rs` (4 tests: a functor call stores to the returned element, with `=`, `+=`, `-=`, `*=` and `<<=`, two instances and a commented body; the right side runs before the call's arguments; a body that is not one `return` declines by name, including one with dead code after the return and one with no return) kills 3 more (10/16). The 6 survivors are judged equivalent or unreachable, not proven: the recursion guards (the walker's inlining depth stops a recursive body first), the push of the callee name, the identifier check on the callee (a non-identifier fails the symbol lookup), the name used in a message, and the reordered declaration.
+
+---
+
+## `0.167.6` — test
+
+Conformance round 45: a mutation pass over template deduction from a vector argument in `kernel_body/deduce_vector.rs` (U19). 16 mutants (1 does not compile); the existing suites killed none of the 15, and the new `kernel_body_deduce_vector_edges.rs` (3 tests: two arguments of one vector type deduce it, for the float, int, uint and half vectors of 2 and 4 lanes from a local, a vector-pointer element, an array element and a `make_` call; two of different vector types conflict by name; a scalar pointer element is not a vector) kills 7 (7/15). The 8 survivors are judged equivalent or unreachable, not proven: the double and bfloat16 spellings (no vector of them lifts under an F32 compute type), the allocation and element symbol arms and the identifier filter on a subscript base (reached through the same spelling by another route), and the pointer lane and struct guards (a scalar or struct pointer element deduces the same spelling elsewhere).
+
+---
+
+## `0.167.5` — test
+
+Conformance round 44: a mutation pass over local references in `kernel_body/references.rs` (U19). 16 mutants; the existing suites killed 5, and the new `kernel_body_reference_edges.rs` (3 tests: a `const bool&` binds a normalised copy; a `const` reference to a loop counter reads it and a plain one declines; a reference declared with a value declines) kills 3 more (8/16). The 8 survivors are judged equivalent or unreachable, not proven: the declarator-list guards (a declared-together value is refused by the declaration path that runs first), the identifier filter and the `__shared__` refusal (the shared declaration is refused earlier), the fixed-counter guard on a non-const reference (the same refusal comes from the referent lookup), the counter mark on a copy, and the rollback of locals after the type probe.
+
+---
+
+## `0.167.4` — feat: forward mode through the maximum and minimum reductions (U54)
+
+Forward-mode autodiff now differentiates a maximum or minimum reduction. A tie takes the tangent of the first lane holding the extreme, as the oracle does. Other non-linear collectives still refuse by name.
+
+---
+
 ## `0.167.3` — feat: reverse mode through the sum reduction and the sum scans (U54)
 
 Reverse-mode autodiff now differentiates a top-level sum reduction and an inclusive or exclusive sum scan: the adjoint of a reduction is the reduction of the adjoints, and of a scan the total minus the shifted prefix. Every other collective, a collective in control flow and a kernel with a float Shared or Global allocation refuse by name.

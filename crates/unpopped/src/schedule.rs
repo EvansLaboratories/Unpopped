@@ -378,6 +378,36 @@ pub enum ScheduleError {
 ///
 /// The first [`ScheduleError`], in field order.
 pub fn check_schedule(s: &ScheduleSpec) -> Result<(), ScheduleError> {
+    check_tile_nest(s)?;
+    if s.stages == StageCount::Fixed(0) {
+        return Err(ScheduleError::NoStages);
+    }
+    if s.smem_carveout_bytes == Some(0) {
+        return Err(ScheduleError::ZeroCarveout);
+    }
+    match s.work {
+        WorkDivision::Persistent { blocks: Some(0) } => {
+            return Err(ScheduleError::NoPersistentBlocks);
+        }
+        WorkDivision::SplitK { slices } if slices < 2 => {
+            return Err(ScheduleError::SplitKNeedsTwoSlices);
+        }
+        _ => {}
+    }
+    check_epilogue(s)?;
+    if s.cluster.is_some_and(|c| c.contains(&0)) {
+        return Err(ScheduleError::ZeroCluster);
+    }
+    if let Some(p) = s.pipeline {
+        if p.role == PipelineRole::NonParticipant && p.quit == PipelineQuit::Early {
+            return Err(ScheduleError::QuitWithoutRole);
+        }
+    }
+    Ok(())
+}
+
+/// The tile nest of [`check_schedule`]: every extent positive, each level dividing the one outside it.
+fn check_tile_nest(s: &ScheduleSpec) -> Result<(), ScheduleError> {
     if let Some(t) = &s.tile {
         if !t.cta.positive() {
             return Err(ScheduleError::ZeroExtent(ScheduleField::Tile));
@@ -400,21 +430,11 @@ pub fn check_schedule(s: &ScheduleSpec) -> Result<(), ScheduleError> {
             }
         }
     }
-    if s.stages == StageCount::Fixed(0) {
-        return Err(ScheduleError::NoStages);
-    }
-    if s.smem_carveout_bytes == Some(0) {
-        return Err(ScheduleError::ZeroCarveout);
-    }
-    match s.work {
-        WorkDivision::Persistent { blocks: Some(0) } => {
-            return Err(ScheduleError::NoPersistentBlocks);
-        }
-        WorkDivision::SplitK { slices } if slices < 2 => {
-            return Err(ScheduleError::SplitKNeedsTwoSlices);
-        }
-        _ => {}
-    }
+    Ok(())
+}
+
+/// The epilogue tiles of [`check_schedule`]: positive, the subtile dividing the tile.
+fn check_epilogue(s: &ScheduleSpec) -> Result<(), ScheduleError> {
     if let Some(e) = &s.epilogue {
         let positive = |t: [u32; 2]| t[0] > 0 && t[1] > 0;
         if e.tile.is_some_and(|t| !positive(t)) || e.subtile.is_some_and(|t| !positive(t)) {
@@ -424,14 +444,6 @@ pub fn check_schedule(s: &ScheduleSpec) -> Result<(), ScheduleError> {
             if t[0] % sub[0] != 0 || t[1] % sub[1] != 0 {
                 return Err(ScheduleError::BadEpilogue);
             }
-        }
-    }
-    if s.cluster.is_some_and(|c| c.contains(&0)) {
-        return Err(ScheduleError::ZeroCluster);
-    }
-    if let Some(p) = s.pipeline {
-        if p.role == PipelineRole::NonParticipant && p.quit == PipelineQuit::Early {
-            return Err(ScheduleError::QuitWithoutRole);
         }
     }
     Ok(())
