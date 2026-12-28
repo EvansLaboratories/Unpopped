@@ -38,7 +38,7 @@ CuTe 40 (`CopyAtom`/`TiledCopy`, `copy`, `copy_if`, `autovec_copy`, `axpby`/`fil
 | `clear` | `kernel_c_recipes_copy_parts.rs::cute_40_clear_zeroes_a_filled_tensor` | not cleared |
 | `axpby` | `kernel_c_recipes_copy_parts.rs::cute_40_axpby_scales_both_operands` | coefficients swapped |
 
-CuTe 17 stays open: it names a tensor value with an owning engine, which no recipe gives.
+CuTe 17 was left open by these recipes (no recipe gives a tensor value with an owning engine); the tile values below close it.
 
 Mojo 39 (`LayoutTensor` operations: tile, distribute, vectorize, slice, `copy_from`, async copy), one line per part (2026-12-28):
 
@@ -58,3 +58,16 @@ Mojo 44 (`float8_e3m4` compute), one line per part (2026-12-28). `F8E3M4` is the
 | IEEE arithmetic | `kernel_e3m4_recipes.rs::mojo_44_arithmetic_on_the_ieee_element_through_casts` | `x * x + x` |
 | finite-only read and write | `kernel_e3m4_recipes.rs::mojo_44_every_finite_only_code_reads_as_its_value_and_writes_back` | the exponent bias |
 | finite-only arithmetic | `kernel_e3m4_recipes.rs::mojo_44_finite_only_arithmetic_rounds_ties_to_even_and_saturates` | `x * x + x` |
+
+## Closed by tile values (2026-12-28)
+
+`TileDecl` / `Stmt::TileBind` / `Stmt::TileMap` (`docs/design-tile-values.md`). Each mutant is asserted to give a different result.
+
+| Row | Open part | Test | Mutant |
+|---|---|---|---|
+| CuTe 17 | a tensor value with an owning engine | `kernel_tile_value.rs::a_tile_nothing_binds_owns_private_storage` | the step between elements |
+| CuTe 20 | a vector value over a layout | `kernel_tile_map.rs::a_fragment_is_computed_elementwise_and_written_back` | the scale |
+| Mojo 38 | an owning tensor value | `kernel_tile_value.rs::a_tile_nothing_binds_owns_private_storage` | the step between elements |
+| Mojo 38 | stage iterator (a loop that slices the stage axis) | `kernel_tile_value.rs::a_loop_cuts_each_pipeline_stage_in_turn` | every step reads stage 0 |
+
+A tile is bound once but its elements can be stored again: single assignment (CuTe 17's "SSA") is not enforced by the checker.
