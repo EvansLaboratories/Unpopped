@@ -69,20 +69,21 @@ fn copy(
     }
 }
 
+/// The four fragment allocations `a`, `b`, `c` and `d`.
+fn allocs(tys: [ElementKind; 4], vals: [u32; 4]) -> Vec<AllocDecl> {
+    let names = ["a", "b", "c", "d"];
+    (0..4)
+        .map(|i| {
+            let extent = Extent::Static(vals[i]);
+            AllocDecl::new(names[i], MemorySpace::Private, tys[i], extent)
+        })
+        .collect()
+}
+
 fn kernel(atom: &MmaAtom) -> KernelFn {
     let (ta, tb, tacc) = atom.dtypes();
     let vals = [0, 1, 2, 2].map(|w| atom.values(w));
     let tys = [ta, tb, tacc, tacc];
-    let allocs = (0..4)
-        .map(|i| {
-            AllocDecl::new(
-                ["a", "b", "c", "d"][i],
-                MemorySpace::Private,
-                tys[i],
-                Extent::Static(vals[i]),
-            )
-        })
-        .collect();
     let mut locals = vec![LocalDecl::scalar(U32)];
     let mut body = vec![Stmt::Let {
         local: 0,
@@ -119,7 +120,7 @@ fn kernel(atom: &MmaAtom) -> KernelFn {
     .with_launch(
         LaunchShape::new([atom.lanes(), 1, 1], [1, 1, 1]).with_subgroup(atom.lanes(), atom.lanes()),
     )
-    .with_allocs(allocs)
+    .with_allocs(allocs(tys, vals))
 }
 
 /// Small values, exact in every operand type here; unsigned types take `0..=4`.
