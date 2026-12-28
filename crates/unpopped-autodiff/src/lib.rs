@@ -306,31 +306,7 @@ impl Tangents {
             Stmt::MaskedStore { place, value, mask } => {
                 self.store(place, value, Some(mask), out)?;
             }
-            Stmt::Collective {
-                kind:
-                    CollectiveKind::Reduce(ReduceOp::Sum)
-                    | CollectiveKind::Scan {
-                        op: ReduceOp::Sum, ..
-                    }
-                    | CollectiveKind::Broadcast { .. }
-                    | CollectiveKind::Shuffle { .. },
-                ..
-            } => self.linear_collective(s, out)?,
-            Stmt::Collective {
-                kind: CollectiveKind::ReduceWith { .. } | CollectiveKind::ScanWith { .. },
-                ..
-            } => return self.user_combine(s, body, out),
-            // An integer result (a vote, a match, an integer fold or sort) has no tangent.
-            Stmt::Collective { result, .. } if self.local(*result).is_none() => {}
-            Stmt::Collective {
-                kind,
-                value,
-                result,
-                scope,
-            } => {
-                out.push(s.clone());
-                return self.other_collective(kind, value, (*result, *scope), body, out);
-            }
+            Stmt::Collective { .. } => return self.collective_statement(s, body, out),
             // These are replaced by their derivative rather than preceded by it.
             Stmt::If { .. }
             | Stmt::For { .. }

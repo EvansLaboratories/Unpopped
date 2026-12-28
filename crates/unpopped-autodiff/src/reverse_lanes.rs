@@ -4,11 +4,11 @@
 
 use unpopped::exec::Scope;
 use unpopped::ir::{BinaryOp, ScalarExpr};
-use unpopped::kernel::{Block, CollectiveKind, KernelFn, ShuffleMode, Stmt, Unroll};
+use unpopped::kernel::{CollectiveKind, KernelFn, ShuffleMode, Stmt};
 use unpopped::types::{Ty, infer_ty_in};
 use unpopped_vocab::ElementKind;
 
-use crate::folds::{Emit, binary, index, select};
+use crate::folds::{Emit, binary, block_lanes, over_lanes, select};
 use crate::reverse::unsupported;
 use crate::{AutodiffError, Tangents};
 
@@ -67,12 +67,11 @@ pub(crate) fn shuffle(
     out: &mut KernelFn,
     body: &mut Vec<Stmt>,
 ) -> Result<u32, AutodiffError> {
-    let Some(launch) = &out.launch else {
+    let Some(lanes) = block_lanes(out) else {
         return Err(unsupported(
             "reverse mode of a shuffle in a function with no launch",
         ));
     };
-    let lanes = index(launch.block.iter().map(|&n| i128::from(n)).product());
     let zero = rules.constant(0.0, elem);
     let mut e = Emit {
         locals: &mut out.locals,
@@ -99,27 +98,30 @@ pub(crate) fn shuffle(
             out: &mut inner,
             scope,
         };
-        let broadcast = CollectiveKind::Broadcast {
-            lane: ScalarExpr::Local(j),
-        };
-        let from = e.collective(ElementKind::U32, broadcast.clone(), source);
-        let adjoint = e.collective(elem, broadcast, ScalarExpr::Local(taken));
-        let so_far = ScalarExpr::Local(pulled);
-        let sum = ScalarExpr::Add(Box::new(so_far.clone()), Box::new(adjoint));
-        e.out.push(Stmt::Assign {
-            local: pulled,
-            value: select(binary(BinaryOp::CmpEq, &from, &rank), &sum, &so_far),
-        });
+        gather_step(&mut e, (source, taken, elem), (&rank, pulled), j);
     }
-    e.out.push(Stmt::For {
-        local: j,
-        start: index(0),
-        end: lanes,
-        step: index(1),
-        unroll: Unroll::default(),
-        body: Block(inner),
-    });
+    e.out.push(over_lanes(j, 0, lanes, inner));
     Ok(pulled)
+}
+
+/// One step of the shuffle's loop: add lane `j`'s adjoint to `pulled` when that lane read from this one.
+fn gather_step(
+    e: &mut Emit<'_>,
+    (source, taken, elem): (ScalarExpr, u32, ElementKind),
+    (rank, pulled): (&ScalarExpr, u32),
+    j: u32,
+) {
+    let broadcast = CollectiveKind::Broadcast {
+        lane: ScalarExpr::Local(j),
+    };
+    let from = e.collective(ElementKind::U32, broadcast.clone(), source);
+    let adjoint = e.collective(elem, broadcast, ScalarExpr::Local(taken));
+    let so_far = ScalarExpr::Local(pulled);
+    let sum = ScalarExpr::Add(Box::new(so_far.clone()), Box::new(adjoint));
+    e.out.push(Stmt::Assign {
+        local: pulled,
+        value: select(binary(BinaryOp::CmpEq, &from, rank), &sum, &so_far),
+    });
 }
 
 /// The lane that lane `rank` of `lanes` reads under `mode`, by the rules of [`CollectiveKind::Shuffle`].

@@ -4,7 +4,7 @@
 
 use unpopped::exec::Scope;
 use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr, SortOrder};
-use unpopped::kernel::{Block, CollectiveKind, LocalDecl, ShuffleMode, Stmt, Unroll};
+use unpopped::kernel::{Block, CollectiveKind, KernelFn, LocalDecl, ShuffleMode, Stmt, Unroll};
 use unpopped_vocab::ElementKind;
 
 use crate::calls::Body;
@@ -75,6 +75,48 @@ pub(crate) fn index(v: i128) -> ScalarExpr {
 }
 
 impl Tangents {
+    /// A collective and its tangent. The linear ones are the same collective over the tangents, emitted before it; the
+    /// others are computed after it.
+    pub(crate) fn collective_statement(
+        &self,
+        s: &Stmt,
+        body: &mut Body<'_, '_>,
+        out: &mut Vec<Stmt>,
+    ) -> Result<(), AutodiffError> {
+        let Stmt::Collective {
+            kind,
+            value,
+            result,
+            scope,
+        } = s
+        else {
+            return Err(AutodiffError::Unsupported("this collective".into()));
+        };
+        match kind {
+            CollectiveKind::Reduce(ReduceOp::Sum)
+            | CollectiveKind::Scan {
+                op: ReduceOp::Sum, ..
+            }
+            | CollectiveKind::Broadcast { .. }
+            | CollectiveKind::Shuffle { .. } => {
+                self.linear_collective(s, out)?;
+                out.push(s.clone());
+                Ok(())
+            }
+            CollectiveKind::ReduceWith { .. } | CollectiveKind::ScanWith { .. } => {
+                self.user_combine(s, body, out)
+            }
+            _ => {
+                out.push(s.clone());
+                // an integer result (a vote, a match, an integer fold or sort) has no tangent
+                if self.local(*result).is_none() {
+                    return Ok(());
+                }
+                self.other_collective(kind, value, (*result, *scope), body, out)
+            }
+        }
+    }
+
     /// The tangent of the collective `kind`, after it, for the folds and the sort that need more than the same collective
     /// over the tangents; any other collective is refused by name.
     pub(crate) fn other_collective(
@@ -130,23 +172,8 @@ impl Tangents {
         let (zero, one) = (self.constant(0.0, elem), self.constant(1.0, elem));
         let x = e.let_(elem, value.clone());
         let dx = e.let_(elem, self.or_zero(value)?);
-        let fold = |op| match scan {
-            None => CollectiveKind::Reduce(op),
-            Some(exclusive) => CollectiveKind::Scan { op, exclusive },
-        };
-        let is_zero = binary(BinaryOp::CmpEq, &x, &zero);
-        let zeros = e.let_(
-            ElementKind::U32,
-            select(is_zero.clone(), &index(1), &index(0)),
-        );
-        let zeros = e.collective(ElementKind::U32, fold(ReduceOp::Sum), zeros);
-        let factor = e.let_(elem, select(is_zero.clone(), &one, &x));
-        let rest = e.collective(elem, fold(ReduceOp::Prod), factor.clone());
-        let ratio = ScalarExpr::Div(Box::new(dx.clone()), Box::new(factor));
-        let ratio = e.let_(elem, ratio);
-        let ratios = e.collective(elem, fold(ReduceOp::Sum), ratio);
-        let at_zero = e.let_(elem, select(is_zero, &dx, &zero));
-        let at_zero = e.collective(elem, fold(ReduceOp::Sum), at_zero);
+        let [zeros, rest, ratios, at_zero] =
+            product_folds(&mut e, scan, elem, (&x, &dx), (&zero, &one));
         let times = |a: &ScalarExpr, b: &ScalarExpr| {
             ScalarExpr::Mul(Box::new(a.clone()), Box::new(b.clone()))
         };
@@ -192,27 +219,7 @@ impl Tangents {
         let with = e.collective(elem, scan(false), x.clone());
         let before = e.collective(elem, scan(true), x.clone());
         let rank = e.rank();
-        let worse = if op == ReduceOp::Max {
-            BinaryOp::CmpLt
-        } else {
-            BinaryOp::CmpGt
-        };
-        let first_lane = binary(BinaryOp::CmpEq, &rank, &index(0));
-        let improves = select(
-            first_lane,
-            &index(1),
-            &select(binary(worse, &before, &with), &index(1), &index(0)),
-        );
-        let next = ScalarExpr::Add(Box::new(rank), Box::new(index(1)));
-        let marker = select(
-            binary(BinaryOp::CmpEq, &x, &with),
-            &select(
-                binary(BinaryOp::CmpEq, &improves, &index(1)),
-                &next,
-                &index(0),
-            ),
-            &index(0),
-        );
+        let marker = record_marker(op, (&x, &with), (&before, rank));
         let marker = e.let_(ElementKind::U32, marker);
         let last = e.collective(
             ElementKind::U32,
@@ -252,12 +259,11 @@ impl Tangents {
         body: &mut Body<'_, '_>,
         out: &mut Vec<Stmt>,
     ) -> Result<(), AutodiffError> {
-        let (Scope::Block, Some(launch)) = (scope, &body.source.launch) else {
+        let (Scope::Block, Some(lanes)) = (scope, block_lanes(body.source)) else {
             return Err(AutodiffError::Unsupported(format!(
                 "a sort over {scope:?} scope or in a function with no launch"
             )));
         };
-        let lanes = index(launch.block.iter().map(|&n| i128::from(n)).product());
         let elem = body.locals[result as usize].elem;
         let mut e = Emit {
             locals: &mut body.locals,
@@ -279,29 +285,114 @@ impl Tangents {
                 out: &mut inner,
                 scope,
             };
-            let lane = ScalarExpr::Local(j);
-            let broadcast = |lane: &ScalarExpr| CollectiveKind::Broadcast { lane: lane.clone() };
-            let xj = e.collective(elem, broadcast(&lane), x.clone());
-            let dxj = e.collective(elem, broadcast(&lane), dx);
-            let precedes = sorts_before(order, (&x, &rank), (&xj, &lane));
-            let precedes = e.let_(ElementKind::U32, precedes);
-            let position = e.sum(ElementKind::U32, precedes);
-            let mine = binary(BinaryOp::CmpEq, &position, &rank);
-            e.out.push(Stmt::Assign {
-                local: d,
-                value: select(mine, &dxj, &ScalarExpr::Local(d)),
-            });
+            sort_step(
+                &mut e,
+                order,
+                (&x, dx, &rank),
+                (ScalarExpr::Local(j), d, elem),
+            );
         }
-        e.out.push(Stmt::For {
-            local: j,
-            start: index(0),
-            end: lanes,
-            step: index(1),
-            unroll: Unroll::default(),
-            body: Block(inner),
-        });
+        e.out.push(over_lanes(j, 0, lanes, inner));
         Ok(())
     }
+}
+
+/// A lane's index plus one when it is a record (its value `x` is the extreme `with` up to and including it, and the lanes
+/// `before` it are strictly worse or there are none), else zero.
+fn record_marker(
+    op: ReduceOp,
+    (x, with): (&ScalarExpr, &ScalarExpr),
+    (before, rank): (&ScalarExpr, ScalarExpr),
+) -> ScalarExpr {
+    let worse = if op == ReduceOp::Max {
+        BinaryOp::CmpLt
+    } else {
+        BinaryOp::CmpGt
+    };
+    let first_lane = binary(BinaryOp::CmpEq, &rank, &index(0));
+    let improves = select(
+        first_lane,
+        &index(1),
+        &select(binary(worse, before, with), &index(1), &index(0)),
+    );
+    let next = ScalarExpr::Add(Box::new(rank), Box::new(index(1)));
+    select(
+        binary(BinaryOp::CmpEq, x, with),
+        &select(
+            binary(BinaryOp::CmpEq, &improves, &index(1)),
+            &next,
+            &index(0),
+        ),
+        &index(0),
+    )
+}
+
+/// The folds a product's tangent is built from, over the reduction's or the scan's lanes: the number of zero lanes, the
+/// product of the others, the sum of their `dx / x`, and the sum of the zero lanes' tangents.
+fn product_folds(
+    e: &mut Emit<'_>,
+    scan: Option<bool>,
+    elem: ElementKind,
+    (x, dx): (&ScalarExpr, &ScalarExpr),
+    (zero, one): (&ScalarExpr, &ScalarExpr),
+) -> [ScalarExpr; 4] {
+    let fold = |op| match scan {
+        None => CollectiveKind::Reduce(op),
+        Some(exclusive) => CollectiveKind::Scan { op, exclusive },
+    };
+    let is_zero = binary(BinaryOp::CmpEq, x, zero);
+    let zeros = e.let_(
+        ElementKind::U32,
+        select(is_zero.clone(), &index(1), &index(0)),
+    );
+    let zeros = e.collective(ElementKind::U32, fold(ReduceOp::Sum), zeros);
+    let factor = e.let_(elem, select(is_zero.clone(), one, x));
+    let rest = e.collective(elem, fold(ReduceOp::Prod), factor.clone());
+    let ratio = ScalarExpr::Div(Box::new(dx.clone()), Box::new(factor));
+    let ratio = e.let_(elem, ratio);
+    let ratios = e.collective(elem, fold(ReduceOp::Sum), ratio);
+    let at_zero = e.let_(elem, select(is_zero, dx, zero));
+    let at_zero = e.collective(elem, fold(ReduceOp::Sum), at_zero);
+    [zeros, rest, ratios, at_zero]
+}
+
+/// The number of threads of a block of `f`'s launch, which is the number of lanes of a `Block` collective.
+pub(crate) fn block_lanes(f: &KernelFn) -> Option<ScalarExpr> {
+    let launch = f.launch.as_ref()?;
+    Some(index(launch.block.iter().map(|&n| i128::from(n)).product()))
+}
+
+/// A loop of counter `j` over the lanes from `start` to `lanes`.
+pub(crate) fn over_lanes(j: u32, start: i128, lanes: ScalarExpr, body: Vec<Stmt>) -> Stmt {
+    Stmt::For {
+        local: j,
+        start: index(start),
+        end: lanes,
+        step: index(1),
+        unroll: Unroll::default(),
+        body: Block(body),
+    }
+}
+
+/// One step of the sort's loop: count the lanes that sort before lane `lane`, and take that lane's tangent when the count
+/// is this lane's index `rank`.
+fn sort_step(
+    e: &mut Emit<'_>,
+    order: SortOrder,
+    (x, dx, rank): (&ScalarExpr, ScalarExpr, &ScalarExpr),
+    (lane, d, elem): (ScalarExpr, u32, ElementKind),
+) {
+    let broadcast = |lane: &ScalarExpr| CollectiveKind::Broadcast { lane: lane.clone() };
+    let xj = e.collective(elem, broadcast(&lane), x.clone());
+    let dxj = e.collective(elem, broadcast(&lane), dx);
+    let precedes = sorts_before(order, (x, rank), (&xj, &lane));
+    let precedes = e.let_(ElementKind::U32, precedes);
+    let position = e.sum(ElementKind::U32, precedes);
+    let mine = binary(BinaryOp::CmpEq, &position, rank);
+    e.out.push(Stmt::Assign {
+        local: d,
+        value: select(mine, &dxj, &ScalarExpr::Local(d)),
+    });
 }
 
 /// `1` when the key `a` of lane `i` sorts before the key `b` of lane `j` under `order`, else `0`.

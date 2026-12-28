@@ -5,11 +5,11 @@
 
 use unpopped::exec::Scope;
 use unpopped::ir::{BinaryOp, ScalarExpr};
-use unpopped::kernel::{Block, CallArg, CollectiveKind, Stmt, Unroll};
+use unpopped::kernel::{CallArg, CollectiveKind, Stmt};
 use unpopped_vocab::ElementKind;
 
 use crate::calls::{Body, Wanted};
-use crate::folds::{Emit, binary, index, select};
+use crate::folds::{Emit, binary, block_lanes, index, over_lanes, select};
 use crate::{AutodiffError, Tangents};
 
 impl Tangents {
@@ -37,18 +37,12 @@ impl Tangents {
         let Some(d) = self.local(result) else {
             return Ok(());
         };
-        let (Scope::Block, Some(launch)) = (scope, &body.source.launch) else {
+        let (Scope::Block, Some(lanes)) = (scope, block_lanes(body.source)) else {
             return Err(AutodiffError::Unsupported(format!(
                 "a combining collective over {scope:?} scope or in a function with no launch"
             )));
         };
-        let lanes = index(launch.block.iter().map(|&n| i128::from(n)).product());
-        let derivative = match body.variants.custom_forward(function) {
-            Some(custom) => custom,
-            None => body
-                .variants
-                .index(Wanted::Derivative(function, vec![0, 1])),
-        };
+        let derivative = combine_derivative(body, function);
         let elem = body.locals[result as usize].elem;
         let inclusive_scan = matches!(
             s,
@@ -65,57 +59,76 @@ impl Tangents {
         let x = e.let_(elem, value.clone());
         let dx = e.let_(elem, self.or_zero(&value)?);
         let rank = inclusive_scan.then(|| e.rank());
-        let first = CollectiveKind::Broadcast { lane: index(0) };
-        let acc = e.collective(elem, first.clone(), x.clone());
-        let dacc = e.collective(elem, first, dx.clone());
-        let (ScalarExpr::Local(acc_local), ScalarExpr::Local(dacc_local)) = (&acc, &dacc) else {
-            unreachable!("a collective result is a local");
-        };
-        let j = e.fresh(ElementKind::U32);
-        let mut inner = Vec::new();
-        {
-            let mut e = Emit {
-                locals: &mut *e.locals,
-                out: &mut inner,
-                scope,
-            };
-            let lane = ScalarExpr::Local(j);
-            let broadcast = CollectiveKind::Broadcast { lane: lane.clone() };
-            let xj = e.collective(elem, broadcast.clone(), x);
-            let dxj = e.collective(elem, broadcast, dx);
-            let (next, dnext) = (e.fresh(elem), e.fresh(elem));
-            e.out.push(Stmt::CallTuple {
-                callee: derivative,
-                args: [&acc, &xj, &dacc, &dxj]
-                    .map(|a| CallArg::Scalar(a.clone()))
-                    .to_vec(),
-                results: vec![next, dnext],
-            });
-            for (kept, new) in [(*acc_local, next), (*dacc_local, dnext)] {
-                let new = ScalarExpr::Local(new);
-                let value = match &rank {
-                    None => new,
-                    Some(rank) => select(
-                        binary(BinaryOp::CmpLe, &lane, rank),
-                        &new,
-                        &ScalarExpr::Local(kept),
-                    ),
-                };
-                e.out.push(Stmt::Assign { local: kept, value });
-            }
-        }
-        e.out.push(Stmt::For {
-            local: j,
-            start: index(1),
-            end: lanes,
-            step: index(1),
-            unroll: Unroll::default(),
-            body: Block(inner),
-        });
+        let dacc = fold_lanes(&mut e, (derivative, elem), (x, dx), (lanes, rank));
         e.out.push(Stmt::Let {
             local: d,
-            init: dacc.clone(),
+            init: dacc,
         });
         Ok(())
     }
+}
+
+/// The function of the produced module that returns the value and tangent of the combine function `function`.
+fn combine_derivative(body: &mut Body<'_, '_>, function: u32) -> u32 {
+    match body.variants.custom_forward(function) {
+        Some(custom) => custom,
+        None => body
+            .variants
+            .index(Wanted::Derivative(function, vec![0, 1])),
+    }
+}
+
+/// The fold of the lanes' values `x` and tangents `dx` in lane order through `derivative`, over every lane or, for a scan,
+/// those up to `rank`; the folded tangent.
+fn fold_lanes(
+    e: &mut Emit<'_>,
+    (derivative, elem): (u32, ElementKind),
+    (x, dx): (ScalarExpr, ScalarExpr),
+    (lanes, rank): (ScalarExpr, Option<ScalarExpr>),
+) -> ScalarExpr {
+    let first = CollectiveKind::Broadcast { lane: index(0) };
+    let acc = e.collective(elem, first.clone(), x.clone());
+    let dacc = e.collective(elem, first, dx.clone());
+    let j = e.fresh(ElementKind::U32);
+    let mut inner = Vec::new();
+    let mut step = Emit {
+        locals: &mut *e.locals,
+        out: &mut inner,
+        scope: e.scope,
+    };
+    let lane = ScalarExpr::Local(j);
+    let broadcast = CollectiveKind::Broadcast { lane: lane.clone() };
+    let xj = step.collective(elem, broadcast.clone(), x);
+    let dxj = step.collective(elem, broadcast, dx);
+    let folded = call_combine(&mut step, (derivative, elem), [&acc, &xj, &dacc, &dxj]);
+    for (kept, new) in [&acc, &dacc].into_iter().zip(folded) {
+        let value = match &rank {
+            None => new,
+            Some(rank) => select(binary(BinaryOp::CmpLe, &lane, rank), &new, kept),
+        };
+        let ScalarExpr::Local(local) = kept else {
+            unreachable!("a collective result is a local");
+        };
+        step.out.push(Stmt::Assign {
+            local: *local,
+            value,
+        });
+    }
+    e.out.push(over_lanes(j, 1, lanes, inner));
+    dacc
+}
+
+/// Call the combine function's derivative on `(a, b, da, db)`; the value and tangent it returns.
+fn call_combine(
+    e: &mut Emit<'_>,
+    (derivative, elem): (u32, ElementKind),
+    args: [&ScalarExpr; 4],
+) -> [ScalarExpr; 2] {
+    let (next, dnext) = (e.fresh(elem), e.fresh(elem));
+    e.out.push(Stmt::CallTuple {
+        callee: derivative,
+        args: args.map(|a| CallArg::Scalar(a.clone())).to_vec(),
+        results: vec![next, dnext],
+    });
+    [ScalarExpr::Local(next), ScalarExpr::Local(dnext)]
 }
