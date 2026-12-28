@@ -583,6 +583,7 @@ impl<'a> Walk<'a> {
             | Stmt::ClusterProxyFence { .. }
             | Stmt::TensorMapFence { .. }
             | Stmt::WgmmaFence
+            | Stmt::ActiveMask { .. }
             | Stmt::WgmmaCommit
             | Stmt::WgmmaWait { .. }
             | Stmt::Tcgen05WaitLd

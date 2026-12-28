@@ -3573,6 +3573,17 @@ pub enum Stmt {
         #[serde(default)]
         places: Vec<Place>,
     },
+    /// Declare `result` as a `U32` mask whose bit `i` is set when lane `i` of the warp is **active at this statement**
+    /// (CUDA `__activemask()`, PTX `activemask.b32`). It reads the set and does not wait for any lane, so unlike a
+    /// [`Stmt::Collective`] it is legal under divergent control, and lanes on another path are absent from the mask. It
+    /// depends on where it stands: a pass must not move it, merge it or hoist it.
+    ///
+    /// **NVIDIA only:** an NVIDIA emitter prints `__activemask()` itself, never a ballot of a constant true. The reference
+    /// interpreter and every other emitter refuse it by name.
+    ActiveMask {
+        /// The local this statement declares.
+        result: u32,
+    },
 }
 
 /// The device stream a [`Stmt::LaunchGrid`] uses (CUDA Programming Guide v13.5, sections 4.21.2.4 and 5.7.4.8).

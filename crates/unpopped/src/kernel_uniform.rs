@@ -588,6 +588,7 @@ impl Walk<'_> {
             | Stmt::MaskedCollective { .. }
             | Stmt::CollectiveTuple { .. }
             | Stmt::ReadCounter { .. }
+            | Stmt::ActiveMask { .. }
             | Stmt::StreamKShare { .. }
             | Stmt::WorkRequest { .. }
             | Stmt::GridRegisters { .. }
@@ -846,7 +847,8 @@ impl Walk<'_> {
             // Only the lanes of a `Subgroup` collective's own subgroup must reach it, so control that is warp-uniform does not
             // skip any of them; every other scope needs block-uniform control.
             // a clock differs between threads; an SM id is treated the same way (conservative)
-            Stmt::ReadCounter { result, .. } => self.mark(*result),
+            // no control rule; the mask differs between the paths that reach it
+            Stmt::ReadCounter { result, .. } | Stmt::ActiveMask { result } => self.mark(*result),
             Stmt::StreamKShare {
                 tiles,
                 iters_per_tile,
@@ -1091,7 +1093,8 @@ fn each_defined_local(st: &Stmt, mut one: impl FnMut(u32)) {
         | Stmt::MulticastLoadReduce { local, .. } => one(*local),
         Stmt::Collective { result, .. }
         | Stmt::MaskedCollective { result, .. }
-        | Stmt::ReadCounter { result, .. } => {
+        | Stmt::ReadCounter { result, .. }
+        | Stmt::ActiveMask { result } => {
             one(*result);
         }
         Stmt::StreamKShare { first, count, .. } => {
