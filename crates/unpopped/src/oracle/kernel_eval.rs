@@ -627,6 +627,7 @@ impl<'a> Machine<'a> {
             | Stmt::Trap
             | Stmt::Sleep { .. }
             | Stmt::ReadCounter { .. }
+            | Stmt::ActiveMask { .. }
             | Stmt::StreamKShare { .. }
             | Stmt::WorkRequest { .. }
             | Stmt::GridRegisters { .. }
@@ -964,6 +965,11 @@ impl<'a> Machine<'a> {
                 }
             }
             Stmt::Trap => return Err(KernelTrap::DeviceTrap),
+            Stmt::ActiveMask { .. } => {
+                return Err(KernelTrap::Unsupported(
+                    "Stmt::ActiveMask is lowered only by an NVIDIA emitter",
+                ));
+            }
             Stmt::ReadCounter { .. } => {
                 return Err(KernelTrap::Unsupported(
                     "Stmt::ReadCounter is lowered only by an NVIDIA emitter",

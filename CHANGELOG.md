@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.169.0` — **BREAKING**: `Stmt::ActiveMask`, the mask of the active lanes
+
+`Stmt::ActiveMask { result }` declares a `U32` mask of the warp lanes active where it stands (CUDA `__activemask()`). It
+is legal under divergent control. Only an NVIDIA emitter lowers it; the reference interpreter and `unpopped-cpu-c` refuse
+it by name. A match over `Stmt` needs the new arm.
+
+---
+
 ## `0.168.11` — test
 
 Conformance round 66: a mutation pass over the union value read in `union_pun.rs` (U19). New `kernel_body_union_pun_edges.rs` pins a union that is not a template and the choice of union by name.

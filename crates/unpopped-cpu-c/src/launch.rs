@@ -187,6 +187,7 @@ fn nvidia_only_statement(b: &[Stmt]) -> Option<&'static str> {
         Stmt::MaskedCollective { .. } => {
             Some("a collective with a member mask (Stmt::MaskedCollective)")
         }
+        Stmt::ActiveMask { .. } => Some("reading the active lane mask (Stmt::ActiveMask)"),
         Stmt::Barrier {
             kind: BarrierKind::ClusterArrive { .. } | BarrierKind::ClusterWait,
             ..
