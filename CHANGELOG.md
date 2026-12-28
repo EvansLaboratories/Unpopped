@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.169.3` — `memcpy` writes a scalar local whose address is taken, and reads `sizeof x`
+
+A scalar local whose address is taken anywhere in the source is held in memory, and `memcpy(&h, &b, sizeof h)` into one declined
+with `not a scalar local`; it now writes it. The size written `sizeof h`, without parentheses, is read (ROADMAP U19;
+`tests/kernel_body_memcpy_locals.rs`).
+
+---
+
 ## `0.169.2` — test
 
 Conformance round 69: a mutation pass over the surface write lift in `surface.rs` (U19). New `kernel_body_surface_edges.rs` pins the accepted ranks and texel types, parameter and coordinate spellings, value conversion and each named decline.
