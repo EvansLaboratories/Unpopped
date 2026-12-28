@@ -267,20 +267,59 @@ fn a_partition_gives_each_thread_its_strided_share() {
 fn a_tile_nothing_binds_owns_private_storage() {
     let mut own = tile("own", I32, "(4):(1)");
     own.ty.space = MemorySpace::Private;
-    let mut mid: Vec<Stmt> = (0..4)
-        .map(|i| Stmt::Store {
-            place: Place::Tile {
-                tile: 0,
-                index: c(i),
-            },
-            value: add(tid(), c(10 * i)),
-        })
-        .collect();
-    mid.extend(copy_out(0, 4, mul(tid(), c(4))));
+    let written = |scale: i64| {
+        let mut mid: Vec<Stmt> = (0..4)
+            .map(|i| Stmt::Store {
+                place: Place::Tile {
+                    tile: 0,
+                    index: c(i),
+                },
+                value: add(tid(), c(scale * i)),
+            })
+            .collect();
+        mid.extend(copy_out(0, 4, mul(tid(), c(4))));
+        run(&kernel(2, vec![own.clone()], mid), 8)
+    };
     let want: Vec<i32> = (0..2)
         .flat_map(|t| (0..4).map(move |i| t + 10 * i))
         .collect();
-    assert_eq!(run(&kernel(2, vec![own], mid), 8), want);
+    assert_eq!(written(10), want);
+    assert_ne!(written(9), want, "mutant: the step between elements");
+}
+
+/// Four pipeline stages of 16 elements each, the stage the slowest mode: step `s` cuts stage `stage(s)` and copies it out.
+fn stages(stage: ScalarExpr) -> Vec<i32> {
+    let tiles = vec![
+        tile("m", I32, "(4,16):(16,1)"),
+        tile("stage", I32, "(16):(1)"),
+    ];
+    let mut body = vec![bind(
+        1,
+        TileFrom::Slice {
+            tile: 0,
+            at: vec![Some(stage), None],
+        },
+    )];
+    body.extend(copy_out(1, 16, mul(ScalarExpr::Local(1), c(16))));
+    let mid = vec![
+        whole(),
+        Stmt::For {
+            local: 1,
+            start: c(0),
+            end: c(4),
+            step: c(1),
+            unroll: Unroll::None,
+            body: Block(body),
+        },
+    ];
+    run(&kernel(1, tiles, mid), 64)
+}
+
+#[test]
+fn a_loop_cuts_each_pipeline_stage_in_turn() {
+    let want: Vec<i32> = (0..64).collect();
+    assert_eq!(stages(ScalarExpr::Local(1)), want);
+    assert_ne!(stages(c(0)), want, "mutant: every step reads stage 0");
 }
 
 #[test]
