@@ -95,7 +95,7 @@ impl ViewDecl {
     }
 
     /// The place element `index` of the view is; `None` when [`ViewDecl::element`] is.
-    fn place(&self, index: &ScalarExpr) -> Option<Place> {
+    pub(crate) fn place(&self, index: &ScalarExpr) -> Option<Place> {
         let element = self.element(index)?;
         let Some(elem) = self.elem else {
             return Some(Place::Alloc {

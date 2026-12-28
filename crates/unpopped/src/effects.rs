@@ -300,7 +300,7 @@ impl<'a> Walk<'a> {
             }
             // a view element is rewritten into its allocation element before this walk; one that was not is refused by
             // `check_kernel`
-            Place::View { .. } => Vec::new(),
+            Place::View { .. } | Place::Tile { .. } => Vec::new(),
         }
     }
 
@@ -396,6 +396,8 @@ impl<'a> Walk<'a> {
         }
         match st {
             Stmt::Trap => self.out.traps = true,
+            // lowered by `resolve_aggregates` before this walk
+            Stmt::TileBind { .. } => {}
             Stmt::Sleep { nanos } => self.pure_calls(nanos),
             Stmt::ReadCounter { .. } | Stmt::WorkRequest { .. } | Stmt::GridRegisters { .. } => {}
             Stmt::StreamKShare {

@@ -457,6 +457,7 @@ impl Walk<'_> {
             | Place::Ptr { .. }
             | Place::PtrBytes { .. }
             | Place::View { .. }
+            | Place::Tile { .. }
             | Place::Multicast { .. } => true,
             // A buffer the kernel never writes holds one value per element for the whole launch, so every thread reading the
             // same element (an index no thread-dependent value reaches) reads the same value.
@@ -618,6 +619,7 @@ impl Walk<'_> {
             | Stmt::Sleep { .. }
             // `check_block` refuses one that was not rewritten into scalar statements
             | Stmt::LetGroup { .. }
+            | Stmt::TileBind { .. }
             | Stmt::AssignGroup { .. }
             | Stmt::StoreAggregate { .. }
             | Stmt::LoadGroup { .. }
