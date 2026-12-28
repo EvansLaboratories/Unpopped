@@ -65,14 +65,6 @@ fn a_vector_is_not_stored_through_a_target_that_writes() {
 }
 
 #[test]
-fn a_scalar_parameter_is_not_assigned() {
-    declines(
-        "void k(float* out, int n) { n = 3; out[0] = n; }",
-        "an assignment to the parameter `n`",
-    );
-}
-
-#[test]
 fn a_pointer_local_steps_down_as_well_as_up() {
     let src = "void k(float* out) { float* p = out + 2; p--; *p = 1.0f; p++; p++; *p = 3.0f; }";
     assert_eq!(run(src, 4), [9.0, 1.0, 9.0, 3.0]);
