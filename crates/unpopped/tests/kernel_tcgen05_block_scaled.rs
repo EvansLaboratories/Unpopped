@@ -1009,3 +1009,35 @@ fn the_checker_applies_the_scale_id_and_vec_rules_of_k_96_and_128() {
     );
     assert!(refused(three, &|b| b.sfa_id = 4));
 }
+
+/// PTX ISA 9.5 9.7.18.10.10.1: the block-scaled syntax has no `disable-output-lane` operand.
+#[test]
+fn a_block_scaled_product_takes_no_output_lane_mask() {
+    fn mask(stmts: &mut [Stmt], seen: &mut u32) {
+        for s in stmts {
+            match s {
+                Stmt::Tcgen05Mma {
+                    block_scale: Some(_),
+                    disable_output_lane,
+                    ..
+                } => {
+                    disable_output_lane[0] = 1;
+                    *seen += 1;
+                }
+                Stmt::If { then, .. } => mask(&mut then.0, seen),
+                _ => {}
+            }
+        }
+    }
+    let mut k = kernel(Sc::mxf8(E4, E4, 8));
+    assert_eq!(check_kernel(&k), Ok(()), "the control passes");
+    let mut seen = 0;
+    mask(&mut k.body.0, &mut seen);
+    assert_eq!(seen, 1, "the scaled product was found");
+    assert_eq!(
+        check_kernel(&k),
+        Err(KernelError::Tcgen05Unsupported {
+            what: "a block-scaled product with a disable-output-lane mask"
+        })
+    );
+}
