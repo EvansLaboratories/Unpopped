@@ -226,6 +226,8 @@ All of it lands under increments already in section 5: layout is **U6** (the `La
 | **TF32 / tensor-core `AccumSpec`** | Already scheduled: U7 lists TF32, 3xTF32, int32, f16 and fp8 fast-accumulate variants. Confirmed as a compute-precision axis with its own contract flips (KISS-Contract 6.8), **not** a layout node. | Baracuda pulled it out of its layout charter for the same reason. **U7.** |
 | **Coalesced smem-staged transposed-RHS schedule** | **No IR change.** A schedule variant in the emitter, bench-gated, like `contraction_splitk_variant`. The IR's only duty is that the layout is visible enough (U6) for the emitter to recognize a transposed RHS. | Correct-first, optimize-as-variant is baracuda's ratified scoping; the IR must not encode a speed trick. Emitter side: baracuda. |
 
+**Status of B and C (2026-12-28).** U6 is done, but neither B nor the rank change of C was built with it: ROADMAP U124 (C) and U125 (B) name what is built and what is left, and replace the order below for those two.
+
 **Order.** U6 first (B, C, D together, with a property-test suite as the U6 row requires), then U7 (multi-K, TF32). Nothing here blocks or is blocked by the integer-index work already landed.
 
 **What is open, not decided.** Whether the runtime-strided contiguity class is a `StructureKey` field or a plan-level attribute: it changes the cache key's meaning, so it is the U6 design's first question and goes to the PM as an `[ASK]` when U6 starts, with a recommendation then. Baracuda owns the emitter side of every row and follows once the IR nodes land.

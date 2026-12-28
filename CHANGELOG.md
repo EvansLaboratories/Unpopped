@@ -15,6 +15,39 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.169.6` — a local array of vectors takes an initialiser list
+
+`const __half2 p[3] = {a, b, c};` declined; each element is now read as a vector value and stored lane by lane, and elements past
+the list are zero (ROADMAP U19; `tests/kernel_body_vector_arrays.rs`). A list of scalars for a vector array still declines.
+
+---
+
+## `0.169.5` — docs
+
+Union row Mojo 39 (`LayoutTensor` operations) is closed by recipe tests in `kernel_c_recipes_mojo.rs`: tile, distribute, vectorize, slice, `copy_from` and the async copy to shared memory, each with a mutant.
+
+ROADMAP U124 and U125 record what is left of rank-changing `Reshape` and output views at the plan layer.
+
+---
+
+## `0.169.4` — test
+
+Conformance round 71: a mutation pass over the loop analysis in `loops_support.rs` (U19). New `kernel_body_loop_support_edges.rs` pins the routes by which a loop can change its bound, two references to distinct objects and loops counting down.
+
+A constant loop of exactly 64 trips now unrolls; it was declined as being longer than 64.
+
+Conformance round 72: a mutation pass over the constant-loop unroller in `unrolled.rs` (U19). New `kernel_body_unroll_edges.rs` pins the trip limit, decrements, update types, narrow counters and the loops left alone.
+
+---
+
+## `0.169.3` — `memcpy` writes a scalar local whose address is taken, and reads `sizeof x`
+
+A scalar local whose address is taken anywhere in the source is held in memory, and `memcpy(&h, &b, sizeof h)` into one declined
+with `not a scalar local`; it now writes it. The size written `sizeof h`, without parentheses, is read (ROADMAP U19;
+`tests/kernel_body_memcpy_locals.rs`).
+
+---
+
 ## `0.169.2` — test
 
 Conformance round 69: a mutation pass over the surface write lift in `surface.rs` (U19). New `kernel_body_surface_edges.rs` pins the accepted ranks and texel types, parameter and coordinate spellings, value conversion and each named decline.

@@ -94,3 +94,18 @@ fn bits_move_from_one_local_to_another() {
 fn a_size_that_is_neither_local_s_declines() {
     assert!(run("float f = 1.0f; unsigned u = 0; memcpy(&u, &f, 2); out[0] = u;").is_err());
 }
+
+#[test]
+fn a_local_whose_address_is_taken_can_be_written_and_read() {
+    // `&h` elsewhere puts `h` in memory; `sizeof h` without parentheses is its size. 0x3c00 is 1.0 in binary16.
+    check(&[
+        (
+            "unsigned short u = 0x4000; __half h; memcpy(&h, &u, sizeof h); out[0] = (int)(__half2float(h) * 10.0f);",
+            20,
+        ),
+        (
+            "float f = 1.0f; unsigned u = 0; memcpy(&f, &u, sizeof f); unsigned v = 0x40400000u; memcpy(&f, &v, sizeof(f)); memcpy(&u, &f, sizeof u); out[0] = (int)(u >> 16);",
+            0x4040,
+        ),
+    ]);
+}

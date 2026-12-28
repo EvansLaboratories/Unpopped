@@ -39,3 +39,14 @@ CuTe 40 (`CopyAtom`/`TiledCopy`, `copy`, `copy_if`, `autovec_copy`, `axpby`/`fil
 | `axpby` | `kernel_c_recipes_copy_parts.rs::cute_40_axpby_scales_both_operands` | coefficients swapped |
 
 CuTe 17 stays open: it names a tensor value with an owning engine, which no recipe gives.
+
+Mojo 39 (`LayoutTensor` operations: tile, distribute, vectorize, slice, `copy_from`, async copy), one line per part (2026-12-28):
+
+| Part | Test | Mutant (asserted to give a different result) |
+|---|---|---|
+| tile | `kernel_c_recipes_mojo.rs::mojo_39_tile_at_a_tile_coordinate` | the tile row steps by one element row |
+| distribute | `kernel_c_recipes_mojo.rs::mojo_39_distribute_by_a_thread_layout` | contiguous blocks |
+| vectorize | `kernel_c_recipes_mojo.rs::mojo_39_vectorize_takes_a_run_of_lanes` | lanes down a column |
+| slice | `kernel_c_recipes_mojo.rs::mojo_39_slice_at_a_static_and_a_runtime_coordinate` | the static column dropped |
+| `copy_from` | `kernel_c_recipes_mojo.rs::mojo_39_copy_from_converts_between_layouts` | the destination in the source's order |
+| async copy | `kernel_c_recipes_mojo.rs::mojo_39_async_copy_stages_a_tile_into_shared_memory` | the source stride |
