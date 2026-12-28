@@ -70,4 +70,4 @@ Mojo 44 (`float8_e3m4` compute), one line per part (2026-12-28). `F8E3M4` is the
 | Mojo 38 | an owning tensor value | `kernel_tile_value.rs::a_tile_nothing_binds_owns_private_storage` | the step between elements |
 | Mojo 38 | stage iterator (a loop that slices the stage axis) | `kernel_tile_value.rs::a_loop_cuts_each_pipeline_stage_in_turn` | every step reads stage 0 |
 
-A tile is bound once but its elements can be stored again: single assignment (CuTe 17's "SSA") is not enforced by the checker.
+CuTe 17's value is bind-once: a tile is bound once and names one engine and layout; its elements can be stored again.
