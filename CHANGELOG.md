@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.174.1` — comments inside `template<...>` lists are read as comments (U19)
+
+`unpopped-convert`: a comment inside a template parameter list or a template argument list is no longer read as a list entry.
+A kernel whose `template <...>` had a comment per line declined as `the template parameter form `comment``, and a comment in
+the arguments of a helper call, an explicit specialisation or a class template declined the use too. Four oracle tests in
+`tests/kernel_body_templates.rs`, one per shape; each failed before the change.
+
+---
+
 ## `0.174.0` — **BREAKING**: `Stmt::TileMap`, elementwise register fragment values
 
 `Stmt::TileMap` computes a tile value elementwise from tile values of the same extents (`ScalarExpr::Input(n)` is the element of the `n`th operand), all reads before all writes. `KernelFn::resolve_aggregates` lowers it to scalar loads and stores; `unpopped-cpu-c` refuses the statement by name, and an emitter needs a match arm.
