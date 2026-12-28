@@ -31,7 +31,7 @@ use crate::ir::{BinaryOp, ScalarExpr};
 use crate::kernel::{
     AccessMark, AtomicOp, BarrierKind, Block, BufferRole, CallArg, GroupField, GroupKind,
     KernelError, KernelFn, LocalGroup, MemoryOrder, Param, ParamKind, Place, PrintPart, SpecValue,
-    Stmt,
+    Stmt, StructField,
 };
 use crate::kernel_extern::ExternSig;
 use crate::types::{self, Ty};
@@ -1154,6 +1154,28 @@ fn check_group_arg(
     Ok(())
 }
 
+/// Scalar values passed for the struct parameter `i` with these `fields`.
+fn check_struct_arg(
+    k: &KernelFn,
+    i: usize,
+    (vals, fields): (&[ScalarExpr], &[StructField]),
+    sc: &Scope,
+) -> Result<(), KernelError> {
+    let bad = |what| Err(KernelError::CallArgMismatch { arg: i, what });
+    if fields.iter().any(|f| f.pointer.is_some()) {
+        return bad("a struct with a pointer field takes a group, not scalar values");
+    }
+    if vals.len() != fields.len() {
+        return bad("a struct argument with a different number of fields than its parameter");
+    }
+    for (e, f) in vals.iter().zip(fields) {
+        if check_expr(k, e, sc)? != Ty::Scalar(f.ty) {
+            return bad("a struct field of a different type than its parameter's field");
+        }
+    }
+    Ok(())
+}
+
 /// One argument against the parameter in its position.
 fn check_call_arg(
     k: &KernelFn,
@@ -1187,20 +1209,7 @@ fn check_call_arg(
             alloc_fits((*elem, *role, *rank), (d.elem, d.space)).map_or(Ok(()), bad)
         }
         (CallArg::Struct(vals), ParamKind::Struct { fields }) => {
-            if fields.iter().any(|f| f.pointer.is_some()) {
-                return bad("a struct with a pointer field takes a group, not scalar values");
-            }
-            if vals.len() != fields.len() {
-                return bad(
-                    "a struct argument with a different number of fields than its parameter",
-                );
-            }
-            for (e, f) in vals.iter().zip(fields) {
-                if check_expr(k, e, sc)? != Ty::Scalar(f.ty) {
-                    return bad("a struct field of a different type than its parameter's field");
-                }
-            }
-            Ok(())
+            check_struct_arg(k, i, (vals, fields), sc)
         }
         (
             CallArg::Ptr(l),
