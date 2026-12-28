@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.169.1` — Added
+
+Recipe tests for `copy_if`, `clear`, `axpby` and `TiledCopy`, each with a mutant.
+
+---
+
 ## `0.169.0` — **BREAKING**: `Stmt::ActiveMask`, the mask of the active lanes
 
 `Stmt::ActiveMask { result }` declares a `U32` mask of the warp lanes active where it stands (CUDA `__activemask()`). It
