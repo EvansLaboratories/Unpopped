@@ -9,6 +9,9 @@ use super::{KernelLiftError, text};
 use std::collections::HashMap;
 use tree_sitter::{Node, Tree};
 
+/// The class template and arguments each instance struct was made from, by the struct's name.
+pub(super) type ClassUses = HashMap<String, (String, Vec<String>)>;
+
 /// A class template of the file: its primary definition, or a partial or explicit specialisation with its pattern arguments.
 pub(super) struct ClassTemplate<'t> {
     pub(super) spec: Node<'t>,
@@ -30,13 +33,13 @@ pub(super) fn expand_types(
     parse: fn(&str) -> Option<Tree>,
     mut src: String,
     anchor: &mut usize,
-) -> Res<String> {
+) -> Res<(String, ClassUses)> {
     let mut inst = Instances::default();
     for _ in 0..MAX_TYPE_ROUNDS {
         let tree = parse(&src).ok_or(KernelLiftError::SyntaxError { line: 0 })?;
         let edits = type_edits(&tree, &src, &mut inst);
         if edits.is_empty() {
-            return Ok(src);
+            return Ok((src, inst.classes));
         }
         super::templates::apply_edits(&mut src, edits, &std::mem::take(&mut inst.text), anchor);
     }
@@ -399,6 +402,8 @@ pub(super) fn class_instance(
     inst.text.push_str(&body);
     inst.text.push(';');
     inst.by_key.insert(key, name.clone());
+    inst.classes
+        .insert(name.clone(), (class.to_string(), given.to_vec()));
     Some(name)
 }
 

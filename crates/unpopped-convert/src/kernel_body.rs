@@ -101,6 +101,7 @@ mod cpasync;
 mod cuda_pipeline;
 mod declarations;
 mod deduce;
+mod deduce_instance;
 mod deduce_vector;
 mod effects;
 mod entry;
@@ -223,7 +224,7 @@ fn expand_kernel_source(
     name: &str,
     ctx: &LiftContext,
     src: &str,
-) -> Result<String, KernelLiftError> {
+) -> Result<(String, class_templates::ClassUses), KernelLiftError> {
     // Not `prepared`: that applies the frontend's RESIDUE list (`__shared__`, `atomicAdd`, `__syncthreads`, `asm`, ...), the legacy
     // elementwise lifters' "not expressible" gate, which maps a hit to `NotAKernel`. The kernel-body walker lifts those and declines
     // each construct it cannot by name, so only the marker is checked. Found by running the census over Baracuda's real CUDA
@@ -244,9 +245,9 @@ fn expand_kernel_source(
         find_function(tree.root_node(), src, name).map_or(src.len(), |f| f.start_byte());
     let expanded = templates::expand_calls(fe.parse, src.to_string(), &mut anchor)?;
     // class templates used with explicit arguments become plain structs (U38b-1)
-    let expanded = class_templates::expand_types(fe.parse, expanded, &mut anchor)?;
+    let (expanded, classes) = class_templates::expand_types(fe.parse, expanded, &mut anchor)?;
     let expanded = switch::expand_switches(fe.parse, expanded)?;
-    Ok(expanded)
+    Ok((expanded, classes))
 }
 
 /// Reads an entry point's model through the frontend (Slang): its `numthreads` wins over the context's block, and the caller still
@@ -349,7 +350,7 @@ fn lift_preprocessed(
     let text = context::blank_pointer_shared(&pre.text);
     let src = text.as_str();
     refuse_namespace_clash(fe, name, src)?;
-    let expanded = expand_kernel_source(fe, name, ctx, src)?;
+    let (expanded, classes) = expand_kernel_source(fe, name, ctx, src)?;
     let src = expanded.as_str();
     let tree = (fe.parse)(src).ok_or(KernelLiftError::SyntaxError { line: 0 })?;
     let root = tree.root_node();
@@ -372,6 +373,7 @@ fn lift_preprocessed(
     }
     let mut w = Walker::new(src);
     index_declarations(&mut w, root, src);
+    w.class_uses = classes;
     w.launch = ctx.launch;
     // an entry point read through the frontend's model (Slang): its `numthreads` wins over the context's block, and the caller
     // still supplies the grid
@@ -498,6 +500,8 @@ struct Walker<'s, 't> {
     surface_buffers: HashMap<u32, SurfaceSpec>,
     /// Macros the preprocessor could not expand, with why: a use declines naming the macro (`Walker::unexpanded_or`).
     unexpanded: context::Unexpanded,
+    /// What each class-template instance struct was made from (`deduce_instance.rs`).
+    class_uses: class_templates::ClassUses,
     /// Object-like integer macros with one value (`#define QR4_0 2`), read where a name is used in code.
     macros: HashMap<String, i64>,
     /// The struct layouts the caller stated, by struct name (U38d).
@@ -582,6 +586,7 @@ impl<'s, 't> Walker<'s, 't> {
             surfaces: HashMap::new(),
             surface_buffers: HashMap::new(),
             unexpanded: Vec::new(),
+            class_uses: HashMap::new(),
             macros: HashMap::new(),
             struct_layouts: HashMap::new(),
             layout_read: std::collections::BTreeSet::new(),

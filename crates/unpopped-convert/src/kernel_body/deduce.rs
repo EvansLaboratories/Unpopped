@@ -104,7 +104,7 @@ impl<'s, 't> Walker<'s, 't> {
         let base = name.split('<').next().unwrap_or(name).trim();
         // written arguments name only some parameters: a specialisation of the name could be the one C++ calls, and its
         // arguments cannot be matched against the deduced types alone
-        if !explicit.is_empty() && self.has_specialisation(base) {
+        if (!explicit.is_empty() || !constants.is_empty()) && self.has_specialisation(base) {
             return self.not_yet(
                 call,
                 format!("`{name}` with an explicit specialisation the deduced types could pick"),
@@ -178,9 +178,13 @@ impl<'s, 't> Walker<'s, 't> {
                 continue;
             }
             if !t.is_type {
-                return Ok(None);
+                match self.deduce_value(call, name, t, (params, formals, args))? {
+                    Some((v, ty)) => constants.push((t.name.clone(), v, ty)),
+                    None => return Ok(None),
+                }
+                continue;
             }
-            match self.deduce_one(call, name, &t.name, formals, args)? {
+            match self.deduce_one(call, name, t, (params, formals, args))? {
                 Some(s) => found.push((t.name.clone(), s)),
                 None => return Ok(None),
             }
@@ -238,18 +242,21 @@ impl<'s, 't> Walker<'s, 't> {
         &mut self,
         call: Node<'_>,
         name: &str,
-        param: &str,
-        formals: &[Node<'_>],
-        args: &[Node<'_>],
+        param: &super::templates::TParam,
+        (params, formals, args): super::deduce_instance::Call<'_, '_>,
     ) -> R<Option<String>> {
         let mut spelled: Option<String> = None;
         for (p, &a) in formals.iter().zip(args) {
-            if p.child_by_field_name("type")
-                .is_none_or(|ty| text(ty, self.src) != param)
+            let through_class = self.instance_argument(*p, a, &param.name, params);
+            if through_class.is_none()
+                && p.child_by_field_name("type")
+                    .is_none_or(|ty| text(ty, self.src) != param.name)
             {
                 continue;
             }
-            let s = if is_pointer_param(*p) {
+            let s = if let Some(s) = through_class {
+                s
+            } else if is_pointer_param(*p) {
                 let Some(s) = self.pointee_spelling(a)? else {
                     return Ok(None);
                 };
