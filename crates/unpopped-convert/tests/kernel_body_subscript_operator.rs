@@ -59,13 +59,13 @@ fn an_element_of_a_vector_array_struct_is_read_written_and_accumulated() {
 fn a_method_body_that_is_not_one_element_declines_by_name() {
     let src = "struct V { float d[4]; __device__ float& operator[](int i) { i = 0; return d[i]; } };\n\
                void k(float* out, const float* in) { V v; v[1] = in[0]; out[0] = v[1]; }";
-    let error = format!("{:?}", lift(src).err().expect("declines"));
+    let error = format!("{:?}", lift(src).expect_err("declines"));
     assert!(error.contains("V::operator[]"), "{error}");
 }
 
 #[test]
 fn a_struct_without_the_operator_declines_by_name() {
     let src = "struct V { float d[4]; };\nvoid k(float* out, const float* in) { V v; v[1] = in[0]; out[0] = 1.0f; }";
-    let error = format!("{:?}", lift(src).err().expect("declines"));
+    let error = format!("{:?}", lift(src).expect_err("declines"));
     assert!(error.contains("no `operator[]`"), "{error}");
 }
