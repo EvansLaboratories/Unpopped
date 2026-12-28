@@ -70,6 +70,7 @@ fn written(s: &Stmt) -> Vec<u32> {
         | Stmt::CollectiveTuple { results, .. }
         | Stmt::LaneShuffle { results, .. } => results.clone(),
         Stmt::ReadCounter { result, .. }
+        | Stmt::ActiveMask { result }
         | Stmt::Collective { result, .. }
         | Stmt::MaskedCollective { result, .. }
         | Stmt::MbarTestWait { result, .. } => vec![*result],
