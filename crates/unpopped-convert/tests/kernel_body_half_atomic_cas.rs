@@ -144,6 +144,28 @@ fn max_min_and_mul_on_a_half_element_leave_its_neighbours() {
 }
 
 #[test]
+fn an_indexed_address_reaches_the_same_element_as_pointer_arithmetic() {
+    for (ty, bf16) in [("__half", false), ("__nv_bfloat16", true)] {
+        let m = if bf16 { "BF16" } else { "HALF" };
+        let src = format!(
+            "{MACROS}\n{PRIMARIES}BARACUDA_ATOMIC_{m}_(max, fmaxf(cur_f, val_f))\nvoid k({ty}* out, const {ty}* in) {{ max<{ty}>(&out[1], in[0]); }}"
+        );
+        let k = lift_kernel_launched(&C, &src, "k", LaunchShape::new([1, 1, 1], [1, 1, 1]))
+            .unwrap_or_else(|e| panic!("{ty}: {e:?}"));
+        let (one, two, three) = if bf16 {
+            (0x3f80, 0x4000, 0x4040)
+        } else {
+            (0x3c00, 0x4000, 0x4200)
+        };
+        assert_eq!(
+            run(&k, &[one, two, one], three, bf16),
+            vec![1.0, 3.0, 1.0],
+            "{ty}"
+        );
+    }
+}
+
+#[test]
 fn the_same_on_a_bf16_element() {
     for (op, want) in [("max", 3.0), ("min", 1.0), ("mul", 3.0)] {
         let k = lift(MACROS, "__nv_bfloat16", op).unwrap_or_else(|e| panic!("{op}: {e:?}"));

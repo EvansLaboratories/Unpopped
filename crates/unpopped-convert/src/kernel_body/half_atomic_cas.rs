@@ -91,7 +91,14 @@ impl<'s, 't> Walker<'s, 't> {
                 format!("an atomic helper with {} argument(s)", args.len()),
             );
         };
-        let (place, elem, scope) = self.address_of(address)?;
+        // `&out[1]` on a buffer lifts as an indexed place elsewhere; the loop needs the bytes, so ask for the pointer first
+        let (place, elem, scope) = match self.ptr_expr(address)? {
+            Some(p) => {
+                let (place, elem) = self.pointer_place(&p, None, address)?;
+                (place, elem, Scope::Device)
+            }
+            None => self.address_of(address)?,
+        };
         let Place::Raw {
             buffer,
             byte_offset,
