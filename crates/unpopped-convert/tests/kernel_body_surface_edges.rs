@@ -131,3 +131,17 @@ fn a_floating_point_offset_or_outer_coordinate_declines() {
         assert!(why.contains(want), "{body}: {why}");
     }
 }
+
+#[test]
+fn a_space_before_the_texel_argument_still_names_the_form() {
+    let src = "void k(float v, cudaSurfaceObject_t s) { surf1Dwrite <float>(v, s, 0); }";
+    assert_eq!(run(src, &[1], 1), [2.5]);
+}
+
+#[test]
+fn a_surface_of_more_dimensions_or_another_texel_size_declines() {
+    let why = decline("surf1Dwrite(v, s, 0);", 2);
+    assert!(why.contains("on a surface of 2 dimension(s)"), "{why}");
+    let why = decline("surf2Dwrite(v, s, 1 * sizeof(double), 0);", 2);
+    assert!(why.contains("i * sizeof(T)"), "{why}");
+}
