@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The tangent `unpopped_autodiff::forward` computes through the collectives whose result is linear in the contributed
-//! values (sum reduce, sum scan, broadcast, shuffle) must match a central difference of the original, both run by the
-//! oracle on a block of two threads. A collective that is not linear is refused by name.
+//! values (sum reduce, sum scan, broadcast, shuffle), and through the product reduction and the maximum and minimum folds, must match a central difference of the original, both run by the
+//! oracle on a block of two threads. A sort has its own tests (`forward_sort.rs`).
 
 use unpopped::exec::{ExecId, LaunchShape, Scope};
 use unpopped::ir::{ReduceOp, ScalarExpr as E, UnaryOp};
@@ -11,7 +11,7 @@ use unpopped::kernel::{
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
 use unpopped::oracle::kernel_launch::run_launch;
-use unpopped_autodiff::{AutodiffError, forward};
+use unpopped_autodiff::forward;
 use unpopped_vocab::ElementKind as K;
 
 const STEP: f64 = 1e-6;
@@ -149,13 +149,6 @@ fn the_tangent_of_a_shuffle_matches_a_difference() {
     assert_tangent_matches(&kernel(swap));
 }
 
-fn refusal(kind: CollectiveKind) -> String {
-    match forward(&kernel(kind), &[0, 1]) {
-        Err(AutodiffError::Unsupported(what)) => what,
-        other => panic!("not refused: {other:?}"),
-    }
-}
-
 #[test]
 fn the_tangent_of_a_maximum_reduction_matches_a_difference() {
     // lane 1 holds the maximum here
@@ -194,17 +187,92 @@ fn a_tie_takes_the_tangent_of_the_first_lane() {
 }
 
 #[test]
-fn a_maximum_scan_is_refused_by_name() {
-    let scan = CollectiveKind::Scan {
-        op: ReduceOp::Max,
-        exclusive: false,
+fn the_tangent_of_a_product_reduction_matches_a_difference() {
+    assert_tangent_matches(&kernel(CollectiveKind::Reduce(ReduceOp::Prod)));
+}
+
+/// With one contribution zero the product rule leaves that lane's tangent times the other lane's value; with both zero the
+/// tangent is zero. `sin x * x` is zero at `x = 0` with a zero slope, so the contribution here is `x` itself.
+#[test]
+fn a_product_with_zero_lanes_takes_no_quotient() {
+    let mut k = kernel(CollectiveKind::Reduce(ReduceOp::Prod));
+    k.body.0[1] = Stmt::Let {
+        local: 1,
+        init: E::Local(0),
     };
-    let what = refusal(scan);
-    assert!(what.contains("Scan") && what.contains("Max"), "{what}");
+    let d = forward(&k, &[0, 1]).expect("differentiable");
+    for (at_x, want) in [
+        ([0.0, 1.7], DIRECTION[0] * 1.7),
+        ([0.8, 0.0], DIRECTION[1] * 0.8),
+        ([0.0, 0.0], 0.0),
+    ] {
+        let got = after(&[&at_x, &[0.0; 2], &DIRECTION, &[0.0; 2]], |args| {
+            run_launch(&d, args).expect("the derivative runs");
+        });
+        assert_eq!(got[3], vec![want; 2], "at {at_x:?}");
+    }
+}
+
+fn scan(op: ReduceOp, exclusive: bool) -> CollectiveKind {
+    CollectiveKind::Scan { op, exclusive }
+}
+
+/// Both orders of the inputs, so that each lane is the winner in one of them.
+#[test]
+fn the_tangent_of_a_maximum_or_minimum_scan_matches_a_difference() {
+    for op in [ReduceOp::Max, ReduceOp::Min] {
+        for at_x in [X, [X[1], X[0]]] {
+            assert_tangent_matches_at(&kernel(scan(op, false)), at_x);
+        }
+    }
+}
+
+/// An exclusive scan hands lane 0 the identity, a constant, and lane 1 lane 0's contribution.
+#[test]
+fn the_tangent_of_an_exclusive_extreme_scan_is_the_previous_winners() {
+    for op in [ReduceOp::Max, ReduceOp::Min] {
+        let d = forward(&kernel(scan(op, true)), &[0, 1]).expect("differentiable");
+        let got = after(&[&X, &[0.0; 2], &DIRECTION, &[0.0; 2]], |args| {
+            run_launch(&d, args).expect("the derivative runs");
+        });
+        assert_eq!(got[3], vec![0.0, slope(X[0]) * DIRECTION[0]], "{op:?}");
+    }
 }
 
 #[test]
-fn a_product_reduction_is_refused_by_name() {
-    let what = refusal(CollectiveKind::Reduce(ReduceOp::Prod));
-    assert!(what.contains("Reduce(Prod)"), "{what}");
+fn a_tie_in_a_scan_keeps_the_first_lanes_tangent() {
+    let tie = [1.2, 1.2];
+    for op in [ReduceOp::Max, ReduceOp::Min] {
+        let d = forward(&kernel(scan(op, false)), &[0, 1]).expect("differentiable");
+        let got = after(&[&tie, &[0.0; 2], &DIRECTION, &[0.0; 2]], |args| {
+            run_launch(&d, args).expect("the derivative runs");
+        });
+        assert_eq!(got[3], vec![slope(tie[0]) * DIRECTION[0]; 2], "{op:?}");
+    }
+}
+
+#[test]
+fn the_tangent_of_a_product_scan_matches_a_difference() {
+    assert_tangent_matches(&kernel(scan(ReduceOp::Prod, false)));
+}
+
+/// Lane 0 receives the identity, a constant, and lane 1 lane 0's contribution.
+#[test]
+fn the_tangent_of_an_exclusive_product_scan_is_the_previous_lanes() {
+    let d = forward(&kernel(scan(ReduceOp::Prod, true)), &[0, 1]).expect("differentiable");
+    let got = after(&[&X, &[0.0; 2], &DIRECTION, &[0.0; 2]], |args| {
+        run_launch(&d, args).expect("the derivative runs");
+    });
+    assert_eq!(got[3], vec![0.0, slope(X[0]) * DIRECTION[0]]);
+}
+
+/// A NaN contribution makes the scan NaN from that lane on, and those lanes' tangents are zero, as the reduction's is.
+#[test]
+fn a_nan_lane_has_a_zero_scan_tangent() {
+    let d = forward(&kernel(scan(ReduceOp::Max, false)), &[0, 1]).expect("differentiable");
+    let at_x = [0.8, f64::NAN];
+    let got = after(&[&at_x, &[0.0; 2], &DIRECTION, &[0.0; 2]], |args| {
+        run_launch(&d, args).expect("the derivative runs");
+    });
+    assert_eq!(got[3], vec![slope(at_x[0]) * DIRECTION[0], 0.0]);
 }

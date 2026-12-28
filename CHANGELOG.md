@@ -15,6 +15,26 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.168.6` — test
+
+Conformance round 62: a mutation pass over file-scope constants, `sizeof`, constant sizes, null checks and dynamic shared memory in `globals.rs` (U19). New `kernel_body_globals_edges.rs` pins them against C's rules.
+
+Conformance round 63: a mutation pass over the 1-bit `mma.sync.aligned` lift in `asm_mma.rs` (U19). New `kernel_body_asm_mma_edges.rs` pins the register constraints, the operand counts, that `C` comes from its own registers and the `m8n8k128` atom.
+
+---
+
+## `0.168.5` — feat: autodiff through product scans, sorts, user combines, broadcasts and shuffles (U54)
+
+`unpopped_autodiff::forward` differentiates product scans and a `Block` sort, and keeps collectives with an integer
+result; `forward_module` differentiates `ReduceWith` and `ScanWith` over a `Block`. `reverse` differentiates a
+`Broadcast` and a `Block` `Shuffle` whose lane operand is a `U32` that reads no local.
+
+`unpopped_autodiff::forward` now differentiates a `Prod` reduction and the `Max` and `Min` scans, inclusive and
+exclusive, over a `Subgroup` or `Block`. A scan tie keeps the first lane, as the reduction does; a NaN extreme has a zero
+tangent. A product takes no division by a zero lane.
+
+---
+
 ## `0.168.4` — refactor: smaller lift, checker and dependent-launch functions (U39 slice BK)
 
 Four functions are split into smaller private ones: `lift_elementwise`, the kernel lift's contraction check, the call
