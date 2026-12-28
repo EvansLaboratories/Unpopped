@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.170.2` — refactor: smaller optimizer cost table (U39 slice AY)
+
+The optimizer cost function hands its binary and unary cases to two functions, each an exhaustive match over its op enum. Every cost is unchanged.
+
+---
+
 ## `0.170.1` — feat
 
 The plan gate admits a `View::Reshape` that changes rank when its producer is dense (a `Contig` operand with no broadcast and no reversed axis), on `Elementwise` and `Contraction`; `view_to_layout` answers it for dense producer strides. Every other producer is still refused by name. (ROADMAP U124)
