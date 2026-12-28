@@ -50,11 +50,9 @@ fn map(dst: u32, args: &[u32], value: ScalarExpr) -> Stmt {
     }
 }
 
-/// Two threads over `m = 0..8`: thread `t` holds elements `t, t + 2, ..` (tile 0). `fragment` (tile 1) takes a copy, then
-/// `mid` runs, then thread `t` writes `out[4 t + i] = m[t + 2 i]`.
-fn kernel(tiles: Vec<TileDecl>, mid: Vec<Stmt>) -> KernelFn {
-    let at = |index| Place::Alloc { alloc: 0, index };
-    let mut body = vec![
+/// Fill `m` with `0..8`, two threads, and cut thread `t`'s share `t, t + 2, ..` as tile 0.
+fn fill_and_bind() -> Vec<Stmt> {
+    vec![
         Stmt::For {
             local: 0,
             start: tid(),
@@ -62,7 +60,10 @@ fn kernel(tiles: Vec<TileDecl>, mid: Vec<Stmt>) -> KernelFn {
             step: c(2),
             unroll: Unroll::None,
             body: Block(vec![Stmt::Store {
-                place: at(ScalarExpr::Local(0)),
+                place: Place::Alloc {
+                    alloc: 0,
+                    index: ScalarExpr::Local(0),
+                },
                 value: ScalarExpr::Local(0),
             }]),
         },
@@ -74,25 +75,39 @@ fn kernel(tiles: Vec<TileDecl>, mid: Vec<Stmt>) -> KernelFn {
                 origin: tid(),
             },
         },
-    ];
+    ]
+}
+
+/// Thread `t` writes `out[4 t + i] = share[i]`.
+fn read_back() -> Vec<Stmt> {
+    (0..4)
+        .flat_map(|i| {
+            let local = 1 + i as u32;
+            vec![
+                Stmt::Load {
+                    local,
+                    place: Place::Tile {
+                        tile: 0,
+                        index: c(i),
+                    },
+                },
+                Stmt::Store {
+                    place: Place::Logical {
+                        buffer: 0,
+                        coords: vec![add(mul(tid(), c(4)), c(i))],
+                    },
+                    value: ScalarExpr::Local(local),
+                },
+            ]
+        })
+        .collect()
+}
+
+/// `fill_and_bind`, `mid`, `read_back`.
+fn kernel(tiles: Vec<TileDecl>, mid: Vec<Stmt>) -> KernelFn {
+    let mut body = fill_and_bind();
     body.extend(mid);
-    for i in 0..4 {
-        let local = 1 + i as u32;
-        body.push(Stmt::Load {
-            local,
-            place: Place::Tile {
-                tile: 0,
-                index: c(i),
-            },
-        });
-        body.push(Stmt::Store {
-            place: Place::Logical {
-                buffer: 0,
-                coords: vec![add(mul(tid(), c(4)), c(i))],
-            },
-            value: ScalarExpr::Local(local),
-        });
-    }
+    body.extend(read_back());
     let mut k = KernelFn::new(
         "fragment",
         I32,
