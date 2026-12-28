@@ -318,3 +318,34 @@ fn explicit_specialisations_do_not_hide_the_primary_template_and_an_exact_one_wi
     // the primary for `float`, the specialisation for `double`
     assert_eq!(run(&k, 2, vec![f32s(&[2.5])]).unwrap(), vec![2.5, 100.0]);
 }
+
+// ---- comments inside template parameter and argument lists ----
+
+#[test]
+fn a_comment_in_a_parameter_list_is_not_a_parameter() {
+    // one parameter per line, each with a trailing comment, the last one after its default
+    let src = "template <typename T, // the element\n  const int N, // a count\n  /* scale */ int S = -1 // a default\n>\nvoid k(float* out) { out[0] = (float)(T)N; out[1] = (float)S; }";
+    let k = lift(src, &ctx().with_type("T", "float").with_const("N", 3)).unwrap();
+    assert_eq!(run(&k, 2, vec![]).unwrap(), vec![3.0, -1.0]);
+}
+
+#[test]
+fn a_comment_in_an_argument_list_is_not_an_argument() {
+    let src = format!(
+        "{SCALE}template <typename T, int N>\nvoid k(float* out, const float* in) {{\n  out[0] = scale<T, // the element\n    N /* the factor */\n  >(in[0]);\n}}"
+    );
+    let c = ctx().with_type("T", "float").with_const("N", 3);
+    assert_eq!(run1(&src, &c, 1), vec![7.5]);
+}
+
+#[test]
+fn a_comment_in_a_specialisation_argument_list_still_selects_it() {
+    let src = "template <typename T>\nT pick(T x) { return x; }\ntemplate <>\nfloat pick<float /* single */>(float x) { return x * 4.0f; }\nvoid k(float* out, const float* in) { out[0] = pick</* at the call */ float>(in[0]); }";
+    assert_eq!(run1(src, &ctx(), 1), vec![10.0]);
+}
+
+#[test]
+fn a_comment_in_a_class_template_argument_list_is_not_an_argument() {
+    let src = "template <typename T>\nstruct Two { static T of(T x) { return x + x; } };\nvoid k(float* out, const float* in) { out[0] = Two<float /* element */>::of(in[0]); }";
+    assert_eq!(run1(src, &ctx(), 1), vec![5.0]);
+}

@@ -88,6 +88,14 @@ pub(super) fn params_of<'t>(func: Node<'t>, src: &str) -> Res<Option<(Node<'t>, 
     params_of_decl(decl, src)
 }
 
+/// The entries of a template parameter or argument list: a comment inside it is a named node, and is not an entry.
+pub(super) fn list_entries(list: Node<'_>) -> Vec<Node<'_>> {
+    let mut c = list.walk();
+    list.named_children(&mut c)
+        .filter(|n| n.kind() != "comment")
+        .collect()
+}
+
 /// The `template<...>` parameters of the template declaration `decl`.
 pub(super) fn params_of_decl<'t>(
     decl: Node<'t>,
@@ -97,8 +105,7 @@ pub(super) fn params_of_decl<'t>(
         return Ok(None);
     };
     let mut out = Vec::new();
-    let mut c = list.walk();
-    for p in list.named_children(&mut c) {
+    for p in list_entries(list) {
         match template_param(decl, p, src)? {
             Some(t) => out.push(t),
             None => return decline("an unnamed template parameter".to_string()),
@@ -433,10 +440,9 @@ fn written_arguments(
         &HashMap<String, Vec<ClassTemplate<'_>>>,
     ),
 ) -> Vec<String> {
-    let mut c = args.walk();
     // an argument that names a `using Acc = ...;` of the enclosing function is that type (`welford_sqrt<Acc>`)
-    let given: Vec<String> = args
-        .named_children(&mut c)
+    let given: Vec<String> = list_entries(args)
+        .into_iter()
         .map(|a| {
             let written = text(a, src).trim().to_string();
             local_alias_arg(call, &written, src, class).unwrap_or(written)
