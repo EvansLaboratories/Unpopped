@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.175.10` — test
+
+Conformance round 80: a mutation pass over expressions in `expressions.rs` (U19). New `kernel_body_expressions_edges.rs` pins null checks, decided `&&` and `||`, remainders, narrow and wide promotions, arms that read memory and braced scalars.
+
+---
+
 ## `0.175.9` — member function templates in the converter
 
 `unpopped-convert` inlines member function templates (`v.cast_load<float>(p)`, `v.template f<3>(x)`, `v.f<3>(x)`, and deduced
