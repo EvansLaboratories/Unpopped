@@ -357,10 +357,12 @@ impl<'s, 't> Walker<'s, 't> {
     }
 
     /// `T name[N] = { e0, e1, ... };`: the elements stored in order, the rest zero (C zero-fills a short brace list). A `__shared__`
-    /// array has no initialiser, a nested brace or a designator declines (an element is an ordinary expression).
+    /// array has no initialiser, a nested brace or a designator declines (an element is an ordinary expression). An element of
+    /// a vector array is a vector value, stored lane by lane.
     fn array_initialiser(
         &mut self,
         (alloc, ty, count): (u32, E, u32),
+        lanes: u8,
         list: Node<'_>,
         space: MemorySpace,
         out: &mut Vec<Stmt>,
@@ -376,33 +378,41 @@ impl<'s, 't> Walker<'s, 't> {
             .named_children(&mut c)
             .filter(|e| e.kind() != "comment")
             .collect();
-        if els.len() > count as usize {
+        // `count` is in scalars; a vector array has `lanes` of them to an element
+        let elements = count / u32::from(lanes);
+        if els.len() > elements as usize {
             return self.not_yet(
                 list,
                 format!(
-                    "{} initialisers for an array of {count} elements",
+                    "{} initialisers for an array of {elements} elements",
                     els.len()
                 ),
             );
         }
-        if els.len() < count as usize {
+        if els.len() < elements as usize {
             self.zero_fill(alloc, ty, count, list, out)?;
         }
         for (i, el) in els.into_iter().enumerate() {
-            let (v, vt) = self.expr(el)?;
-            let boolean = self.bools.allocs.contains(&alloc);
-            let value = self.convert_c(v, (vt, ty), boolean, el)?;
+            let values = if lanes > 1 {
+                self.vector_value(el, (ty, lanes))?
+            } else {
+                let (v, vt) = self.expr(el)?;
+                let boolean = self.bools.allocs.contains(&alloc);
+                vec![self.convert_c(v, (vt, ty), boolean, el)?]
+            };
             self.flush(out);
-            out.push(Stmt::Store {
-                place: Place::Alloc {
-                    alloc,
-                    index: ScalarExpr::ConstInt(
-                        i128::from(i64::try_from(i).unwrap_or(i64::MAX)),
-                        E::I32,
-                    ),
-                },
-                value,
-            });
+            let first = i64::try_from(i)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(i64::from(lanes));
+            for (k, value) in (0..).zip(values) {
+                out.push(Stmt::Store {
+                    place: Place::Alloc {
+                        alloc,
+                        index: ScalarExpr::ConstInt(i128::from(first.saturating_add(k)), E::I32),
+                    },
+                    value,
+                });
+            }
         }
         Ok(())
     }
@@ -435,7 +445,7 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(())
     }
 
-    /// The element count of an array declarator, refusing a vector array with more than one dimension or an initialiser, an
+    /// The element count of an array declarator, refusing a vector array with more than one dimension, an
     /// initialiser on a multi-dimensional array, and a name that is not an identifier.
     fn array_extent(
         &mut self,
@@ -451,11 +461,8 @@ impl<'s, 't> Walker<'s, 't> {
         else {
             return self.not_yet(d, format!("{what} with more than u32::MAX elements"));
         };
-        if lanes > 1 && (dims.len() > 1 || has_init) {
-            return self.not_yet(
-                d,
-                format!("{what} of vectors with more than one dimension or an initialiser"),
-            );
+        if lanes > 1 && dims.len() > 1 {
+            return self.not_yet(d, format!("{what} of vectors with more than one dimension"));
         }
         if dims.len() > 1 && has_init {
             return self.not_yet(
@@ -511,7 +518,7 @@ impl<'s, 't> Walker<'s, 't> {
             .expect("a scope is open")
             .insert(name, sym);
         if let Some(list) = init {
-            self.array_initialiser((index, ty, count), list, space, out)?;
+            self.array_initialiser((index, ty, count), lanes, list, space, out)?;
         }
         Ok(())
     }
