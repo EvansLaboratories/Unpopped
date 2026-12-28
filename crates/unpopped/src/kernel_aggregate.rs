@@ -31,13 +31,27 @@ impl KernelFn {
         let fields = block(&mut body, &mut locals);
         // view elements after aggregates, so that a view loaded inside a rewritten statement is seen
         let views = crate::kernel_view::resolve(&mut body, &self.views);
-        if !fields && !views {
+        let mut decls = locals.decls;
+        // tile values after views. A malformed one is left in place for the checker to refuse.
+        let (mut tiled, mut allocs) = (body.clone(), self.allocs.clone());
+        let mut with_tiles = decls.clone();
+        let tiles = matches!(
+            crate::kernel_tile_value::lower(self, &mut tiled, &mut with_tiles, &mut allocs),
+            Ok(true)
+        );
+        if tiles {
+            body = tiled;
+            decls = with_tiles;
+        }
+        if !fields && !views && !tiles {
             return Cow::Borrowed(self);
         }
-        let decls = locals.decls;
         let mut out = self.clone();
         out.body = body;
         out.locals = decls;
+        if tiles {
+            out.allocs = allocs;
+        }
         Cow::Owned(out)
     }
 

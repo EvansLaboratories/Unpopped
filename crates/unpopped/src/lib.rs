@@ -91,6 +91,7 @@ mod kernel_lanes;
 pub mod kernel_lift;
 mod kernel_module;
 pub mod kernel_tile;
+pub mod kernel_tile_value;
 mod kernel_uniform;
 pub mod kernel_view;
 pub mod kisc;

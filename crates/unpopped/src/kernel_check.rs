@@ -117,6 +117,11 @@ pub(crate) fn check_kernel_with(
     externs: Vec<ExternSig>,
     entry: bool,
 ) -> Result<(), KernelError> {
+    // the tile statements are gone from the resolved kernel, so their faults are found first
+    let (mut body, mut locals, mut allocs) = (k.body.clone(), k.locals.clone(), k.allocs.clone());
+    crate::kernel_tile::check_tiles(k).map_err(KernelError::TileDecl)?;
+    crate::kernel_tile_value::lower(k, &mut body, &mut locals, &mut allocs)
+        .map_err(KernelError::TileValue)?;
     let resolved = k.resolve_aggregates();
     let k = &*resolved;
     check_launch(k)?;
@@ -142,7 +147,6 @@ pub(crate) fn check_kernel_with(
     };
     declare_params(k, &mut sc, entry)?;
     check_allocs(k)?;
-    crate::kernel_tile::check_tiles(k).map_err(KernelError::TileDecl)?;
     check_spec_consts(k)?;
     check_restrict(k)?;
     check_groups(k)?;
@@ -1290,6 +1294,12 @@ fn check_stmt(
         Stmt::MulticastLoadReduce { .. } => check_multicast_load_reduce(k, st, sc, declared_here)?,
         Stmt::Assign { local, value } => check_assign(k, *local, value, sc)?,
         // a well-formed one was rewritten away by `resolve_aggregates` before this walk
+        // lowered before this walk, or refused by `kernel_tile_value::lower`
+        Stmt::TileBind { tile, .. } => {
+            return Err(KernelError::TileValue(
+                crate::kernel_tile_value::TileValueError::NotBound { tile: *tile },
+            ));
+        }
         Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } => {
             return Err(KernelError::AggregateStatement {
                 why: "no such group, or not an aggregate with one leaf per local of it",
@@ -1695,7 +1705,9 @@ fn check_load_elem(k: &KernelFn, place: &Place, sc: &Scope) -> Result<ElementKin
             Place::Alloc { alloc, .. }
             | Place::AllocRaw { alloc, .. }
             | Place::ClusterPeer { alloc, .. } => KernelError::BadPlace { buffer: *alloc },
-            Place::View { view, .. } => KernelError::BadPlace { buffer: *view },
+            Place::View { view, .. } | Place::Tile { tile: view, .. } => {
+                KernelError::BadPlace { buffer: *view }
+            }
             Place::Ptr { local, .. } | Place::PtrBytes { local, .. } => KernelError::Pointer {
                 local: *local,
                 why: "a Load through a pointer that may name a write-only base",
@@ -1819,7 +1831,9 @@ fn check_store(
             Place::Alloc { alloc, .. }
             | Place::AllocRaw { alloc, .. }
             | Place::ClusterPeer { alloc, .. } => KernelError::WriteToConstant { alloc: *alloc },
-            Place::View { view, .. } => KernelError::BadPlace { buffer: *view },
+            Place::View { view, .. } | Place::Tile { tile: view, .. } => {
+                KernelError::BadPlace { buffer: *view }
+            }
             Place::Ptr { local, .. } | Place::PtrBytes { local, .. } => KernelError::Pointer {
                 local: *local,
                 why: "a Store through a pointer that may name a read-only base",
@@ -2356,6 +2370,11 @@ fn check_place_raw_ok(
                 });
             }
             (buffer, coords, None)
+        }
+        Place::Tile { .. } => {
+            return Err(KernelError::TypeMismatch {
+                what: "a Tile place is an element of a tile value, in a Load or a Store only",
+            });
         }
         Place::View { .. } => {
             return Err(KernelError::TypeMismatch {

@@ -502,6 +502,14 @@ pub enum Place {
         #[serde(with = "crate::text::ek")]
         elem: ElementKind,
     },
+    /// Element `index` (an `I32`) of the tile value `tile` ([`KernelFn::tiles`], [`crate::kernel_tile_value`]): rewritten into
+    /// its allocation element before the kernel is checked or run. A `Load` or a `Store` only.
+    Tile {
+        /// Index into [`KernelFn::tiles`].
+        tile: u32,
+        /// The element of the tile.
+        index: ScalarExpr,
+    },
     /// Element `index` (an `I32`) of the view `view` ([`KernelFn::views`]): rewritten into its allocation element
     /// before the kernel is checked or run. A `Load` or a `Store` only. See [`crate::kernel_view`].
     View {
@@ -3624,6 +3632,15 @@ pub enum Stmt {
         /// The local this statement declares.
         result: u32,
     },
+    /// Bind the tile value `tile` ([`KernelFn::tiles`]) to an allocation or to a slice, tile, partition or recast of another
+    /// tile ([`crate::kernel_tile_value`]). One bind per tile. Lowered by [`KernelFn::resolve_aggregates`], so the checker and
+    /// the interpreter never see it.
+    TileBind {
+        /// Index into [`KernelFn::tiles`].
+        tile: u32,
+        /// What it is bound to.
+        from: crate::kernel_tile_value::TileFrom,
+    },
 }
 
 /// The device stream a [`Stmt::LaunchGrid`] uses (CUDA Programming Guide v13.5, sections 4.21.2.4 and 5.7.4.8).
@@ -5086,6 +5103,8 @@ pub enum KernelError {
     Schedule(ScheduleError),
     /// A tile declaration in [`KernelFn::tiles`] is not well formed: the first violation `check_tiles` found.
     TileDecl(crate::kernel_tile::TileError),
+    /// A tile value is not well formed ([`crate::kernel_tile_value`]).
+    TileValue(crate::kernel_tile_value::TileValueError),
     /// A specialization constant that names no scalar parameter, names one twice, or whose default is not of the parameter's
     /// kind (an integer default for a floating parameter, a float for an integer, or an integer outside the type's range).
     BadSpecConst {

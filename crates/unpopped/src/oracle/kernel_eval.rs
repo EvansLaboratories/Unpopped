@@ -658,6 +658,7 @@ impl<'a> Machine<'a> {
                 return Err(KernelTrap::Unsupported(MASKED_COLLECTIVE_REFUSAL));
             }
             Stmt::LetGroup { .. }
+            | Stmt::TileBind { .. }
             | Stmt::AssignGroup { .. }
             | Stmt::StoreAggregate { .. }
             | Stmt::LoadGroup { .. }

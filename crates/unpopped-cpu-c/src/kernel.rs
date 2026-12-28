@@ -291,6 +291,9 @@ impl Emitter<'_> {
             Stmt::Break | Stmt::Continue => self.escape(matches!(s, Stmt::Break))?,
             Stmt::Return => self.ret()?,
             Stmt::Trap => self.line("return 3;"),
+            Stmt::TileBind { .. } => {
+                return Err(refuse("a tile value: call KernelFn::resolve_aggregates first"));
+            }
             Stmt::LetGroup { .. }
             | Stmt::AssignGroup { .. }
             | Stmt::StoreAggregate { .. }

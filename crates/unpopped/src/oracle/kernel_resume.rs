@@ -434,6 +434,7 @@ impl<'a> Machine<'a> {
                 ..
             } => return self.named_barrier(*id, *count, false),
             Stmt::LetGroup { .. }
+            | Stmt::TileBind { .. }
             | Stmt::AssignGroup { .. }
             | Stmt::StoreAggregate { .. }
             | Stmt::LoadGroup { .. }
