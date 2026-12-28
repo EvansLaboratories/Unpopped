@@ -121,8 +121,21 @@ impl<'s, 't> Walker<'s, 't> {
         this: Option<&Rc<StructInst>>,
         out: &mut Vec<Stmt>,
     ) -> R<HashMap<String, Sym>> {
-        let plist = callee_params(func);
         let args = self.call_args(call);
+        self.bind_params((call, args), func, name, this, out)
+    }
+
+    /// As [`Self::bind_call_params`] with the arguments already in hand (`v[i]` has them in its brackets); `call` is where a
+    /// decline points.
+    pub(super) fn bind_params(
+        &mut self,
+        (call, args): (Node<'_>, Vec<Node<'_>>),
+        func: Node<'t>,
+        name: &str,
+        this: Option<&Rc<StructInst>>,
+        out: &mut Vec<Stmt>,
+    ) -> R<HashMap<String, Sym>> {
+        let plist = callee_params(func);
         // a comment among the parameters (`float /*unused*/`) is not one
         let params: Vec<_> = plist
             .map(|pl| {

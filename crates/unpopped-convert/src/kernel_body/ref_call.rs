@@ -47,6 +47,47 @@ impl<'s, 't> Walker<'s, 't> {
         self.store_value(target?, call, op, (ScalarExpr::Local(local), ty), out)
     }
 
+    /// `obj[i]` where `obj` is a struct with an `operator[]` of one `return <element>;`: the place of that element, for a read,
+    /// a write or a compound assignment alike.
+    pub(super) fn struct_subscript_place(
+        &mut self,
+        n: Node<'_>,
+        inst: &Rc<StructInst>,
+        indices: Node<'_>,
+    ) -> R<(Place, E)> {
+        let name = format!("{}::operator[]", inst.sname);
+        let Some(&func) = self
+            .methods
+            .get(&inst.sname)
+            .and_then(|m| m.get("operator[]"))
+        else {
+            return self.not_yet(
+                n,
+                format!("an index of `{}`, which has no `operator[]`", inst.sname),
+            );
+        };
+        let Some(returned) = self.single_returned_place(func) else {
+            return self.not_yet(
+                n,
+                format!("an index through `{name}`, whose body is not one `return <element>;`"),
+            );
+        };
+        if self.inline_stack.len() >= MAX_DEPTH || self.inline_stack.contains(&name) {
+            return self.not_yet(n, format!("a recursive call to `{name}`"));
+        }
+        let mut c = indices.walk();
+        let args: Vec<_> = indices.named_children(&mut c).collect();
+        let mut copies = Vec::new();
+        let bound = self.bind_params((n, args), func, &name, Some(inst), &mut copies)?;
+        self.hoisted.append(&mut copies);
+        self.inline_stack.push(name);
+        let caller = std::mem::replace(&mut self.scopes, vec![bound]);
+        let target = self.element_place(returned);
+        self.scopes = caller;
+        self.inline_stack.pop();
+        target
+    }
+
     /// The function a call to `callee` runs: the `operator()` of a struct instance, or a function this source defines.
     fn reference_callee(
         &mut self,

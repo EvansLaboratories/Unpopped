@@ -59,6 +59,15 @@ Mojo 44 (`float8_e3m4` compute), one line per part (2026-12-28). `F8E3M4` is the
 | finite-only read and write | `kernel_e3m4_recipes.rs::mojo_44_every_finite_only_code_reads_as_its_value_and_writes_back` | the exponent bias |
 | finite-only arithmetic | `kernel_e3m4_recipes.rs::mojo_44_finite_only_arithmetic_rounds_ties_to_even_and_saturates` | `x * x + x` |
 
+ThunderKittens 20 (complex MMA), 2026-12-28:
+
+| Part | Test | Mutant (asserted to give a different result) |
+|---|---|---|
+| complex multiply over two real tiles | `kernel_tile_complex_mma.rs::four_real_mmas_give_the_complex_product` | `A`'s imaginary tile not negated |
+
+Pointing the test's main assertion at the mutant makes it fail. The warpgroup complex forms are the same four chains over
+`Stmt::Wgmma` (`docs/design-complex-mma.md`) and have no test.
+
 ## Closed by tile values (2026-12-28)
 
 `TileDecl` / `Stmt::TileBind` / `Stmt::TileMap` (`docs/design-tile-values.md`). Each mutant is asserted to give a different result.

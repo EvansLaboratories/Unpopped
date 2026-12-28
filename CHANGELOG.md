@@ -15,6 +15,32 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.175.6` — union table recounted; complex-MMA row closed by its recipe
+
+The seven-survey union table is re-measured (`docs/ir-union-rescore.md`, seventh measurement): 445 Yes, 30 Partial and 2 No
+over 477 applicable rows, with each row that moved since the sixth measurement named. ThunderKittens 20 (complex MMA)
+closes on the recipe in `tests/kernel_tile_complex_mma.rs`. Documentation only.
+
+---
+
+## `0.175.5` — `unpopped-convert` lifts `v[i]` through a struct's `operator[]`
+
+A method of one `return <element>;` names the element, for a read, a write and a compound assignment (`kernel_body_subscript_operator.rs`); any other body declines by name. ROADMAP rows U9 (kernel-layer scope complete), U38b and U48 (built) say what is on `main`.
+
+---
+
+## `0.175.4` — test
+
+Conformance round 78: a mutation pass over local declarations in `declarations.rs` (U19). New `kernel_body_declarations_edges.rs` pins declined storage classes, a `__shared__ bool`, a word address in a signed variable and brace lists with comments or nothing in them.
+
+---
+
+## `0.175.3` — docs: recipe-closure scoring note on the 2026-12-13 re-score
+
+`docs/ir-union-evidence/rescore-2026-12-13.md` now points at `recipe-closures-2026-12-27.md` for the rows that list closes. Documentation only.
+
+---
+
 ## `0.175.2` — AMD matrix atoms (`mfma`, `wmma`) as `MmaAtom` data
 
 `MmaAtom::amd` and `MmaAtom::amd_int` (module `mma_amd`) build the dense `v_mfma_*` (CDNA 1-3) and `v_wmma_*`
