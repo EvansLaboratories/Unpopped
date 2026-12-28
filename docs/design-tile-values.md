@@ -25,7 +25,7 @@ A fragment is a tile value in `Private` memory, or any tile. `Stmt::TileMap { ds
 ## Limits
 
 - Tiling and partitioning are exact: a tiler that does not divide its mode is refused. No statement or lowering carries a bounds guard, and no thread is idled.
-- No transpose of a value, no matrix multiply over tile values, and no `TiledMma` or `TiledCopy` object.
+- No transpose of a value and no matrix multiply over tile values.
 - `coord` and `thread` are linear numbers, the first mode's fastest, and are not range-checked: an element outside the allocation traps in the interpreter, one inside the allocation but outside the tile does not.
 - `Recast` widens only a tile whose origin is a constant; a tile bound by a statement has a run-time origin, so it narrows.
 - A tile is bound in the block of its uses or an enclosing one.
