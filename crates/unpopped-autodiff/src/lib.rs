@@ -14,6 +14,7 @@ mod loops;
 mod memory;
 mod phases;
 mod reverse;
+mod reverse_lanes;
 
 pub use calls::{forward_module, forward_module_with};
 pub use custom::CustomDerivative;

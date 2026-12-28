@@ -7,7 +7,7 @@
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{ReduceOp, ScalarExpr as E, UnaryOp};
 use unpopped::kernel::{
-    Block, BufferRole, CollectiveKind, KernelFn, LocalDecl, Param, Place, Stmt,
+    Block, BufferRole, CollectiveKind, KernelFn, LocalDecl, Param, Place, ShuffleMode, Stmt,
 };
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
@@ -184,15 +184,6 @@ fn a_maximum_reduction_is_refused_by_name() {
 }
 
 #[test]
-fn a_broadcast_is_refused_by_name() {
-    let broadcast = CollectiveKind::Broadcast {
-        lane: E::ConstInt(1, K::U32),
-    };
-    let what = refusal(&kernel(broadcast));
-    assert!(what.contains("Broadcast"), "{what}");
-}
-
-#[test]
 fn a_collective_in_a_kernel_with_a_float_shared_allocation_is_refused_by_name() {
     let mut k = kernel(CollectiveKind::Reduce(ReduceOp::Sum));
     k.allocs.push(AllocDecl::new(
@@ -234,4 +225,41 @@ fn a_result_assigned_twice_is_refused_by_name() {
     );
     let what = refusal(&k);
     assert!(what.contains("more than once"), "{what}");
+}
+
+fn lane(i: i128) -> E {
+    E::ConstInt(i, K::U32)
+}
+
+#[test]
+fn the_gradient_of_a_broadcast_matches_differences() {
+    for from in [0, 2] {
+        assert_matches_differences(CollectiveKind::Broadcast { lane: lane(from) });
+    }
+}
+
+/// Every mode, with operands that leave some lanes reading their own value (`Up`, `Down`, `Xor` past the end) and one
+/// that two lanes read alike (`Idx` of a constant), so the adjoints of several lanes add up in one.
+#[test]
+fn the_gradient_of_a_shuffle_matches_differences() {
+    let next = E::Add(Box::new(me()), Box::new(lane(1)));
+    for (mode, operand) in [
+        (ShuffleMode::Idx, next),
+        (ShuffleMode::Idx, lane(1)),
+        (ShuffleMode::Up, lane(1)),
+        (ShuffleMode::Down, lane(3)),
+        (ShuffleMode::Xor, lane(1)),
+        (ShuffleMode::Xor, lane(5)),
+    ] {
+        assert_matches_differences(CollectiveKind::Shuffle { mode, operand });
+    }
+}
+
+#[test]
+fn a_lane_operand_that_reads_a_local_is_refused_by_name() {
+    let kind = CollectiveKind::Broadcast { lane: E::Local(1) };
+    match reverse(&kernel(kind), &[0, 1, 2]) {
+        Err(e) => assert!(format!("{e}").contains("lane operand"), "{e}"),
+        Ok(_) => panic!("not refused"),
+    }
 }

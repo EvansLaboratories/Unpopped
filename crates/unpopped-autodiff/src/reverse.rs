@@ -195,6 +195,19 @@ fn check_block(block: &Block, top: bool, defs: &[u32]) -> Result<(), AutodiffErr
                     ));
                 }
             }
+            Stmt::Collective {
+                kind: kind @ (CollectiveKind::Broadcast { .. } | CollectiveKind::Shuffle { .. }),
+                result,
+                scope,
+                ..
+            } if top => {
+                if defs[*result as usize] != 1 {
+                    return Err(unsupported(
+                        "reverse mode of a collective whose result local is assigned more than once",
+                    ));
+                }
+                crate::reverse_lanes::check(kind, *scope)?;
+            }
             Stmt::Collective { kind, .. } => {
                 let place = if top { "" } else { " inside control flow" };
                 return Err(unsupported(format!(
@@ -471,6 +484,16 @@ impl Reverse {
                 let difference = E::Sub(Box::new(E::Local(total)), Box::new(E::Local(shifted)));
                 bound(elem, difference, out, body)
             }
+            CollectiveKind::Broadcast { lane } => {
+                crate::reverse_lanes::broadcast(lane, (taken, elem, scope), &self.rules, out, body)
+            }
+            CollectiveKind::Shuffle { mode, operand } => crate::reverse_lanes::shuffle(
+                (*mode, operand),
+                (taken, elem, scope),
+                &self.rules,
+                out,
+                body,
+            )?,
             other => {
                 return Err(unsupported(format!(
                     "reverse mode of the collective {other:?}"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The tangent `unpopped_autodiff::forward` computes through the collectives whose result is linear in the contributed
 //! values (sum reduce, sum scan, broadcast, shuffle), and through the product reduction and the maximum and minimum folds, must match a central difference of the original, both run by the
-//! oracle on a block of two threads. A collective that is not linear is refused by name.
+//! oracle on a block of two threads. A sort has its own tests (`forward_sort.rs`).
 
 use unpopped::exec::{ExecId, LaunchShape, Scope};
 use unpopped::ir::{ReduceOp, ScalarExpr as E, UnaryOp};
@@ -11,7 +11,7 @@ use unpopped::kernel::{
 use unpopped::oracle::TypedBuffer;
 use unpopped::oracle::kernel_eval::KernelArg;
 use unpopped::oracle::kernel_launch::run_launch;
-use unpopped_autodiff::{AutodiffError, forward};
+use unpopped_autodiff::forward;
 use unpopped_vocab::ElementKind as K;
 
 const STEP: f64 = 1e-6;
@@ -147,13 +147,6 @@ fn the_tangent_of_a_shuffle_matches_a_difference() {
         operand: lane(1),
     };
     assert_tangent_matches(&kernel(swap));
-}
-
-fn refusal(kind: CollectiveKind) -> String {
-    match forward(&kernel(kind), &[0, 1]) {
-        Err(AutodiffError::Unsupported(what)) => what,
-        other => panic!("not refused: {other:?}"),
-    }
 }
 
 #[test]

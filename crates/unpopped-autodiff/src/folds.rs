@@ -11,27 +11,27 @@ use crate::calls::Body;
 use crate::{AutodiffError, Tangents};
 
 /// The collectives that compute one tangent: the locals they declare, and the statements in order.
-struct Emit<'a, 'b, 'c> {
-    body: &'a mut Body<'b, 'c>,
-    out: &'a mut Vec<Stmt>,
-    scope: Scope,
+pub(crate) struct Emit<'a> {
+    pub(crate) locals: &'a mut Vec<LocalDecl>,
+    pub(crate) out: &'a mut Vec<Stmt>,
+    pub(crate) scope: Scope,
 }
 
-impl Emit<'_, '_, '_> {
-    fn fresh(&mut self, elem: ElementKind) -> u32 {
-        self.body.locals.push(LocalDecl::scalar(elem));
-        (self.body.locals.len() - 1) as u32
+impl Emit<'_> {
+    pub(crate) fn fresh(&mut self, elem: ElementKind) -> u32 {
+        self.locals.push(LocalDecl::scalar(elem));
+        (self.locals.len() - 1) as u32
     }
 
     /// A new local of type `elem` holding `init`, as an expression.
-    fn let_(&mut self, elem: ElementKind, init: ScalarExpr) -> ScalarExpr {
+    pub(crate) fn let_(&mut self, elem: ElementKind, init: ScalarExpr) -> ScalarExpr {
         let local = self.fresh(elem);
         self.out.push(Stmt::Let { local, init });
         ScalarExpr::Local(local)
     }
 
     /// A new local of type `elem` holding what the lane receives from `kind` over `value`, as an expression.
-    fn collective(
+    pub(crate) fn collective(
         &mut self,
         elem: ElementKind,
         kind: CollectiveKind,
@@ -48,7 +48,7 @@ impl Emit<'_, '_, '_> {
     }
 
     /// This lane's index in the scope.
-    fn rank(&mut self) -> ScalarExpr {
+    pub(crate) fn rank(&mut self) -> ScalarExpr {
         let ones = self.let_(ElementKind::U32, index(1));
         let kind = CollectiveKind::Scan {
             op: ReduceOp::Sum,
@@ -57,20 +57,20 @@ impl Emit<'_, '_, '_> {
         self.collective(ElementKind::U32, kind, ones)
     }
 
-    fn sum(&mut self, elem: ElementKind, value: ScalarExpr) -> ScalarExpr {
+    pub(crate) fn sum(&mut self, elem: ElementKind, value: ScalarExpr) -> ScalarExpr {
         self.collective(elem, CollectiveKind::Reduce(ReduceOp::Sum), value)
     }
 }
 
-fn binary(op: BinaryOp, a: &ScalarExpr, b: &ScalarExpr) -> ScalarExpr {
+pub(crate) fn binary(op: BinaryOp, a: &ScalarExpr, b: &ScalarExpr) -> ScalarExpr {
     ScalarExpr::Binary(op, Box::new(a.clone()), Box::new(b.clone()))
 }
 
-fn select(c: ScalarExpr, a: &ScalarExpr, b: &ScalarExpr) -> ScalarExpr {
+pub(crate) fn select(c: ScalarExpr, a: &ScalarExpr, b: &ScalarExpr) -> ScalarExpr {
     ScalarExpr::Select(Box::new(c), Box::new(a.clone()), Box::new(b.clone()))
 }
 
-fn index(v: i128) -> ScalarExpr {
+pub(crate) fn index(v: i128) -> ScalarExpr {
     ScalarExpr::ConstInt(v, ElementKind::U32)
 }
 
@@ -122,7 +122,11 @@ impl Tangents {
         out: &mut Vec<Stmt>,
     ) -> Result<(), AutodiffError> {
         let elem = body.locals[result as usize].elem;
-        let mut e = Emit { body, out, scope };
+        let mut e = Emit {
+            locals: &mut body.locals,
+            out,
+            scope,
+        };
         let (zero, one) = (self.constant(0.0, elem), self.constant(1.0, elem));
         let x = e.let_(elem, value.clone());
         let dx = e.let_(elem, self.or_zero(value)?);
@@ -176,7 +180,11 @@ impl Tangents {
         out: &mut Vec<Stmt>,
     ) -> Result<(), AutodiffError> {
         let elem = body.locals[result as usize].elem;
-        let mut e = Emit { body, out, scope };
+        let mut e = Emit {
+            locals: &mut body.locals,
+            out,
+            scope,
+        };
         let zero = self.constant(0.0, elem);
         let x = e.let_(elem, value.clone());
         let dx = e.let_(elem, self.or_zero(value)?);
@@ -251,7 +259,11 @@ impl Tangents {
         };
         let lanes = index(launch.block.iter().map(|&n| i128::from(n)).product());
         let elem = body.locals[result as usize].elem;
-        let mut e = Emit { body, out, scope };
+        let mut e = Emit {
+            locals: &mut body.locals,
+            out,
+            scope,
+        };
         let x = e.let_(elem, value.clone());
         let dx = e.let_(elem, self.or_zero(value)?);
         let rank = e.rank();
@@ -263,7 +275,7 @@ impl Tangents {
         let mut inner = Vec::new();
         {
             let mut e = Emit {
-                body: &mut *e.body,
+                locals: &mut *e.locals,
                 out: &mut inner,
                 scope,
             };
