@@ -37,7 +37,7 @@ fn extents(src: &str) -> Vec<Extent> {
         .unwrap_or_else(|e| panic!("{src}: {e}"))
         .allocs
         .iter()
-        .map(|a| a.extent.clone())
+        .map(|a| a.extent)
         .collect()
 }
 
