@@ -1,0 +1,27 @@
+# Union rows closed by a recipe test (2026-12-27)
+
+The rule (project owner, 2026-12-27): a row closes when its recipe has a test that fails on a mutant, its text names no other open part, and the closure is listed row by row with the test name. A recipe is a kernel written with statements the IR already has.
+
+Each test below passed as written and failed when its main assertion was pointed at its own mutant kernel (run at `origin/main` `b71d2c05`; the mutant stays in the test as an `assert_ne!`). Test files are in `crates/unpopped/tests/`.
+
+| Row | Test | Mutant |
+|---|---|---|
+| CuTe 22 | `kernel_c_recipes.rs::cute_22_slice_at_a_static_and_a_runtime_coordinate` | pins the other mode |
+| CuTe 22 | `kernel_c_recipes.rs::cute_22_recast_reads_u32_storage_as_u16` | a `u32` byte stride |
+| CuTe 31 | `kernel_c_recipes_mma.rs::cute_31_gemm_over_the_partitions` | the B partition driven by the wrong thread coordinate |
+| CuTe 47 | `kernel_c_recipes_mma.rs::cute_47_identity_tensor_predicate_masks_the_residue` | one column dropped |
+| ThunderKittens 1 and 2 | `kernel_c_recipes_tiles.rs::tk_1_2_register_tile_with_a_layout_and_a_swap` | no swap |
+| ThunderKittens 3 | `kernel_c_recipes_tiles.rs::tk_3_register_vector_broadcast_down_a_tile` | maxima over the other axis |
+| ThunderKittens 38 | `kernel_c_recipes_mma.rs::tk_38_swap_layout_between_two_shared_arrays` | no swap |
+| ThunderKittens 39 | `kernel_c_recipes_tiles.rs::tk_39_tile_move_in_the_fragment_layout_stored_transposed` | the second row pair at the wrong offset |
+
+Over the 477 applicable rows these eight move 7 rows from Partial and 1 from No to Yes. ThunderKittens 38 stays declined for an opaque `Tile` allocation, which has no element to index (`declines_an_element_swap_of_an_opaque_tile_by_name`).
+
+## Added after the first list
+
+| Row | Test | Mutants (each asserted to give a different result) |
+|---|---|---|
+| Triton 18 | `kernel_dot_scaled_recipes.rs::bf16_and_f16_operands_with_group_scales` | every `k` takes the first group's scale |
+| Triton 18 | `kernel_dot_scaled_recipes.rs::e2m1_operands_packed_along_the_rows` | read as if packed along `K`; every `k` takes the first group's scale |
+
+The row's open part was the `bf16` and `fp16` operand forms and the unpacked `k_pack`. Both are a scale multiply and an index over elements the IR already loads.
