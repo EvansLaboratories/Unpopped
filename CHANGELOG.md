@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.168.2` — an exact `double` literal lifts in a `float` kernel (ROADMAP U19)
+
+`0.0`, `0.5`, `1.0` and every other value exact as an `f32` lift as that `f32` widened, so `(x + 1.0) - y` stays `double` arithmetic as in C; an inexact one (`0.1`) still declines. Verified on the oracle with per-operation rounding against a `float`-literal control.
+
+---
+
 ## `0.168.1` — refactor: smaller oracle, checker, type and schedule functions (U39 slice BJ)
 
 Five functions are split into smaller private ones: the oracle's vector load and `wgmma` hand-over, the packed half of

@@ -130,3 +130,10 @@ change `f5667470`. The two outputs differ only in the run label, and the raw dec
 ALL / MIXED / NONE, 1920 of 2043 real instantiations in both. On this corpus the new macro declines cost nothing. This says nothing about whether the
 corpus contains either construct.
 
+
+## The math-call tables (2026-12-27)
+
+The frontend the tool builds registers no math calls, so every `fabsf`, `fmaxf` or `powf` declines and hides the real gaps. Copy
+`cuda_unary_fn` and `cuda_binary_fn` from `baracuda-cuda-parse` into the scratch copy and add
+`.with_intrinsics(cuda_unary_fn, cuda_binary_fn)` to `cuda_frontend()`. On Baracuda `47606ff5a` with that change and this walker,
+2111 of 2156 real instantiations lift.
