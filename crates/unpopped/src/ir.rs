@@ -3368,6 +3368,14 @@ pub struct OpDef {
     /// [`BaseOffset::Runtime`] output adds a `long long offo` launch arg bumped onto
     /// the output base pointer at kernel entry (element units).
     pub out_base_offset: BaseOffset,
+    /// The **output view** (a `write_slice`): where each iteration coordinate is stored. [`View::Identity`] (every constructor) is
+    /// the dense output at the output operand's own strides. A [`View::Layout`] stores coordinate `c` at element
+    /// `sum_d c[d] * stride[d]`; its `shape` is the iteration extents and its `stride` is the truth for the output (the output
+    /// operand's strides are not consulted). Set via [`OpDef::with_output_view`]. The plan gate admits it only for a backend that
+    /// declares [`Backend::output_views`](crate::backend::Backend::output_views), on a single-output [`Access::Elementwise`] op
+    /// without a scatter, with a layout that writes no element twice.
+    #[serde(default)]
+    pub out_view: View,
 }
 
 impl OpDef {
@@ -3386,6 +3394,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: None,
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -3413,6 +3422,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: Some(ElementKind::U8),
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -3531,6 +3541,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype,
             extra_out_bodies,
             extra_out_dtypes,
@@ -3607,6 +3618,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: None,
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -3649,6 +3661,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: None,
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -3683,6 +3696,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: None,
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -3716,6 +3730,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: None,
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -3760,6 +3775,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: None,
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -3808,6 +3824,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: None,
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -3890,6 +3907,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: None,
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -3960,6 +3978,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: None,
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -3996,6 +4015,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: Some(ElementKind::I32),
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -4039,6 +4059,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: None,
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -4100,6 +4121,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: None,
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -4145,6 +4167,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: None,
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -4177,6 +4200,7 @@ impl OpDef {
             write_index: WriteIndex::Direct,
             base_offsets: Vec::new(),
             out_base_offset: BaseOffset::Zero,
+            out_view: View::Identity,
             out_dtype: None,
             extra_out_bodies: Vec::new(),
             extra_out_dtypes: Vec::new(),
@@ -4299,6 +4323,13 @@ impl OpDef {
     #[must_use]
     pub fn embedding(name: &str, dtypes: &[ElementKind], index_dtype: ElementKind) -> Self {
         Self::gather(name, dtypes, 0, OobPolicy::ZeroFill, index_dtype)
+    }
+
+    /// Store the output through a layout view (a `write_slice`; see [`OpDef::out_view`]).
+    #[must_use]
+    pub fn with_output_view(mut self, view: View) -> Self {
+        self.out_view = view;
+        self
     }
 
     /// Attach the output's **data-dependent write role** ([`WriteIndex`],

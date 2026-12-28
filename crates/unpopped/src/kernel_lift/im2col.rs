@@ -26,6 +26,7 @@ use crate::kernel::{Block, BufferRole, KernelFn, LocalDecl, Param, Place, Stmt};
 ///
 /// A [`LiftDecline`].
 pub fn lift_im2col_opdef(op: &OpDef, dtype: ElementKind) -> Result<KernelFn, LiftDecline> {
+    super::refuse_output_view(op)?;
     let Access::Im2Col {
         kernel,
         stride,

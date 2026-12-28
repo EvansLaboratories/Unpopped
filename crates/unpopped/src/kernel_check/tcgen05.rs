@@ -402,6 +402,8 @@ fn pair_share(st: &Stmt) -> Stmt {
         b_layout,
         negate_a,
         negate_b,
+        a_tmem,
+        ..
     } = st
     else {
         unreachable!("pair_share is called for a Tcgen05MmaPair");
@@ -423,10 +425,57 @@ fn pair_share(st: &Stmt) -> Stmt {
         negate_a: *negate_a,
         negate_b: *negate_b,
         disable_output_lane: [0; 4],
+        // checked against the pair's own shapes by `check_pair_scale`
         block_scale: None,
-        a_tmem: None,
+        a_tmem: a_tmem.clone(),
         collector_a: None,
     }
+}
+
+/// The operands only tensor memory holds: `A` (`m = 256` only) and the block-scale factors, whose `K` depends on `m`
+/// (PTX ISA 9.5 Table 50, `.cta_group::2`).
+fn check_pair_tensor_operands(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
+    let Stmt::Tcgen05MmaPair {
+        m,
+        ab,
+        b_ty,
+        acc,
+        a_layout,
+        b_layout,
+        negate_a,
+        negate_b,
+        a_tmem,
+        block_scale,
+        ..
+    } = st
+    else {
+        unreachable!("check_pair_tensor_operands is called for a Tcgen05MmaPair");
+    };
+    if a_tmem.is_some() && *m != 256 {
+        return Err(refuse(
+            "a tensor-memory A in a two-block product with an m other than 256 (where A sits is not stated)",
+        ));
+    }
+    let Some(bs) = block_scale else {
+        return Ok(());
+    };
+    if a_tmem.is_some() {
+        return Err(refuse("a tensor-memory A in a block-scaled product"));
+    }
+    if matches!(bs.k, 96 | 128) && *m != 256 {
+        return Err(refuse(
+            "a two-block block-scaled K of 96 or 128 with an m other than 256",
+        ));
+    }
+    let bt = b_ty.unwrap_or(*ab);
+    // the one-block rules; 128 stands for "an m the block-scaled forms take", both two-block ones being in the table
+    check_block_scale(
+        k,
+        bs,
+        (*ab, bt),
+        (*acc, 128, *negate_a || *negate_b, a_layout, b_layout),
+        sc,
+    )
 }
 
 fn check_mma_pair(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError> {
@@ -451,6 +500,7 @@ fn check_mma_pair(k: &KernelFn, st: &Stmt, sc: &Scope) -> Result<(), KernelError
         ));
     }
     check_pair_n_alignment(*n, (*ab, b_ty.unwrap_or(*ab)), b_layout)?;
+    check_pair_tensor_operands(k, st, sc)?;
     check_mma(k, &pair_share(st), sc)
 }
 

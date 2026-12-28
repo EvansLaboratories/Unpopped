@@ -41,6 +41,7 @@ pub fn lift_scatter_opdef(
     dtype: ElementKind,
     rank: u8,
 ) -> Result<KernelFn, LiftDecline> {
+    super::refuse_output_view(op)?;
     build(check_scatter(op, dtype, rank)?, op, dtype, rank)
 }
 
@@ -65,6 +66,7 @@ pub fn lift_scatter_opdef_launched(
     block: u32,
     grid: u32,
 ) -> Result<KernelFn, LiftDecline> {
+    super::refuse_output_view(op)?;
     let mut s = check_scatter(op, dtype, rank)?;
     if matches!(s.combine, WriteCombine::Assign) {
         return Err(LiftDecline::UnsupportedForm(

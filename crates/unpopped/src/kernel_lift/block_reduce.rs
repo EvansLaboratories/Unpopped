@@ -54,6 +54,7 @@ pub fn lift_reduction_opdef_launched(
     block: u32,
     grid: u32,
 ) -> Result<KernelFn, LiftDecline> {
+    super::refuse_output_view(op)?;
     if grid == 0 || !block.is_power_of_two() {
         return Err(LiftDecline::BadLaunch);
     }

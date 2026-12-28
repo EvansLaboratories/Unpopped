@@ -251,6 +251,11 @@ pub fn output_shape(op: &OpDef, input_shapes: &[Vec<i64>]) -> Result<Vec<i64>, S
             reason: "in-place scatter: the destination is the output buffer, not an input operand",
         });
     }
+    if !op.out_view.is_identity() {
+        return Err(ShapeError::NotDerivable {
+            reason: "output view: the destination is the sliced output buffer, not an input operand",
+        });
+    }
     // A data-dependent gather rides `read_index`, not an `Access` variant, and
     // its output shape is the data shape with the gathered axis REPLACED by
     // the index operand's shape (§6.20-0008 — the class the oracle most exists
@@ -461,6 +466,11 @@ pub fn pooled_axis_dim_expr(
 /// structural.
 #[must_use]
 pub fn shape_rule_form(op: &OpDef, input_shapes: &[Vec<i64>]) -> ShapeRuleForm {
+    if !op.out_view.is_identity() {
+        return ShapeRuleForm::NotDerivable {
+            reason: "output view: the destination is the sliced output buffer, not an input operand",
+        };
+    }
     if !matches!(op.write_index, WriteIndex::Direct) {
         return ShapeRuleForm::NotDerivable {
             reason: "in-place scatter: the destination is the output buffer, not an input operand",

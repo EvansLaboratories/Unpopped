@@ -83,6 +83,10 @@ pub fn semantics_dag(op: &OpDef) -> Option<String> {
     if op.read_index.iter().any(|r| !r.is_direct()) {
         return gather_recipe(op);
     }
+    // An output view places the values; the recipe has no node for a store into a slice.
+    if !op.out_view.is_identity() {
+        return None;
+    }
     if !op.write_index.is_direct() {
         return scatter_recipe(op);
     }

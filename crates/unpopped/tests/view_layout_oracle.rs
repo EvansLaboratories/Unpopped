@@ -112,6 +112,15 @@ fn identity_and_same_rank_reshape_match_the_oracle() {
 }
 
 #[test]
+fn rank_change_reshape_of_a_dense_producer_matches_the_oracle() {
+    for (iter, producer_rank) in [(vec![3i64, 8], 3), (vec![2, 3, 4], 2), (vec![4, 1, 6], 1)] {
+        let strides = row_major(&iter);
+        let size: i64 = iter.iter().product();
+        check(&View::Reshape { producer_rank }, &iter, &strides, size);
+    }
+}
+
+#[test]
 fn every_broadcast_mask_of_rank_3_matches_the_oracle() {
     let iter = [2i64, 3, 4];
     for mask in 1u8..7 {
@@ -247,7 +256,7 @@ fn view_to_layout_declines_what_it_cannot_address() {
         Err(ViewLayoutError::BroadcastDisagrees { axis: 1 })
     );
     assert_eq!(
-        view_to_layout(&View::Reshape { producer_rank: 2 }, &shape, &strides),
+        view_to_layout(&View::Reshape { producer_rank: 2 }, &shape, &[24, 8, 2]),
         Err(ViewLayoutError::RankChangingReshape)
     );
     assert_eq!(

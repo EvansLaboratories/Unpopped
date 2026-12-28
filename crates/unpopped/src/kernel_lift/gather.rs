@@ -40,6 +40,7 @@ pub fn lift_gather_opdef(
     dtype: ElementKind,
     rank: u8,
 ) -> Result<KernelFn, LiftDecline> {
+    super::refuse_output_view(op)?;
     let g = check_gather(op, dtype, rank)?;
     let s = Shape::new(op.n_inputs, dtype, rank, &g);
     let mut body = s.cell(op, &g);
