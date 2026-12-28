@@ -9,9 +9,10 @@
 //! wrap when stored. An atom with **block scales** is spelled too: they multiply the factors of each `k` block; the
 //! extras' id tables come from the atom like the rest, and lanes that hold one element of a broadcast scale must
 //! agree (the oracle traps on a disagreement; the C takes the last, so that is a precondition of the program). A 2:4
-//! sparse atom is refused by name: only an NVIDIA emitter lowers it. Only element types this emitter spells (`float`, `double`, the integers) can be fragments, so
-//! the f16 and bf16 atoms are refused with a typed error naming the dtype; an atom with `F32` operands (atoms are
-//! data) is spelled.
+//! sparse atom is refused by name: only an NVIDIA emitter lowers it. A fragment element type this emitter cannot
+//! spell is refused with a typed error naming it. `F16` and `Bf16` fragments are bit patterns: an operand is decoded
+//! when gathered, and a narrow accumulator sums in `double` and is rounded once when stored. A blocked atom
+//! (`MmaAtom::blocks`, the AMD ones) takes each block's own columns of `A`.
 
 use unpopped::backend::LowerError;
 use unpopped::kernel::Stmt;
@@ -38,8 +39,8 @@ fn id_table(atom: &MmaAtom, which: usize, name: &str) -> Result<String, LowerErr
 }
 
 /// The C type of an MMA fragment element: a narrow float is its bit pattern. The product and the sum run on `double`, so
-/// the gather decodes a narrow operand (ROADMAP U26). A narrow accumulator is refused: no atom has one, so nothing could
-/// check its encode against the oracle.
+/// the gather decodes a narrow operand (ROADMAP U26). A narrow accumulator is encoded from the `double`
+/// sum ([`crate::narrow::exact_store_fn`]).
 fn fragment_ctype(t: ElementKind, what: &str) -> Result<&'static str, LowerError> {
     ctype(t, what)
 }
@@ -104,11 +105,6 @@ fn admit_mma(
     for (_, t) in &roles {
         fragment_ctype(*t, "an MMA extra fragment")?;
     }
-    if crate::narrow::is_narrow(tacc) {
-        return Err(refuse(format!(
-            "an MMA accumulator of dtype {tacc:?}: no atom has one, so its encode is unchecked (ROADMAP U26)"
-        )));
-    }
     let td = fragment_ctype(tacc, "an MMA accumulator fragment")?;
     Ok((roles, td))
 }
@@ -132,7 +128,8 @@ impl Emitter<'_> {
         let lanes = atom.lanes();
         let (ta, tb, tacc) = atom.dtypes();
         let (roles, td) = admit_mma(atom, extra.len(), nt)?;
-        let wide = if is_float(tacc) {
+        // a narrow float accumulator sums in `double` and is rounded once when stored
+        let wide = if is_float(tacc) || crate::narrow::is_narrow(tacc) {
             "double"
         } else {
             "long long"
@@ -148,13 +145,17 @@ impl Emitter<'_> {
         let a_name = "ma";
         if atom.tf32_inputs() {
             // the tf32 atoms round A and B to tf32 (ties away from zero, `cvt.rna.tf32.f32`) before the products
-            let (m, n, k) = atom.mnk();
-            self.mma_round_tf32(a_name, (m * k) as usize);
-            self.mma_round_tf32("mb", (k * n) as usize);
+            let ((ar, ac), (br, bc)) = (atom.dims(0), atom.dims(1));
+            self.mma_round_tf32(a_name, (ar * ac) as usize);
+            self.mma_round_tf32("mb", (br * bc) as usize);
         }
         self.mma_product(atom, wide, a_name, scale_block(atom));
         let vd = atom.values(2);
-        let stored = format!("({td})md[mi{id}o2[l * {vd} + v]]");
+        let element = format!("md[mi{id}o2[l * {vd} + v]]");
+        let stored = match crate::narrow::exact_store_fn(tacc) {
+            Some(encode) => format!("{encode}({element})"),
+            None => format!("({td}){element}"),
+        };
         self.line(&format!(
             "for (int l = 0; l < {lanes}; ++l) for (int v = 0; v < {vd}; ++v) sh{d}[(long long)(g + l) * {vd} + v] = {stored};"
         ));
@@ -195,7 +196,7 @@ impl Emitter<'_> {
         id: u32,
         wide: &str,
     ) {
-        let (m, n, _) = atom.mnk();
+        let (m, n) = atom.dims(2);
         let lanes = atom.lanes();
         self.line(&format!("{wide} md[{}];", m * n));
         for (w, alloc) in allocs.iter().enumerate() {
@@ -234,8 +235,16 @@ impl Emitter<'_> {
         scales: Option<(usize, usize, usize)>,
     ) {
         let (m, n, k) = atom.mnk();
+        let blocks = atom.blocks();
+        let cols = n * blocks;
+        // block `b` of a blocked atom takes columns `b*k..` of `A`
+        let a_col = if blocks == 1 {
+            String::from("i")
+        } else {
+            format!("({k} * (col / {n}) + i)")
+        };
         self.line(&format!(
-            "for (int col = 0; col < {n}; ++col) for (int row = 0; row < {m}; ++row) {{"
+            "for (int col = 0; col < {cols}; ++col) for (int row = 0; row < {m}; ++row) {{"
         ));
         self.depth += 1;
         self.line(&format!("{wide} s = mc[row + {m} * col];"));
@@ -244,7 +253,7 @@ impl Emitter<'_> {
                 "({a}[row + {m} * i] * me{wa}[row + {m} * (i / {bk})]) * (mb[i + {k} * col] * me{wb}[i / {bk} + {} * col])",
                 k as usize / bk
             ),
-            None => format!("{a}[row + {m} * i] * mb[i + {k} * col]"),
+            None => format!("{a}[row + {m} * {a_col}] * mb[i + {k} * col]"),
         };
         self.line(&format!("for (int i = 0; i < {k}; ++i) s += {term};"));
         self.line(&format!("md[row + {m} * col] = s;"));

@@ -83,17 +83,24 @@ struct Matrices<'a> {
     /// The 1-bit atoms' bitwise operation (`And` is the plain product of the 0/1 values).
     bit_op: Option<BitOp>,
     m: usize,
+    /// The columns of `C`/`D` in one block: block `b` takes columns `b*k..` of `A` and `b*n..` of `B` and `C`.
+    n: usize,
+    /// The `k` of one block.
     k: usize,
 }
 
 impl Matrices<'_> {
     /// `D[row, col]` in the accumulator type `acc`.
     fn element(&self, (row, col): (usize, usize), acc: ElementKind) -> Val {
-        let Self { a, b, c, m, k, .. } = *self;
+        let Self {
+            a, b, c, m, n, k, ..
+        } = *self;
+        // the first column of `A` in this column's block (`B` has its `k` rows in every column)
+        let first = k * (col / n);
         if types::int_range(acc).is_some() {
             let sum: i128 = (0..k)
                 .map(|i| {
-                    let (x, y) = (a[row + m * i].i128(), b[i + k * col].i128());
+                    let (x, y) = (a[row + m * (first + i)].i128(), b[i + k * col].i128());
                     // a 1-bit atom counts the set bits of `x op y` (`x` and `y` are 0 or 1)
                     match self.bit_op {
                         Some(BitOp::Xor) => x ^ y,
@@ -105,7 +112,7 @@ impl Matrices<'_> {
             return int_val(wrap(acc, sum), acc);
         }
         let product = |i: usize| {
-            let (x, y) = (a[row + m * i].f64(), b[i + k * col].f64());
+            let (x, y) = (a[row + m * (first + i)].f64(), b[i + k * col].f64());
             let (x, y) = if self.tf32 {
                 (tf32(x), tf32(y))
             } else {
@@ -223,10 +230,12 @@ fn compute_group(lanes: &[MmaContribution]) -> Result<Vec<Vec<Val>>, KernelTrap>
         tf32: atom.tf32_inputs(),
         bit_op: atom.bit_op(),
         m,
+        n,
         k,
     };
-    let mut d = Vec::with_capacity(m * n);
-    for col in 0..n {
+    let cols = n * atom.blocks() as usize;
+    let mut d = Vec::with_capacity(m * cols);
+    for col in 0..cols {
         for row in 0..m {
             d.push(logical.element((row, col), acc));
         }
