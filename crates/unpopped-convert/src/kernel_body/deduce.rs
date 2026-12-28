@@ -358,8 +358,7 @@ impl<'s, 't> Walker<'s, 't> {
         let Some(args) = args.filter(|_| named && id.kind() == "template_function") else {
             return false;
         };
-        let mut c = args.walk();
-        let args: Vec<_> = args.named_children(&mut c).collect();
+        let args = super::templates::list_entries(args);
         args.len() == found.len()
             && args
                 .iter()

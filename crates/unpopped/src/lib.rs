@@ -99,6 +99,7 @@ pub mod launch_cases;
 pub mod lift;
 pub mod link;
 pub mod mma;
+pub mod mma_amd;
 pub mod mma_b1;
 mod mma_blockscaled;
 mod mma_f64;

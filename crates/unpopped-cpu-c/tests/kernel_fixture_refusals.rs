@@ -119,3 +119,8 @@ fn a_shared_pointer_array_is_refused_by_name() {
     let err = format!("{:?}", CpuC.lower_kernel(&k).expect_err("refused"));
     assert!(err.contains("shared_pointer_arrays"), "{err}");
 }
+
+#[test]
+fn a_register_fragment_value_is_refused_by_its_statement() {
+    refused("TileMap", "TileMap");
+}

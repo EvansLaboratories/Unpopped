@@ -22,7 +22,7 @@ pub(super) fn collect_aliases(root: Node<'_>, src: &str) -> HashMap<String, Stri
         if let Some((name, ty)) = alias_of(n, src) {
             out.insert(name, ty);
         }
-        if let Some(e) = enum_of(n, src) {
+        if let Some(e) = enum_of(n, src).filter(|e| !e.name.is_empty()) {
             out.insert(e.name, e.underlying);
         }
         if !matches!(n.kind(), "function_definition" | "compound_statement") {
@@ -35,7 +35,7 @@ pub(super) fn collect_aliases(root: Node<'_>, src: &str) -> HashMap<String, Stri
 
 /// An `enum` declaration with the values of its enumerators.
 struct EnumDecl {
-    /// The enum's name (`adamMode_t`); for `typedef enum { .. } Name;` the typedef name.
+    /// The enum's name (`adamMode_t`); for `typedef enum { .. } Name;` the typedef name; empty for an unnamed enum.
     name: String,
     /// The underlying type text (`: uint8_t`), `int` when none is written.
     underlying: String,
@@ -132,6 +132,12 @@ fn enum_values(body: Node<'_>, src: &str) -> Vec<(String, i128)> {
     values
 }
 
+/// Whether `n` is declared inside a struct or class.
+fn in_class(n: Node<'_>) -> bool {
+    std::iter::successors(n.parent(), Node::parent)
+        .any(|p| matches!(p.kind(), "struct_specifier" | "class_specifier"))
+}
+
 /// `enum [class|struct] Name [: T] { A [= v], ... }`, or `typedef enum [Tag] { ... } Name;`.
 fn enum_of(n: Node<'_>, src: &str) -> Option<EnumDecl> {
     let (spec, typedef_name) = match n.kind() {
@@ -148,10 +154,13 @@ fn enum_of(n: Node<'_>, src: &str) -> Option<EnumDecl> {
         _ => return None,
     };
     let body = spec.child_by_field_name("body")?;
-    let name = typedef_name.or_else(|| {
-        spec.child_by_field_name("name")
-            .map(|x| text(x, src).to_string())
-    })?;
+    let name = typedef_name
+        .or_else(|| {
+            spec.child_by_field_name("name")
+                .map(|x| text(x, src).to_string())
+        })
+        // an unnamed enum only puts its enumerators in scope; inside a struct they are the struct's, so it is not read there
+        .or_else(|| (!in_class(spec)).then(String::new))?;
     let underlying = spec.child_by_field_name("base").map_or_else(
         || "int".to_string(),
         |b| {
@@ -185,9 +194,11 @@ pub(super) fn collect_enums(root: Node<'_>, src: &str, out: &mut Traits) {
         if let Some(e) = enum_of(n, src) {
             for (k, v) in &e.values {
                 let entry = format!("{}|{v}", e.underlying);
-                out.entry(e.name.clone())
-                    .or_default()
-                    .insert(format!("#{k}"), entry.clone());
+                if !e.name.is_empty() {
+                    out.entry(e.name.clone())
+                        .or_default()
+                        .insert(format!("#{k}"), entry.clone());
+                }
                 if e.unscoped {
                     out.entry(UNSCOPED_ENUMS.to_string())
                         .or_default()

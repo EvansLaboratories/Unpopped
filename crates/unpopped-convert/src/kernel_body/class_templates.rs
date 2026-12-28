@@ -250,8 +250,8 @@ pub(super) fn declared_static(body: &str, name: &str) -> bool {
 
 /// The texts of a template argument list, trimmed.
 pub(super) fn template_args(list: Node<'_>, src: &str) -> Vec<String> {
-    let mut c = list.walk();
-    list.named_children(&mut c)
+    list_entries(list)
+        .into_iter()
         .map(|a| text(a, src).trim().to_string())
         .collect()
 }

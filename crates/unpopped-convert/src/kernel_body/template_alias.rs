@@ -138,9 +138,8 @@ pub(crate) fn member_alias(
 pub(crate) fn specialisation_key(id: Node<'_>, src: &str) -> Option<String> {
     let name = text(id.child_by_field_name("name")?, src);
     let args = id.child_by_field_name("arguments")?;
-    let mut c = args.walk();
-    let parts: Vec<String> = args
-        .named_children(&mut c)
+    let parts: Vec<String> = list_entries(args)
+        .into_iter()
         .map(|a| canonical_arg(text(a, src).trim()))
         .collect();
     Some(format!("{name}<{}>", parts.join(",")))

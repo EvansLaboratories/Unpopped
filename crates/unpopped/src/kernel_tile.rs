@@ -121,3 +121,69 @@ pub fn check_tiles(k: &KernelFn) -> Result<(), TileError> {
     }
     Ok(())
 }
+
+/// A tiled copy object (CuTe `TiledCopy`): which thread moves which values of a tile of `len` elements, as a
+/// `(thread, value)` layout for the source and one for the destination. Exact: each side holds every element once
+/// ([`unpopped_vocab::layout_algebra::TiledCopy::exact`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct TiledCopyDecl {
+    /// Name, for diagnostics.
+    pub name: String,
+    /// The number of elements of the tile.
+    pub len: i64,
+    /// The source's `(thread, value)` layout.
+    #[serde(with = "crate::kernel_view::layout_text")]
+    pub source: Layout,
+    /// The destination's `(thread, value)` layout.
+    #[serde(with = "crate::kernel_view::layout_text")]
+    pub destination: Layout,
+}
+
+impl TiledCopyDecl {
+    /// A tiled copy named `name` over `len` elements.
+    #[must_use]
+    pub fn new(name: impl Into<String>, len: i64, source: Layout, destination: Layout) -> Self {
+        Self {
+            name: name.into(),
+            len,
+            source,
+            destination,
+        }
+    }
+}
+
+/// A tiled MMA object (CuTe `TiledMMA`): the `(thread, value)` layouts of `A` (`M x K`), `B` (`N x K`) and `C`
+/// (`M x N`) of an `[M, N, K]` tile. Exact: every element of each operand is held by some thread. It states who holds what,
+/// and names no multiply.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct TiledMmaDecl {
+    /// Name, for diagnostics.
+    pub name: String,
+    /// `[M, N, K]`.
+    pub tile: [i64; 3],
+    /// `A`'s `(thread, value)` layout.
+    #[serde(with = "crate::kernel_view::layout_text")]
+    pub a: Layout,
+    /// `B`'s `(thread, value)` layout.
+    #[serde(with = "crate::kernel_view::layout_text")]
+    pub b: Layout,
+    /// `C`'s `(thread, value)` layout.
+    #[serde(with = "crate::kernel_view::layout_text")]
+    pub c: Layout,
+}
+
+impl TiledMmaDecl {
+    /// A tiled MMA named `name` over an `[M, N, K]` tile.
+    #[must_use]
+    pub fn new(name: impl Into<String>, tile: [i64; 3], a: Layout, b: Layout, c: Layout) -> Self {
+        Self {
+            name: name.into(),
+            tile,
+            a,
+            b,
+            c,
+        }
+    }
+}

@@ -30,6 +30,14 @@
 //! - [`MmaAtom::with_block_scale`]: two **scale** operands, `SFA` (`M x K/block`) and `SFB` (`K/block x N`), multiply
 //!   every `A` and `B` element of their `k` block before the product. Float accumulators only.
 //!
+//! # Blocks and replicated operands (the AMD atoms, `mma_amd`)
+//!
+//! - [`MmaAtom::blocks`]: the atom is `blocks` independent `M x N x K` multiplies over the same lanes. The logical `A`
+//!   is `M x K*blocks`, `B` is `K x N*blocks` and `C`/`D` is `M x N*blocks`; block `b` takes `k` columns
+//!   `b*K..(b+1)*K` and `n` columns `b*N..(b+1)*N`. `blocks == 1` for every other atom.
+//! - [`MmaAtom::input_copies`]: an `A` or `B` element may be held by several lanes, the same number for every
+//!   element. Those lanes must hand over the same value.
+//!
 //! An extra operand's layout need only **cover** its matrix (a scale is broadcast to several lanes on hardware): lanes
 //! that hold the same element must hand over the same value. The PTX block-scaled constructors are in
 //! `mma_blockscaled.rs`.
@@ -73,6 +81,11 @@ pub enum MmaAtomError {
     BadFlag(&'static str),
     /// The atom already carries this flag.
     FlagTwice,
+    /// An AMD instruction (named with its wave size) that has no atom: see [`crate::mma_amd`].
+    NoAtom(String),
+    /// An AMD integer instruction built without saying whether its operands are signed
+    /// ([`MmaAtom::amd_int`]), or the reverse.
+    Signedness(String),
 }
 
 /// The bitwise operation of a 1-bit atom (`mma.sync ... .and.popc` / `.xor.popc`): `D[r, c] = C[r, c] +
@@ -173,6 +186,9 @@ pub struct MmaAtom {
     /// `(local lane + lanes * group) -> subgroup lane`; empty when `groups == 1` (the identity).
     #[serde(default)]
     group_map: Modes,
+    /// How many independent `M x N x K` multiplies the atom is (1 for every atom but the AMD blocked ones).
+    #[serde(default = "one")]
+    blocks: u32,
 }
 
 const fn one() -> u32 {
@@ -217,11 +233,74 @@ impl MmaAtom {
             bit_op: None,
             groups: 1,
             group_map: Vec::new(),
+            blocks: 1,
         };
         for (i, what) in ["A", "B", "C"].into_iter().enumerate() {
             atom.check_bijection(i, what)?;
         }
         Ok(atom)
+    }
+
+    /// An atom of `blocks` multiplies whose `A` and `B` elements may be held by several lanes: `A` and `B` must hold
+    /// every element the same number of times, `C`/`D` exactly once.
+    ///
+    /// # Errors
+    /// [`MmaAtomError`] as [`new`](Self::new).
+    pub(crate) fn blocked(
+        spec: AtomSpec<'_>,
+        blocks: u32,
+        layouts: [&Layout; 3],
+    ) -> Result<Self, MmaAtomError> {
+        let AtomSpec {
+            name,
+            mnk: (m, n, k),
+            dtypes: (a, b, acc),
+            scope,
+            lanes,
+        } = spec;
+        if m == 0 || n == 0 || k == 0 || lanes == 0 || blocks == 0 {
+            return Err(MmaAtomError::ZeroDimension);
+        }
+        let atom = Self {
+            name: name.to_owned(),
+            m,
+            n,
+            k,
+            a,
+            b,
+            acc,
+            scope,
+            lanes,
+            layouts: layouts.map(Layout::flat_modes).to_vec(),
+            extras: Vec::new(),
+            block: 0,
+            tf32_inputs: false,
+            bit_op: None,
+            groups: 1,
+            group_map: Vec::new(),
+            blocks,
+        };
+        atom.check_uniform_cover(0, "A")?;
+        atom.check_uniform_cover(1, "B")?;
+        atom.check_bijection(2, "C")?;
+        Ok(atom)
+    }
+
+    /// The number of independent `M x N x K` multiplies the atom is (see the [module docs](self)).
+    #[must_use]
+    pub const fn blocks(&self) -> u32 {
+        self.blocks
+    }
+
+    /// How many lanes hold each element of operand `which` (0 = A, 1 = B); 1 for every other operand and for every
+    /// atom that does not replicate its inputs.
+    #[must_use]
+    pub fn input_copies(&self, which: usize) -> u32 {
+        let (r, c) = self.dims(which);
+        if which >= 2 || r * c == 0 {
+            return 1;
+        }
+        self.values(which) * self.lanes / (r * c)
     }
 
     /// The atom's name, for diagnostics.
@@ -260,9 +339,9 @@ impl MmaAtom {
     pub fn dims(&self, which: usize) -> (u32, u32) {
         match which {
             0 if self.is_sparse() => (self.m, self.k / 2),
-            0 => (self.m, self.k),
-            1 => (self.k, self.n),
-            2 => (self.m, self.n),
+            0 => (self.m, self.k * self.blocks),
+            1 => (self.k, self.n * self.blocks),
+            2 => (self.m, self.n * self.blocks),
             _ => self
                 .extras
                 .get(which - 3)
@@ -276,8 +355,9 @@ impl MmaAtom {
         if which >= 3 {
             return self.extras.get(which - 3).map_or(0, |e| e.values);
         }
-        let (r, c) = self.dims(which);
-        (r * c) / self.lanes
+        self.layouts.get(which).map_or(0, |modes| {
+            (modes.iter().map(|&(s, _)| s).product::<i64>() as u32) / self.lanes
+        })
     }
 
     /// Whether `A` is stored 2:4 compressed with a metadata operand.
@@ -551,6 +631,34 @@ impl MmaAtom {
             .ok()
             .and_then(|l| Layout::from_modes(&l).ok())
             .ok_or(MmaAtomError::BadLayout("a layout that does not rebuild"))
+    }
+
+    /// Every element of operand `which` is held by the same number (at least one) of fragment slots.
+    fn check_uniform_cover(&self, which: usize, what: &'static str) -> Result<(), MmaAtomError> {
+        let (r, c) = self.dims(which);
+        let total = u64::from(r) * u64::from(c);
+        let layout = self.layout(which)?;
+        let size = u64::try_from(layout.size()).unwrap_or(0);
+        if size == 0 || size % total != 0 || size % u64::from(self.lanes) != 0 {
+            return Err(MmaAtomError::BadLayout(
+                "a layout size that does not hold every element the same number of times",
+            ));
+        }
+        let mut seen = vec![0u64; total as usize];
+        for idx in 0..layout.size() {
+            let id = layout
+                .call(idx)
+                .ok()
+                .and_then(|v| usize::try_from(v).ok())
+                .filter(|v| *v < seen.len())
+                .ok_or(MmaAtomError::NotABijection(what))?;
+            seen[id] += 1;
+        }
+        if seen.iter().all(|n| *n == size / total) {
+            Ok(())
+        } else {
+            Err(MmaAtomError::NotACover(what))
+        }
     }
 
     fn check_bijection(&self, which: usize, what: &'static str) -> Result<(), MmaAtomError> {

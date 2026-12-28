@@ -13,13 +13,29 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use unpopped_vocab::ElementKind::{self, I32};
-use unpopped_vocab::layout_algebra::{Layout, LayoutError, SliceCrd};
+use unpopped_vocab::layout_algebra::{Layout, LayoutError, SliceCrd, TiledCopy, TiledMma};
 
 use crate::exec::{AllocDecl, Extent, MemorySpace};
 use crate::ir::ScalarExpr;
 use crate::kernel::{Block, KernelFn, LocalDecl, Place, Stmt};
-use crate::kernel_tile::TileDecl;
+use crate::kernel_tile::{TileDecl, TiledCopyDecl, TiledMmaDecl};
 use crate::kernel_view::ViewDecl;
+use crate::types::map_children;
+
+/// The most elements a [`Stmt::TileMap`] writes: it is one scalar load per operand element and one store per element.
+pub const MAX_MAP_ELEMENTS: i64 = 1024;
+
+/// Whether `body` holds a [`Stmt::TileMap`] at any depth: a backend that does not take register fragment values refuses the
+/// kernel before it lowers its tiles.
+#[must_use]
+pub fn has_tile_map(body: &Block) -> bool {
+    body.0.iter().any(|st| match st {
+        Stmt::TileMap { .. } => true,
+        Stmt::If { then, els, .. } => has_tile_map(then) || has_tile_map(els),
+        Stmt::For { body, .. } | Stmt::While { body, .. } => has_tile_map(body),
+        _ => false,
+    })
+}
 
 /// What a [`Stmt::TileBind`] binds its tile to. The tile's declared layout states the result's shape and strides: its leaf
 /// modes must be those of the layout the source gives, grouped as the declaration likes. Only offsets are known at run time.
@@ -63,11 +79,70 @@ pub enum TileFrom {
         /// The number of the thread.
         thread: ScalarExpr,
     },
+    /// The source or destination values of thread `thread` under a tiled copy ([`KernelFn::tiled_copies`], CuTe
+    /// `partition_S` / `partition_D`). The tile has the copy's number of elements. `thread` is an `I32`.
+    CopyPartition {
+        /// The tile partitioned.
+        tile: u32,
+        /// Index into [`KernelFn::tiled_copies`].
+        copy: u32,
+        /// Which side of the copy.
+        side: CopySide,
+        /// The number of the thread.
+        thread: ScalarExpr,
+    },
+    /// The values of thread `thread` of one operand of a tiled MMA ([`KernelFn::tiled_mmas`], CuTe `partition_A` / `_B` /
+    /// `_C`). The tile has that operand's number of elements. `thread` is an `I32`.
+    MmaPartition {
+        /// The operand's tile.
+        tile: u32,
+        /// Index into [`KernelFn::tiled_mmas`].
+        mma: u32,
+        /// Which operand.
+        operand: MmaSide,
+        /// The number of the thread.
+        thread: ScalarExpr,
+    },
     /// The same bytes under the element type of the bound tile ([`ViewDecl::recast`]).
     Recast {
         /// The tile recast.
         tile: u32,
     },
+}
+
+impl TileFrom {
+    /// The tile this is cut from; `None` for an allocation.
+    fn source_tile(&self) -> Option<u32> {
+        match self {
+            Self::Alloc { .. } => None,
+            Self::Slice { tile, .. }
+            | Self::LocalTile { tile, .. }
+            | Self::Partition { tile, .. }
+            | Self::CopyPartition { tile, .. }
+            | Self::MmaPartition { tile, .. }
+            | Self::Recast { tile } => Some(*tile),
+        }
+    }
+}
+
+/// A side of a tiled copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CopySide {
+    /// Where the copy reads.
+    Source,
+    /// Where it writes.
+    Destination,
+}
+
+/// An operand of a tiled MMA.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MmaSide {
+    /// `M x K`.
+    A,
+    /// `N x K`.
+    B,
+    /// `M x N`.
+    C,
 }
 
 /// Why a tile value is not well formed.
@@ -121,6 +196,34 @@ pub enum TileValueError {
         /// The tile bound.
         tile: u32,
     },
+    /// An operand of a [`Stmt::TileMap`] does not have the extents of its destination.
+    Shape {
+        /// The operand.
+        tile: u32,
+    },
+    /// The expression of a [`Stmt::TileMap`] names an operand it does not have.
+    NoSuchOperand {
+        /// The `ScalarExpr::Input` index.
+        input: u8,
+    },
+    /// A [`Stmt::TileMap`] over more than [`MAX_MAP_ELEMENTS`] elements.
+    TooManyElements {
+        /// The destination.
+        tile: u32,
+    },
+    /// A tiled object index past [`KernelFn::tiled_copies`] or [`KernelFn::tiled_mmas`].
+    NoSuchObject {
+        /// The index.
+        index: u32,
+    },
+    /// A tiled object is not exact: its layouts are not thread-value layouts over its tile, or leave an element of it out
+    /// (a tiled copy: or hold one twice).
+    Object {
+        /// The object's name.
+        name: String,
+        /// Why the layout algebra refuses it.
+        why: LayoutError,
+    },
     /// The layout algebra refuses the slice, tiling, partition or recast: a tiling that is not exact among them.
     Algebra {
         /// The tile bound.
@@ -128,6 +231,54 @@ pub enum TileValueError {
         /// Its reason.
         why: LayoutError,
     },
+}
+
+/// The tiled MMA of `d`, exact.
+fn tiled_mma(d: &TiledMmaDecl) -> Result<TiledMma, TileValueError> {
+    let bad = |why| TileValueError::Object {
+        name: d.name.clone(),
+        why,
+    };
+    let mma = TiledMma::new(d.tile, d.a.clone(), d.b.clone(), d.c.clone()).map_err(bad)?;
+    let [m, n, k] = d.tile;
+    for (tv, len) in [(&d.a, m * k), (&d.b, n * k), (&d.c, m * n)] {
+        covers(tv, len).map_err(bad)?;
+    }
+    Ok(mma)
+}
+
+/// Every element of a tile of `len` is held by some `(thread, value)` of `tv`.
+fn covers(tv: &Layout, len: i64) -> Result<(), LayoutError> {
+    let size = tv.size();
+    if len > 1 << 20 || size > 1 << 20 {
+        return Err(LayoutError::Overflow);
+    }
+    let mut held = BTreeSet::new();
+    for i in 0..size {
+        held.insert(tv.call(i)?);
+    }
+    if held.into_iter().eq(0..len) {
+        Ok(())
+    } else {
+        Err(LayoutError::NotDivisible)
+    }
+}
+
+fn tiled_copy(d: &TiledCopyDecl) -> Result<TiledCopy, TileValueError> {
+    TiledCopy::exact(d.len, d.source.clone(), d.destination.clone()).map_err(|why| {
+        TileValueError::Object {
+            name: d.name.clone(),
+            why,
+        }
+    })
+}
+
+/// Check every tiled object of `k`, used or not.
+pub(crate) fn check_objects(k: &KernelFn) -> Result<(), TileValueError> {
+    k.tiled_copies
+        .iter()
+        .try_for_each(|d| tiled_copy(d).map(drop))?;
+    k.tiled_mmas.iter().try_for_each(|d| tiled_mma(d).map(drop))
 }
 
 /// The kernel with its tile values lowered: `body`, the locals added for the tiles' origins and the allocations added for the
@@ -146,6 +297,8 @@ pub(crate) fn lower(
     }
     let mut cx = Cx {
         tiles: &k.tiles,
+        copies: &k.tiled_copies,
+        mmas: &k.tiled_mmas,
         binds: bound,
         locals,
         allocs,
@@ -167,6 +320,7 @@ fn scan(b: &Block, bound: &mut BTreeSet<u32>, used: &mut bool) -> Result<(), Til
             Stmt::Load { place, .. } | Stmt::Store { place, .. } => {
                 *used |= matches!(place, Place::Tile { .. });
             }
+            Stmt::TileMap { .. } => *used = true,
             Stmt::If { then, els, .. } => {
                 scan(then, bound, used)?;
                 scan(els, bound, used)?;
@@ -180,6 +334,8 @@ fn scan(b: &Block, bound: &mut BTreeSet<u32>, used: &mut bool) -> Result<(), Til
 
 struct Cx<'a> {
     tiles: &'a [TileDecl],
+    copies: &'a [TiledCopyDecl],
+    mmas: &'a [TiledMmaDecl],
     binds: BTreeSet<u32>,
     locals: &'a mut Vec<LocalDecl>,
     allocs: &'a mut Vec<AllocDecl>,
@@ -191,8 +347,13 @@ type InScope = BTreeMap<u32, ViewDecl>;
 
 impl Cx<'_> {
     fn block(&mut self, b: &mut Block, scope: &mut InScope) -> Result<(), TileValueError> {
-        for st in &mut b.0 {
-            match st {
+        let mut out = Vec::with_capacity(b.0.len());
+        for mut st in std::mem::take(&mut b.0) {
+            match &mut st {
+                Stmt::TileMap { dst, args, value } => {
+                    self.map(*dst, args, value, scope, &mut out)?;
+                    continue;
+                }
                 Stmt::TileBind { tile, from } => {
                     let (view, origin) = self.bind(*tile, from, scope)?;
                     let local = u32::try_from(self.locals.len()).unwrap_or(u32::MAX);
@@ -200,7 +361,7 @@ impl Cx<'_> {
                     let mut view = view;
                     view.origin = ScalarExpr::Local(local);
                     scope.insert(*tile, view);
-                    *st = Stmt::Let {
+                    st = Stmt::Let {
                         local,
                         init: origin,
                     };
@@ -217,8 +378,83 @@ impl Cx<'_> {
                 }
                 _ => {}
             }
+            out.push(st);
+        }
+        b.0 = out;
+        Ok(())
+    }
+
+    /// Lower one [`Stmt::TileMap`]: every operand element is loaded before any element is stored.
+    fn map(
+        &mut self,
+        dst: u32,
+        args: &[u32],
+        value: &ScalarExpr,
+        scope: &InScope,
+        out: &mut Vec<Stmt>,
+    ) -> Result<(), TileValueError> {
+        let to = self.source(dst, scope)?;
+        let extents = to.layout.shape().leaves();
+        let size = to.layout.size();
+        if size > MAX_MAP_ELEMENTS {
+            return Err(TileValueError::TooManyElements { tile: dst });
+        }
+        let from = self.operand_views(args, value, &extents, scope)?;
+        let index = |i: i64| ScalarExpr::ConstInt(i128::from(i), I32);
+        let place = |tile: u32, view: &ViewDecl, i: i64| {
+            view.place(&index(i)).ok_or(TileValueError::Algebra {
+                tile,
+                why: LayoutError::Overflow,
+            })
+        };
+        let mut read = Vec::new();
+        for i in 0..size {
+            let mut locals = BTreeMap::new();
+            for (&input, (tile, view, elem)) in &from {
+                let local = u32::try_from(self.locals.len()).unwrap_or(u32::MAX);
+                self.locals.push(LocalDecl::scalar(*elem));
+                out.push(Stmt::Load {
+                    local,
+                    place: place(*tile, view, i)?,
+                });
+                locals.insert(input, local);
+            }
+            read.push(locals);
+        }
+        for (i, locals) in (0..size).zip(&read) {
+            out.push(Stmt::Store {
+                place: place(dst, &to, i)?,
+                value: operands(value, locals),
+            });
         }
         Ok(())
+    }
+
+    /// The view and element type of every operand `value` names, each with the extents `extents`.
+    fn operand_views(
+        &mut self,
+        args: &[u32],
+        value: &ScalarExpr,
+        extents: &[i64],
+        scope: &InScope,
+    ) -> Result<BTreeMap<u8, (u32, ViewDecl, ElementKind)>, TileValueError> {
+        let mut used = BTreeSet::new();
+        inputs(value, &mut used);
+        let mut from = BTreeMap::new();
+        for &input in &used {
+            let tile = *args
+                .get(usize::from(input))
+                .ok_or(TileValueError::NoSuchOperand { input })?;
+            let view = self.source(tile, scope)?;
+            if view.layout.shape().leaves() != extents {
+                return Err(TileValueError::Shape { tile });
+            }
+            let elem = self
+                .elem_of(&view)
+                .ok_or(TileValueError::Mismatch { tile })?;
+            from.insert(input, (tile, view, elem));
+        }
+        Ok(from)
     }
 
     fn element(&mut self, place: &mut Place, scope: &InScope) -> Result<(), TileValueError> {
@@ -292,24 +528,38 @@ impl Cx<'_> {
         scope: &InScope,
     ) -> Result<(ViewDecl, ScalarExpr), TileValueError> {
         let decl = self.decl(tile)?.clone();
-        let cut = match from {
-            TileFrom::Alloc { alloc, origin } => self.of_alloc(tile, &decl, *alloc, origin)?,
-            TileFrom::Slice { tile: of, at } => slice(tile, self.source(*of, scope)?, at)?,
-            TileFrom::LocalTile {
-                tile: of,
-                tilers,
-                coord,
-            } => local_tile(tile, self.source(*of, scope)?, tilers, coord)?,
-            TileFrom::Partition {
-                tile: of,
-                tilers,
-                thread,
-            } => partition(tile, self.source(*of, scope)?, tilers, thread)?,
-            TileFrom::Recast { tile: of } => {
-                let src = self.source(*of, scope)?;
-                self.recast(tile, &decl, src)?
+        let src = from
+            .source_tile()
+            .map(|of| self.source(of, scope))
+            .transpose()?;
+        let cut = match (from, src) {
+            (TileFrom::Alloc { alloc, origin }, _) => self.of_alloc(tile, &decl, *alloc, origin),
+            (TileFrom::Slice { at, .. }, Some(src)) => slice(tile, src, at),
+            (TileFrom::LocalTile { tilers, coord, .. }, Some(src)) => {
+                local_tile(tile, src, tilers, coord)
             }
-        };
+            (TileFrom::Partition { tilers, thread, .. }, Some(src)) => {
+                partition(tile, src, tilers, thread)
+            }
+            (
+                TileFrom::CopyPartition {
+                    copy, side, thread, ..
+                },
+                Some(src),
+            ) => self.copy_partition(tile, src, (*copy, *side), thread),
+            (
+                TileFrom::MmaPartition {
+                    mma,
+                    operand,
+                    thread,
+                    ..
+                },
+                Some(src),
+            ) => self.mma_partition(tile, src, (*mma, *operand), thread),
+            (TileFrom::Recast { .. }, Some(src)) => self.recast(tile, &decl, src),
+            // every other form names a source tile
+            (_, None) => Err(TileValueError::NoSuchTile { tile }),
+        }?;
         self.fit(tile, &decl, cut)
     }
 
@@ -368,6 +618,45 @@ impl Cx<'_> {
         })
     }
 
+    fn copy_partition(
+        &self,
+        tile: u32,
+        src: ViewDecl,
+        (index, side): (u32, CopySide),
+        thread: &ScalarExpr,
+    ) -> Result<Cut, TileValueError> {
+        let d = self
+            .copies
+            .get(index as usize)
+            .ok_or(TileValueError::NoSuchObject { index })?;
+        let copy = tiled_copy(d)?;
+        let bound = match side {
+            CopySide::Source => copy.bind_s(&src.layout),
+            CopySide::Destination => copy.bind_d(&src.layout),
+        };
+        thread_values(tile, src, bound, thread)
+    }
+
+    fn mma_partition(
+        &self,
+        tile: u32,
+        src: ViewDecl,
+        (index, operand): (u32, MmaSide),
+        thread: &ScalarExpr,
+    ) -> Result<Cut, TileValueError> {
+        let d = self
+            .mmas
+            .get(index as usize)
+            .ok_or(TileValueError::NoSuchObject { index })?;
+        let mma = tiled_mma(d)?;
+        let bound = match operand {
+            MmaSide::A => mma.bind_a(&src.layout),
+            MmaSide::B => mma.bind_b(&src.layout),
+            MmaSide::C => mma.bind_c(&src.layout),
+        };
+        thread_values(tile, src, bound, thread)
+    }
+
     fn recast(&self, tile: u32, decl: &TileDecl, src: ViewDecl) -> Result<Cut, TileValueError> {
         let a = self
             .allocs
@@ -390,6 +679,24 @@ struct Cut {
     view: ViewDecl,
     layout: Layout,
     offset: Option<ScalarExpr>,
+}
+
+/// One thread's values of a `(thread, value)` layout bound to the source: the value mode, at the thread mode's offset.
+fn thread_values(
+    tile: u32,
+    src: ViewDecl,
+    bound: Result<Layout, LayoutError>,
+    thread: &ScalarExpr,
+) -> Result<Cut, TileValueError> {
+    let modes = bound
+        .map_err(|why| TileValueError::Algebra { tile, why })?
+        .modes();
+    let offset = at_coord(tile, &src, &modes[0], thread)?;
+    Ok(Cut {
+        view: src,
+        layout: modes[1].clone(),
+        offset: Some(offset),
+    })
 }
 
 fn slice(tile: u32, src: ViewDecl, at: &[Option<ScalarExpr>]) -> Result<Cut, TileValueError> {
@@ -461,6 +768,27 @@ fn partition(
         layout,
         offset: Some(offset),
     })
+}
+
+/// The operand numbers `e` names.
+fn inputs(e: &ScalarExpr, out: &mut BTreeSet<u8>) {
+    if let ScalarExpr::Input(i) = e {
+        out.insert(*i);
+    }
+    let _ = map_children(e, &mut |c| {
+        inputs(c, out);
+        Ok::<_, ()>(c.clone())
+    });
+}
+
+/// `e` with each operand replaced by the local that holds its element.
+fn operands(e: &ScalarExpr, locals: &BTreeMap<u8, u32>) -> ScalarExpr {
+    if let ScalarExpr::Input(i) = e {
+        if let Some(&local) = locals.get(i) {
+            return ScalarExpr::Local(local);
+        }
+    }
+    map_children(e, &mut |c| Ok::<_, ()>(operands(c, locals))).unwrap_or_else(|()| e.clone())
 }
 
 fn zero() -> ScalarExpr {

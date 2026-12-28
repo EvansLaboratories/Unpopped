@@ -120,6 +120,7 @@ pub(crate) fn check_kernel_with(
     // the tile statements are gone from the resolved kernel, so their faults are found first
     let (mut body, mut locals, mut allocs) = (k.body.clone(), k.locals.clone(), k.allocs.clone());
     crate::kernel_tile::check_tiles(k).map_err(KernelError::TileDecl)?;
+    crate::kernel_tile_value::check_objects(k).map_err(KernelError::TileValue)?;
     crate::kernel_tile_value::lower(k, &mut body, &mut locals, &mut allocs)
         .map_err(KernelError::TileValue)?;
     let resolved = k.resolve_aggregates();
@@ -1298,6 +1299,11 @@ fn check_stmt(
         Stmt::TileBind { tile, .. } => {
             return Err(KernelError::TileValue(
                 crate::kernel_tile_value::TileValueError::NotBound { tile: *tile },
+            ));
+        }
+        Stmt::TileMap { dst, .. } => {
+            return Err(KernelError::TileValue(
+                crate::kernel_tile_value::TileValueError::NotBound { tile: *dst },
             ));
         }
         Stmt::LetGroup { .. } | Stmt::AssignGroup { .. } => {

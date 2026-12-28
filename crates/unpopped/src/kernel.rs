@@ -3641,6 +3641,18 @@ pub enum Stmt {
         /// What it is bound to.
         from: crate::kernel_tile_value::TileFrom,
     },
+    /// An elementwise operation over tile values, a register fragment among them: element `i` of `dst` becomes `value`
+    /// with [`ScalarExpr::Input`]`(n)` read as element `i` of `args[n]`. Every operand element is read before any element is
+    /// written. Lowered by [`KernelFn::resolve_aggregates`] to one scalar load and store per element
+    /// ([`crate::kernel_tile_value`]).
+    TileMap {
+        /// The tile written: an index into [`KernelFn::tiles`].
+        dst: u32,
+        /// The tiles read, each with the extents of `dst`.
+        args: Vec<u32>,
+        /// One element's value.
+        value: ScalarExpr,
+    },
 }
 
 /// The device stream a [`Stmt::LaunchGrid`] uses (CUDA Programming Guide v13.5, sections 4.21.2.4 and 5.7.4.8).
@@ -4403,6 +4415,13 @@ pub struct KernelFn {
     /// none; an empty list is not serialized, so a kernel keeps its text and its revision hash.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tiles: Vec<crate::kernel_tile::TileDecl>,
+    /// Tiled copy objects, partitioned by [`crate::kernel_tile_value::TileFrom::CopyPartition`]. Empty for every kernel
+    /// written before them, which keeps its text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tiled_copies: Vec<crate::kernel_tile::TiledCopyDecl>,
+    /// Tiled MMA objects, partitioned by [`crate::kernel_tile_value::TileFrom::MmaPartition`]. Empty likewise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tiled_mmas: Vec<crate::kernel_tile::TiledMmaDecl>,
     /// The pointer arrays (locals declared with [`LocalDecl::pointer_array`]) that live in `Shared` memory, one per block, instead of
     /// one per thread: every thread of the block reads and writes the same elements, and an unordered pair of accesses (a write and
     /// another access) is a data race, as for any other `Shared` element (ROADMAP U19, `docs/design-pointer-group.md` piece 4a).
@@ -4675,6 +4694,8 @@ impl KernelFn {
             groups: Vec::new(),
             views: Vec::new(),
             tiles: Vec::new(),
+            tiled_copies: Vec::new(),
+            tiled_mmas: Vec::new(),
             shared_pointer_arrays: Vec::new(),
             max_depth: None,
             program_model: ProgramModel::ThreadSpmd,
