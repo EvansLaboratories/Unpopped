@@ -15,6 +15,29 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.169.7` — test
+
+Conformance round 73: a mutation pass over element and address places in `places.rs` (U19). New `kernel_body_places_edges.rs` pins the subscripts and indices a place declines and the place and scope an atomic takes from how its address is written.
+
+Conformance round 74: a mutation pass over struct parameters in `struct_params.rs` (U19). New `kernel_body_struct_params_edges.rs` pins the declined field and subscript shapes, an out-of-range read of a double array field and a compound assignment to a whole struct.
+
+---
+
+## `0.169.6` — a local array of vectors takes an initialiser list
+
+`const __half2 p[3] = {a, b, c};` declined; each element is now read as a vector value and stored lane by lane, and elements past
+the list are zero (ROADMAP U19; `tests/kernel_body_vector_arrays.rs`). A list of scalars for a vector array still declines.
+
+---
+
+## `0.169.5` — docs
+
+Union row Mojo 39 (`LayoutTensor` operations) is closed by recipe tests in `kernel_c_recipes_mojo.rs`: tile, distribute, vectorize, slice, `copy_from` and the async copy to shared memory, each with a mutant.
+
+ROADMAP U124 and U125 record what is left of rank-changing `Reshape` and output views at the plan layer.
+
+---
+
 ## `0.169.4` — test
 
 Conformance round 71: a mutation pass over the loop analysis in `loops_support.rs` (U19). New `kernel_body_loop_support_edges.rs` pins the routes by which a loop can change its bound, two references to distinct objects and loops counting down.
