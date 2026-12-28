@@ -11,9 +11,7 @@ fn past(place: &Place, stride: &ScalarExpr, lane: u8) -> Option<Place> {
     let mut out = place.clone();
     let index = match &mut out {
         Place::Logical { coords, .. } => coords.last_mut()?,
-        Place::Alloc { index, .. }
-        | Place::View { index, .. }
-        | Place::Tile { index, .. } => index,
+        Place::Alloc { index, .. } | Place::View { index, .. } | Place::Tile { index, .. } => index,
         _ => return None,
     };
     // repeated addition, so that every term has the index's own type
