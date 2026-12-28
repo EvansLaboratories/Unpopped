@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **U19: a by-value scalar parameter the kernel assigns.** C++ lets a kernel change its own copy of an argument
+//! (`prob_m = 16;`, `n += 2`, `n++`). The walker declined each as "an assignment to the parameter"; the parameter now keeps its
+//! position and the body reads and writes a local that starts as its value. Each lifted kernel runs on the oracle.
+
+use unpopped::exec::LaunchShape;
+use unpopped::kernel::KernelFn;
+use unpopped::oracle::TypedBuffer;
+use unpopped::oracle::kernel_eval::KernelArg;
+use unpopped::oracle::kernel_launch::run_launch;
+use unpopped_convert::{Frontend, LiftContext, ParamValue, lift_kernel_in};
+
+fn parse(src: &str) -> Option<tree_sitter::Tree> {
+    let mut p = tree_sitter::Parser::new();
+    p.set_language(&tree_sitter_cpp::LANGUAGE.into()).ok()?;
+    p.parse(src, None)
+}
+
+const C: Frontend = Frontend::new("c", "void", &[], "out", "in", parse);
+
+fn ctx() -> LiftContext {
+    LiftContext::new(LaunchShape::new([1, 1, 1], [1, 1, 1]))
+}
+
+fn lift(src: &str, c: &LiftContext) -> KernelFn {
+    lift_kernel_in(&C, src, "k", c).unwrap()
+}
+
+fn run(k: &KernelFn, n: i128) -> Vec<i32> {
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::from_i32(&[8], &[0; 8])),
+        KernelArg::Int(n),
+    ];
+    run_launch(k, &mut args).unwrap();
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    o.to_f64_vec().iter().map(|&v| v as i32).collect()
+}
+
+const K: &str = "void k(int* out, int n) {
+  if (n > 4) { n = 4; }
+  for (int i = 0; i < n; i++) out[i] = n;
+  n += 2;
+  n++;
+  out[7] = n;
+}";
+
+#[test]
+fn an_assigned_parameter_is_a_local_that_starts_as_the_argument() {
+    let k = lift(K, &ctx());
+    assert_eq!(run(&k, 9), vec![4, 4, 4, 4, 0, 0, 0, 7]);
+    // the control: an argument the branch leaves alone
+    assert_eq!(run(&k, 2), vec![2, 2, 0, 0, 0, 0, 0, 5]);
+}
+
+#[test]
+fn a_parameter_the_caller_bound_to_a_constant_can_be_assigned() {
+    let k = lift(K, &ctx().with_param_value("n", ParamValue::Int(3)));
+    // the argument passed at launch is ignored
+    assert_eq!(run(&k, 9), vec![3, 3, 3, 0, 0, 0, 0, 6]);
+}
+
+#[test]
+fn an_assigned_bool_parameter_stays_a_bool() {
+    let src = "void k(int* out, bool flip) {
+  if (flip) flip = 7 > 9;
+  else flip = 5;
+  out[0] = flip;
+}";
+    let k = lift(src, &ctx());
+    assert_eq!(run(&k, 1)[0], 0);
+    assert_eq!(run(&k, 0)[0], 1);
+}
