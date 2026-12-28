@@ -15,6 +15,30 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.170.4` — test
+
+Recipe tests for `float8_e3m4` compute (union row Mojo 44): IEEE arithmetic through casts, and the finite-only reading of Mojo's docstring over a `u8` buffer (read, arithmetic and write, ties to even, saturating).
+
+---
+
+## `0.170.3` — test
+
+Conformance round 75: a mutation pass over vectors in memory in `vecmem.rs` (U19). New `kernel_body_vecmem_edges.rs` pins a read at another vector type and which `&name` text moves a local to memory.
+
+---
+
+## `0.170.2` — refactor: smaller optimizer cost table (U39 slice AY)
+
+The optimizer cost function hands its binary and unary cases to two functions, each an exhaustive match over its op enum. Every cost is unchanged.
+
+---
+
+## `0.170.1` — feat
+
+The plan gate admits a `View::Reshape` that changes rank when its producer is dense (a `Contig` operand with no broadcast and no reversed axis), on `Elementwise` and `Contraction`; `view_to_layout` answers it for dense producer strides. Every other producer is still refused by name. (ROADMAP U124)
+
+---
+
 ## `0.170.0` — **BREAKING**: `Stmt::WgmmaSparse`, the sparse warpgroup multiply (IR and checker)
 
 `Stmt::WgmmaSparse { op, meta, sel }` is `wgmma.mma_async.sp` (PTX ISA 9.5 9.7.17.6): the `Wgmma` in `op` with a
