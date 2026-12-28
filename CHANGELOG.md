@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.175.5` — `unpopped-convert` lifts `v[i]` through a struct's `operator[]`
+
+A method of one `return <element>;` names the element, for a read, a write and a compound assignment (`kernel_body_subscript_operator.rs`); any other body declines by name. ROADMAP rows U9 (kernel-layer scope complete), U38b and U48 (built) say what is on `main`.
+
+---
+
 ## `0.175.4` — test
 
 Conformance round 78: a mutation pass over local declarations in `declarations.rs` (U19). New `kernel_body_declarations_edges.rs` pins declined storage classes, a `__shared__ bool`, a word address in a signed variable and brace lists with comments or nothing in them.
