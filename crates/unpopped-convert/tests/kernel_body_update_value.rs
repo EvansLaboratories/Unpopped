@@ -84,11 +84,11 @@ fn an_update_in_a_loop_body_and_a_ternary_arm_runs_when_the_c_runs_it() {
 }
 
 #[test]
-fn an_update_of_a_parameter_declines() {
+fn an_update_of_a_loop_counter_declines() {
     for (src, why) in [
-        // a kernel parameter is read-only
+        // a loop counter is not an ordinary local (a parameter is: tests/kernel_body_param_assign.rs)
         (
-            "void k(float* out, const float* in, int n) { out[0] = (float)(n++); }",
+            "void k(float* out, const float* in) { for (int i = 0; i < 2; i++) { out[0] = (float)(i++); } }",
             "parameter or loop counter",
         ),
     ] {

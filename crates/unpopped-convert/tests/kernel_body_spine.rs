@@ -192,10 +192,6 @@ fn constructs_outside_the_spine_decline_by_name() {
     );
     not_yet("void k(float* out) { out[0] = 0.1; }", "F64 literal");
     not_yet(
-        "void k(float* out, int n) { n = 3; out[0] = 1.0f; }",
-        "parameter `n`",
-    );
-    not_yet(
         "void k(float* out, int n) { for (int i = 0; i < n; i++) { i = 2; } }",
         "loop counter",
     );

@@ -15,6 +15,15 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.175.7` — a kernel may assign its by-value scalar parameters (U19)
+
+`unpopped-convert`: `n = 4`, `n += 2` or `n++` on a by-value scalar parameter of the kernel declined as "an assignment to the
+parameter". The body now reads and writes a local that starts as the argument, as C++ does; the parameter keeps its position,
+and a value the caller bound with `with_param_value` can be assigned the same way. A `bool` parameter stays a `bool`. Oracle
+tests in `tests/kernel_body_param_assign.rs` (each failed before the change).
+
+---
+
 ## `0.175.6` — union table recounted; complex-MMA row closed by its recipe
 
 The seven-survey union table is re-measured (`docs/ir-union-rescore.md`, seventh measurement): 445 Yes, 30 Partial and 2 No
