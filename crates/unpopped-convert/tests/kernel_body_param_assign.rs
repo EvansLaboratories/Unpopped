@@ -78,3 +78,50 @@ fn an_update_of_a_parameter_used_as_a_value_takes_the_old_and_new_values() {
     let src = "void k(int* out, int n) { out[0] = n++; out[1] = n; out[2] = --n; out[3] = n; }";
     assert_eq!(run(&lift(src, &ctx()), 5)[..4], [5, 6, 5, 5]);
 }
+
+// ---- a pointer parameter the kernel moves ----
+
+fn run_f32(src: &str, input: &[f32], skip: i128) -> Vec<f64> {
+    let k = lift(src, &ctx());
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::from_f32(&[8], &[0.0; 8])),
+        KernelArg::Buffer(TypedBuffer::from_f32(&[input.len() as i64], input)),
+        KernelArg::Int(skip),
+    ];
+    run_launch(&k, &mut args).unwrap();
+    let KernelArg::Buffer(o) = &args[0] else {
+        panic!()
+    };
+    o.to_f64_vec()
+}
+
+const IN: [f32; 12] = [0., 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11.];
+
+#[test]
+fn a_moved_pointer_parameter_reads_and_writes_from_where_it_was_moved() {
+    let src = "void k(float* out, const float* in, int skip) {
+  if (skip > 0) { in += skip; out += 2; }
+  out[0] = in[0];
+  in++;
+  out[1] = *in;
+  out++;
+  in -= 1;
+  out[1] = in[2];
+}";
+    assert_eq!(run_f32(src, &IN, 3)[..6], [0., 0., 3., 4., 5., 0.]);
+    // the control: nothing moved by the branch
+    assert_eq!(run_f32(src, &IN, 0)[..4], [0., 1., 2., 0.]);
+}
+
+#[test]
+fn a_moved_vector_pointer_parameter_moves_in_whole_vectors() {
+    let src = "void k(float* out, const float4* in, int skip) {
+  in += skip;
+  float4 v = in[0];
+  out[0] = v.x;
+  out[1] = v.w;
+  in++;
+  out[2] = in[0].y;
+}";
+    assert_eq!(run_f32(src, &IN, 1)[..3], [4., 7., 9.]);
+}

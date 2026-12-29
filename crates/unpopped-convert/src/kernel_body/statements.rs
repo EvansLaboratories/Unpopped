@@ -648,6 +648,19 @@ impl<'s, 't> Walker<'s, 't> {
         Ok(known.map(|v| v != 0))
     }
 
+    /// The value of `e` once `pre`, the statements an inlined `constexpr` call put before it, have run on constants. `None`
+    /// when they are not all constants, or `e` is not one.
+    pub(super) fn fold_after(&self, pre: &[Stmt], e: &ScalarExpr) -> Option<i128> {
+        let mut env = HashMap::new();
+        if !self.run_constant(pre, &mut env) {
+            return None;
+        }
+        fold_with(e, &|x| match x {
+            ScalarExpr::Local(l) => env.get(l).copied().or_else(|| self.known_local(*l)),
+            _ => None,
+        })
+    }
+
     /// Runs straight-line statements whose values are all constants, recording each local they set. `false` when a statement
     /// is not one (a store, a loop, a branch on an unknown value): the condition is then not a constant.
     fn run_constant(&self, stmts: &[Stmt], env: &mut HashMap<u32, (i128, Option<E>)>) -> bool {

@@ -5,10 +5,10 @@ use super::inline::returns_value;
 use super::*;
 
 impl<'s, 't> Walker<'s, 't> {
-    /// The decline of a lambda whose return type is deduced from a returned value, or whose name is also a function of the source;
-    /// `None` when it can be inlined.
+    /// The decline of a lambda whose name is also a function of the source, or whose return type is deduced from a returned
+    /// value and is not certain; `None` when it can be inlined. A certain deduced type is recorded for the calls.
     pub(super) fn lambda_refusal(
-        &self,
+        &mut self,
         value: Node<'_>,
         body: Node<'_>,
         lname: &str,
@@ -18,10 +18,17 @@ impl<'s, 't> Walker<'s, 't> {
                 .any(|k| k.kind() == "trailing_return_type")
         });
         if !trailing && returns_value(body) {
-            return Some(self.not_yet(
-                value,
-                "a lambda whose return type is deduced (write `-> T`)",
-            ));
+            match self.lambda_return(value, &self.scalar_env()) {
+                Ok(e) => self
+                    .lambda_returns
+                    .insert((value.start_byte(), value.end_byte()), e),
+                Err(_) => {
+                    return Some(self.not_yet(
+                        value,
+                        "a lambda whose return type is deduced and not certain (write `-> T`)",
+                    ));
+                }
+            };
         }
         if self.functions.contains_key(lname) && !self.lambda_env.contains_key(lname) {
             return Some(self.not_yet(

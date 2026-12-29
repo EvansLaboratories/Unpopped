@@ -15,6 +15,22 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.176.6` — array sizes from `constexpr` calls (U19)
+
+`unpopped-convert`: an array size, or a `const`/`constexpr` integer local, that comes from a `constexpr` function call (`float s[ceildiv(n, 4)]`) is now read as that value (U19).
+
+`unpopped-convert`: a value-returning lambda with no trailing return type declined. Its type is now deduced, as an `auto`
+function's is, when every `return` is certain: literals, parameters, captured scalars and declared locals, with `+ - * / %`,
+`& | ^` and shifts; anything else still declines. `auto` functions gain the declared locals too, scoped by block. Oracle
+tests in `tests/kernel_body_auto_return.rs`.
+
+`unpopped-convert`: `A += n`, `A -= n` or `A++` on a buffer or vector pointer parameter declined as an assignment to something
+that is not a scalar local. A pointer parameter the body moves now has an offset local starting at 0, as a moved pointer local
+does; an unmoved parameter lifts as before. Two oracle tests in `tests/kernel_body_param_assign.rs`, scalar and vector pointer
+(each failed before the change).
+
+---
+
 ## `0.176.5` — the reference interpreter accumulates chained `wgmma` products
 
 Several `Stmt::Wgmma` with `scale_d` into one `d` before the `WgmmaWait` accumulate in the reference interpreter, as PTX ISA 9.5 9.7.17.7.1 describes: such products need no fence between them.

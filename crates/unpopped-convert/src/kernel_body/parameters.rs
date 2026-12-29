@@ -194,8 +194,43 @@ impl<'s, 't> Walker<'s, 't> {
                 return self.not_yet(at, "a parameter of a vector type passed by value");
             }
         };
+        // a pointer parameter the body moves (`p += n`, `p++`) gets an offset local, as a moved pointer local does
+        let sym = if self.assigned.contains(&name) {
+            self.movable_param(sym, prologue)
+        } else {
+            sym
+        };
         self.scopes[0].insert(name, sym);
         Ok(())
+    }
+
+    /// `sym` with its offset in a local that starts at 0, when it is a buffer or vector pointer; anything else is returned as is.
+    fn movable_param(&mut self, sym: Sym, prologue: &mut Vec<Stmt>) -> Sym {
+        let mut p = match sym {
+            Sym::Buffer(i, e)
+                if !self.texture_buffers.contains_key(&i)
+                    && !self.surface_buffers.contains_key(&i) =>
+            {
+                pointer::PtrVal {
+                    base: pointer::PBase::Buffer(i),
+                    pointee: e,
+                    boolean: self.bools.buffers.contains(&i),
+                    lanes: 1,
+                    off: ScalarExpr::ConstInt(0, E::I64),
+                    strukt: None,
+                }
+            }
+            Sym::Pointer(p) => p,
+            other => return other,
+        };
+        let local = self.new_local(E::I64);
+        // a pointer moves in whole elements, so no more than one element's alignment survives a move
+        let size = pointer::byte_size(p.pointee).map_or(1, |s| s * i64::from(p.lanes));
+        let d = self.divisor(&p.off).min(size);
+        self.aligned.insert(local, d);
+        prologue.push(Stmt::Let { local, init: p.off });
+        p.off = ScalarExpr::Local(local);
+        Sym::Pointer(p)
     }
 
     /// A pointer parameter: a buffer of `elem`, read-only when `const`.

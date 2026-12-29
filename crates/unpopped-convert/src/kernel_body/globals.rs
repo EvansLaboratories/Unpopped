@@ -205,13 +205,15 @@ impl<'s, 't> Walker<'s, 't> {
     pub(super) fn fold_size(&mut self, n: Node<'_>) -> R<Option<u32>> {
         let saved = std::mem::take(&mut self.hoisted);
         let r = self.expr(n);
-        self.hoisted = saved;
+        let pre = std::mem::replace(&mut self.hoisted, saved);
         let (e, _) = r?;
         // a `const`/`constexpr` local with a known value is a constant expression here too (`__shared__ T s[kBr];`)
+        // and so is what a `constexpr` call of such values returns (`s[ceildiv(9, 4)]`)
         Ok(fold_with(&e, &|x| match x {
             ScalarExpr::Local(l) => self.known_local(*l),
             _ => None,
         })
+        .or_else(|| self.fold_after(&pre, &e))
         .and_then(|v| u32::try_from(v).ok())
         .filter(|v| *v > 0))
     }
