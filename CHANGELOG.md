@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.176.5` — the reference interpreter accumulates chained `wgmma` products
+
+Several `Stmt::Wgmma` with `scale_d` into one `d` before the `WgmmaWait` accumulate in the reference interpreter, as PTX ISA 9.5 9.7.17.7.1 describes: such products need no fence between them.
+
+A test of the complex warpgroup MMA as a recipe over real and imaginary tiles (`tests/kernel_wgmma_complex.rs`, ROADMAP U123).
+
+---
+
 ## `0.176.4` — fix
 
 A call with written template arguments to an overloaded function template runs the definition its arguments pick (U19). New `kernel_body_deduce_edges.rs` covers this and what a call without `<...>` deduces.
