@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use unpopped::cfamily::fp8_helpers;
+use unpopped_cpu_c as _;
 use unpopped_vocab::ElementKind;
 
 #[path = "support/cc.rs"]
