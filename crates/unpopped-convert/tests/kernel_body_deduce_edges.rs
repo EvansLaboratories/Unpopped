@@ -96,7 +96,7 @@ fn is_same_of_the_deduced_type_is_read() {
     assert_eq!(written(h, "out[0] = f(3);"), -3.0);
 }
 
-/// In either order of definition: C++ picks by the arguments, not by which comes last.
+/// C++ picks by the arguments, in either order of definition.
 #[test]
 fn a_written_argument_list_passes_over_the_plain_function() {
     let plain = "float f(float x) { return 1.0f; }";
