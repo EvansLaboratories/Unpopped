@@ -69,9 +69,9 @@ impl<'s, 't> Walker<'s, 't> {
         out: &mut Vec<Stmt>,
     ) -> R<Option<(ScalarExpr, E)>> {
         let func = match self.functions.get(name) {
-            Some(&func) => func,
+            Some(&func) => self.pick_overload(call, name, func)?,
             None => match self.explicit_template_target(call, name) {
-                Some(func) => func,
+                Some(func) => self.pick_explicit(call, name, func)?,
                 None => {
                     return self.not_yet(
                         call,
@@ -80,9 +80,21 @@ impl<'s, 't> Walker<'s, 't> {
                 }
             },
         };
-        let func = self.pick_overload(call, name, func)?;
         self.inline_function(call, func, name, None, out)
             .map(scalar_result)
+    }
+
+    /// The template among the overloads of `f<args>` the arguments pick: the sets are kept under the plain name, and only
+    /// templates take a written argument list.
+    fn pick_explicit(&mut self, call: Node<'_>, name: &str, first: Node<'t>) -> R<Node<'t>> {
+        let base = name.split('<').next().unwrap_or(name).trim();
+        let short = base.rsplit("::").next().unwrap_or(base);
+        // held aside while the overload is picked, which evaluates the arguments
+        let explicit = std::mem::take(&mut self.explicit_args);
+        let args = self.call_args(call);
+        let func = self.pick_method(call, short, first, (&args, true))?;
+        self.explicit_args = explicit;
+        Ok(func)
     }
 
     /// Inline the method `mname` of `this` (a missing method declines by name).
