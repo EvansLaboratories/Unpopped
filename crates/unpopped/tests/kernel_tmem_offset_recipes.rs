@@ -110,9 +110,8 @@ fn chosen() -> ScalarExpr {
     add(base, l(3))
 }
 
-/// Zero the lane, write two columns at `addr`, then write to `out`: the whole lane, and after it the one word read
-/// back at `addr + 1`.
-fn kernel(addr: ScalarExpr) -> KernelFn {
+/// Allocate, zero the whole lane, and load the two control words into locals 2 and 3.
+fn setup() -> Vec<Stmt> {
     let mut body = vec![
         thread0(Stmt::Tcgen05Alloc { d: 0, ncols: COLS }),
         Stmt::barrier(Scope::Block),
@@ -128,30 +127,45 @@ fn kernel(addr: ScalarExpr) -> KernelFn {
         load(2, 1, u(0)),
         load(3, 1, u(1)),
     ]);
-    body.extend((0..2).map(|c| Stmt::Store {
-        place: at(2, u(c)),
-        value: add(mul(tid(), u(10)), u(c + 1)),
-    }));
+    body
+}
+
+/// Write two columns at `addr`.
+fn write_at(addr: ScalarExpr) -> Vec<Stmt> {
+    let mut body: Vec<Stmt> = (0..2)
+        .map(|c| Stmt::Store {
+            place: at(2, u(c)),
+            value: add(mul(tid(), u(10)), u(c + 1)),
+        })
+        .collect();
     body.extend([
-        st(addr.clone(), 2, 2),
+        st(addr, 2, 2),
         Stmt::Tcgen05WaitSt,
         Stmt::barrier(Scope::Block),
+    ]);
+    body
+}
+
+/// Write to `out` the whole lane, and after it the one word read back at `addr + 1`; then release.
+fn read_out(addr: ScalarExpr) -> Vec<Stmt> {
+    let copy_lane = Stmt::For {
+        unroll: Unroll::None,
+        local: 1,
+        start: u(0),
+        end: u(COLS),
+        step: u(1),
+        body: Block(vec![
+            Stmt::Load {
+                local: 0,
+                place: at(1, l(1)),
+            },
+            store_out(add(mul(tid(), u(COLS)), l(1)), l(0)),
+        ]),
+    };
+    vec![
         ld(u(0), COLS, 1),
         ld(add(addr, u(1)), 1, 2),
-        Stmt::For {
-            unroll: Unroll::None,
-            local: 1,
-            start: u(0),
-            end: u(COLS),
-            step: u(1),
-            body: Block(vec![
-                Stmt::Load {
-                    local: 0,
-                    place: at(1, l(1)),
-                },
-                store_out(add(mul(tid(), u(COLS)), l(1)), l(0)),
-            ]),
-        },
+        copy_lane,
         Stmt::Load {
             local: 0,
             place: at(2, u(0)),
@@ -159,7 +173,14 @@ fn kernel(addr: ScalarExpr) -> KernelFn {
         store_out(add(u(THREADS * COLS), tid()), l(0)),
         Stmt::barrier(Scope::Block),
         thread0(Stmt::Tcgen05Dealloc { d: 0, ncols: COLS }),
-    ]);
+    ]
+}
+
+/// The lane zeroed, two columns written at `addr`, and both read-backs in `out`.
+fn kernel(addr: ScalarExpr) -> KernelFn {
+    let mut body = setup();
+    body.extend(write_at(addr.clone()));
+    body.extend(read_out(addr));
     let decl = |name, space, n| AllocDecl::new(name, space, U32, Extent::Static(n));
     let mut k = KernelFn::new(
         "tmem_offset",
