@@ -89,3 +89,10 @@ are a `u8` buffer:
 | Mojo 38 | stage iterator (a loop that slices the stage axis) | `kernel_tile_value.rs::a_loop_cuts_each_pipeline_stage_in_turn` | every step reads stage 0 |
 
 CuTe 17's value is bind-once: a tile is bound once and names one engine and layout; its elements can be stored again.
+
+## Tried and left open
+
+CuTe 18 (address-space pointers), 2026-12-28. The open part is the tensor-memory pointer. A recipe covers a column address
+computed and chosen at run time (`kernel_tmem_offset_recipes.rs::cute_18_an_offset_chosen_at_run_time_addresses_tensor_memory`,
+with a mutant). The row stays Partial: a tensor-memory address cannot be passed to a function
+(`kernel_tmem_offset_recipes.rs::cute_18_tensor_memory_is_refused_as_a_call_argument`).
