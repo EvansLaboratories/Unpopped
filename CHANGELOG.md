@@ -15,6 +15,14 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.176.3` — test: a tensor-memory column address chosen at run time, as a recipe (union row CuTe 18, stays open)
+
+`tests/kernel_tmem_offset_recipes.rs`: `Stmt::Tcgen05St` and `Stmt::Tcgen05Ld` at a column computed and chosen while the
+kernel runs, with a mutant, and the refusal of a tensor allocation passed to a function, which is what keeps the row open.
+No IR change.
+
+---
+
 ## `0.176.2` — test: `float8e4b15` storage, cast and compute as recipes (union row Triton 35)
 
 `tests/kernel_e4m3b15_recipes.rs`: the bytes of the reserved `f8e4m3b15` element (KISS-CLASSIFY-6.1-0021) in a `u8` buffer,
