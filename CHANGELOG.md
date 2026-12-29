@@ -15,6 +15,12 @@ behaviour change, and a version check cannot see a tree that never bumped.
 
 ---
 
+## `0.176.4` — fix
+
+A call with written template arguments to an overloaded function template runs the definition its arguments pick (U19). New `kernel_body_deduce_edges.rs` covers this and what a call without `<...>` deduces.
+
+---
+
 ## `0.176.3` — test: a tensor-memory column address chosen at run time, as a recipe (union row CuTe 18, stays open)
 
 `tests/kernel_tmem_offset_recipes.rs`: `Stmt::Tcgen05St` and `Stmt::Tcgen05Ld` at a column computed and chosen while the
