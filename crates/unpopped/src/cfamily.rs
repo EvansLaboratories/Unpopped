@@ -379,7 +379,7 @@ static unsigned char unpopped_f8e4m3fn_store(float x) {
     unsigned char sign, best;
     float a, best_err;
     int p;
-    if (x != x) { return 0x7F; }                 /* NaN */
+    if (x != x) { return signbit(x) ? 0xFF : 0x7F; }   /* NaN keeps its sign */
     sign = (x < 0.0f || (x == 0.0f && 1.0f / x < 0.0f)) ? 0x80 : 0x00;
     a = x < 0.0f ? -x : x;
     if (a > 448.0f) { return sign | 0x7E; }      /* saturate: E4M3 has no inf */
@@ -416,7 +416,7 @@ static unsigned char unpopped_f8e5m2_store(float x) {
     unsigned char sign, best;
     float a, best_err;
     int p;
-    if (x != x) { return 0x7F; }
+    if (x != x) { return signbit(x) ? 0xFF : 0x7F; }
     sign = (x < 0.0f || (x == 0.0f && 1.0f / x < 0.0f)) ? 0x80 : 0x00;
     a = x < 0.0f ? -x : x;
     if (a > 61440.0f) { return sign | 0x7C; }    /* overflow to inf (E5M2 has one) */
