@@ -41,7 +41,7 @@ fn declines(helpers: &str, body: &str) {
             run(helpers, body),
             Err(KernelLiftError::NotYetLifted { .. })
         ),
-        "{helpers}"
+        "{helpers} | {body}"
     );
 }
 
@@ -69,6 +69,18 @@ fn an_auto_return_is_deduced_from_its_returns() {
             8,
         ),
         ("auto one() { return 1; }", "out[0] = one() + 2;", 3),
+        // a local's declared type is as certain as a parameter's
+        (
+            "auto f(int x) { float y = x; return y * 0.5f; }",
+            "out[0] = f(5) * 10;",
+            25,
+        ),
+        // the range of a block's local ends with the block
+        (
+            "auto f(float x) { if (x > 0) { int y = 1; x = y; } return x; }",
+            "out[0] = f(3.0f) * 10;",
+            10,
+        ),
         // the deduced type decides the arithmetic: an `int` quotient truncates, a `float` one does not
         (
             "auto q(int a, int b) { return a / b; }",
@@ -104,9 +116,9 @@ fn an_auto_return_that_is_not_certain_declines() {
         ),
         // a type narrower than `int`
         ("auto f(short s) { return s; }", "out[0] = f(1);"),
-        // a comparison, a call and a local are not certain from the parameters
+        // a comparison, a call and an `auto` local are not certain
         ("auto f(int x) { return x < 2; }", "out[0] = f(1);"),
-        ("auto f(int x) { int y = x; return y; }", "out[0] = f(1);"),
+        ("auto f(int x) { auto y = x; return y; }", "out[0] = f(1);"),
         (
             "int g(int x) { return x; } auto f(int x) { return g(x); }",
             "out[0] = f(1);",
@@ -115,5 +127,48 @@ fn an_auto_return_that_is_not_certain_declines() {
         ("auto f(int x) { return; }", "out[0] = 1; f(1);"),
     ] {
         declines(helpers, body);
+    }
+}
+
+/// A lambda with no `-> T`: the type comes from its parameters, its own locals and what it captured by reference.
+#[test]
+fn a_lambdas_return_is_deduced_from_parameters_locals_and_captures() {
+    for (body, want) in [
+        (
+            "int d = 8; auto f = [&](int i) { int row = i / d; return d * row + (i % d) ^ row; }; out[0] = f(27);",
+            24,
+        ),
+        ("auto f = [](int i) { return i * 2; }; out[0] = f(21);", 42),
+        (
+            "int s = 5; auto f = [&]() { return s; }; s = 7; out[0] = f();",
+            7,
+        ),
+        (
+            "int s = 1; auto f = [&]() { float s = 2.5f; return s + s; }; out[0] = f();",
+            5,
+        ),
+        (
+            "auto f = [](unsigned a) { return a << 3; }; out[0] = f(2u);",
+            16,
+        ),
+    ] {
+        assert_eq!(run("", body).expect(body), want, "{body}");
+    }
+}
+
+#[test]
+fn a_lambda_whose_return_type_is_not_certain_declines() {
+    for body in [
+        "auto f = [&](int i) { if (i) return 1; return 2.0f; }; out[0] = f(0);",
+        "auto f = [&](int i) { return in[i]; }; out[0] = f(0);",
+        "int s = 1; auto f = [&]() { auto s = in[0]; return s; }; out[0] = f();",
+        "int s = 1; auto f = [&](auto s) { return s; }; out[0] = f(2.5f);",
+        "int s = 1; auto f = [&](int i) { if (i) { float s = 2.5f; return s; } return s; }; out[0] = f(1);",
+    ] {
+        let got = run("", body);
+        assert!(
+            matches!(got, Err(KernelLiftError::NotYetLifted { .. })),
+            "{body}: {got:?}"
+        );
     }
 }

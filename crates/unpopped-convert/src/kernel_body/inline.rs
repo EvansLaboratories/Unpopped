@@ -405,7 +405,8 @@ impl<'s, 't> Walker<'s, 't> {
             };
         }
         if func.kind() == "lambda_expression" {
-            return Ok(None);
+            let at = (func.start_byte(), func.end_byte());
+            return Ok(self.lambda_returns.get(&at).copied());
         }
         let conv = func
             .child_by_field_name("declarator")

@@ -463,6 +463,8 @@ struct Walker<'s, 't> {
     root: Option<Node<'t>>,
     /// The scalar locals visible where each lambda was declared, by name: a call that sees one of them shadowed declines.
     lambda_env: HashMap<String, Vec<(String, Option<u32>)>>,
+    /// The deduced return type of each value-returning lambda without `-> T`, by the lambda's byte range.
+    lambda_returns: HashMap<(usize, usize), unpopped_vocab::ElementKind>,
     /// Loops open inside the current inlined function body (a flagged `return` breaks out of them).
     loop_depth: u32,
     src: &'s str,
@@ -560,6 +562,7 @@ impl<'s, 't> Walker<'s, 't> {
             flag_ret: None,
             root: None,
             lambda_env: HashMap::new(),
+            lambda_returns: HashMap::new(),
             loop_depth: 0,
             src,
             params: Vec::new(),
