@@ -7,7 +7,7 @@
 //! small integers, so every part is exact and the test says nothing about rounding.
 
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
-use unpopped::ir::{BinaryOp, ScalarExpr};
+use unpopped::ir::{BinaryOp, CastSpec, RoundMode, Saturation, ScalarExpr};
 use unpopped::kernel::{
     Block, BufferRole, KernelFn, LocalDecl, OperandLayout, Param, Place, Stmt, Unroll, check_kernel,
 };
@@ -114,11 +114,10 @@ fn wgmma(n: u32, elem: ElementKind, acc: ElementKind, a: u32, b: u32, d: u32) ->
     }
 }
 
-/// The kernel at `n` columns. `negate` false leaves out the sign flip, the control arm.
-fn kernel(elem: ElementKind, acc: ElementKind, n: u32, negate: bool) -> KernelFn {
+/// The four input tiles into `Shared`, `-a.im` beside them, and `c` into both `D` accumulators.
+fn prologue(elem: ElementKind, acc: ElementKind, n: u32, negate: bool) -> Vec<Stmt> {
     let a_per = (64 * K / 128) as i64;
     let b_per = i64::from(n) * K as i64 / 128;
-    let half = i64::from(n / 2);
     let mut body = vec![
         copy_tile(IN_A_RE, IN_A_RE, a_per, None),
         copy_tile(IN_A_IM, IN_A_IM, a_per, None),
@@ -128,24 +127,28 @@ fn kernel(elem: ElementKind, acc: ElementKind, n: u32, negate: bool) -> KernelFn
         Stmt::barrier(Scope::Block),
     ];
     for (d, c) in [(D_RE, C_RE), (D_IM, C_IM)] {
-        let value = ScalarExpr::Const(f64::from(c));
         let value = ScalarExpr::Cast(
-            Box::new(value),
-            unpopped::ir::CastSpec {
+            Box::new(ScalarExpr::Const(f64::from(c))),
+            CastSpec {
                 to: acc,
-                round: unpopped::ir::RoundMode::NearestEven,
-                sat: unpopped::ir::Saturation::Wrap,
+                round: RoundMode::NearestEven,
+                sat: Saturation::Wrap,
             },
         );
         body.push(counted(
-            half,
+            i64::from(n / 2),
             vec![Stmt::Store {
                 place: alloc(d, ScalarExpr::Local(0)),
                 value,
             }],
         ));
     }
-    body.extend([
+    body
+}
+
+/// The four products between a fence and one commit and wait.
+fn products(elem: ElementKind, acc: ElementKind, n: u32) -> [Stmt; 7] {
+    [
         Stmt::WgmmaFence,
         wgmma(n, elem, acc, IN_A_RE, IN_B_RE, D_RE),
         wgmma(n, elem, acc, NEG, IN_B_IM, D_RE),
@@ -153,9 +156,14 @@ fn kernel(elem: ElementKind, acc: ElementKind, n: u32, negate: bool) -> KernelFn
         wgmma(n, elem, acc, IN_A_IM, IN_B_RE, D_IM),
         Stmt::WgmmaCommit,
         Stmt::WgmmaWait { pending: 0 },
-    ]);
-    for (d, out) in [(D_RE, OUT_RE), (D_IM, OUT_IM)] {
-        body.push(counted(
+    ]
+}
+
+/// Each thread stores its fragment of both accumulators.
+fn epilogue(n: u32) -> [Stmt; 2] {
+    let half = i64::from(n / 2);
+    [(D_RE, OUT_RE), (D_IM, OUT_IM)].map(|(d, out)| {
+        counted(
             half,
             vec![
                 Stmt::Load {
@@ -167,8 +175,30 @@ fn kernel(elem: ElementKind, acc: ElementKind, n: u32, negate: bool) -> KernelFn
                     value: ScalarExpr::Local(2),
                 },
             ],
-        ));
-    }
+        )
+    })
+}
+
+fn allocs(elem: ElementKind, acc: ElementKind, n: u32) -> Vec<AllocDecl> {
+    let shared =
+        |name, len: u32| AllocDecl::new(name, MemorySpace::Shared, elem, Extent::Static(len));
+    let private = |name| AllocDecl::new(name, MemorySpace::Private, acc, Extent::Static(n / 2));
+    vec![
+        shared("a_re", 64 * K as u32),
+        shared("a_im", 64 * K as u32),
+        shared("b_re", n * K as u32),
+        shared("b_im", n * K as u32),
+        shared("neg", 64 * K as u32),
+        private("d_re"),
+        private("d_im"),
+    ]
+}
+
+/// The kernel at `n` columns. `negate` false leaves out the sign flip, the control arm.
+fn kernel(elem: ElementKind, acc: ElementKind, n: u32, negate: bool) -> KernelFn {
+    let mut body = prologue(elem, acc, n, negate);
+    body.extend(products(elem, acc, n));
+    body.extend(epilogue(n));
     let input = |name| Param::buffer(name, elem, BufferRole::Read, Some(1));
     let output = |name| Param::buffer(name, acc, BufferRole::ReadWrite, Some(1));
     let mut k = KernelFn::new(
@@ -190,18 +220,7 @@ fn kernel(elem: ElementKind, acc: ElementKind, n: u32, negate: bool) -> KernelFn
         Block(body),
     )
     .with_launch(LaunchShape::new([128, 1, 1], [1, 1, 1]).with_subgroup(32, 32));
-    let shared =
-        |name, len: u32| AllocDecl::new(name, MemorySpace::Shared, elem, Extent::Static(len));
-    let private = |name| AllocDecl::new(name, MemorySpace::Private, acc, Extent::Static(n / 2));
-    k.allocs = vec![
-        shared("a_re", 64 * K as u32),
-        shared("a_im", 64 * K as u32),
-        shared("b_re", n * K as u32),
-        shared("b_im", n * K as u32),
-        shared("neg", 64 * K as u32),
-        private("d_re"),
-        private("d_im"),
-    ];
+    k.allocs = allocs(elem, acc, n);
     k
 }
 
