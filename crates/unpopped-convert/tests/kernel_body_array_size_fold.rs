@@ -60,7 +60,11 @@ fn a_size_from_a_constexpr_function_is_the_c_value() {
         ("", "ceildiv(9, 4)", 3),
         ("constexpr int n = ceildiv(512, 256);", "n", 2),
         ("const int n = twice(ceildiv(7, 2));", "n + 1", 9),
-        ("constexpr int m = 4; constexpr int n = m * ceildiv(m, 3);", "n", 8),
+        (
+            "constexpr int m = 4; constexpr int n = m * ceildiv(m, 3);",
+            "n",
+            8,
+        ),
     ] {
         for (last, in_bounds) in [(want - 1, true), (want, false)] {
             let src = format!(

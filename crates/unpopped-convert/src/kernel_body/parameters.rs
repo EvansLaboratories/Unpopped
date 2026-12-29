@@ -228,10 +228,7 @@ impl<'s, 't> Walker<'s, 't> {
         let size = pointer::byte_size(p.pointee).map_or(1, |s| s * i64::from(p.lanes));
         let d = self.divisor(&p.off).min(size);
         self.aligned.insert(local, d);
-        prologue.push(Stmt::Let {
-            local,
-            init: p.off,
-        });
+        prologue.push(Stmt::Let { local, init: p.off });
         p.off = ScalarExpr::Local(local);
         Sym::Pointer(p)
     }
