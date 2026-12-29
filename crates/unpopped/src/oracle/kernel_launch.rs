@@ -42,7 +42,6 @@
 
 use std::ops::Range;
 
-use super::Val;
 use super::kernel_collective::{Contribution, TupleContribution, results, tuple_results};
 use super::kernel_eval::{KernelArg, KernelTrap, Machine, STEP_LIMIT, check_restrict_bindings};
 use super::kernel_launch_grid::{LaunchArg, Launched, MAX_LAUNCHES};
@@ -56,6 +55,7 @@ use super::kernel_resume::{Frame, Stop, initial_stack};
 use super::kernel_sched::{Seeded, Watch};
 use super::kernel_sync::Edges;
 use super::kernel_wgmma::{WgmmaContribution, compute as wgmma_compute};
+use super::{Val, load_val};
 use crate::exec::{AllocDecl, Extent, LaunchShape, MemorySpace, Scope};
 use crate::ir::ScalarExpr;
 use crate::kernel::{
@@ -1510,15 +1510,50 @@ fn deliver_tuple(
 /// A wgmma whose 128 threads have all arrived: compute `D` and queue each thread's fragment on it, to land at the wait
 /// that covers its group. Like an MMA it orders no memory.
 fn deliver_wgmma(members: &mut [ThreadRun<'_>]) -> Result<(), KernelTrap> {
-    let lanes: Vec<WgmmaContribution> = members
+    let lanes = members
         .iter_mut()
-        .map(|t| *t.wgmma.take().expect("every thread handed over"))
-        .collect();
+        .map(|t| {
+            let mut c = *t.wgmma.take().expect("every thread handed over");
+            if c.scale_d {
+                c.c = wgmma_accumulator(t, c.d)?;
+            }
+            Ok(c)
+        })
+        .collect::<Result<Vec<WgmmaContribution>, KernelTrap>>()?;
     let out = wgmma_compute(&lanes)?;
     for ((t, c), frag) in members.iter_mut().zip(&lanes).zip(out) {
         t.wg_open.push((c.d, frag));
     }
     Ok(())
+}
+
+/// What a `Wgmma` with `scale_d` adds to: `d` as it will be once this thread's in-flight results for it have landed. PTX
+/// ISA 9.5 9.7.17.7.1 orders the accumulator accesses of several `wgmma`s of one shape with no fence between them, so a
+/// chain issued before one wait adds up.
+fn wgmma_accumulator(t: &ThreadRun<'_>, d: u32) -> Result<Vec<Val>, KernelTrap> {
+    let mem = t
+        .private
+        .get(d as usize)
+        .and_then(Option::as_ref)
+        .ok_or(KernelTrap::Unsupported("a fragment that is not Private"))?;
+    // oldest first, so a later result is found before an earlier one from the back
+    let pending: Vec<&[Val]> = t
+        .wg_groups
+        .iter()
+        .chain(std::iter::once(&t.wg_open))
+        .flatten()
+        .filter(|(at, _)| *at == d)
+        .map(|(_, frag)| frag.as_slice())
+        .collect();
+    (0..mem.init.len())
+        .map(
+            |i| match pending.iter().rev().find_map(|frag| frag.get(i)) {
+                Some(v) => Ok(*v),
+                None if mem.init[i] => Ok(load_val(&mem.bytes, i, mem.dtype)),
+                None => Err(KernelTrap::UninitializedPrivate { alloc: d }),
+            },
+        )
+        .collect()
 }
 
 /// Land this thread's committed wgmma groups until at most `pending` remain in flight.

@@ -38,7 +38,7 @@ CuTe 16, 43, 58; CUTLASS 54, 60, 63; Mojo 10, 34; ThunderKittens 26; Triton 5, 5
 | ThunderKittens 2, 38 | Partial | recipe | the same list |
 | ThunderKittens 3 | No | recipe | the same list |
 | Triton 18; CuTe 40; Mojo 39, 44 | Partial | recipe | the same list |
-| ThunderKittens 20 | No | recipe | the same list (`kernel_tile_complex_mma.rs`). The survey row asks for "Complex mma" and cites `warpgroup.cuh`; the warpgroup forms have no test |
+| ThunderKittens 20 | No | recipe | the same list (`kernel_tile_complex_mma.rs`). The survey row asks for "Complex mma" and cites `warpgroup.cuh`; the warpgroup form is tested since (`kernel_wgmma_complex.rs`) |
 | CuTe 17, 20; Mojo 38 | Partial | built (tile values) | the same list |
 | CUDA 9 | Partial | built | `kernel_prefetch.rs`, `kernel_tensor_copy.rs`, `kernel_marked_access_l2.rs` |
 | CUDA 29 | Partial | built | `kernel_active_mask.rs` (checker; the interpreter refuses) |

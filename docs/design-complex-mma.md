@@ -57,6 +57,10 @@ be an invention. The cost: the recipe is a helper that builds a statement list, 
 Supported by the existing `TileMma` rules (`kernel_check/tile.rs`): operands F16 or BF16 with an F32 accumulator, or F16
 or BF16 operands with the same half accumulator (the `crt_hf` form).
 
+**The warpgroup form** (`tests/kernel_wgmma_complex.rs`) is four `Stmt::Wgmma` with `-A.im` in its own `Shared` tile.
+ThunderKittens negates on the instruction (PTX's `imm-scale-a`, which `Stmt::Wgmma` does not carry); the sign flip of a
+half type is exact, so the values are the same.
+
 ## Open questions, as ruled (2026-12-27: the recipe; two real tiles; warpgroup forms later)
 
 1. **Recipe or statement?** The proposal is the recipe. A statement would be needed only if a target has a native complex
